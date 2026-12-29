@@ -272,6 +272,7 @@ import {
   SelectableMarkdownText,
   type MarkdownFileContextMenu,
   type MarkdownImageRenderer,
+  type MarkdownImageRequest,
   type MarkdownImageSourceResolver,
   type MarkdownLinkCustomization,
   type NativeMarkdownTextStyle,
@@ -396,11 +397,18 @@ import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
-import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
+import {
+  assetEnvironment,
+  refreshAssetUrl as refreshChatImageUrl,
+  useAssetUrl,
+  useRefreshAssetUrl,
+} from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   environmentSession,
   readEnvironmentScope,
+  readEnvironmentScopeDenied,
+  useEnvironmentScopeDenied,
   usePreparedConnection,
 } from "../../state/session";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
@@ -1452,6 +1460,8 @@ function ThreadMediaVisibility(props: {
 /** The reply a link sits in; a file it cites may be where the agent worked before writing it. */
 type MarkdownLinkReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
+type ReplyImageRenderer = (image: MarkdownImageRequest, reply?: MarkdownLinkReply) => ReactNode;
+
 interface MarkdownLinkHandlers {
   readonly onLinkPress: (href: string, reply?: MarkdownLinkReply) => void;
   /**
@@ -1476,8 +1486,12 @@ interface MarkdownLinkHandlers {
   readonly onImagePress?: (
     href: string,
     withGallery?: (source: FilePreviewSource) => FilePreviewSource,
+    reply?: MarkdownLinkReply,
   ) => void;
-  readonly resolveImageSource?: MarkdownImageSourceResolver;
+  readonly resolveImageSource?: (
+    image: MarkdownImageRequest,
+    reply?: MarkdownLinkReply,
+  ) => ReturnType<MarkdownImageSourceResolver>;
   readonly fileEmbedLabel?: (href: string, standalone: boolean) => string | null;
   readonly linkCustomization?: (href: string) => MarkdownLinkCustomization | undefined;
   readonly windowsDrivePaths?: boolean;
@@ -1592,7 +1606,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly reply?: MarkdownLinkReply | undefined;
   readonly onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
-  readonly renderImage: MarkdownImageRenderer;
+  readonly renderImage: ReplyImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
   /** The read-aloud button's id for this reply; its text is `markdown`. */
   readonly readAloudId?: string | undefined;
@@ -1633,11 +1647,19 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
   const withGallery = useFilePreviewGallery();
   const checkpoints = useFileLinkCheckpoints(props.markdown, props.linkHandlers, props.reply);
-  const onImagePress = props.linkHandlers.onImagePress;
+  const { onImagePress, resolveImageSource } = props.linkHandlers;
   const linkHandlers: MarkdownLinkHandlers = {
     ...props.linkHandlers,
     fileContextMenu: (href) => props.linkHandlers.fileContextMenu(href, checkpoints, props.reply),
-    ...(onImagePress ? { onImagePress: (href: string) => onImagePress(href, withGallery) } : {}),
+    ...(onImagePress
+      ? { onImagePress: (href: string) => onImagePress(href, withGallery, props.reply) }
+      : {}),
+    ...(resolveImageSource
+      ? {
+          resolveImageSource: (image: MarkdownImageRequest) =>
+            resolveImageSource(image, props.reply),
+        }
+      : {}),
     onLinkPress: (href) => {
       const concept = parseConceptHref(href);
       if (concept && props.onExplain && props.citationSource) {
@@ -1700,7 +1722,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
         markdownStyles={props.markdownStyles}
         linkHandlers={linkHandlers}
         onUseArtifactTemplate={props.onUseArtifactTemplate}
-        renderImage={props.renderImage}
+        renderImage={(image) => props.renderImage(image, props.reply)}
         skills={props.skills}
         models={models}
         readAloud={
@@ -2430,7 +2452,7 @@ type AssistantMessageRowProps = {
   readonly markdownContentWidth: number;
   readonly markdownStyles: MarkdownStyleSet;
   readonly markdownLinkHandlers: MarkdownLinkHandlers;
-  readonly renderMarkdownImage: MarkdownImageRenderer;
+  readonly renderMarkdownImage: ReplyImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
@@ -2659,7 +2681,7 @@ function renderFeedEntry(
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
-    readonly renderMarkdownImage: MarkdownImageRenderer;
+    readonly renderMarkdownImage: ReplyImageRenderer;
     readonly renderViewedImage: ViewedImageRenderer;
     readonly renderReasoning: RenderReasoning;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
@@ -4572,6 +4594,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     return lookup().catch(() => relativePath);
   };
   const chatImage = useChatImages(props.environmentId, props.feed);
+  const fileAccessDenied = useEnvironmentScopeDenied(props.environmentId, AuthFilesystemReadScope);
   const openMarkdownLink = (
     href: string,
     imageEmbed = false,
@@ -4614,14 +4637,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       navigation.navigate("WorkflowRun", workflowRun);
       return;
     }
-    const saved = chatImage(href);
+    const saved = chatImage(href, reply);
     if (saved?.uri) {
       const { uri, name, mimeType } = saved;
       const file = { kind: "image", uri, name, actionsSource: { uri, name, mimeType } } as const;
       openPreview(markdownLinkScope, { file: withGallery ? withGallery(file) : file });
       return;
     }
-    if (saved && !readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)) {
+    if (saved && readEnvironmentScopeDenied(props.environmentId, AuthFilesystemReadScope)) {
       const { resource, name, mimeType } = saved;
       const environmentId = props.environmentId;
       const file = {
@@ -4785,10 +4808,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       ),
     onLinkPress: (href, reply) => onMarkdownLinkPress(href, false, reply),
     linkCustomization: enrichedThreadLinkCustomization,
-    onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, undefined, withGallery),
-    resolveImageSource: (image) => {
-      const local = chatImage(image.href);
-      return local?.uri ? Promise.resolve({ uri: local.uri }) : resolveHostImage(image);
+    onImagePress: (href, withGallery, reply) => onMarkdownLinkPress(href, true, reply, withGallery),
+    resolveImageSource: async (image, reply) => {
+      const saved = chatImage(image.href, reply);
+      if (saved?.uri) return { uri: saved.uri };
+      if (saved && fileAccessDenied) {
+        const uri = await refreshChatImageUrl(props.environmentId, saved.resource);
+        if (!uri) throw new Error("Chat image is unavailable");
+        return { uri };
+      }
+      return resolveHostImage(image);
     },
     windowsDrivePaths,
     ...(detailRef
@@ -4952,8 +4981,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     return sizes;
   }, [props.feed]);
-  const renderMarkdownImage: MarkdownImageRenderer = (image) => {
-    const saved = chatImage(image.href);
+  const renderMarkdownImage: ReplyImageRenderer = (image, reply) => {
+    const saved = chatImage(image.href, reply);
     if (saved?.uri) {
       const { uri, name, mimeType } = saved;
       return (
@@ -4968,7 +4997,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         />
       );
     }
-    if (saved && !readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)) {
+    if (saved && fileAccessDenied) {
       const { resource, name, mimeType } = saved;
       return (
         <ThreadMarkdownImage

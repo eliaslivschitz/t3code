@@ -1,12 +1,18 @@
 import type { AssetResource } from "@t3tools/contracts/assets";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { chatOutputImagePaths, markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { fetch } from "expo/fetch";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
-import { privateChatImage } from "../../lib/privateChatImage";
+import { privateChatImage, downloadChatImage } from "../../lib/privateChatImage";
 import { refreshAssetUrl } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
+
+type ImageReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
+function replyImageKey(reply: ImageReply, path: string) {
+  return JSON.stringify([reply.sourceThreadId, reply.sourceItemId, path]);
+}
 
 function replyImages(environmentId: EnvironmentId, feed: readonly ThreadFeedEntry[]) {
   const images = new Map<
@@ -16,14 +22,19 @@ function replyImages(environmentId: EnvironmentId, feed: readonly ThreadFeedEntr
   for (const row of feed) {
     if (row.type !== "message" || row.message.role !== "assistant" || row.message.streaming)
       continue;
-    const item = row.message.projectedItem?.item;
-    if (item?.type !== "assistant_message") continue;
+    const reply = row.message.projectedItem;
+    if (reply?.item.type !== "assistant_message") continue;
+    const item = reply.item;
     const threadId = item.threadId;
     const itemId = item.id;
     for (const [index, path] of chatOutputImagePaths(row.message.text).entries()) {
       const resource = { _tag: "tool-output-image", threadId, itemId, index } as const;
       const id = JSON.stringify([environmentId, threadId, itemId, index, path]);
-      images.set(path, { id, name: path.slice(path.lastIndexOf("/") + 1), resource });
+      images.set(replyImageKey(reply, path), {
+        id,
+        name: path.slice(path.lastIndexOf("/") + 1),
+        resource,
+      });
     }
   }
   return images;
@@ -56,12 +67,10 @@ export function useChatImages(environmentId: EnvironmentId, feed: readonly Threa
           image.name,
           async () => {
             if (!online) return null;
-            const url = await refreshAssetUrl(environmentId, image.resource, signal);
-            if (!url) return null;
-            const response = await fetch(url, { signal });
-            if (!response.ok || Number(response.headers.get("content-length")) > 16 * 1024 * 1024)
-              return null;
-            return new Uint8Array(await response.arrayBuffer());
+            return downloadChatImage(async () => {
+              const url = await refreshAssetUrl(environmentId, image.resource, signal);
+              return url ? fetch(url, { signal }) : null;
+            }, signal);
           },
           signal,
         ).catch(() => null);
@@ -71,8 +80,11 @@ export function useChatImages(environmentId: EnvironmentId, feed: readonly Threa
     void save();
     return () => request.abort();
   }, [outputs, environmentId, online]);
-  return (href: string) => {
-    const image = candidates.get(markdownImageSizeKey(href).replaceAll("\\", "/"));
+  return (href: string, reply?: ImageReply) => {
+    if (!reply) return null;
+    const image = candidates.get(
+      replyImageKey(reply, markdownImageSizeKey(href).replaceAll("\\", "/")),
+    );
     if (!image) return null;
     const uri = saved.get(image.id);
     const extension = image.name.split(".").at(-1)?.toLowerCase();
