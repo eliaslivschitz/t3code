@@ -41,6 +41,8 @@ export type ToWorker =
       readonly text?: string;
       readonly error?: string;
     }
+  /** A command waits behind sound that is still worked on, so the dictation ends after it. */
+  | { readonly op: "hurry"; readonly key: string }
   | { readonly op: "close"; readonly key: string };
 export type FromWorker =
   | { readonly id: number; readonly reply: StepsReply }
@@ -67,11 +69,18 @@ const { session, run, drop } = makeOrt(baseUrl, pathOf);
 const asks = new Map<number, PromiseWithResolvers<string>>();
 let nextAsk = 0;
 
-type Entry = { readonly dictation: StepsDictation; turn: Promise<unknown> };
+type Entry = {
+  readonly dictation: StepsDictation;
+  turn: Promise<unknown>;
+  /** What it was asked and has not answered. */
+  asked: number;
+  hurried: boolean;
+};
 const dictations = new Map<string, Entry>();
 function open(m: Extract<ToWorker, { op: "open" }>) {
   for (const [name, path] of m.paths) paths.set(name, path);
   const host = {
+    hurried: () => entry.hurried || entry.asked > 1,
     run,
     bytes: (file: string) => NodeFSP.readFile(pathOf(file)),
     rewrite: (node: string, text: string) => {
@@ -83,8 +92,13 @@ function open(m: Extract<ToWorker, { op: "open" }>) {
     },
     drop,
   };
-  const dictation = new StepsDictation(m.graph, m.key, host, m.left, m.tried);
-  dictations.set(m.key, { dictation, turn: Promise.resolve() });
+  const entry: Entry = {
+    dictation: new StepsDictation(m.graph, m.key, host, m.left, m.tried),
+    turn: Promise.resolve(),
+    asked: 0,
+    hurried: false,
+  };
+  dictations.set(m.key, entry);
   // Loaded while the person begins to speak, not when the first sentence waits for them.
   for (const [name, path] of m.paths)
     if (path.endsWith(".onnx")) void session(name).catch(() => undefined);
@@ -93,9 +107,14 @@ function answer(m: Extract<ToWorker, { op: "sound" | "said" }>) {
   const entry = dictations.get(m.key);
   if (!entry) return Promise.reject(new Error("this dictation is closed"));
   const { dictation } = entry;
-  const reply = entry.turn.then(() =>
-    m.op === "sound" ? dictation.sound(m.x, m.last) : dictation.said(m.add, m.tentative, m.last),
-  );
+  entry.asked += 1;
+  const reply = entry.turn
+    .then(() =>
+      m.op === "sound" ? dictation.sound(m.x, m.last) : dictation.said(m.add, m.tentative, m.last),
+    )
+    .finally(() => {
+      entry.asked -= 1;
+    });
   entry.turn = reply.catch(() => undefined);
   return reply;
 }
@@ -109,6 +128,11 @@ parent.on("message", (m: ToWorker) => {
     asks.delete(m.ask);
     if (m.text === undefined) answer?.reject(new Error(m.error));
     else answer?.resolve(m.text);
+    return;
+  }
+  if (m.op === "hurry") {
+    const entry = dictations.get(m.key);
+    if (entry) entry.hurried = true;
     return;
   }
   if (m.op === "close") {

@@ -1,3 +1,4 @@
+import { StepsDictation, type StepsHost } from "@t3tools/sound-studio/steps";
 import { expect, it } from "vite-plus/test";
 import { Chain } from "./chain.ts";
 import { concat } from "./dsp.ts";
@@ -270,4 +271,83 @@ it("gives a look up before the next call of a model once the sound ends or nobod
     // Sound that ended is read to its end as a whole window, and nothing more is asked of the look.
     expect(calls.slice(stopped, stopped + 1)).toEqual(stop === "end" ? ["asr-enc"] : []);
   }
+});
+
+/** A dictation whose words go from an early Zipformer straight to the draft. */
+const stepped = (clock: { ms: number }, run: StepsHost["run"], hurried?: StepsHost["hurried"]) =>
+  new StepsDictation(
+    {
+      nodes: [{ id: "words", type: "zipformer", params: { early: true } }],
+      wires: [
+        { from: "mic", out: "out", to: "words", in: "in" },
+        { from: "words", out: "out", to: "draft", in: "in" },
+      ],
+    },
+    "d0",
+    {
+      now: () => clock.ms,
+      hurried,
+      run,
+      bytes: async () => new TextEncoder().encode(TOKENS),
+      rewrite: () => Promise.reject(new Error("no model")),
+      drop: () => undefined,
+    },
+  );
+
+it("gives a look up once a stop waits, though the steps hear of it only after their call", async () => {
+  const clock = { ms: 0 },
+    model = recognizer(clock),
+    calls: string[] = [],
+    // What the page's worker holds for a dictation while a call of `sound` works.
+    entry = { waiting: [] as Float32Array[], finishing: false };
+  let stopped = -1;
+  const dictation = stepped(
+    clock,
+    (_key, name, feeds, options) => {
+      calls.push(name);
+      // The first look at sound: the stop comes while its window is read.
+      if (options.peek && clock.ms > 0 && stopped < 0) {
+        stopped = calls.length;
+        entry.finishing = true;
+      }
+      return model.run(name, feeds, options);
+    },
+    () => entry.finishing,
+  );
+  const work = async () => {
+    while (entry.waiting.length || entry.finishing) {
+      const last = entry.finishing;
+      await dictation.sound(concat(entry.waiting.splice(0)), last);
+      if (last) return;
+    }
+  };
+  // The models are open before the first sound comes.
+  await dictation.sound(new Float32Array(0), false);
+  for (let at = 0; stopped < 0; at += FRAME) {
+    clock.ms = (at + FRAME) / 16;
+    entry.waiting.push(talk.slice(at, at + FRAME));
+    await work();
+  }
+  // The look asks nothing more, and the sound is read to its end as a whole window.
+  expect(calls[stopped]).toBe("asr-enc");
+  await dictation.close();
+});
+
+it("tells the draft that a guess it showed ended without words", async () => {
+  // Four seconds without a stop: only a look hears an end, where its padding begins.
+  const x = concat([sound(4, true), sound(2, false)]),
+    clock = { ms: 0 },
+    model = recognizer(clock, {}, true),
+    dictation = stepped(clock, (_key, name, feeds, options) => model.run(name, feeds, options)),
+    said: string[] = [];
+  await dictation.sound(new Float32Array(0), false);
+  for (let at = 0; at < 2 * 16_000; at += FRAME) {
+    clock.ms = (at + FRAME) / 16;
+    const { add, tentative, unsaid } = await dictation.sound(x.slice(at, at + FRAME), false);
+    said.push(`${add}|${tentative}|${unsaid === true}`);
+  }
+  await dictation.close();
+  // Shown after 0.4 s, and taken back by the whole window after 1.5 s.
+  expect([...new Set(said)]).toEqual(["||false", "|a|false", "||true"]);
+  expect([said.indexOf("|a|false"), said.indexOf("||true")]).toEqual([3, 14]);
 });

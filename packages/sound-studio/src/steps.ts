@@ -247,6 +247,11 @@ export type StepsHost = {
    * when each part would have come: an early draft is shown only for sound that came in time.
    */
   readonly now?: (() => number) | undefined;
+  /**
+   * The end was asked for while `sound` still works, so `last` cannot say it yet: an early draft
+   * gives its look up.
+   */
+  readonly hurried?: (() => boolean) | undefined;
   readonly run: (
     key: string,
     model: string,
@@ -269,6 +274,11 @@ export type StepsReply = {
   readonly tentative: string;
   /** Something was said that is not in `add` yet, or steps are still working. */
   readonly open: boolean;
+  /**
+   * A phrase that `tentative` showed ended without words, so no `add` closes it. Whatever was
+   * waiting for its words waits no more: `add` and `tentative` here are of other phrases.
+   */
+  readonly unsaid?: boolean;
   readonly usesEngine: boolean;
   readonly textSteps: boolean;
   /** Words that text steps still have. If the thread dies with them, they go on as they are. */
@@ -452,6 +462,8 @@ type Rewrite = {
   readonly script: Script;
   readonly open: Map<string, TextItem>;
   shown: string;
+  /** What it shows may still be taken back. */
+  guessed: boolean;
   answer?: Promise<string | undefined>;
 };
 
@@ -485,6 +497,7 @@ export class StepsDictation {
   private drafted = 0;
   private adds: string[] = [];
   private openTexts = new Map<string, TextItem>();
+  private unsaid = false;
   private engineTentative = "";
   private readonly script = new Script();
   private readonly rewrites = new Map<string, Rewrite>();
@@ -553,17 +566,19 @@ export class StepsDictation {
   private reply(): StepsReply {
     const add = this.adds.join(" "),
       heard = concat(this.forEngine),
-      { problems } = this,
+      { problems, unsaid } = this,
       open = [...this.openTexts.values()].toSorted((a, b) => a.t0 - b.t0).map((i) => i.text);
     this.adds = [];
     this.forEngine = [];
     this.problems = [];
+    this.unsaid = false;
     if (this.engineTentative) open.push(this.engineTentative);
     return {
       heard,
       add,
       tentative: open.join(" ").trim(),
       open: this.openTexts.size > 0,
+      ...(unsaid && { unsaid }),
       usesEngine: usesEngine(this.graph),
       textSteps: hasTextSteps(this.graph),
       held: this.held(),
@@ -627,9 +642,12 @@ export class StepsDictation {
       else rewrite.open.set(item.id, item);
     }
     const all = [...rewrite.finals, ...rewrite.open.values()],
-      text = words(all.map((i) => i.text.trim()));
-    if (text === rewrite.shown) return;
+      text = words(all.map((i) => i.text.trim())),
+      guess = all.some((i) => i.guess);
+    // The same words are told again once they are no longer a guess.
+    if (text === rewrite.shown && guess === rewrite.guessed) return;
     rewrite.shown = text;
+    rewrite.guessed = guess;
     const { t0, t1 } = joined(all, item);
     this.chain.push(node, "out", "text", {
       id: node,
@@ -637,7 +655,7 @@ export class StepsDictation {
       t1,
       text,
       final: false,
-      ...(all.some((i) => i.guess) && { guess: true }),
+      ...(guess && { guess: true }),
     });
   }
 
@@ -715,7 +733,7 @@ export class StepsDictation {
       // What the first one holds is not heard again; the others get theirs a second time.
       const { finals, script } =
         before && before === keeper ? before : { finals: [], script: new Script() };
-      this.rewrites.set(id, { finals, script, open: new Map(), shown: "" });
+      this.rewrites.set(id, { finals, script, open: new Map(), shown: "", guessed: false });
     }
     let recognizer: string | undefined;
     if (this.host.recognitionAudio) {
@@ -736,6 +754,7 @@ export class StepsDictation {
     return new Chain(this.graph, ALL_ENDS, {
       profile: this.host.profile,
       now: this.host.now,
+      hurried: this.host.hurried,
       run: (node, model, feeds, options) => {
         const running = this.host.run(prefix + node, model, feeds, options);
         if (!this.trace || !this.host.localDevice) return running;
@@ -796,13 +815,14 @@ export class StepsDictation {
       }
       this.heard = t + x.length;
     } else if (node === "draft" && kind === "text") {
-      const text = item as TextItem;
-      this.openTexts.delete(text.id);
+      const text = item as TextItem,
+        shown = this.openTexts.delete(text.id);
       if (!text.final) {
         if (text.text.trim()) this.openTexts.set(text.id, text);
         return;
       }
       if (text.text.trim()) this.adds.push(this.script.named(text).text.trim());
+      else if (shown) this.unsaid = true;
       this.drafted = Math.max(this.drafted, text.t1);
     } else if (
       kind === "text" &&

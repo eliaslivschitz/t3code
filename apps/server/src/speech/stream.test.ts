@@ -607,3 +607,78 @@ it.live.each([false, true])("streams every sample to Hex once (trial=%s)", (tria
     ]);
   }).pipe(Effect.scoped, Effect.provide(layerSteps));
 });
+
+it.effect("tells the steps of a stop that waits behind sound they still work on", () => {
+  const working = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<void>();
+  const order: string[] = [];
+  const reply = {
+    heard: new Float32Array(0),
+    add: "",
+    tentative: "",
+    open: false,
+    usesEngine: false,
+    textSteps: false,
+    held: "",
+    keepFrom: 0,
+    problems: [],
+  };
+  const dictation: SpeechSteps.SteppedDictation = {
+    usesEngine: false,
+    // The frame is still in work when the socket has read the stop behind it.
+    sound: (_x, last) =>
+      Effect.promise(async () => {
+        if (!last) {
+          working.resolve();
+          await read.promise;
+        }
+        order.push(last ? "end" : "sound");
+        return reply;
+      }),
+    said: () => Effect.die("unused"),
+    hurry: () => void order.push("hurry"),
+    cards: () => [],
+    activity: () => [],
+  };
+  return Effect.gen(function* () {
+    const ready = yield* Deferred.make<void>();
+    const finished = yield* Deferred.make<void>();
+    const start = JSON.stringify({
+      type: "start",
+      mode: "hex-live",
+      protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
+    });
+    let pulled = 0;
+    const socket = Socket.make({
+      reader: Effect.succeed({
+        // Sound comes once the stream is ready, and the stop while that sound is in work.
+        pull: Effect.suspend((): Effect.Effect<readonly [string | Uint8Array]> => {
+          const pull = pulled++;
+          if (pull === 0) return Effect.succeed([start]);
+          if (pull === 1) return Effect.as(Deferred.await(ready), [new Uint8Array(3_200)]);
+          if (pull === 2)
+            return Effect.as(
+              Effect.promise(() => working.promise),
+              [JSON.stringify({ type: "finish" })],
+            );
+          read.resolve();
+          return Effect.never;
+        }),
+        upgrade: () => Effect.void,
+      }),
+      writer: Effect.succeed({
+        write: (chunk) => Deferred.succeed(typeof chunk === "string" ? ready : finished, undefined),
+        writeAll: () => Effect.void,
+      }),
+    });
+    yield* runSpeechSocket(
+      socket,
+      { startStream: () => Effect.die("unused") },
+      unusedHex,
+      undefined,
+      undefined,
+      { open: () => Effect.succeed(dictation) },
+    ).pipe(Effect.raceFirst(Deferred.await(finished)));
+    expect(order).toEqual(["hurry", "sound", "end"]);
+  }).pipe(Effect.scoped);
+});

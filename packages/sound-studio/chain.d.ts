@@ -111,6 +111,11 @@ export interface ChainHost {
    * when each part would have come, so a node that works against time sees what a listener would.
    */
   readonly now?: (() => number) | undefined;
+  /**
+   * The host was asked for the end and can only say so once what it gave is finished with: work
+   * that only shows something sooner gives way.
+   */
+  readonly hurried?: (() => boolean) | undefined;
   /** One model of `models.ts` for one node; what `carry` keeps belongs to that node. */
   run(node: string, model: string, feeds: Tensors, options: RunOptions): Promise<Tensors>;
   /** One file of `FILES` in `models.ts`. */

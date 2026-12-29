@@ -177,6 +177,7 @@ export function makeStepsRuntime(baseUrl: string) {
         ...replies.at(-1),
         heard: new Float32Array(0),
         add: replies.flatMap((r) => r.add || []).join(" "),
+        unsaid: replies.some((r) => r.unsaid === true),
         problems: replies.flatMap((r) => r.problems),
         ...(tried && { activity: replies.flatMap((r) => r.activity ?? []) }),
       };
@@ -201,6 +202,9 @@ export function makeStepsRuntime(baseUrl: string) {
       said: (add: string, tentative: string, last: boolean, limitMs?: number) => {
         ask({ op: "said", add, tentative, last }, { add: add.trim(), tentative });
         return collect(limitMs);
+      },
+      hurry: () => {
+        if (worker && !dead) post({ op: "hurry", key });
       },
       close: () => {
         rewriters.delete(key);

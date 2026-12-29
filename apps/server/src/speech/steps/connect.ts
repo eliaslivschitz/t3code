@@ -76,6 +76,7 @@ export const steppedHexLive = Effect.fn("speech.steppedHexLive")(function* (
         ...reply,
         add: join(before.add, after?.add ?? ""),
         tentative,
+        ...((before.unsaid || after?.unsaid) && { unsaid: true as const }),
         open: reply.open || waiting,
         hexMs: (yield* Clock.currentTimeMillis) - began,
         sessionId,

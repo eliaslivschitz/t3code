@@ -24,7 +24,10 @@ export interface LiveDictationPluginState {
   readonly committedSpans: ReadonlyArray<DictationSpan>;
   /** Active revisable phrase range, decorated distinctly from committed text. */
   readonly tentativeSpan: DictationSpan | null;
-  /** True when the user edited the active tentative phrase; late updates to it are dropped until `add`. */
+  /**
+   * True when the user edited the active tentative phrase; late updates to it are dropped until
+   * `add`, or until the phrase is `unsaid`.
+   */
   readonly editedCurrentPhrase: boolean;
 }
 
@@ -363,7 +366,7 @@ function needsTrailingSpace(
 
 export function applyLiveDictationUpdate(
   view: LiveDictationTarget,
-  update: { readonly add: string; readonly tentative: string },
+  update: { readonly add: string; readonly tentative: string; readonly unsaid?: boolean },
 ): boolean {
   const pluginState = getLiveDictationState(view);
   if (!pluginState.active) return false;
@@ -371,7 +374,8 @@ export function applyLiveDictationUpdate(
   const trimmedAdd = update.add.trim();
   const trimmedTentative = update.tentative.trim();
 
-  let nextEdited = pluginState.editedCurrentPhrase;
+  // The phrase the user edited ended without words, so what comes now is another one.
+  let nextEdited = pluginState.editedCurrentPhrase && !update.unsaid;
   const fixed = nextEdited ? "" : trimmedAdd;
   const live = nextEdited && !trimmedAdd ? "" : trimmedTentative;
   if (trimmedAdd) nextEdited = false;

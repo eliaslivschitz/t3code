@@ -22,6 +22,11 @@ export type HexLiveUpdate = {
   readonly seq: number;
   readonly add: string;
   readonly tentative: string;
+  /**
+   * A phrase that `tentative` showed ended without words, so no `add` closes it: a draft that
+   * waits for those words waits no more.
+   */
+  readonly unsaid?: true;
   readonly hexMs: number;
   readonly soonMs: number;
   readonly open: boolean;
@@ -32,6 +37,7 @@ export type HexLiveFinishResult = {
   readonly sessionId: string;
   readonly seq: number;
   readonly add: string;
+  readonly unsaid?: true;
   readonly text: string;
 };
 
@@ -264,6 +270,7 @@ export function openHexLiveStream(input: {
             seq: message.seq,
             add: message.add,
             tentative: message.tentative,
+            ...(message.unsaid && { unsaid: true as const }),
             hexMs: message.hexMs,
             soonMs: message.soonMs,
             open: message.open,
@@ -295,6 +302,7 @@ export function openHexLiveStream(input: {
             sessionId: message.sessionId ?? sessionId,
             seq: finalSeq,
             add: message.add ?? message.text,
+            ...(message.unsaid && { unsaid: true as const }),
             text: message.text,
           });
           socket.close();

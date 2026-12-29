@@ -2669,6 +2669,7 @@ function ComposerPromptEditorTiptapInner(
   const pendingImeDictationRef = useRef<{
     readonly add: string;
     readonly tentative: string;
+    readonly unsaid: boolean;
   } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes any Hex live dictation update deferred while an IME composition was open
   useEffect(() => {
@@ -2816,6 +2817,7 @@ function ComposerPromptEditorTiptapInner(
             pendingImeDictationRef.current = {
               add: [prev?.add, payload.add].filter(Boolean).join(" "),
               tentative: payload.tentative,
+              unsaid: prev?.unsaid === true || payload.unsaid === true,
             };
             return "deferred";
           }

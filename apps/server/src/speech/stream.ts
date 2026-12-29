@@ -52,6 +52,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   const send = (event: SpeechStreamEvent) => writer.write(JSON.stringify(event));
   let stream: SpeechService.SpeechStream | undefined;
   let hexStream: HexService.HexLiveSession | undefined;
+  let stepped: SpeechSteps.SteppedDictation | undefined;
   let trial: SpeechSteps.SteppedDictation | undefined;
   let remaining = SPEECH_STEPS_TRY_SECONDS * 32_000;
   const trace = () => (trial ? { activity: trial.activity() } : {});
@@ -79,6 +80,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
           );
           if (command.trial && !dictation)
             return yield* fail("Live dictation trials are unavailable.");
+          stepped = dictation;
           if (command.trial) trial = dictation;
           if ("mode" in command && command.mode === "hex-live") {
             if (!hex)
@@ -137,6 +139,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
             sessionId: reply.sessionId,
             seq: reply.seq,
             add: reply.add,
+            ...(reply.unsaid && { unsaid: true as const }),
           });
           yield* writer.write(new Socket.CloseEvent(1000));
           return;
@@ -214,6 +217,8 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
     while (true) {
       const frames = yield* reader.pull;
       unanswered += frames.length;
+      // A command after the start ends the dictation, and it waits here behind sound in work.
+      if (frames.some((frame) => typeof frame === "string")) stepped?.hurry();
       yield* Queue.offer(activity, undefined);
       yield* Effect.forEach(frames, (frame) => Queue.offer(pending, frame), {
         discard: true,

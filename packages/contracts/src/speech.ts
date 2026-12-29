@@ -596,6 +596,8 @@ export const SpeechStreamEvent = Schema.Union([
     seq: Schema.Int,
     add: Schema.String,
     tentative: Schema.String,
+    /** A phrase that `tentative` showed ended without words, so no `add` closes it. */
+    unsaid: Schema.optionalKey(Schema.Literal(true)),
     hexMs: Schema.Number,
     soonMs: Schema.Number,
     open: Schema.Boolean,
@@ -608,6 +610,7 @@ export const SpeechStreamEvent = Schema.Union([
     sessionId: Schema.optionalKey(Schema.String),
     seq: Schema.optionalKey(Schema.Int),
     add: Schema.optionalKey(Schema.String),
+    unsaid: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({ type: Schema.Literal("error"), message: Schema.String }),
 ]);

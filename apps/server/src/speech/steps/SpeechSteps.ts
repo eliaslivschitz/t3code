@@ -46,6 +46,8 @@ export type SteppedDictation = {
     last: boolean,
     limitMs?: number,
   ) => Effect.Effect<StepsReply>;
+  /** A command waits behind sound that the steps still work on: what only looks ahead gives way. */
+  readonly hurry: () => void;
   /** What each step did, when the way is only tried. */
   readonly cards: () => ReadonlyArray<SpeechStepCard>;
   readonly activity: () => readonly SpeechStepActivity[];
@@ -267,6 +269,7 @@ const make = Effect.gen(function* () {
       sound: (x, last, limitMs) => answered(last, () => dictation.sound(x, last, limitMs)),
       said: (add, tentative, last, limitMs) =>
         answered(last, () => dictation.said(add, tentative, last, limitMs)),
+      hurry: dictation.hurry,
       cards: () => triedCards(cards, failed),
       activity: () => activity.splice(0),
     } satisfies SteppedDictation;

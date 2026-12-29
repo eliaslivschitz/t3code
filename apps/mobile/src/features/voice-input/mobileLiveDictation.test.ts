@@ -67,6 +67,26 @@ describe("mobileLiveDictation", () => {
     expect(res.nextText).toBe("Note: Start תבדוק מדוע זה עכשיו");
   });
 
+  it("writes the next phrase when the one the user edited ended without words", () => {
+    let text = "";
+    let sel = { start: 0, end: 0 };
+    let state = createMobileLiveDictationState(text, sel);
+    const hear = (update: Parameters<typeof applyMobileLiveUpdate>[1]) => {
+      const res = applyMobileLiveUpdate(state, update, text, sel);
+      state = res.nextState;
+      text = res.nextText;
+      sel = res.nextSelection;
+    };
+    hear({ add: "", tentative: "מחר" });
+    // The user changes an early guess, and then the recognizer takes that guess back.
+    text = "מהר";
+    hear({ add: "", tentative: "", unsaid: true });
+    expect(text).toBe("מהר");
+    hear({ add: "", tentative: "נלך" });
+    hear({ add: "נלך לים", tentative: "" });
+    expect(text).toBe("מהר נלך לים");
+  });
+
   it("cancels only dictation-owned text and restores displaced selection while keeping manual edits", () => {
     let text = "Fix @index.ts";
     let sel = { start: 4, end: 13 };

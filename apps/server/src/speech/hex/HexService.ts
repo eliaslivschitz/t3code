@@ -87,6 +87,8 @@ type LiveEntry = {
 export type HexLiveStepResult = LiveReply & {
   readonly sessionId: string;
   readonly seq: number;
+  /** Only the user's steps say it: a phrase that `tentative` showed ended without words. */
+  readonly unsaid?: true;
 };
 
 export type HexLiveSession = {

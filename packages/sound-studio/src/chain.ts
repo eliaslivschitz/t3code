@@ -247,7 +247,8 @@ export class Chain implements Api.Chain {
         note: () => undefined,
         emit: (port, kind, item) => this.out(node.id, port, kind, item),
         run: (model, feeds, options = {}) => host.run(node.id, model, feeds, options),
-        behind: () => this.closed || this.runs.get(node.id)!.waiting > 1,
+        behind: () =>
+          this.closed || this.runs.get(node.id)!.waiting > 1 || host.hurried?.() === true,
         now: host.now,
         tool: () => Promise.reject(new Error("runs only inside the app")),
         bytes: (file) => host.bytes(file),

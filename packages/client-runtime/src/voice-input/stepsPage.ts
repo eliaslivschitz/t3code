@@ -68,6 +68,7 @@ export type FromStepsPage =
       readonly key: string;
       readonly add: string;
       readonly tentative: string;
+      readonly unsaid?: true;
     }
   /** A minute and a half of sound brought no words. */
   | { readonly op: "quiet"; readonly key: string }
@@ -78,6 +79,7 @@ export type FromStepsPage =
       readonly op: "finished";
       readonly key: string;
       readonly add: string;
+      readonly unsaid?: true;
       readonly verifiedQuiet?: boolean;
       readonly cards?: ReadonlyArray<SpeechStepCard>;
       readonly perf?: DictationPerf;
@@ -88,7 +90,10 @@ export type FromStepsPage =
 const MOST_BYTES = 5 * 2 * 16_000;
 
 /** What a live dictation changes in the draft. */
-export type LiveDraftUpdate = Pick<HexLiveUpdate, "sessionId" | "seq" | "add" | "tentative">;
+export type LiveDraftUpdate = Pick<
+  HexLiveUpdate,
+  "sessionId" | "seq" | "add" | "tentative" | "unsaid"
+>;
 type StepsPageResult = HexLiveFinishResult & {
   readonly previewPcm?: Uint8Array;
   readonly verifiedQuiet?: boolean;
@@ -227,6 +232,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
           seq: ++seq,
           add: message.add,
           tentative: message.tentative,
+          ...(message.unsaid && { unsaid: true as const }),
         });
         input.onActivity?.(message.activity ?? [], message.working, message.perf);
         break;
@@ -261,6 +267,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
           sessionId: key,
           seq: ++seq,
           add: message.add,
+          ...(message.unsaid && { unsaid: true as const }),
           text: said,
           ...preview(),
           ...(message.verifiedQuiet ? { verifiedQuiet: true } : {}),

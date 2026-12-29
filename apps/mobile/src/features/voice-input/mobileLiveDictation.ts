@@ -174,7 +174,7 @@ export function reconcileMobileUserEdit(
 
 export function applyMobileLiveUpdate(
   rawState: MobileLiveDictationState,
-  update: { readonly add: string; readonly tentative: string },
+  update: { readonly add: string; readonly tentative: string; readonly unsaid?: boolean },
   currentText: string,
   currentSelection: TextSpan,
 ): {
@@ -195,7 +195,8 @@ export function applyMobileLiveUpdate(
   const trimmedAdd = update.add.trim();
   const trimmedTentative = update.tentative.trim();
 
-  let nextEdited = state.editedCurrentPhrase;
+  // The phrase the user edited ended without words, so what comes now is another one.
+  let nextEdited = state.editedCurrentPhrase && !update.unsaid;
   const fixed = nextEdited ? "" : trimmedAdd;
   const live = nextEdited && !trimmedAdd ? "" : trimmedTentative;
   if (trimmedAdd) nextEdited = false;
@@ -302,6 +303,7 @@ export function finishMobileLiveDictation(
   finalAdd: string,
   currentText: string,
   currentSelection: TextSpan,
+  unsaid = false,
 ): {
   readonly nextText: string;
   readonly nextSelection: TextSpan;
@@ -310,7 +312,7 @@ export function finishMobileLiveDictation(
 } {
   const applied = applyMobileLiveUpdate(
     rawState,
-    { add: finalAdd, tentative: "" },
+    { add: finalAdd, tentative: "", unsaid },
     currentText,
     currentSelection,
   );

@@ -185,6 +185,7 @@ function open({
       }),
     profile: learning,
     localDevice: DEVICE,
+    hurried: () => entry.finishing,
     // A model that loads for the first time can hold the answer for a minute, and nothing would show.
     moved: () => {
       soon ??= setTimeout(() => {
@@ -313,7 +314,7 @@ function told(key: string, entry: Entry, reply: StepsReply, samples: number) {
     const before = entry.quiet;
     entry.quiet += samples;
     if (before < QUIET && entry.quiet >= QUIET) post({ op: "quiet", key });
-    if (!changed) return;
+    if (!changed && !reply.unsaid) return;
   } else {
     entry.quiet = 0;
     entry.tentative = reply.tentative;
@@ -323,6 +324,7 @@ function told(key: string, entry: Entry, reply: StepsReply, samples: number) {
     key,
     add: reply.add,
     tentative: reply.tentative,
+    ...(reply.unsaid && { unsaid: true as const }),
     ...(reply.activity && { activity: reply.activity, working: reply.working ?? [] }),
     ...perfNow(entry),
   });
@@ -363,6 +365,7 @@ async function work(key: string, entry: Entry) {
           op: "finished",
           key,
           add: reply.add,
+          ...(reply.unsaid && { unsaid: true as const }),
           ...(reply.cards && { cards: triedCards(reply.cards, entry.failed) }),
           ...(perf && { perf }),
           ...(entry.stoppedOnQuiet && entry.learning?.ended && save ? { verifiedQuiet: true } : {}),

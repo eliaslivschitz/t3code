@@ -256,14 +256,17 @@ export class HexLiveMobileSession {
     this.writeDraft(run, update);
   }
 
-  private writeDraft(run: ActiveRun, update: Pick<LiveDraftUpdate, "add" | "tentative">): void {
+  private writeDraft(
+    run: ActiveRun,
+    update: Pick<LiveDraftUpdate, "add" | "tentative" | "unsaid">,
+  ): void {
     if (run.target.readResetGeneration() !== run.initialResetGen) return;
     const currentText = run.target.readText();
     if (currentText === null) return;
     const currentSelection = run.target.readSelection();
     const applied = applyMobileLiveUpdate(
       run.liveState,
-      { add: update.add, tentative: update.tentative },
+      { add: update.add, tentative: update.tentative, unsaid: update.unsaid === true },
       currentText,
       currentSelection,
     );
@@ -524,6 +527,7 @@ export class HexLiveMobileSession {
       }
 
       let finalAdd = "";
+      let unsaid = false;
       let verifiedText = "";
       try {
         if (run.stream) {
@@ -531,6 +535,7 @@ export class HexLiveMobileSession {
           run.sessionId = drained.sessionId;
           if (run.quietStop && drained.verifiedQuiet) verifiedText = drained.text;
           finalAdd = joined(run.held.add, drained.add);
+          unsaid = drained.unsaid === true;
         }
       } catch (error) {
         if (this.run === run && !isCancelled()) {
@@ -558,6 +563,7 @@ export class HexLiveMobileSession {
             finalAdd,
             currentText,
             run.target.readSelection(),
+            unsaid,
           );
           finishedDictation = finished;
           if (finished.changed) {

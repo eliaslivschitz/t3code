@@ -103,8 +103,8 @@ export interface NodeContext {
   readonly emit: <K extends Kind>(port: string, kind: K, item: Items[K]) => void;
   readonly run: (model: string, feeds: Tensors, options?: RunOptions) => Promise<Tensors>;
   /**
-   * More was given to this node than it has taken up, or nobody listens to it any more: what it
-   * holds is not the latest, and work that only shows something sooner can stop.
+   * More was given to this node than it has taken up, its end was asked for, or nobody listens to
+   * it any more: what it holds is not the latest, and work that only shows something sooner can stop.
    */
   readonly behind?: () => boolean;
   /**

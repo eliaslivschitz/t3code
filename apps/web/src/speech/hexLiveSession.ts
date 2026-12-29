@@ -25,6 +25,8 @@ export type HexLiveEditorBridge = {
   readonly update: (payload: {
     readonly add: string;
     readonly tentative: string;
+    /** A phrase that `tentative` showed ended without words, so no `add` closes it. */
+    readonly unsaid?: boolean;
   }) => "applied" | "deferred" | false;
   readonly finish: () => {
     readonly committed: boolean;
@@ -158,6 +160,8 @@ type ActiveRun = {
   publishedCommittedLen: number;
   lastTentative: string;
   publishedTentative: string;
+  /** A phrase ended without words and the editor has not heard of it. */
+  unsaid: boolean;
   editorStarted: boolean;
   finishPromise: Promise<void> | null;
 };
@@ -275,6 +279,7 @@ export class HexLiveSession {
       run.committedText = joinText(run.committedText, add);
     }
     run.lastTentative = tentative;
+    if (update.unsaid) run.unsaid = true;
 
     const unpublishedAdd = run.committedText.slice(run.publishedCommittedLen).trim();
     const bridge = !run.atOnce && run.target.isEditorLive() ? run.target.getEditorBridge() : null;
@@ -283,7 +288,9 @@ export class HexLiveSession {
         run.editorStarted = bridge.start();
       }
       if (run.editorStarted && bridge.isActive()) {
-        const result = bridge.update({ add: unpublishedAdd, tentative });
+        const result = bridge.update({ add: unpublishedAdd, tentative, unsaid: run.unsaid });
+        // An editor that defers keeps it with the words it holds.
+        if (result) run.unsaid = false;
         if (result === "applied") {
           run.publishedCommittedLen = run.committedText.length;
           run.publishedTentative = tentative;
@@ -396,6 +403,7 @@ export class HexLiveSession {
       publishedCommittedLen: 0,
       lastTentative: "",
       publishedTentative: "",
+      unsaid: false,
       editorStarted: false,
       finishPromise: null,
     };
@@ -574,6 +582,7 @@ export class HexLiveSession {
         if (run.stream) {
           const drained = await run.stream.finish();
           finalAdd = drained.add.trim();
+          if (drained.unsaid) run.unsaid = true;
         }
       } catch (error) {
         // Error handler already preserved received text & cleared pendingSubmit.
@@ -608,7 +617,7 @@ export class HexLiveSession {
           }
           if (run.editorStarted && bridge.isActive()) {
             const updateResult = unpublished
-              ? bridge.update({ add: unpublished, tentative: "" })
+              ? bridge.update({ add: unpublished, tentative: "", unsaid: run.unsaid })
               : "applied";
             const finalized = bridge.finish();
             if (updateResult === "applied" && !finalized.deferred) {

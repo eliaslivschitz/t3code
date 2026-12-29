@@ -209,6 +209,21 @@ describe("composer-live-dictation (M0 Undo & range spike)", () => {
     expect(serializeDoc(view)).toBe("Open @stream.ts תבדוק מדוע נתקע");
   });
 
+  it("writes the next phrase when the one the user edited ended without words", () => {
+    const view = createTestTarget([schema.text("Open ")]);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 6)));
+    startLiveDictation(view);
+    applyLiveDictationUpdate(view, { add: "", tentative: "מחר" });
+    // The user changes an early guess, and then the recognizer takes that guess back.
+    view.dispatch(view.state.tr.insertText("מהר", 6, 9));
+    expect(getLiveDictationState(view).editedCurrentPhrase).toBe(true);
+    applyLiveDictationUpdate(view, { add: "", tentative: "", unsaid: true });
+    expect(serializeDoc(view)).toBe("Open מהר");
+    applyLiveDictationUpdate(view, { add: "", tentative: "נלך" });
+    applyLiveDictationUpdate(view, { add: "נלך לים", tentative: "" });
+    expect(serializeDoc(view)).toBe("Open מהר נלך לים");
+  });
+
   it("handles user deleting a word inside committed dictated text and keeps Undo/Redo clean", () => {
     const view = createTestTarget([]);
     startLiveDictation(view);
