@@ -27,6 +27,23 @@ interface BeadsCaller {
 
 const DEFAULT_LIMIT = 20;
 
+/** The rows of a full page whose id, title or description holds the text, cut to brief rows. */
+const searchPage = (page: unknown, text: string, limit: number) => {
+  const { items } = page as { readonly items: ReadonlyArray<Record<string, unknown>> };
+  const needle = text.toLowerCase();
+  const matched = items.filter(({ id, title, description }) =>
+    [id, title, description].some(
+      (field) => typeof field === "string" && field.toLowerCase().includes(needle),
+    ),
+  );
+  return {
+    items: matched
+      .slice(0, limit)
+      .map(({ description: _, design: __, acceptance_criteria: ___, notes: ____, ...row }) => row),
+    has_more: matched.length > limit,
+  };
+};
+
 const toFailure = (error: { readonly message: string }) =>
   new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
 
@@ -193,18 +210,21 @@ export const layer = McpToolAccess.toLayer(BeadsToolkit, {
   beads_list: McpToolAccess.readsAsCaller(({ scope, status, query, assignee, limit }) =>
     Effect.gen(function* () {
       const caller = yield* callerOf(false);
-      return yield* send(caller, {
+      const filters = {
+        metadata_field: yield* scopeFilters(caller, scope),
+        status,
+        assignee,
+      };
+      const max = limit ?? DEFAULT_LIMIT;
+      // bd 1.3.4 has no text filter on /issues, and /issues:query takes none of these filters,
+      // so a search reads every full row (limit 0) and matches here.
+      const page = yield* send(caller, {
         method: "GET",
         path: "/issues",
-        query: {
-          metadata_field: yield* scopeFilters(caller, scope),
-          status,
-          q: query,
-          assignee,
-          limit: limit ?? DEFAULT_LIMIT,
-          brief: true,
-        },
+        query:
+          query === undefined ? { ...filters, limit: max, brief: true } : { ...filters, limit: 0 },
       });
+      return query === undefined ? page : searchPage(page, query, max);
     }),
   ),
   beads_show: McpToolAccess.readsAsCaller(({ id }) =>

@@ -297,6 +297,27 @@ it.effect("reads the whole project database by default and the thread's beads wh
   }).pipe(Effect.provide(layer));
 });
 
+it.effect("searches text here, because bd serve's list takes none, and answers brief rows", () => {
+  const { sent, layer } = harness({
+    answer: () =>
+      Effect.succeed({
+        items: [
+          { id: "app-a1", title: "Camera", description: "the Video is black" },
+          { id: "app-a2", title: "Picker" },
+          { id: "app-a3", title: "Video upload" },
+        ],
+        has_more: false,
+      }),
+  });
+  return Effect.gen(function* () {
+    expect(yield* callTool("beads_list", { query: "video", status: ["open"], limit: 1 })).toEqual({
+      items: [{ id: "app-a1", title: "Camera" }],
+      has_more: true,
+    });
+    expect(sent[0]?.request.query).toEqual({ metadata_field: [], status: ["open"], limit: 0 });
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("maps claim, update, close, reopen, dep, and comment onto bd serve's routes", () => {
   const { sent, layer } = harness();
   return Effect.gen(function* () {
