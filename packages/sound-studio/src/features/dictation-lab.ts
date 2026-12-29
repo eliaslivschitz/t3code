@@ -8,11 +8,11 @@ import { saveText } from "../host.ts";
 import { hash, matrix } from "../lab/grid.ts";
 import { setOf, summarize } from "../lab/judge.ts";
 import { METRICS } from "../lab/measure.ts";
-import { csv, leftOut, parseSpans, say, VERDICTS } from "../lab/report.ts";
+import { csv, leftOut, parseSpans, say, sureTables, VERDICTS } from "../lab/report.ts";
 import { audioId, keyOf } from "../lab/run.ts";
 import { FILES, MODELS } from "../models.ts";
 import { isKept } from "../ort.ts";
-import type { Case, Heard, LabRun, MetricId, Source } from "../lab/types.ts";
+import type { Case, Heard, LabRun, MetricId, Source, Sureness } from "../lab/types.ts";
 import type { PipeDesk } from "../pipe.ts";
 import type { Recording, Store } from "../store.ts";
 import { SR } from "../types.ts";
@@ -66,6 +66,46 @@ const SHOWN = [
   "rtf",
 ] as const satisfies readonly MetricId[];
 
+/** What the scores of one way are worth: in words first, and its tables for whoever opens them. */
+function sureOf(one: Sureness, now: boolean) {
+  const { facts, tables } = sureTables(one),
+    [first, ...rest] = facts;
+  return [
+    now &&
+      h("p", {}, h("strong", {}, "כמה המנוע בטוח במילים, במסלול השמור"), h("small", {}, first)),
+    h(
+      "details",
+      {},
+      h("summary", {}, now ? "הטבלאות של הציונים" : one.title),
+      (now ? rest : facts).map((fact) => h("small", {}, fact)),
+      tables.map(({ title, note, head, rows }) => [
+        h("h3", {}, title),
+        note && h("small", {}, note),
+        rows.length > 0 &&
+          h(
+            "div",
+            { class: "lab-table" },
+            h(
+              "table",
+              {},
+              h(
+                "tr",
+                {},
+                head.map((cell) => h("th", {}, cell)),
+              ),
+              rows.map((row) =>
+                h(
+                  "tr",
+                  {},
+                  row.map((cell) => h("td", { class: "num" }, cell)),
+                ),
+              ),
+            ),
+          ),
+      ]),
+    ),
+  ];
+}
 function shown(run: LabRun) {
   const { verdict, rows, baseline } = run,
     now = rows.findIndex((r) => r.combo === baseline),
@@ -109,6 +149,10 @@ function shown(run: LabRun) {
         { class: "said warn" },
         `${run.regressions.length} מדדים ירדו מאז ההרצה הקודמת של אותן הקלטות`,
       ),
+    run.sure
+      .toSorted((a, b) => Number(b.combo === baseline) - Number(a.combo === baseline))
+      .filter((one) => some.some((row) => row.combo === one.combo))
+      .map((one) => sureOf(one, one.combo === baseline)),
   ];
 }
 

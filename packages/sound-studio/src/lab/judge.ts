@@ -1,6 +1,7 @@
 import { checksOf, gateOf, hash } from "./grid.ts";
-import { measure, METRIC_IDS, METRICS } from "./measure.ts";
+import { measure, METRIC_IDS, METRICS, STRETCH } from "./measure.ts";
 import { distinct, FRAME_MS, keyOf } from "./run.ts";
+import { surenessOf } from "./sure.ts";
 import type {
   Case,
   Combo,
@@ -119,8 +120,6 @@ export function deltas(
   });
 }
 
-/** One bad moment spoils the words around it too, so words this near are one piece of evidence. */
-const STRETCH = 10;
 /** How far what `b` won is from chance, by the stretches in which it and `a` are not the same. */
 function sigmas(a: readonly Measures[], b: readonly Measures[]) {
   let sum = 0,
@@ -288,6 +287,9 @@ export function summarize({
     dropped,
     skipped,
     verdict: judge(ranked, baseline, measured, cases, noise, checksOf(saved) !== ""),
+    sure: ranked.flatMap(({ combo, title, failed }) =>
+      failed ? [] : [surenessOf({ id: combo, title }, cases, allOf({ id: combo })!)],
+    ),
     regressions:
       previous?.set === set
         ? ranked.flatMap((row) => {

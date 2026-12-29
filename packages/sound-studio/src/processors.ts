@@ -18,7 +18,7 @@ import { dpdfnet, noise, pitch, zipenhancer } from "./sound.ts";
 import { clear, uhm, who } from "./ant.ts";
 import { ear, keyword, language, sounds, turn } from "./hear.ts";
 import { speak } from "./speak.ts";
-import { translate, whisper } from "./words.ts";
+import { logChance, spells, sureOf, translate, whisper } from "./words.ts";
 
 const gtcrn: CreateProcessor = (c) => {
   const N = 512,
@@ -676,6 +676,11 @@ export function parseTokens(text: string) {
   }
   return list;
 }
+/** A word with its score, once a piece spells it. One that no piece spells has none. */
+const scored = (word: Word, spelled: boolean, logs: number): Word => {
+  const sure = spelled ? sureOf(logs) : undefined;
+  return sure === undefined ? word : { ...word, sure };
+};
 const zipformer: CreateProcessor = async (c) => {
   const T = 141,
     SHIFT = 128,
@@ -696,6 +701,8 @@ const zipformer: CreateProcessor = async (c) => {
     dec: Float32Array | undefined,
     line = 0,
     words: readonly Word[] = [],
+    // The logs of the chances of the pieces of the last word, added up: it may still grow.
+    logs = 0,
     ended = 0,
     // Whether looks go on, and what tells the one that runs to give way.
     looking = early,
@@ -769,6 +776,7 @@ const zipformer: CreateProcessor = async (c) => {
     let past = hist,
       state = dec ?? (await decode(past)).slice(),
       said = words,
+      sum = logs,
       fresh = false;
     for (let k = 0; k < frames; k++) {
       const logit = (
@@ -780,12 +788,16 @@ const zipformer: CreateProcessor = async (c) => {
       let best = 0;
       for (let i = 1; i < logit.length; i++) if (logit[i]! > logit[best]!) best = i;
       if (best === 0 || best === 2) continue;
+      const piece = tokens[best] ?? "",
+        text = piece.replaceAll("\u2581", ""),
+        spelled = spells(text),
+        // Punctuation says nothing of a word. A piece that only begins one is the model's choice to
+        // begin it there, which counts once a piece spells the word.
+        chance = spelled || (piece && !text) ? logChance(logit, best) : 0;
       past = [past[1]!, best];
       state = (await decode(past)).slice();
       // A token comes out about 0.3 s after its sound began.
-      const at = zero + Math.max(0, ((chunk + k / frames) * SHIFT) / 100 - 0.3),
-        piece = tokens[best] ?? "",
-        text = piece.replaceAll("\u2581", "");
+      const at = zero + Math.max(0, ((chunk + k / frames) * SHIFT) / 100 - 0.3);
       fresh = true;
       if (piece.startsWith("\u2581") || !said.length) {
         const last = said.at(-1);
@@ -799,18 +811,27 @@ const zipformer: CreateProcessor = async (c) => {
           say(said, true);
           said = [];
         }
-        said = [...said, { text, t0: at, t1: at + 0.2 }];
+        sum = chance;
+        said = [...said, scored({ text, t0: at, t1: at + 0.2 }, spelled, sum)];
       } else {
         const last = said.at(-1)!;
-        said = [...said.slice(0, -1), { text: last.text + text, t0: last.t0, t1: at + 0.2 }];
+        sum += chance;
+        said = [
+          ...said.slice(0, -1),
+          scored(
+            { text: last.text + text, t0: last.t0, t1: at + 0.2 },
+            spelled || last.sure !== undefined,
+            sum,
+          ),
+        ];
       }
     }
     if (looking) cost = clock() - began;
-    return { hist: past, dec: state, words: said, fresh };
+    return { hist: past, dec: state, words: said, logs: sum, fresh };
   };
   const step = async (x: Float32Array) => {
     const heard = await read(x, true);
-    ({ hist, dec, words } = heard);
+    ({ hist, dec, words, logs } = heard);
     chunk++;
     looked = T - SHIFT;
     const now = base / SR + (chunk * SHIFT) / 100;

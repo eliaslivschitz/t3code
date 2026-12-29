@@ -145,6 +145,8 @@ const LATE_MS = 300;
 /** Silence in the recording itself, up to this long, does not end a cut that goes on after it. */
 const BREATH = Math.ceil(1000 / FRAME_MS);
 
+/** One bad moment spoils the words around it too, so words this near are one piece of evidence. */
+export const STRETCH = 10;
 const within = (ms: number, spans: readonly Span[], late = 0) =>
   spans.some(([a, b]) => ms >= a * 1000 && ms < b * 1000 + late);
 

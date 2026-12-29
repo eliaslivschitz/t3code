@@ -108,6 +108,19 @@ const STRENGTH = range(
   "פחות מזה משאיר חלק מהרעש, והקול נשמע טבעי יותר.",
 );
 
+/** Only whoever shows the words reads it. The recognizer writes the same with any value. */
+const doubt = (scale: string) =>
+  range(
+    "doubt",
+    "לסמן מילים שהמודל בטוח בהן פחות מ",
+    0,
+    0,
+    100,
+    5,
+    "%",
+    `0 לא מסמן כלום. הסימון לא משנה את הטקסט ולא מתקן אותו. האחוז הוא הציון שהמודל נתן לעצמו, ולא הסיכוי שהמילה נכונה. ${scale}`,
+  );
+
 const WHEN: readonly Field[] = [
   {
     id: "when",
@@ -596,6 +609,11 @@ export const NODES: readonly NodeDef[] = [
         ...range("every", "כל כמה זמן לנחש", 0.32, 0.2, 1, 0.04, "שנ׳"),
         when: (p) => p.early === true,
       },
+      // Of 300 words in three recordings, 40% marked 36 (19 wrong) and 70% marked 131 (34 wrong). With
+      // GTCRN before it, 40% marked 35 (26 wrong) and 70% marked 134 (43 wrong).
+      doubt(
+        "מילה ארוכה מקבלת ציון נמוך יותר. כדאי להתחיל ב־40%. כבר ב־70% כמעט חצי מהמילים מסומנות, ורובן נכונות.",
+      ),
     ],
     models: () => ["asr-enc", "asr-dec", "asr-join"],
     cost: 0.6,
@@ -624,6 +642,10 @@ export const NODES: readonly NodeDef[] = [
           ["fr", "צרפתית"],
         ],
       },
+      // Of 296 words in the same recordings, with nothing before it, 60% marked 45 (35 wrong).
+      doubt(
+        "הציונים כאן גבוהים מאלה של Zipformer, אז אותו אחוז לא אומר אותו דבר. כדאי להתחיל ב־60%.",
+      ),
     ],
     models: () => ["whisper-enc", "whisper-dec", "vad"],
     cost: 6,

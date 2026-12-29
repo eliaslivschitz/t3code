@@ -12,6 +12,7 @@ import type {
   LabRun,
   Matrix,
   Source,
+  Sureness,
   Value,
 } from "./src/lab/types.ts";
 
@@ -62,6 +63,8 @@ export declare function summarize(input: {
   readonly at: number;
   readonly previous?: LabRun | undefined;
 }): LabRun;
+/** What the scores of one combination say to do next, and no more than they say. */
+export declare function toImprove(sureness: Sureness): string;
 export declare function csv(run: LabRun): string;
 export declare function html(run: LabRun): string;
 /** Refuses anything but 16-bit PCM at 16 kHz. */

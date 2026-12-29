@@ -1,4 +1,9 @@
-import type { DictationPerf, PerfPlace, PerfPower } from "@t3tools/client-runtime/voice-input";
+import type {
+  DictationPerf,
+  PerfPlace,
+  PerfPower,
+  PerfWords,
+} from "@t3tools/client-runtime/voice-input";
 import { button, clock, complain, fill, h } from "../dom.ts";
 import { MODELS } from "../models.ts";
 import { clearPerf, keptPerf } from "../perf.ts";
@@ -48,6 +53,48 @@ export function perfLine(perf: DictationPerf) {
     .filter(Boolean)
     .join(" · ");
 }
+/** How the recognizer scored its own words. The scores are raw, so none of this is a share of errors. */
+function wordScores({ scored, unscored, below, doubt, bins, draft }: PerfWords) {
+  if (!scored) return h("small", {}, `${unscored} מילים · אין ציונים מהמנוע`);
+  const most = Math.max(...bins),
+    under = (count: number) => doubt > 0 && `${count} מתחת ל־${(doubt / 100).toFixed(2)}`;
+  return h(
+    "div",
+    { class: "word-scores" },
+    h(
+      "span",
+      {},
+      [`ציון גולמי ל־${scored} מילים`, unscored > 0 && `${unscored} בלי ציון`, under(below)]
+        .filter(Boolean)
+        .join(" · "),
+    ),
+    h(
+      "div",
+      {
+        class: "bins",
+        role: "img",
+        "aria-label": bins
+          .flatMap((n, i) => (n ? [`מ־${i / 10} עד ${(i + 1) / 10}: ${n} מילים`] : []))
+          .join(", "),
+      },
+      bins.map((n) => h("i", { style: `transform: scaleY(${(n / most).toFixed(3)})` })),
+    ),
+    h("small", { class: "num", dir: "ltr" }, h("span", {}, "0"), h("span", {}, "1")),
+    draft &&
+      draft.scored + draft.unscored > 0 &&
+      h(
+        "small",
+        {},
+        [
+          `טיוטה: ${draft.scored + draft.unscored} מילים`,
+          `${draft.replaced} הוחלפו או נעלמו`,
+          draft.scored > 0 && under(draft.below),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ),
+  );
+}
 export function perfTable(perf: DictationPerf) {
   const total = perf.models.reduce((sum, m) => sum + m.totalMs, 0),
     late = perf.soundMs !== null && perf.soundMs < -500 ? -perf.soundMs : null;
@@ -90,6 +137,7 @@ export function perfTable(perf: DictationPerf) {
           ),
         ),
       ),
+    perf.words && wordScores(perf.words),
     late !== null && h("small", {}, `${seconds(late)} של קול חיכו שהמודלים ייפתחו`),
     perf.power && h("small", {}, phoneOf(perf.power)),
   );

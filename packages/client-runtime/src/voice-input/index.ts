@@ -215,4 +215,11 @@ export {
   createAssistantPipelines,
 } from "./assistantPipeline.ts";
 export type { StepsPageStreamInput } from "./stepsPage.ts";
-export type { DictationPerf, ModelPerf, PerfPlace, PerfPower } from "./dictationPerf.ts";
+export type {
+  DictationPerf,
+  ModelPerf,
+  PerfPlace,
+  PerfPower,
+  PerfWords,
+  WordScores,
+} from "./dictationPerf.ts";

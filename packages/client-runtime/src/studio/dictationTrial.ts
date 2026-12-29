@@ -51,6 +51,7 @@ export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
       seq = 0;
     let cards: readonly SpeechStepCard[] = [];
     let perf: DictationPerf | undefined;
+    let sure: readonly (number | null)[] | undefined;
     const onActivity = (
       activity: readonly SpeechStepActivity[],
       working?: readonly string[],
@@ -80,6 +81,7 @@ export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
             const result = await stream.finish();
             cards = result.cards ?? [];
             perf = result.perf;
+            sure = result.sure;
             return result.text;
           },
         };
@@ -159,6 +161,7 @@ export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
           cards,
           ms: Math.round(performance.now() - start),
           ...(perf && { perf }),
+          ...(sure && { sure }),
         };
       },
     };

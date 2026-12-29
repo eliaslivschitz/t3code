@@ -26,6 +26,25 @@ export interface PerfPower {
   readonly batteryTempDeciC?: number;
   readonly charging?: boolean;
 }
+/** How sure the recognizer was of its words, by its own score from 0 to 1, as counts alone. */
+export interface WordScores {
+  /** Words that came with a score, and words that came without one. */
+  readonly scored: number;
+  readonly unscored: number;
+  /** Of the scored, how many are under the mark of their card. */
+  readonly below: number;
+  /** The scored by tenths, from 0 to 0.1 up to 0.9 to 1. */
+  readonly bins: readonly number[];
+}
+export interface PerfWords extends WordScores {
+  /** The mark, in percent. At 0 nothing is under it. */
+  readonly doubt: number;
+  /**
+   * Words of the draft, by the score that each was first shown with, and how many did not stay. Only
+   * of a tried way that marks doubtful words, because following them takes time.
+   */
+  readonly draft?: WordScores & { readonly replaced: number };
+}
 /**
  * How one dictation on this device went. Only numbers and the names of models, never words or
  * sound. Moments are in ms since the page was asked to open it, and null for what did not happen.
@@ -52,4 +71,6 @@ export interface DictationPerf {
   readonly queuedMs: number;
   readonly models: readonly ModelPerf[];
   readonly power?: PerfPower;
+  /** Of the words that stay. Not set before the first one. */
+  readonly words?: PerfWords;
 }

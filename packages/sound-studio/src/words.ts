@@ -15,6 +15,25 @@ const argmax = (v: Float32Array, from = 0, to = v.length) => {
   for (let i = from + 1; i < to; i++) if (v[i]! > v[best]!) best = i;
   return best;
 };
+/**
+ * The log of the share that the model gave the piece it chose, among all that it could have written
+ * there. No number when one of its logits is none.
+ */
+export function logChance(logit: Float32Array, chosen: number) {
+  const top = logit[chosen]!;
+  let sum = 0;
+  for (let i = 0; i < logit.length; i++) sum += Math.exp(logit[i]! - top);
+  return -Math.log(sum);
+}
+/** Letters and digits spell a word. Punctuation and vowel marks say nothing of how sure it is. */
+export const spells = (piece: string) => /[\p{L}\p{N}]/u.test(piece);
+/**
+ * How sure the model was of a word, from the logs of the chances of its pieces, added up: the chance
+ * of having written just them. None when a piece had no chance that is a number. One too small to
+ * write stays the smallest number above 0, 5e-324, because 0 would read as a word without a score.
+ */
+export const sureOf = (logs: number) =>
+  Number.isFinite(logs) ? Math.exp(logs) || Number.MIN_VALUE : undefined;
 const flag = (on: boolean) => ({
   type: "bool" as const,
   data: Uint8Array.of(on ? 1 : 0),
@@ -29,6 +48,8 @@ async function write(
     readonly prompt: readonly number[];
     readonly end: number;
     readonly never?: number;
+    /** To tell how sure it was of each piece, as `logChance`: a pass over all that it could write. */
+    readonly scored?: boolean;
     readonly most: number;
     readonly hidden: Parameters<NodeContext["run"]>[1][string];
     readonly extra?: Parameters<NodeContext["run"]>[1];
@@ -45,7 +66,8 @@ async function write(
     // The layers keep what they need of it after the first step, so later steps send almost nothing.
     spent = f32(new Float32Array(o.hidden.dims[2]!), [1, 1, o.hidden.dims[2]!]),
     both = { ...own, ...Object.fromEntries(link("encoder")) },
-    said: number[] = [];
+    said: number[] = [],
+    logs: number[] = [];
   let next = o.prompt;
   for (let n = 0; n < o.most; n++) {
     const logits = (
@@ -66,6 +88,7 @@ async function write(
     const id = argmax(last);
     if (id === o.end) break;
     said.push(id);
+    if (o.scored) logs.push(logChance(last, id));
     // The same few tokens three times over means it is stuck.
     const stuck = [2, 4, 8, 12].find(
       (k) =>
@@ -73,10 +96,10 @@ async function write(
         said.slice(-k).join() === said.slice(-2 * k, -k).join() &&
         said.slice(-k).join() === said.slice(-3 * k, -2 * k).join(),
     );
-    if (stuck) return said.slice(0, -2 * stuck);
+    if (stuck) return { ids: said.slice(0, -2 * stuck), logs: logs.slice(0, -2 * stuck) };
     next = [id];
   }
-  return said;
+  return { ids: said, logs };
 }
 
 const SOT = 50_258,
@@ -99,21 +122,39 @@ function whisperReader(json: string) {
     const shown = (b >= 33 && b <= 126) || (b >= 161 && b <= 172) || b >= 174;
     byte.set(String.fromCharCode(shown ? b : extra++), b);
   }
-  return (ids: readonly number[]) =>
-    new TextDecoder()
-      .decode(
-        Uint8Array.from(
-          ids.flatMap((id) =>
-            id < EOT ? [...(pieces[id] ?? "")].map((ch) => byte.get(ch) ?? 32) : [],
-          ),
-        ),
-      )
-      .trim();
+  const bytes = (id: number) =>
+      id < EOT ? [...(pieces[id] ?? "")].map((ch) => byte.get(ch) ?? 32) : [],
+    read = (all: readonly number[]) => new TextDecoder().decode(Uint8Array.from(all)).trim();
+  return {
+    read: (ids: readonly number[]) => read(ids.flatMap(bytes)),
+    /**
+     * A score for each of the words: the chance of the pieces that spell it, together. A piece
+     * begins a word where it begins with a space, and a word of punctuation alone has no score, with
+     * a space before it or without. There are none unless the pieces fall into exactly these words.
+     */
+    sure(ids: readonly number[], chances: readonly number[], words: readonly string[]) {
+      const groups: { all: number[]; logs: number }[] = [];
+      ids.forEach((id, i) => {
+        const own = bytes(id);
+        if (!own.length) return;
+        const begins = own[0] === 32 || !groups.length;
+        if (begins) groups.push({ all: [], logs: 0 });
+        const group = groups.at(-1)!,
+          text = read(own);
+        group.all.push(...own);
+        // Hebrew letters are often cut between two pieces, so a part of a character counts as spelling.
+        if (spells(text) || (begins && !text) || text.includes("\uFFFD")) group.logs += chances[i]!;
+      });
+      return groups.length === words.length && groups.every((g, i) => read(g.all) === words[i])
+        ? groups.map((g, i) => (spells(words[i]!) ? sureOf(g.logs) : undefined))
+        : undefined;
+    },
+  };
 }
 /** Whisper hears whole sentences: it waits for a pause and writes everything said until then. */
 export const whisper: CreateProcessor = async (c) => {
   const speech = new Speech(c),
-    read = whisperReader(await c.text("whisper-tokens")),
+    reader = whisperReader(await c.text("whisper-tokens")),
     lang = str(c, "lang", "he"),
     MOST = 28 * SR;
   let end = -1,
@@ -130,31 +171,39 @@ export const whisper: CreateProcessor = async (c) => {
       common = { model: "whisper-dec", layers: 4, end: EOT, hidden };
     let spoken = WHISPER_LANGUAGE[lang];
     if (spoken === undefined) {
-      const out = await write(c, { ...common, prompt: [SOT], most: 1 });
-      spoken = out[0]! > SOT && out[0]! < 50_360 ? out[0]! : WHISPER_LANGUAGE.he!;
+      const [first] = (await write(c, { ...common, prompt: [SOT], most: 1 })).ids;
+      spoken = first! > SOT && first! < 50_360 ? first! : WHISPER_LANGUAGE.he!;
     }
     const seconds = (heard.length * 512) / SR,
-      ids = await write(c, {
+      { ids, logs } = await write(c, {
         ...common,
         prompt: [SOT, spoken, 50_360, 50_364],
         most: Math.min(440, Math.ceil(seconds * 12) + 20),
+        scored: true,
       }),
-      text = read(ids);
+      text = reader.read(ids);
     if (!text) return;
     // It gives no times, so the letters are spread over the moments that held speech.
     const voiced = heard.flatMap((p, i) => (p.v >= 0.35 ? [i] : [])),
       spots = voiced.length ? voiced : heard.map((_, i) => i),
       list = text.split(/\s+/),
+      scores = reader.sure(ids, logs, list),
       letters = list.reduce((n, w) => n + w.length + 1, 0);
     let at = 0;
     const when = (letter: number) =>
       (t +
         spots[Math.min(spots.length - 1, Math.floor((letter / letters) * spots.length))]! * 512) /
       SR;
-    const words: Word[] = list.map((w) => {
-      const t0 = when(at);
+    const words: Word[] = list.map((w, i) => {
+      const t0 = when(at),
+        score = scores?.[i];
       at += w.length + 1;
-      return { text: w, t0, t1: Math.max(t0 + 0.05, when(at - 0.5)) };
+      return {
+        text: w,
+        t0,
+        t1: Math.max(t0 + 0.05, when(at - 0.5)),
+        ...(score !== undefined && { sure: score }),
+      };
     });
     c.emit("out", "text", {
       id: `h${count++}`,
@@ -289,7 +338,7 @@ export const translate: CreateProcessor = async (c) => {
           attention_mask: mask,
         })
       ).last_hidden_state!,
-      out = await write(c, {
+      { ids: out } = await write(c, {
         model: "he-en-dec",
         layers: 6,
         prompt: [PAD],

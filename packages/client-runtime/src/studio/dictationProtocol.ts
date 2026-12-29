@@ -94,6 +94,11 @@ export interface StudioDictationOps {
       readonly ms: number;
       /** Told where this device runs the steps. */
       readonly perf?: DictationPerf;
+      /**
+       * The recognizer's own score from 0 to 1 of every word of `text`, null for a word without one.
+       * Told where this device runs a way that marks doubtful words.
+       */
+      readonly sure?: readonly (number | null)[];
     };
   };
   /** The same on this device itself, where it runs the drawn steps. The sound does not leave it. */

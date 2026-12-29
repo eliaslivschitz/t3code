@@ -3,6 +3,7 @@ import * as Grids from "./grid.ts";
 import * as Judge from "./judge.ts";
 import * as Report from "./report.ts";
 import * as Run from "./run.ts";
+import * as Sure from "./sure.ts";
 
 // Takes its types from what scripts see, so the two cannot part.
 export const {
@@ -20,3 +21,4 @@ export const {
   runLab,
   sourceOf,
 }: Pick<typeof Api, "audioId" | "distinct" | "keyOf" | "runLab" | "sourceOf"> = Run;
+export const { toImprove }: Pick<typeof Api, "toImprove"> = Sure;

@@ -73,6 +73,12 @@ export interface Heard {
   readonly firstTentative: number | null;
   /** When each word of the phrases was said, in ms of sound. As exact as one step of the recognizer. */
   readonly times: readonly number[];
+  /** The recognizer's own score of each of these words, from 0 to 1. Null for a word without one. */
+  readonly sure: readonly (number | null)[];
+  /** Which of these words only name who speaks. A card wrote them, and nobody said them. */
+  readonly names: readonly number[];
+  /** Every word that the draft showed, by its first score, and whether it stayed. */
+  readonly drafts: readonly { readonly sure: number | null; readonly kept: boolean }[];
   /** How loud the recognizer's sound was every `FRAME`, in dBFS. Null where its input is not known. */
   readonly levels: readonly number[] | null;
   /** Where a gate before the draft was closed, in ms. */
@@ -114,6 +120,54 @@ export interface Measures {
   readonly metrics: Readonly<Record<MetricId, Reading>>;
   /** For each word of the reference, whether it was heard. Undefined without a reference. */
   readonly right?: readonly boolean[];
+}
+
+/** Words with a score in one range, and how many of them were wrong. */
+export interface Scored {
+  /** From this score up to `to`, which only the last range has in it. */
+  readonly from: number;
+  readonly to: number;
+  readonly words: number;
+  readonly wrong: number;
+}
+/** What the raw score of a word says about whether it is wrong. */
+export interface ScoreTable {
+  readonly scored: number;
+  readonly unscored: number;
+  /** Wrong words, of those with a score and of those without one. */
+  readonly wrong: number;
+  readonly wrongUnscored: number;
+  /** Ten equal ranges of the score. */
+  readonly bins: readonly Scored[];
+  /** What a mark on every word under `to` would find. */
+  readonly marks: readonly Scored[];
+  /**
+   * How often words of a range were wrong here, in ranges that hold enough words, with the span that
+   * holds the real share in 95 of 100 such sets. It is about these recordings and not about others.
+   */
+  readonly measured: readonly (Scored & { readonly low: number; readonly high: number })[];
+  /**
+   * How often a wrong word has a lower score than a right one: 0.5 is by chance. `low` is the least
+   * that it can be, again in 95 of 100. Null under ten wrong words or ten right ones.
+   */
+  readonly apart: { readonly share: number; readonly low: number } | null;
+}
+/** How a recognizer's score of its words stands to what was really said, in one combination. */
+export interface Sureness {
+  readonly combo: string;
+  readonly title: string;
+  /** Recordings that have a reference, and the words in it. */
+  readonly recordings: number;
+  readonly reference: number;
+  /** The words that were written in the end. */
+  readonly final: ScoreTable & {
+    readonly substituted: number;
+    readonly inserted: number;
+    /** Words of the reference that were never written. No score can tell of them. */
+    readonly omitted: number;
+  };
+  /** The words of the draft in all recordings. A wrong one is one that did not stay. */
+  readonly draft: ScoreTable;
 }
 
 export interface Row {
@@ -163,5 +217,7 @@ export interface LabRun {
   readonly dropped: number;
   readonly skipped: Matrix["skipped"];
   readonly verdict: Verdict;
+  /** In the order of the rows. It has no part in that order, nor in the verdict. */
+  readonly sure: readonly Sureness[];
   readonly regressions: readonly (Delta & { readonly combo: string; readonly title: string })[];
 }

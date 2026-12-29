@@ -6,10 +6,16 @@ import {
   type GateItem,
   type Item,
 } from "@t3tools/sound-studio/chain";
-import { concat, shapeForDevice, SR, StepsDictation } from "@t3tools/sound-studio/steps";
+import {
+  concat,
+  shapeForDevice,
+  SR,
+  StepsDictation,
+  type StepsReply,
+} from "@t3tools/sound-studio/steps";
 import { sha256 } from "../hash.ts";
 import { MODELS } from "../models.ts";
-import { compare, wordsOf } from "../score.ts";
+import { compare, Drafts, matchedWords, namesSpeakers, wordsOf } from "../score.ts";
 import { pcm16 } from "../store.ts";
 import type { CardCost, Case, Combo, Heard, LabHost, Source, Span } from "./types.ts";
 
@@ -98,8 +104,9 @@ function before(steps: SpeechSteps) {
   return ids;
 }
 /**
- * Times the words as they come. The recognizer tells when a phrase began and when its last word so
- * far ended. A word that stays as it was keeps its time, and those between share what is left.
+ * Times the words as they come. A finished word has the recognizer's own end. Where that is not
+ * told, it tells when a phrase began and when its last word so far ended: a word that stays as it
+ * was keeps its time, and those between share what is left.
  */
 class Timing {
   readonly finished: number[] = [];
@@ -107,12 +114,17 @@ class Timing {
     text: "",
     times: [],
   };
-  next(add: string, tentative: string, of: (state: "final" | "partial") => Span) {
+  next(
+    { add, tentative }: Pick<StepsReply, "add" | "tentative">,
+    own: ReturnType<typeof matchedWords>,
+    of: (state: "final" | "partial") => Span,
+  ) {
     const kept: (number | undefined)[] = [];
     let was = 0;
     for (const { kind } of compare(this.open.text, `${add} ${tentative}`).marks)
       if (kind !== "miss") kept.push(kind === "same" ? this.open.times[was++] : undefined);
       else was++;
+    for (const [i, { word }] of own.entries()) if (word) kept[i] = Math.round(1000 * word.t1);
     let last = this.finished.at(-1) ?? 0;
     const spread = (text: string, [from, to]: Span) => {
       const times = kept.splice(0, wordsOf(text).length);
@@ -152,6 +164,11 @@ export async function hear(
     phrases: Heard["phrases"][number][] = [],
     updates: number[] = [],
     timing = new Timing(),
+    named = namesSpeakers(graph.nodes),
+    following = new Drafts(named),
+    sure: (number | null)[] = [],
+    names: number[] = [],
+    drafts: Heard["drafts"][number][] = [],
     way = before(steps);
   const cards = (): CardCost[] =>
     steps.nodes
@@ -181,6 +198,7 @@ export async function hear(
         key,
         {
           now: live,
+          words: true,
           localDevice: "cpu",
           recognitionAudio: (x) => heard.push(x.slice()),
           run: (node, model, feeds, options) => {
@@ -227,7 +245,13 @@ export async function hear(
         if (!reply.add && reply.tentative === shown) continue;
         const now = Math.round(free);
         updates.push(now);
-        timing.next(reply.add, reply.tentative, (state) => {
+        const own = matchedWords(reply.add, reply.said, named);
+        for (const { name, word } of own) {
+          if (name) names.push(sure.length);
+          sure.push(word?.sure ?? null);
+        }
+        drafts.push(...following.next(reply));
+        timing.next(reply, own, (state) => {
           const told = written.filter((r) => r.state === state);
           return told.length
             ? [Math.min(...told.map((r) => r.at)), Math.min(ms, told.at(-1)!.end)]
@@ -249,6 +273,9 @@ export async function hear(
     seconds,
     phrases,
     times: timing.finished,
+    sure,
+    names,
+    drafts,
     updates,
     firstTentative,
     levels: heard.length ? levelsOf(concat(heard)) : null,

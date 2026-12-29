@@ -1754,6 +1754,36 @@ small.warn,
 .model-perf .meter {
   flex: 1 0 100%;
 }
+.word-scores {
+  margin: 10px 0;
+  font-size: 13px;
+}
+.word-scores > .num {
+  display: flex;
+  justify-content: space-between;
+}
+.bins {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 32px;
+  margin-top: 6px;
+  border-bottom: 1px solid var(--border);
+  direction: ltr;
+}
+.bins i {
+  flex: 1;
+  height: 100%;
+  background: var(--audio);
+  transform-origin: 0 100%;
+}
+/* A word that the recognizer was not sure of. The line under it says so without the colour. */
+mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  text-decoration: underline wavy var(--warning) 1px;
+  text-underline-offset: 4px;
+}
 .lab-table {
   overflow-x: auto;
 }

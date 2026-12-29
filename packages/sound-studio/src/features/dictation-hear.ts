@@ -7,6 +7,7 @@ import { concat, peak, rms } from "../dsp.ts";
 import type { PipeDesk, Run } from "../pipe.ts";
 import { Refusal } from "../server.ts";
 import { pcm16 } from "../store.ts";
+import { pieces } from "../score.ts";
 import { SR } from "../types.ts";
 import type { Bar } from "../shell.ts";
 import { base64 } from "../voice-code.ts";
@@ -96,6 +97,26 @@ function wayName({ board: { graph }, title }: PipeDesk) {
   return names.join(" · ");
 }
 
+/** The text as it is, with a mark on the words that the recognizer scored under the mark of its card. */
+function marked({ text, sure, perf }: Heard) {
+  const doubt = perf?.words?.doubt ?? 0,
+    all = pieces(text, sure, doubt),
+    scored = all.filter((piece) => piece.sure !== null).length,
+    count = all.filter((piece) => piece.doubtful).length;
+  return {
+    count,
+    text: all.map((piece) =>
+      piece.doubtful
+        ? h("mark", { title: `ציון גולמי ${piece.sure!.toFixed(2)}` }, piece.text)
+        : piece.text,
+    ),
+    line: !doubt
+      ? undefined
+      : scored
+        ? `${count} מתוך ${scored} מילים עם ציון מסומנות, מתחת ל־${(doubt / 100).toFixed(2)}`
+        : "אין ציונים מהמנוע, אז אין מילים מסומנות",
+  };
+}
 const NO_TEXT = "לא יצא טקסט",
   short = (text: string) => (text.length > 90 ? `${text.slice(0, 88).trimEnd()}…` : text);
 function trialSummary({ heard, local, seconds, live, late }: Result) {
@@ -212,7 +233,12 @@ function runOf({ board, see }: PipeDesk, seconds: number, result: Result): Run {
         { class: "story" },
         history,
         text
-          ? h("p", {}, h("small", {}, "מה שיצא מכאן בניסיון"), h("span", { dir: "auto" }, text))
+          ? h(
+              "p",
+              {},
+              h("small", {}, "מה שיצא מכאן בניסיון"),
+              h("span", { dir: "auto" }, id === "draft" ? marked(heard).text : text),
+            )
           : undefined,
         card?.localRun &&
           h(
@@ -499,16 +525,32 @@ export function recording(desk: PipeDesk) {
         out,
         more,
         results.map((result, i) => {
-          const { way, heard, fixed } = result;
+          const { way, heard, fixed } = result,
+            { text, count, line } = marked(heard),
+            changed = fixed !== undefined && fixed.text !== heard.text;
           return [
             i === 1 ? h("h3", {}, "קודם, מאותה הקלטה") : undefined,
             h(
               "p",
               {},
-              h("strong", { dir: "auto" }, (fixed ?? heard).text || NO_TEXT),
+              h(
+                "strong",
+                { dir: "auto" },
+                changed ? fixed.text || NO_TEXT : heard.text ? text : NO_TEXT,
+              ),
+              !changed && line && h("small", {}, line),
               h("small", {}, way || "בלי כרטיסים"),
               h("small", {}, trialSummary(result)),
             ),
+            changed &&
+              count > 0 &&
+              h(
+                "p",
+                {},
+                h("small", {}, "לפני התיקון"),
+                h("span", { dir: "auto" }, text),
+                h("small", {}, line),
+              ),
             fixed && swaps(fixed),
             heard.perf && perfTable(heard.perf),
             i === 0 && state === "idle" ? approve(result) : undefined,

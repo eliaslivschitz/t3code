@@ -16,6 +16,7 @@ import {
   type StepsReply,
 } from "@t3tools/sound-studio/steps";
 import { keepPerf, PerfMeter, type PowerMessage, type Ran } from "./perf.ts";
+import { matched, namesSpeakers } from "./score.ts";
 import { pcm16, Store } from "./store.ts";
 import { base64 } from "./voice-code.ts";
 import { VoiceLearning } from "./voice-learning.ts";
@@ -53,6 +54,10 @@ interface Entry {
   readonly assistant: "audio" | "text" | undefined;
   readonly tried: boolean;
   readonly meter: PerfMeter;
+  /** The score of every word of a tried way that marks some, for whoever shows its text. */
+  readonly sure: (number | null)[] | undefined;
+  /** A card writes who speaks into the text. */
+  readonly named: boolean;
   /** Its numbers are done, though the page may still hear of it. */
   measured: boolean;
   readonly verified: boolean;
@@ -108,6 +113,17 @@ function measured(entry: Entry, how: "finished" | "failed" | "cancelled") {
   if (!entry.assistant && perf.audioMs)
     void (store ??= Store.open()).then((s) => keepPerf(s, perf)).catch(() => undefined);
   return undefined;
+}
+/** The mark of the card that writes the draft, in percent. */
+function doubtOf({ nodes, wires }: ReturnType<typeof shapeForDevice>["graph"]) {
+  const seen = new Set<string>();
+  for (let at: string | undefined = "draft"; at !== undefined && !seen.has(at);) {
+    seen.add(at);
+    const doubt = nodes.find((n) => n.id === at)?.params.doubt;
+    if (typeof doubt === "number") return doubt;
+    at = wires.find((w) => w.to === at && w.in === "in")?.from;
+  }
+  return 0;
 }
 const asks = new Map<
   number,
@@ -171,9 +187,14 @@ function open({
       : undefined;
   let soon: ReturnType<typeof setTimeout> | undefined;
   let previewBytes = 0;
-  const meter = new PerfMeter(performance.now());
+  const doubt = doubtOf(graph),
+    named = namesSpeakers(graph.nodes),
+    marks = tried === true && doubt > 0,
+    meter = new PerfMeter(performance.now(), { doubt, named, drafts: marks });
   const host: StepsHost = {
     assistant: !!assistant,
+    // To count them here. Only their scores go on, and only to whoever tries a way that marks some.
+    words: !assistant,
     ...(previewAudio &&
       !assistant && {
         recognitionAudio: (samples: Float32Array) => {
@@ -249,6 +270,8 @@ function open({
     assistant,
     tried: tried === true,
     meter,
+    sure: marks ? [] : undefined,
+    named,
     measured: false,
     failed: new Map(),
     verified: requiresVoice(graph),
@@ -342,7 +365,10 @@ async function work(key: string, entry: Entry) {
       const reply = await entry.dictation.sound(x.slice(), last);
       entry.meter.worked(x.length);
       if (reply.add || reply.tentative !== entry.tentative)
-        entry.meter.text(reply.add, reply.tentative, performance.now());
+        entry.meter.text(reply, performance.now());
+      if (entry.sure)
+        for (const { word } of matched(reply.add, reply.said, entry.named))
+          entry.sure.push(word?.sure ?? null);
       if (entry.closed) return;
       if (entry.assistant && reply.problems.length) throw new Error(reply.problems[0]!.message);
       report(key, entry, reply.problems);
@@ -368,6 +394,7 @@ async function work(key: string, entry: Entry) {
           ...(reply.unsaid && { unsaid: true as const }),
           ...(reply.cards && { cards: triedCards(reply.cards, entry.failed) }),
           ...(perf && { perf }),
+          ...(entry.sure && { sure: entry.sure }),
           ...(entry.stoppedOnQuiet && entry.learning?.ended && save ? { verifiedQuiet: true } : {}),
         });
       }

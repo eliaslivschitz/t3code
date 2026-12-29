@@ -1,6 +1,7 @@
 import { DEFS } from "../registry.ts";
 import { METRIC_IDS, METRICS } from "./measure.ts";
-import type { Delta, LabRun, Matrix, MetricId, Reading } from "./types.ts";
+import { FEW, toImprove } from "./sure.ts";
+import type { Delta, LabRun, Matrix, MetricId, Reading, Scored, Sureness } from "./types.ts";
 
 /** Numbers and their units stay in this order inside Hebrew. */
 export const say = (id: MetricId, reading: Pick<Reading, "value">) =>
@@ -30,6 +31,113 @@ export const VERDICTS: Readonly<Record<LabRun["verdict"]["kind"], string>> = {
   keep: "המסלול השמור הוא הטוב ביותר",
   thin: "אין מספיק ראיות להחליף מסלול",
 };
+
+const percent = (share: number) => `${Math.round(100 * share)}%`,
+  /** Both numbers always, and a share only of enough words. */
+  part = (some: number, of: number) =>
+    `${some} מתוך ${of}` + (of < FEW ? " · מעט מדי לאחוז" : ` · ${percent(some / of)}`),
+  range = ({ from, to }: Scored) => `\u2066${from.toFixed(1)}–${to.toFixed(1)}\u2069`,
+  under = ({ to }: Scored) => `\u2066< ${to.toFixed(2)}\u2069`;
+export interface Table {
+  readonly title: string;
+  readonly note?: string;
+  readonly head: readonly string[];
+  readonly rows: readonly (readonly string[])[];
+}
+/** What the scores of one combination are worth, for a page and for a file alike. */
+export function sureTables(one: Sureness): {
+  readonly facts: readonly string[];
+  readonly tables: readonly Table[];
+} {
+  const { final, draft, recordings, reference } = one,
+    written = final.wrong + final.wrongUnscored,
+    all = written + final.omitted,
+    replaced = draft.wrong + draft.wrongUnscored;
+  return {
+    facts: [
+      toImprove(one),
+      ...(recordings
+        ? [
+            `${recordings} הקלטות עם תמליל, ${reference} מילות ייחוס. נכתבו ${final.scored} מילים עם ציון ו־${final.unscored} בלי ציון.`,
+            `שגיאות: ${final.substituted} מילים הוחלפו, ${final.inserted} נוספו ו־${final.omitted} לא נכתבו.`,
+          ]
+        : []),
+      ...(final.scored && all
+        ? [`לכל היותר אפשר לסמן לפי הציון ${final.wrong} מתוך ${all} השגיאות.`]
+        : []),
+      ...(final.apart
+        ? [
+            `מילה שגויה קיבלה ציון נמוך ממילה נכונה ב־${percent(final.apart.share)} מהזוגות. 50% זה מקרי, והגבול התחתון כאן ${percent(final.apart.low)}.`,
+          ]
+        : []),
+    ],
+    tables: [
+      ...(final.scored
+        ? [
+            {
+              title: "ציון גולמי מול טעויות",
+              note: "הציון כמו שהמנוע נתן אותו. הוא לא אומר מה הסיכוי שהמילה נכונה.",
+              head: ["ציון גולמי", "מילים", "שגויות"],
+              rows: final.bins.map((b) => [
+                range(b),
+                String(b.words),
+                b.words ? part(b.wrong, b.words) : "-",
+              ]),
+            },
+            {
+              title: "מה סימון היה מוצא",
+              note: "בעמודה האחרונה נספרות גם מילים שלא נכתבו. אותן שום סף לא מוצא.",
+              head: ["סף", "מסומנות", "מהן שגויות", "מהשגויות שנכתבו", "מכל השגיאות"],
+              rows: final.marks.map((m) => [
+                under(m),
+                String(m.words),
+                m.words ? part(m.wrong, m.words) : "-",
+                written ? part(m.wrong, written) : "-",
+                all ? part(m.wrong, all) : "-",
+              ]),
+            },
+            {
+              title: "שיעור הטעויות שנמדד בהקלטות האלה",
+              note: final.measured.length
+                ? `הערכה מכוילת מ־${recordings} הקלטות בלבד, נפרדת מהציון הגולמי. שום סימון לא משתמש בה.`
+                : `צריך לפחות ${FEW} מילים עם ציון כדי להעריך.`,
+              head: ["ציון גולמי", "מילים", "שיעור שגויות", "טווח של 95%"],
+              rows: final.measured.map((m) => [
+                range(m),
+                String(m.words),
+                percent(m.wrong / m.words),
+                `\u2066${percent(m.low)}–${percent(m.high)}\u2069`,
+              ]),
+            },
+          ]
+        : []),
+      ...(draft.scored
+        ? [
+            {
+              title: "טיוטה מול הטקסט הסופי",
+              note: `${draft.scored} מילות טיוטה עם ציון ו־${draft.unscored} בלי ציון, לפי הציון שבו כל אחת הופיעה לראשונה. ${replaced} מהן הוחלפו או נעלמו.`,
+              head: ["ציון גולמי", "מילות טיוטה", "הוחלפו או נעלמו"],
+              rows: draft.bins.map((b) => [
+                range(b),
+                String(b.words),
+                b.words ? part(b.wrong, b.words) : "-",
+              ]),
+            },
+            {
+              title: "מה סימון בטיוטה היה מוצא",
+              head: ["סף", "מסומנות", "מהן הוחלפו או נעלמו", "מכל אלה שהוחלפו או נעלמו"],
+              rows: draft.marks.map((m) => [
+                under(m),
+                String(m.words),
+                m.words ? part(m.wrong, m.words) : "-",
+                replaced ? part(m.wrong, replaced) : "-",
+              ]),
+            },
+          ]
+        : []),
+    ],
+  };
+}
 
 const quoted = (v: string | number) => `"${String(v).replaceAll('"', '""')}"`;
 /** One line for a combination over everything, and one for each recording. Empty means not measured. */
@@ -85,6 +193,19 @@ const SHOWN = [
   "endToFinal",
   "rtf",
 ] as const satisfies readonly MetricId[];
+function sureHtml(one: Sureness) {
+  const { facts, tables } = sureTables(one);
+  return `<ul>${facts.map((f) => `<li>${safe(f)}`).join("")}</ul>${tables
+    .map(
+      ({ title, note, head, rows }) =>
+        `<h4>${title}</h4>${note ? `<p class="dim">${safe(note)}</p>` : ""}${
+          rows.length
+            ? `<div class="wide"><table class="sure"><thead><tr>${head.map((c) => `<th>${c}`).join("")}</thead>${rows.map((r) => `<tr>${r.map((c) => `<td>${safe(c)}`).join("")}`).join("")}</table></div>`
+            : ""
+        }`,
+    )
+    .join("")}`;
+}
 const change = ({ metric, before, after, change }: Delta) =>
   `<tr class="${change}"><td>${METRICS[metric].label}<td>${say(metric, { value: before })}<td>${say(metric, { value: after })}<td>${{ better: "טוב יותר", worse: "גרוע יותר", same: "בתוך הרעש" }[change]}`;
 
@@ -105,12 +226,20 @@ export function html(run: LabRun) {
     return why ? [`<li>${METRICS[id].label}: ${safe(why)}`] : [];
   });
   return `<!doctype html><html lang="he" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>מעבדת רגרסיה</title>
-<style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui;margin:auto;max-width:1200px;padding:16px}h1,h2{line-height:1.2}.wide{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:6px 8px;text-align:start;border-bottom:1px solid #8884;white-space:nowrap}th{font-size:12px}td:nth-child(2){white-space:normal;min-width:180px}small{display:block;color:#b45}.base{background:#8882}.win{background:#0a82}.better td:last-child{color:#0a7d4a}.worse td:last-child{color:#c33}.dim{color:#888}</style>
+<style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui;margin:auto;max-width:1200px;padding:16px}h1,h2{line-height:1.2}.wide{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:6px 8px;text-align:start;border-bottom:1px solid #8884;white-space:nowrap}th{font-size:12px}table:not(.sure) td:nth-child(2){white-space:normal;min-width:180px}small{display:block;color:#b45}.base{background:#8882}.win{background:#0a82}.better td:last-child{color:#0a7d4a}.worse td:last-child{color:#c33}.dim{color:#888}</style>
 <h1>${VERDICTS[verdict.kind]}</h1><p>מקום ראשון בטבלה: <strong>${safe(winner.title)}</strong></p>
 ${verdict.reasons.length ? `<ul>${verdict.reasons.map((r) => `<li>${safe(r)}`).join("")}</ul>` : ""}
 ${verdict.deltas.length ? `<h2>מול המסלול השמור</h2><div class="wide"><table><thead><tr><th>מדד<th>שמור<th>ראשון<th>ההפרש</thead>${verdict.deltas.map(change).join("")}</table></div>` : ""}
 ${run.regressions.length ? `<h2>גרוע יותר מההרצה הקודמת</h2><div class="wide"><table><thead><tr><th>מסלול<th>מדד<th>קודם<th>עכשיו</thead>${run.regressions.map((r) => `<tr class="worse"><td>${safe(r.title)}<td>${METRICS[r.metric].label}<td>${say(r.metric, { value: r.before })}<td>${say(r.metric, { value: r.after })}`).join("")}</table></div>` : ""}
 <h2>כל המסלולים</h2>${table(rows)}
+<h2>כמה המנוע בטוח במילים, במסלול השמור</h2>${run.sure
+    .filter((s) => s.combo === baseline)
+    .map(sureHtml)
+    .join("")}
+<details><summary>הציונים בשאר המסלולים</summary>${run.sure
+    .filter((s) => s.combo !== baseline)
+    .map((s) => `<h3>${safe(s.title)}</h3>${sureHtml(s)}`)
+    .join("")}</details>
 ${unknown.length ? `<h2>לא נמדד</h2><ul>${unknown.join("")}</ul>` : ""}
 <details><summary>לפי הקלטה</summary>${cases.map((c) => `<h3>${safe(names.get(c.id)!)} · ${c.seconds.toFixed(1)} s · ${c.words} מילות ייחוס</h3>${table(each.filter((r) => r.case === c.id))}`).join("")}</details>
 <p class="dim">${new Date(run.at).toISOString()} · ${safe(run.machine)} · קוד ${safe(run.code)}${run.dropped ? ` · ${run.dropped} צירופים נוספים מעבר למגבלה לא נוסו` : ""}${leftOut(

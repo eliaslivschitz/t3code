@@ -3,8 +3,11 @@ import type {
   ModelPerf,
   PerfPlace,
   PerfPower,
+  WordScores,
 } from "@t3tools/client-runtime/voice-input";
 import { rms } from "./dsp.ts";
+import { doubtful, Drafts, matchedWords, type Written } from "./score.ts";
+import { plain } from "./processors.ts";
 import type { Store } from "./store.ts";
 import { SR } from "./types.ts";
 
@@ -67,6 +70,23 @@ export interface Ran {
   /** With the way to another process and back. */
   readonly tripMs?: number;
 }
+/** Counts scores and forgets them. */
+class Tally {
+  private scored = 0;
+  private unscored = 0;
+  private below = 0;
+  private readonly bins = Array<number>(10).fill(0);
+  add(sure: number | null, doubt: number) {
+    if (sure === null) return void this.unscored++;
+    this.scored++;
+    if (doubtful(sure, doubt)) this.below++;
+    this.bins[Math.min(9, Math.floor(10 * sure))]!++;
+  }
+  told(): WordScores {
+    const { scored, unscored, below, bins } = this;
+    return { scored, unscored, below, bins: [...bins] };
+  }
+}
 /** Counts one dictation. The moments come from its caller, on a clock that never goes back. */
 export class PerfMeter {
   private readonly models = new Map<string, Runs>();
@@ -80,7 +100,7 @@ export class PerfMeter {
   /** In ms of sound. */
   private speech: number | undefined;
   private tentative: number | undefined;
-  private final: number | undefined;
+  private finished: number | undefined;
   private stopped: number | undefined;
   /** Since when somebody speaks without new text, and when they were last heard. */
   private waiting: number | undefined;
@@ -88,8 +108,21 @@ export class PerfMeter {
   private gapMs: number | undefined;
   private reading: PerfPower | undefined;
   private told = -Infinity;
-  constructor(now: number) {
+  private readonly final = new Tally();
+  private readonly draft = new Tally();
+  private replaced = 0;
+  private readonly doubt: number;
+  private readonly named: boolean;
+  private readonly drafts: Drafts | undefined;
+  /**
+   * `doubt` is the mark of the recognizer's card, in percent, and `named` whether a card writes who
+   * speaks. Only `drafts` also follows the words that did not stay, which nobody pays for unasked.
+   */
+  constructor(now: number, { doubt = 0, named = false, drafts = false } = {}) {
     this.opened = now;
+    this.doubt = doubt;
+    this.named = named;
+    this.drafts = drafts ? new Drafts(named) : undefined;
   }
   sound(x: Float32Array, now: number) {
     const from = this.heardMs;
@@ -104,9 +137,20 @@ export class PerfMeter {
   worked(samples: number) {
     this.workedMs += (1000 * samples) / SR;
   }
-  text(add: string, tentative: string, now: number) {
+  /** What changed in the text. The words are counted here and nothing of them is kept. */
+  text(written: Written, now: number) {
+    const { add, tentative, said } = written;
+    if (said) {
+      for (const { text, sure } of said) if (plain(text)) this.final.add(sure ?? null, this.doubt);
+    } else if (add)
+      for (const { name } of matchedWords(add, undefined, this.named))
+        if (!name) this.final.add(null, this.doubt);
+    for (const { sure, kept } of this.drafts?.next(written) ?? []) {
+      this.draft.add(sure, this.doubt);
+      if (!kept) this.replaced++;
+    }
     if (add || tentative) this.tentative ??= now;
-    if (add) this.final ??= now;
+    if (add) this.finished ??= now;
     if (this.waiting === undefined) return;
     this.gapMs = Math.max(this.gapMs ?? 0, now - this.waiting);
     this.waiting = undefined;
@@ -142,7 +186,8 @@ export class PerfMeter {
     const since = (at: number | undefined) =>
         at === undefined ? null : Math.round(at - this.opened),
       { began, speech } = this,
-      gap = this.gap(now);
+      gap = this.gap(now),
+      words = this.final.told();
     return {
       v: 1,
       at: this.at,
@@ -150,7 +195,7 @@ export class PerfMeter {
       soundMs: this.heardMs ? since(began) : null,
       speechMs: speech === undefined ? null : since(began + speech),
       tentativeMs: since(this.tentative),
-      finalMs: since(this.final),
+      finalMs: since(this.finished),
       gapMs: gap === undefined ? null : Math.round(gap),
       endMs: null,
       queuedMs: Math.round(this.queuedMs),
@@ -158,6 +203,13 @@ export class PerfMeter {
         .map(([model, runs]) => runs.told(model))
         .toSorted((a, b) => b.totalMs - a.totalMs),
       ...(this.reading && { power: this.reading }),
+      ...(words.scored + words.unscored > 0 && {
+        words: {
+          doubt: this.doubt,
+          ...words,
+          ...(this.drafts && { draft: { ...this.draft.told(), replaced: this.replaced } }),
+        },
+      }),
     };
   }
 }

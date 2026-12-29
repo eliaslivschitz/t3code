@@ -90,8 +90,15 @@ it("keeps the trial trace and verified silence result across the phone bridge", 
     expect.objectContaining({ add: "first", tentative: "maybe" }),
   );
   const result = stream.finish();
-  receive({ op: "finished", key: "trial", add: "ok", verifiedQuiet: true, cards: [], perf });
-  expect(await result).toMatchObject({ text: "first ok", verifiedQuiet: true, cards: [], perf });
+  const sure = [0.4, null];
+  receive({ op: "finished", key: "trial", add: "ok", verifiedQuiet: true, cards: [], perf, sure });
+  expect(await result).toMatchObject({
+    text: "first ok",
+    verifiedQuiet: true,
+    cards: [],
+    perf,
+    sure,
+  });
 });
 
 it("never delivers a late rewrite to the next page, which can reuse the request number", async () => {

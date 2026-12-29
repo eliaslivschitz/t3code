@@ -27,6 +27,7 @@ import {
   type SpeakerItem,
   type Tensors,
   type TextItem,
+  type Word,
 } from "@t3tools/sound-studio/chain";
 
 export const SR = 16_000;
@@ -232,6 +233,25 @@ export function shapeForDevice(steps: SpeechSteps): ReturnType<typeof shape> {
     return { graph: { nodes: [], wires: [] }, problems };
   return { graph, problems };
 }
+/** Cards that pass on the words they were given, or fewer of them, and write none of their own. */
+const KEEPS_WORDS = new Set(["fluent", "gate-text", "who-said"]);
+/** The recognizer card whose text reaches the draft, back through the cards that `through` lets by. */
+function writerOf({ nodes, wires }: ChainGraph, through: (type: string) => boolean = () => true) {
+  const visited = new Set<string>();
+  for (let at = "draft"; !visited.has(at);) {
+    visited.add(at);
+    const input = wires.find((wire) => wire.to === at && wire.in === "in");
+    if (!input) return undefined;
+    at = input.from;
+    const type = nodes.find((node) => node.id === at)?.type ?? "";
+    if (type === "zipformer" || type === "whisper") return at;
+    if (!through(type)) return undefined;
+  }
+  return undefined;
+}
+/** The words of these texts in order, when each of them has its own. */
+const wordsOf = (texts: readonly { readonly words?: readonly Word[] | undefined }[]) =>
+  texts.length && texts.every((t) => t.words) ? texts.flatMap((t) => t.words!) : undefined;
 /** Steps stand between the recognition and the draft, so its open text is not shown. */
 export const hasTextSteps = (graph: ChainGraph) =>
   graph.wires.some((w) => w.from === "engine" && w.to !== "draft");
@@ -252,6 +272,8 @@ export type StepsHost = {
    * gives its look up.
    */
   readonly hurried?: (() => boolean) | undefined;
+  /** Ask for the words behind what is written. Off: replies are exactly as before. */
+  readonly words?: boolean;
   readonly run: (
     key: string,
     model: string,
@@ -272,6 +294,14 @@ export type StepsReply = {
   readonly heard: Float32Array<ArrayBuffer>;
   readonly add: string;
   readonly tentative: string;
+  /**
+   * With `words` on the host: the recognizer's words of `add`, in order, with times and `sure`.
+   * Absent when the text no longer maps to the recognizer's words (a rewrite, a translation), or
+   * the engine gives no words.
+   */
+  readonly said?: readonly Word[];
+  /** The same for `tentative` (the draft that may still change). */
+  readonly saying?: readonly Word[];
   /** Something was said that is not in `add` yet, or steps are still working. */
   readonly open: boolean;
   /**
@@ -495,7 +525,9 @@ export class StepsDictation {
   private finals: TextItem[] = [];
   private saidUntil = 0;
   private drafted = 0;
-  private adds: string[] = [];
+  private adds: { readonly text: string; readonly words: readonly Word[] | undefined }[] = [];
+  /** The host asks for the words, and those that reach the draft are the recognizer's own. */
+  private own = false;
   private openTexts = new Map<string, TextItem>();
   private unsaid = false;
   private engineTentative = "";
@@ -564,10 +596,14 @@ export class StepsDictation {
   }
 
   private reply(): StepsReply {
-    const add = this.adds.join(" "),
+    const add = this.adds.map((a) => a.text).join(" "),
+      said = wordsOf(this.adds),
       heard = concat(this.forEngine),
       { problems, unsaid } = this,
-      open = [...this.openTexts.values()].toSorted((a, b) => a.t0 - b.t0).map((i) => i.text);
+      drafts = [...this.openTexts.values()].toSorted((a, b) => a.t0 - b.t0),
+      open = drafts.map((i) => i.text),
+      // The recognition's own open text comes without words.
+      saying = this.own && !this.engineTentative ? wordsOf(drafts) : undefined;
     this.adds = [];
     this.forEngine = [];
     this.problems = [];
@@ -578,6 +614,8 @@ export class StepsDictation {
       add,
       tentative: open.join(" ").trim(),
       open: this.openTexts.size > 0,
+      ...(said && { said }),
+      ...(saying && { saying }),
       ...(unsaid && { unsaid }),
       usesEngine: usesEngine(this.graph),
       textSteps: hasTextSteps(this.graph),
@@ -735,22 +773,10 @@ export class StepsDictation {
         before && before === keeper ? before : { finals: [], script: new Script() };
       this.rewrites.set(id, { finals, script, open: new Map(), shown: "", guessed: false });
     }
-    let recognizer: string | undefined;
-    if (this.host.recognitionAudio) {
-      let at = "draft";
-      const visited = new Set<string>();
-      while (!visited.has(at)) {
-        visited.add(at);
-        const input = this.graph.wires.find((wire) => wire.to === at && wire.in === "in");
-        if (!input) break;
-        at = input.from;
-        const type = this.graph.nodes.find((node) => node.id === at)?.type;
-        if (type === "zipformer" || type === "whisper") {
-          recognizer = at;
-          break;
-        }
-      }
-    }
+    const recognizer = this.host.recognitionAudio && writerOf(this.graph);
+    this.own =
+      this.host.words === true &&
+      writerOf(this.graph, (type) => KEEPS_WORDS.has(type)) !== undefined;
     return new Chain(this.graph, ALL_ENDS, {
       profile: this.host.profile,
       now: this.host.now,
@@ -821,7 +847,11 @@ export class StepsDictation {
         if (text.text.trim()) this.openTexts.set(text.id, text);
         return;
       }
-      if (text.text.trim()) this.adds.push(this.script.named(text).text.trim());
+      if (text.text.trim())
+        this.adds.push({
+          text: this.script.named(text).text.trim(),
+          words: this.own ? text.words : undefined,
+        });
       else if (shown) this.unsaid = true;
       this.drafted = Math.max(this.drafted, text.t1);
     } else if (

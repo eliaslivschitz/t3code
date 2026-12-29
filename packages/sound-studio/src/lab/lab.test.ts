@@ -5,7 +5,9 @@ import { SR } from "../types.ts";
 import { canonical, matrix } from "./grid.ts";
 import { summarize } from "./judge.ts";
 import { measure } from "./measure.ts";
+import { sureTables } from "./report.ts";
 import { hear, runLab, sourceOf } from "./run.ts";
+import { surenessOf, toImprove } from "./sure.ts";
 import type { Case, Heard, LabHost, Grid, Matrix, Source } from "./types.ts";
 
 const wire = (from: string, to: string, into = "in") => ({ from, out: "out", to, in: into });
@@ -104,6 +106,9 @@ const HEARD: Heard = {
   seconds: 8,
   phrases: [],
   times: [],
+  sure: [],
+  names: [],
+  drafts: [],
   updates: [],
   firstTentative: null,
   levels: frames(250, -10),
@@ -160,6 +165,8 @@ it("starts from the saved way, tries only what is really different, and tells wh
       .toReversed(),
   };
   expect(canonical(renamed)).toBe(canonical(SAVED));
+  const doubting = SAVED.nodes.map((n) => ({ ...n, params: { ...n.params, doubt: 70 } }));
+  expect(canonical({ ...SAVED, nodes: doubting })).toBe(canonical(SAVED));
 
   const grid: Grid = [
     [{}, { card: "highpass", params: { low: [150, 90, 250] } }],
@@ -379,12 +386,23 @@ it("hears a recording as if it were spoken now, so an early draft comes early an
     script = Array.from({ length: 50 }, (_, i) => `w${i}`),
     first = async (early: boolean, cost: number) => {
       const steps = { ...ALONE, nodes: [{ ...zipformer, params: { pause: 1, early } }] },
-        { firstTentative, phrases } = await hear({ samples }, steps, host(script, cost), signal);
-      return { firstTentative: firstTentative!, text: phrases.map((p) => p.text).join(" ") };
+        { firstTentative, phrases, sure, drafts } = await hear(
+          { samples },
+          steps,
+          host(script, cost),
+          signal,
+        ),
+        text = phrases.map((p) => p.text).join(" ");
+      return { firstTentative: firstTentative!, text, sure, drafts };
     };
   const usual = await first(false, 1),
     early = await first(true, 1);
   expect(early.text).toBe(usual.text);
+  for (const { text, sure, drafts } of [usual, early]) {
+    expect(sure).toHaveLength(text.split(" ").length);
+    expect([...sure, ...drafts.map((d) => d.sure)].every((s) => s! > 0 && s! < 1)).toBe(true);
+  }
+  expect(early.drafts.length).toBeGreaterThan(0);
   expect(early.firstTentative).toBeLessThan(usual.firstTentative - 500);
   expect((await first(false, 40)).firstTentative).toBeGreaterThan(usual.firstTentative + 500);
 });
@@ -413,4 +431,135 @@ it("does not end a cut at a silence in the recording itself", () => {
         .value;
   expect(of([-100, -100, -100, -100, -100, -10])).toBe(5 * 32);
   expect(of([-100, -100, -10, -10, -100, -10])).toBe(2 * 32);
+});
+
+const WAY = { id: "way", title: "way" };
+it("puts every score against what was said, and counts apart the words that nobody wrote", () => {
+  const one = { ...three()[0]!, reference: "a b c d e f" },
+    // "b" became "x", "d" was not written, and "y" was never said. Nobody said who speaks either.
+    heard: Heard = {
+      ...HEARD,
+      phrases: [
+        { text: "Speaker 1: a x c", at: 1 },
+        { text: "Speaker 2: e f y", at: 2 },
+      ],
+      sure: [null, null, 0.9, 0.2, null, null, null, 0.95, 1, 0.65],
+      names: [0, 1, 5, 6],
+      drafts: [
+        { sure: 0.3, kept: false },
+        { sure: 0.3, kept: true },
+        { sure: null, kept: false },
+      ],
+    },
+    { final, draft, reference } = surenessOf(WAY, [one], [heard]);
+  expect(reference).toBe(6);
+  expect(final).toMatchObject({
+    scored: 5,
+    unscored: 1,
+    wrong: 2,
+    wrongUnscored: 0,
+    substituted: 1,
+    inserted: 1,
+    omitted: 1,
+    measured: [],
+  });
+  expect(final.bins.map((b) => [b.words, b.wrong])).toEqual([
+    [0, 0],
+    [0, 0],
+    [1, 1],
+    [0, 0],
+    [0, 0],
+    [0, 0],
+    [1, 1],
+    [0, 0],
+    [0, 0],
+    [3, 0],
+  ]);
+  expect(final.marks.find((m) => m.to === 0.7)).toMatchObject({ words: 2, wrong: 2 });
+  expect(draft).toMatchObject({ scored: 2, unscored: 1, wrong: 1, wrongUnscored: 1 });
+});
+
+it("gives counts of a few words and a share only of enough", () => {
+  const cases = three(),
+    /** Every tenth word is wrong, with a score of its own. */
+    heard = (wrong: number, right: number): Heard => ({
+      ...HEARD,
+      phrases: [{ text: SIXTY.map((w, i) => (i % 10 ? w : "zz")).join(" "), at: 1 }],
+      sure: SIXTY.map((_, i) => (i % 10 ? right : wrong)),
+    }),
+    of = (one: Heard) => surenessOf(WAY, cases, [one, one, one]),
+    apart = of(heard(0.25, 0.95)),
+    alike = of(heard(0.95, 0.95));
+  const [reliability, , measured] = sureTables(apart).tables;
+  expect(reliability!.rows[2]!.join(" ")).toMatch(/18 מתוך 18 · מעט מדי/);
+  expect(reliability!.rows[9]!.join(" ")).toMatch(/0 מתוך 162 · 0%/);
+  // Eighteen words are too few to stand alone.
+  expect(measured!.rows).toHaveLength(1);
+  expect(apart.final.measured[0]!.low).toBeLessThan(0.1);
+  expect(apart.final.measured[0]!.high).toBeGreaterThan(0.1);
+  expect(toImprove(apart)).toMatch(/18 מתוך 18 .* מתחת ל־0.30/);
+  expect(toImprove(alike)).toMatch(/לא מפריד/);
+
+  const none = of({ ...heard(0, 0), sure: SIXTY.map(() => null) });
+  expect(sureTables(none)).toMatchObject({ tables: [] });
+  expect(toImprove(none)).toMatch(/המנוע לא נותן ציונים/);
+  const silent = of({ ...HEARD, phrases: [{ text: "zz", at: 1 }], sure: [0.1] });
+  expect(toImprove(silent)).toMatch(/רוב השגיאות, 177 מתוך 180/);
+});
+
+it("does not call a few words a separation, nor any number of them a certain one", () => {
+  const of = (wrong: number, right: number) => {
+    const words = [...frames(wrong, "zz"), ...frames(right, "a")];
+    return surenessOf(
+      WAY,
+      [{ ...three()[0]!, reference: words.map(() => "a").join(" ") }],
+      [
+        {
+          ...HEARD,
+          phrases: [{ text: words.join(" "), at: 1 }],
+          sure: [...frames(wrong, 0.1), ...frames(right, 0.9)],
+        },
+      ],
+    );
+  };
+  for (const [wrong, right] of [
+    [1, 1],
+    [9, 200],
+    [200, 9],
+  ] as const) {
+    const few = of(wrong, right);
+    expect(few.final.apart).toBe(null);
+    expect(toImprove(few)).toMatch(/לפחות 10/);
+    expect(JSON.stringify(sureTables(few).facts)).not.toMatch(/מהזוגות/);
+  }
+  // Every wrong word scored below every right one, and still another recording can differ.
+  const { share, low } = of(10, 10).final.apart!;
+  expect(share).toBe(1);
+  expect(low).toBeGreaterThan(0.7);
+  expect(low).toBeLessThan(0.9);
+  expect(of(100, 100).final.apart!.low).toBeLessThan(1);
+});
+
+it("keeps the words of somebody who says what a speaker's name looks like", async () => {
+  const one: Case = { id: "a", name: "a", samples: tone(3), reference: "דובר 2: שלום" },
+    heard = await hear(one, ALONE, host(["", "", "דובר", "2:", "שלום"]), signal);
+  expect(heard.phrases.map((p) => p.text)).toEqual(["דובר 2: שלום"]);
+  expect(surenessOf(WAY, [one], [heard])).toMatchObject({
+    reference: 3,
+    final: { scored: 3, unscored: 0, wrong: 0, omitted: 0 },
+  });
+});
+
+it("ranks and judges the same whatever the scores are", () => {
+  const plan = matrix(SAVED, { most: 3 }),
+    winner = plan.combos[1]!.id,
+    run = (sure: number | null) =>
+      summed(three(), plan, (id) => {
+        const { phrases } = saying(id === winner ? () => false : (i) => i % 6 === 0);
+        return { phrases, sure: phrases[0]!.text.split(" ").map(() => sure) };
+      }),
+    { sure: _, ...unsure } = run(null),
+    { sure, ...scored } = run(0.1);
+  expect(scored).toEqual(unsure);
+  expect(sure.map((one) => one.combo)).toEqual(scored.rows.map((row) => row.combo));
 });

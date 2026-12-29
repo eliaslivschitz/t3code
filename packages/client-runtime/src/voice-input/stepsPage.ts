@@ -83,6 +83,8 @@ export type FromStepsPage =
       readonly verifiedQuiet?: boolean;
       readonly cards?: ReadonlyArray<SpeechStepCard>;
       readonly perf?: DictationPerf;
+      /** Of a tried way that marks doubtful words: the raw score of every word, null for none. */
+      readonly sure?: ReadonlyArray<number | null>;
     }
   | { readonly op: "failed"; readonly key: string; readonly message: string };
 
@@ -100,6 +102,7 @@ type StepsPageResult = HexLiveFinishResult & {
   /** Of a way that was only tried. */
   readonly cards?: ReadonlyArray<SpeechStepCard>;
   readonly perf?: DictationPerf;
+  readonly sure?: ReadonlyArray<number | null>;
 };
 export type StepsPageStream = {
   readonly feedPcm16le: (pcm: Uint8Array) => void;
@@ -273,6 +276,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
           ...(message.verifiedQuiet ? { verifiedQuiet: true } : {}),
           ...(message.cards && { cards: message.cards }),
           ...(message.perf && { perf: message.perf }),
+          ...(message.sure && { sure: message.sure }),
         });
         break;
       case "failed":

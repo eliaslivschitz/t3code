@@ -301,7 +301,14 @@ const command = Command.make(
     // Excel reads Hebrew from a CSV only behind a byte order mark.
     yield* fs.writeFileString(`${file}.csv`, `\uFEFF${Lab.csv(result)}`);
     yield* fs.writeFileString(`${file}.html`, Lab.html(result));
-    yield* Console.log(`${result.verdict.kind}: ${result.verdict.reasons.join(" ")}\n${file}.html`);
+    const sure = result.sure.find((one) => one.combo === result.baseline);
+    yield* Console.log(
+      [
+        `${result.verdict.kind}: ${result.verdict.reasons.join(" ")}`,
+        ...(sure ? [Lab.toImprove(sure)] : []),
+        `${file}.html`,
+      ].join("\n"),
+    );
   }),
 );
 

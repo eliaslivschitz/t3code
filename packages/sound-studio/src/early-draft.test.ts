@@ -40,13 +40,17 @@ function recognizer(
 ) {
   let kept = 0,
     looks = 0;
-  const windows: { at: number; options: RunOptions; x: Float32Array }[] = [];
+  const windows: { at: number; options: RunOptions; x: Float32Array }[] = [],
+    // Every call in its order: a window, the two pieces before a word, and a dot for each frame.
+    asked: string[] = [];
   const run: NodeContext["run"] = async (model, feeds, options = {}) => {
     if (model === "asr-dec") {
       const y = feeds.y!.data as BigInt64Array;
+      asked.push(` d(${y[0]},${y[1]})`);
       return { decoder_out: f32(Float32Array.of(Number(y[0]), Number(y[1]), 0), [1, 3]) };
     }
     if (model === "asr-join") {
+      asked.push(".");
       clock.ms += joinMs?.(clock.ms) ?? 0;
       const [loud, k, seen] = feeds.encoder_out!.data as Float32Array,
         [prev, last] = feeds.decoder_out!.data as Float32Array,
@@ -69,6 +73,7 @@ function recognizer(
       out = new Float32Array(32 * 3),
       loud = (k: number) => x.subarray(4 * k * 80, (4 * k + 4) * 80).some((v) => v > -10);
     windows.push({ at: clock.ms, options, x: x.slice() });
+    asked.push("|E");
     if (options.peek && looks++ === fails) throw new Error("the look broke");
     if (!options.peek) kept = seen + 1;
     clock.ms += passMs + (windows.length === 1 ? coldMs : 0);
@@ -76,7 +81,7 @@ function recognizer(
       out.set([loud(k) ? (k < 31 && !loud(k + 1) ? 2 : 1) : 0, k, seen], k * 3);
     return { encoder_out: f32(out, [1, 32, 3]) };
   };
-  return { run, windows };
+  return { run, windows, asked };
 }
 
 const context = (given: Pick<NodeContext, "params" | "emit"> & Partial<NodeContext>) => ({
@@ -121,14 +126,22 @@ async function dictate(
   await node.flush?.();
   const sounded = model.windows.slice(opening),
     whole = sounded.filter((w) => !w.options.peek);
-  return { items, whole, looks: sounded.length - whole.length, opening };
+  return {
+    items,
+    whole,
+    looks: sounded.length - whole.length,
+    opening,
+    asked: model.asked.join("").split("|").slice(1),
+  };
 }
 const written = (items: readonly TextItem[]) =>
   items.filter((i) => i.final).map(({ id, text }) => ({ id, text }));
 const texts = (items: readonly TextItem[]) => written(items).flatMap((i) => i.text || []);
 
 it("writes exactly what it wrote before when the early draft is not chosen", async () => {
-  const { items, whole, looks, opening } = await dictate({});
+  const plain = await dictate({}),
+    { items, whole, looks, opening, asked } = plain,
+    ms = (seconds: number) => Math.round(seconds * 1000);
   // Taken from the processor as it was before the early draft, on this very sound.
   expect(items.map(({ id, t0, t1, text, final }) => ({ id, t0, t1, text, final }))).toEqual([
     { id: "w0", t0: 0, t1: 1.02, text: "ac bc ac bc", final: false },
@@ -141,6 +154,38 @@ it("writes exactly what it wrote before when the early draft is not chosen", asy
   expect(items.some((i) => "guess" in i)).toBe(false);
   expect([opening, looks]).toEqual([0, 0]);
   expect(whole.map((w) => w.options)).toEqual(whole.map((_, i) => ({ carry: {}, reset: i === 0 })));
+  // Taken from the processor as it was before its words had a score: their times in ms, and every
+  // call of a model in its order.
+  expect(
+    items.filter((i) => i.final).map((i) => i.words?.map((w) => [w.text, ms(w.t0), ms(w.t1)])),
+  ).toEqual([
+    [
+      ["ac", 0, 200],
+      ["bc", 20, 380],
+      ["ac", 340, 700],
+      ["bc", 660, 1020],
+      ["bc", 980, 1340],
+      ["bc", 1300, 1660],
+      ["b", 1620, 1820],
+    ],
+    [
+      ["c", 4340, 4540],
+      ["bc", 4500, 4860],
+      ["ac", 4820, 5180],
+      ["bc", 5140, 5500],
+      ["ac", 5460, 5820],
+    ],
+  ]);
+  expect(asked).toEqual([
+    "E d(-1,0). d(0,1).... d(1,4).... d(4,3).... d(3,4).... d(4,1).... d(1,4).... d(4,3).... d(3,4)...",
+    "E. d(4,3).... d(3,4).... d(4,3).... d(3,4).... d(4,3)...............",
+    "E................................",
+    "E..................... d(3,4).... d(4,3).... d(3,4)...",
+    "E. d(4,1).... d(1,4).... d(4,3).... d(3,4).... d(4,1).... d(1,4)...........",
+    "E................................",
+  ]);
+  // The mark is for whoever shows the words. The recognizer does the same with any value of it.
+  expect(await dictate({ doubt: 70 })).toEqual(plain);
 });
 
 it("shows the first words after 0.4 s of sound, and a look changes nothing that is kept", async () => {

@@ -294,8 +294,8 @@ class PhoneSteps {
       onError: () => {},
     });
     stream.feedPcm16le(sound);
-    const { text, cards = [] } = await stream.finish();
-    return { text, cards, ms: Date.now() - began };
+    const { text, cards = [], perf, sure } = await stream.finish();
+    return { text, cards, ms: Date.now() - began, ...(perf && { perf }), ...(sure && { sure }) };
   }
   private closed(key: string, problems: StepProblems | null) {
     this.streams.delete(key);

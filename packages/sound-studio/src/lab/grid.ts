@@ -80,11 +80,11 @@ function soundOf(voices: Voices, who: unknown) {
   sounds.set(voice, known);
   return known;
 }
-/** What a card does by itself: only the settings that count. */
+/** What a card does by itself: only the settings that count. The mark of doubtful words changes none. */
 function settled({ type, params: given }: Card, voices: Voices) {
   const params = ENDS.includes(type) ? {} : effective(type, given);
   return Object.entries(params)
-    .filter(([id]) => works(type, id, params))
+    .filter(([id]) => id !== "doubt" && works(type, id, params))
     .map(([k, v]) => [k, k === "who" ? soundOf(voices, v) : v] as const)
     .toSorted(([a], [b]) => (a < b ? -1 : 1));
 }

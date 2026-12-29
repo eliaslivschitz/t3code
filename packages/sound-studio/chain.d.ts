@@ -15,6 +15,11 @@ export interface Word {
   readonly text: string;
   readonly t0: number;
   readonly t1: number;
+  /**
+   * The recognizer's own probability for this word, from 0 to 1, from its scores as they are: it is
+   * not calibrated. Absent when the engine gives none, and never 0 in place of "unknown".
+   */
+  readonly sure?: number;
 }
 /** Seconds since the run began. An item with a known `id` replaces the earlier one. */
 export interface TextItem {

@@ -3,7 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import type { SpeechPostProcessingPromptSettings } from "@t3tools/contracts/speech";
-import type { EnvironmentSpeechStepsTryResult, SpeechSteps } from "@t3tools/contracts/speechSteps";
+import type { SpeechSteps } from "@t3tools/contracts/speechSteps";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
@@ -37,7 +37,7 @@ import type {
 import type { StudioLocalShelf, StudioLocalShelfUpdate } from "./canvasesProtocol.ts";
 export type { StudioLocalShelf, StudioLocalShelfUpdate };
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
-import type { StudioVoiceDevice } from "./dictationProtocol.ts";
+import type { StudioDictationOps, StudioVoiceDevice } from "./dictationProtocol.ts";
 import type { Json, StudioErrorCode, StudioOps, ToStudio } from "./protocol.ts";
 
 /**
@@ -101,7 +101,7 @@ export interface StudioVoice {
   readonly hear?: (
     recording: { readonly sound: Uint8Array; readonly steps: SpeechSteps },
     signal: AbortSignal,
-  ) => Promise<EnvironmentSpeechStepsTryResult>;
+  ) => Promise<StudioDictationOps["voice.hear"]["output"]>;
   readonly openTrial?: (
     input: Pick<StepsPageStreamInput, "steps" | "signal" | "onUpdate" | "onActivity" | "onError">,
   ) => StepsPageStream;
@@ -299,7 +299,7 @@ export interface StudioCall {
   readonly trial?: {
     current?: {
       readonly key: string;
-      readonly feed: (pcm: string | null) => Promise<EnvironmentSpeechStepsTryResult | null>;
+      readonly feed: (pcm: string | null) => Promise<StudioDictationOps["voice.frame"]["output"]>;
     };
   };
   readonly host: StudioHost;
