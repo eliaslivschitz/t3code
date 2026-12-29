@@ -42,6 +42,11 @@ export interface ProcessRunInput {
   readonly maxOutputBytes?: number | undefined;
   readonly outputMode?: "error" | "truncate" | undefined;
   readonly truncatedMarker?: string | undefined;
+  /**
+   * Stops reading output this long after the command itself exits. Without it the run lasts until
+   * every process that inherited the output closes it, such as one a script put in the background.
+   */
+  readonly outputGraceAfterExit?: Duration.Input | undefined;
   /** Timed-out results discard partial stdout/stderr. */
   readonly timeoutBehavior?: "error" | "timedOutResult" | undefined;
 }
@@ -389,6 +394,16 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
           ),
         );
 
+  const grace = input.outputGraceAfterExit;
+  const untilExit = <E>(stream: Stream.Stream<Uint8Array, E>) =>
+    grace === undefined
+      ? stream
+      : stream.pipe(
+          Stream.interruptWhen(
+            child.exitCode.pipe(Effect.ignore, Effect.andThen(Effect.sleep(grace))),
+          ),
+        );
+
   const [stdout, stderr] = yield* Effect.all(
     [
       collectText({
@@ -397,9 +412,11 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
         cwd: input.cwd,
         spawnCwd: input.spawnCwd,
         streamName: "stdout",
-        stream: onStdoutChunk
-          ? child.stdout.pipe(Stream.tap((chunk) => Effect.sync(() => onStdoutChunk(chunk))))
-          : child.stdout,
+        stream: untilExit(
+          onStdoutChunk
+            ? child.stdout.pipe(Stream.tap((chunk) => Effect.sync(() => onStdoutChunk(chunk))))
+            : child.stdout,
+        ),
         maxOutputBytes,
         outputMode,
         truncatedMarker,
@@ -410,7 +427,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
         cwd: input.cwd,
         spawnCwd: input.spawnCwd,
         streamName: "stderr",
-        stream: child.stderr,
+        stream: untilExit(child.stderr),
         maxOutputBytes,
         outputMode,
         truncatedMarker,

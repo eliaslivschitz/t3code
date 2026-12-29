@@ -1283,6 +1283,7 @@ const make = Effect.gen(function* () {
         timeoutBehavior: "timedOutResult",
         maxOutputBytes: SCRIPT_OUTPUT_MAX_BYTES,
         outputMode: "truncate",
+        outputGraceAfterExit: "2 seconds",
       })
       .pipe(Effect.result);
     if (Result.isFailure(outcome)) {
