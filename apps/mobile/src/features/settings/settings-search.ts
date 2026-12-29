@@ -170,6 +170,8 @@ const SETTINGS_SEARCH_TERMS = {
     "gemini",
   ],
   SettingsVoice: [
+    msg("Floating dictation bubble"),
+    msg("Dictation keyboard"),
     msg("Dictate in other apps"),
     msg("Model memory"),
     msg("Unload now"),

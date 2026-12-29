@@ -4,8 +4,9 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
-import { useNavigation } from "@react-navigation/native";
-import { useState } from "react";
+import Constants from "expo-constants";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import { useCallback, useState } from "react";
 import { Linking, Platform, useWindowDimensions, View } from "react-native";
 import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -19,6 +20,13 @@ import {
   type MicrophoneKind,
   microphoneEntryKey,
 } from "../../lib/microphonePriority";
+import {
+  isAndroidAccessibilityEnabled,
+  isFloatingDictationBubbleAvailable,
+  isFloatingDictationBubbleEnabled,
+  openAndroidAccessibilitySettings,
+  setFloatingDictationBubbleEnabled,
+} from "../../lib/native/android-control";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
@@ -305,11 +313,12 @@ export function SettingsVoiceRouteScreen() {
           <DictationPipelineSection environmentId={studioEnvironment?.environmentId} />
         ) : null}
         <SettingsSection title={gt`Shortcuts`}>
-          {Platform.OS === "android" && Number(Platform.Version) >= 33 ? (
+          {Platform.OS === "android" ? <FloatingDictationBubbleRows /> : null}
+          {Platform.OS === "android" && Number(Platform.Version) >= 33 && appVariant !== "lite" ? (
             <ListRow
               icon="keyboard"
-              label={gt`Dictate in other apps`}
-              description={gt`Enable T3 Dictation in the keyboard list. In a text field, switch keyboards to T3 Dictation and tap the floating microphone. Live pipelines show words as you speak.`}
+              label={gt`Dictation keyboard`}
+              description={gt`Optional keyboard switcher method. Enable ${m(androidDictationKeyboardName(appVariant))} in Android's keyboard list to switch keyboards manually.`}
               onPress={() => void Linking.sendIntent("android.settings.INPUT_METHOD_SETTINGS")}
             />
           ) : null}
@@ -329,6 +338,63 @@ export function SettingsVoiceRouteScreen() {
         </SettingsSection>
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+const appVariant = Constants.expoConfig?.extra?.appVariant;
+
+function androidDictationKeyboardName(variant: unknown) {
+  switch (variant) {
+    case "plus":
+      return msg("T3 Plus Dictation");
+    case "development":
+      return msg("T3 Code Dev Dictation");
+    case "preview":
+      return msg("T3 Code Preview Dictation");
+    default:
+      return msg("T3 Dictation");
+  }
+}
+
+/** T3 Plus floating microphone bubble that stays above any active keyboard without switching IMEs. */
+function FloatingDictationBubbleRows() {
+  const gt = useGT();
+  const available = isFloatingDictationBubbleAvailable();
+  const [enabled, setEnabled] = useState(isFloatingDictationBubbleEnabled);
+  const [accessibilityOn, setAccessibilityOn] = useState(isAndroidAccessibilityEnabled);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!available) return;
+      setEnabled(isFloatingDictationBubbleEnabled());
+      setAccessibilityOn(isAndroidAccessibilityEnabled());
+    }, [available]),
+  );
+
+  if (!available) return null;
+
+  return (
+    <>
+      <SettingsSwitchRow
+        label={gt`Floating dictation bubble`}
+        subtitle={gt`Float a draggable microphone over your current keyboard in other apps without switching keyboards.`}
+        value={enabled}
+        onValueChange={(next) => {
+          setEnabled(next);
+          void setFloatingDictationBubbleEnabled(next)
+            .then((saved) => setEnabled(saved))
+            .catch(() => setEnabled(isFloatingDictationBubbleEnabled()));
+        }}
+      />
+      {enabled && !accessibilityOn ? (
+        <ListRow
+          icon="slider.horizontal.3"
+          label={gt`Enable T3Code+ accessibility`}
+          description={gt`Required so the floating microphone can appear above your keyboard and insert text.`}
+          onPress={openAndroidAccessibilitySettings}
+        />
+      ) : null}
+    </>
   );
 }
 

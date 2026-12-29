@@ -71,6 +71,7 @@ dependencies {
     implementation("ai.desertant:ear")
     implementation("ai.desertant:uhm")
     implementation(project(":expo-updates"))
+    implementation(project(":t3-voice-transcription"))
     implementation("com.facebook.react:react-android")
     implementation("androidx.core:core-ktx:1.18.0")
     implementation("androidx.activity:activity-ktx:1.10.1")

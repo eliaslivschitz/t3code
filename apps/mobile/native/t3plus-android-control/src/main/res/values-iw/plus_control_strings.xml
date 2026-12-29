@@ -163,4 +163,7 @@
     <string name="control_what_query">קריאת נתוני הטלפון</string>
     <string name="control_what_health">קריאת נתוני בריאות</string>
     <string name="control_what_activity">קריאת פעילות המכשיר</string>
+    <string name="floating_dictation_no_field">יש להקיש קודם על שדה טקסט.</string>
+    <string name="floating_dictation_field_changed">הטקסט השתנה — ההכתבה נעצרה.</string>
+    <string name="floating_dictation_insert_failed">לא ניתן להכניס טקסט לשדה הזה.</string>
 </resources>

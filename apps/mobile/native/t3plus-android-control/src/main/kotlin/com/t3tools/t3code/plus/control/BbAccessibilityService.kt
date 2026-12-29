@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
@@ -18,9 +19,11 @@ class BbAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        FloatingDictationOverlay.onServiceConnected(this)
     }
 
     override fun onDestroy() {
+        FloatingDictationOverlay.onServiceDisconnected(this)
         if (instance === this) {
             instance = null
             ControlConsent.serviceGone()
@@ -30,8 +33,14 @@ class BbAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        FloatingDictationOverlay.onConfigurationChanged(this)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        FloatingDictationOverlay.onAccessibilityEvent(this, event)
         if (event.isPassword) return
         val pkg = event.packageName?.toString()?.take(160) ?: return
         if (pkg == packageName) return

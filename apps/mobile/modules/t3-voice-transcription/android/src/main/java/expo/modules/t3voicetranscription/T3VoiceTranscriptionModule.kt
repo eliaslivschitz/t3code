@@ -53,15 +53,13 @@ class T3VoiceTranscriptionModule : Module() {
     Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded", "onLiveDuplexAudioPaused", "onLiveCallHangUp", "onFloatingDictation", "onStopThreadRecording")
 
     AsyncFunction("listenForDictation") { enabled: Boolean, ticket: String? ->
-      if (Build.VERSION.SDK_INT >= 33) {
-        DictationService.listen(if (enabled) { id, action ->
-          sendEvent("onFloatingDictation", mapOf("id" to id, "action" to action))
-        } else null, ticket)
-      }
+      DictationService.listen(if (enabled) { id, action ->
+        sendEvent("onFloatingDictation", mapOf("id" to id, "action" to action))
+      } else null, ticket)
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("updateDictation") { id: String, phase: String, value: String ->
-      if (Build.VERSION.SDK_INT >= 33) DictationService.update(id, phase, value)
+      DictationService.update(id, phase, value)
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("startThreadRecordingService") { id: String, title: String, label: String, promise: Promise ->

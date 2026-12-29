@@ -159,4 +159,7 @@
     <string name="control_what_query">Read phone data</string>
     <string name="control_what_health">Read health data</string>
     <string name="control_what_activity">Read device activity</string>
+    <string name="floating_dictation_no_field">Tap a text field first.</string>
+    <string name="floating_dictation_field_changed">Text changed — dictation stopped.</string>
+    <string name="floating_dictation_insert_failed">Could not insert text into this field.</string>
 </resources>

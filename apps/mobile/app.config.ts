@@ -588,6 +588,7 @@ const config: ExpoConfig = {
     ...(isLiteVariant
       ? ["./plugins/withLiteUpdates.cjs", "./plugins/withLiteWithoutCamera.cjs"]
       : []),
+    ["./plugins/withAndroidDictationVariant.cjs", { variant: APP_VARIANT }],
     ...(APP_VARIANT === "development" ? ["./plugins/withAndroidPdfium.cjs"] : []),
     ...(isPlusVariant ? ["./plugins/withT3PlusAndroidControl.cjs"] : []),
     "./plugins/withAndroidFreshLaunchIntent.cjs",

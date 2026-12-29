@@ -139,6 +139,10 @@ interface NativeT3PlusAndroidControl {
   isBatterySaverOn?(): boolean;
   isThreadSyncEnabled?(): boolean;
   isThreadSyncHolding?(): boolean;
+  setFloatingDictationBubbleEnabled?(enabled: boolean): Promise<boolean>;
+  isFloatingDictationBubbleEnabled?(): boolean;
+  isAccessibilityServiceEnabled?(): boolean;
+  openAccessibilitySettings?(): void;
   checkRecentUserInteraction?(windowMs: number, consume: boolean): boolean;
   dispatchVoiceTimelineAction?(action: string): boolean;
 }
@@ -433,6 +437,40 @@ export async function requestAndroidRole(
 
 export function openAndroidControlScreen(screen: AndroidControlScreen): void {
   getNativeModule()?.openNativeScreen(screen);
+}
+
+export function isFloatingDictationBubbleAvailable(): boolean {
+  const mod = getNativeModule();
+  return (
+    typeof mod?.setFloatingDictationBubbleEnabled === "function" &&
+    typeof mod.isFloatingDictationBubbleEnabled === "function"
+  );
+}
+
+export function isFloatingDictationBubbleEnabled(): boolean {
+  try {
+    return getNativeModule()?.isFloatingDictationBubbleEnabled?.() === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function setFloatingDictationBubbleEnabled(enabled: boolean): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod?.setFloatingDictationBubbleEnabled) return false;
+  return mod.setFloatingDictationBubbleEnabled(enabled);
+}
+
+export function isAndroidAccessibilityEnabled(): boolean {
+  try {
+    return getNativeModule()?.isAccessibilityServiceEnabled?.() === true;
+  } catch {
+    return false;
+  }
+}
+
+export function openAndroidAccessibilitySettings(): void {
+  getNativeModule()?.openAccessibilitySettings?.();
 }
 
 export function dictationModels() {

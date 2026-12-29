@@ -66,6 +66,16 @@ internal class DictationDraft(
     else start == initialStart && end == initialEnd
 }
 
+/** Allows T3 Plus's floating overlay (alongside any keyboard) to share DictationActivity and the JS pipeline. */
+interface DictationHost {
+  fun ownsTicket(ticket: String?): Boolean
+  fun show(activity: Activity, hostAvailable: Boolean)
+  fun close(activity: Activity)
+  fun listen(next: ((String, String) -> Unit)?, ticket: String?)
+  fun update(id: String, phase: String, value: String)
+  fun startFromAssist(): Boolean = false
+}
+
 @TargetApi(33)
 class DictationService : InputMethodService() {
   private val main = Handler(Looper.getMainLooper())
@@ -307,34 +317,82 @@ class DictationService : InputMethodService() {
   companion object {
     private var instance: DictationService? = null
     private var receiver: ((String, String) -> Unit)? = null
+    private var externalHost: DictationHost? = null
+
+    fun registerHost(host: DictationHost?) {
+      externalHost = host
+    }
+
+    fun activityIntent(context: Context, ticket: String): Intent =
+      Intent(context, DictationActivity::class.java).apply {
+        addFlags(
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_NO_ANIMATION or
+            Intent.FLAG_ACTIVITY_NO_USER_ACTION,
+        )
+        putExtra("ticket", ticket)
+      }
 
     fun listen(next: ((String, String) -> Unit)?, ticket: String? = null) {
       // Nitro listens across panels. A React root belongs to exactly one editor, even during teardown.
       if (ticket == null) receiver = next
-      instance?.let {
-        if (ticket != null && it.ticket != ticket) return
-        if (next != null) it.connect(next)
-        else if (it.listener != null) it.end()
+      val ime = instance
+      if (ime != null && (ticket == null || ime.ticket == ticket)) {
+        if (next != null) ime.connect(next)
+        else if (ime.listener != null) ime.end()
+      }
+      val host = externalHost
+      if (host != null && (ticket == null || host.ownsTicket(ticket))) {
+        host.listen(next, ticket)
       }
     }
 
     internal fun startFromAssist(): Boolean {
-      val service = instance ?: return false
-      if (service.ticket != null) return true
-      if (!service.isInputViewShown || service.keyboard?.microphoneShown != true ||
-        !service.eligible()) return false
-      service.launch()
-      return true
+      val service = instance
+      if (service != null) {
+        if (service.ticket != null) return true
+        if (service.isInputViewShown && service.keyboard?.microphoneShown == true && service.eligible()) {
+          service.launch()
+          return true
+        }
+      }
+      return externalHost?.startFromAssist() == true
     }
 
-    fun show(activity: Activity, hostAvailable: Boolean = true) =
-      instance?.attach(activity, hostAvailable) ?: activity.finish()
+    fun show(activity: Activity, hostAvailable: Boolean = true) {
+      val id = activity.intent.getStringExtra("ticket")
+      val ime = instance
+      if (ime != null && id != null && ime.ticket == id) {
+        ime.attach(activity, hostAvailable)
+        return
+      }
+      val host = externalHost
+      if (host != null && host.ownsTicket(id)) {
+        host.show(activity, hostAvailable)
+        return
+      }
+      activity.finish()
+    }
+
     fun close(activity: Activity) {
-      instance?.takeIf { it.panel === activity }?.end()
+      val ime = instance
+      if (ime?.panel === activity) {
+        ime.end()
+        return
+      }
+      externalHost?.close(activity)
     }
 
     fun update(id: String, phase: String, value: String) {
-      instance?.render(id, phase, value)
+      val ime = instance
+      if (ime != null && ime.ticket == id) {
+        ime.render(id, phase, value)
+        return
+      }
+      val host = externalHost
+      if (host != null && host.ownsTicket(id)) {
+        host.update(id, phase, value)
+      }
     }
   }
 }

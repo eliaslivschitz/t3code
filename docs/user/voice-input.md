@@ -64,15 +64,16 @@ With live dictation enabled, words appear at the cursor as you speak. You can ed
 
 ## Dictate in another Android app
 
-On Android 13 or later, open **Settings → Dictation → Dictate in other apps** and enable **T3 Dictation** in Android’s keyboard list. No accessibility service is needed. In the other app, tap a text field and use the system keyboard switcher to choose **T3 Dictation**. On Samsung phones, turn on **Keyboard button on navigation bar** if the switcher is hidden.
+- **Floating dictation bubble (T3 Plus)**: Open **Settings → Dictation → Floating dictation bubble** and enable T3Code+ accessibility when prompted. A draggable microphone appears above your current keyboard whenever a non-password text field is focused in another app, without switching keyboards. T3 remembers its position separately per screen size (including folded and unfolded screens).
+- **Dictation keyboard (Android 13+, not in T3 Lite)**: Open **Settings → Dictation → Dictation keyboard** and enable **T3 Plus Dictation** (or **T3 Dictation** on standard builds) in Android’s keyboard list. No accessibility service is needed. In the other app, tap a text field and use the system keyboard switcher to choose it. On Samsung phones, turn on **Keyboard button on navigation bar** if the switcher is hidden.
 
 Tap the floating microphone to start. Drag the circle to move it, even while recording. With a streaming pipeline, words appear at the cursor while you speak. Tap the red stop button to apply the final wording or the small × to discard the preview. If text is selected, T3 waits until you stop before replacing it. Batch transcription also waits until you stop. T3 uses the same dictation settings as your threads.
 
-Tap the keyboard icon to type. Tap **EN** or **עב** to switch between English and Hebrew. The microphone uses your usual dictation settings and returns you to typing when you finish. Tap the down arrow to go back to just the floating microphone. In password fields and in T3 itself, only typing is available.
+With the dictation keyboard active, tap the keyboard icon to type. Tap **EN** or **עב** to switch between English and Hebrew. The microphone uses your usual dictation settings and returns you to typing when you finish. Tap the down arrow to go back to just the floating microphone. In password fields and in T3 itself, dictation is unavailable.
 
 Tap the window icon to float or dock the keyboard. Drag the middle handle to move it, drag the diagonal arrow to resize it, and tap the percentage to change opacity. T3 remembers the layout separately for each screen size and orientation, including the cover and inner screens of foldables when Android reports different dimensions.
 
-To choose another keyboard, tap the globe or hold the keyboard icon beside the floating microphone. To turn this feature off, disable **T3 Dictation** in the keyboard list.
+To choose another keyboard, tap the globe or hold the keyboard icon beside the floating microphone. To turn off the keyboard method, disable **T3 Plus Dictation** (or **T3 Dictation**) in the keyboard list.
 
 ### Try the Android assistant shortcut
 

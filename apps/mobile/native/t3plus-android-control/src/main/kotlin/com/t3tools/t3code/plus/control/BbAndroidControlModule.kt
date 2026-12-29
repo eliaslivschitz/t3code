@@ -444,6 +444,32 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     }
 
     @ReactMethod
+    fun setFloatingDictationBubbleEnabled(enabled: Boolean, promise: Promise) {
+        val appCtx = reactContext.applicationContext
+        try {
+            FloatingDictationStore.setEnabled(appCtx, enabled)
+            FloatingDictationOverlay.onPreferenceChanged(appCtx)
+            promise.resolve(enabled)
+        } catch (error: Exception) {
+            promise.reject("FLOATING_DICTATION", error)
+        }
+    }
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun isFloatingDictationBubbleEnabled(): Boolean = FloatingDictationStore.isEnabled(reactContext)
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun isAccessibilityServiceEnabled(): Boolean = BbAccessibilityService.isEnabled(reactContext)
+
+    @ReactMethod
+    fun openAccessibilitySettings() {
+        val intent = Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        reactContext.startActivity(intent)
+    }
+
+    @ReactMethod
     fun setThreadSyncEnabled(enabled: Boolean, promise: Promise) {
         val appCtx = reactContext.applicationContext
         try {
