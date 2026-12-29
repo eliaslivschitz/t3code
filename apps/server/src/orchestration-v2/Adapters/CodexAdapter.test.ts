@@ -953,7 +953,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
   );
 
   // regression: #24300 a stopped shared app-server left a loaded thread's next turn pending forever
-  it.effect.each(["config/read", "turn/start"] as const)(
+  it.effect.each(["config/read", "turn/start", "turn/steer"] as const)(
     "fails a turn whose %s the shared app-server never answers",
     (hungMethod) =>
       Effect.gen(function* () {
@@ -969,20 +969,23 @@ describe("CodexAdapter session lifecycle & initialize", () => {
                   return Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never));
                 }
               }
-              if (method === "turn/start" && hungMethod === "turn/start") {
+              if (method === hungMethod && method !== "config/read") {
                 return Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never));
               }
               return fallback();
             },
           },
         });
-        const outcome = yield* thread
-          .startTurn("Hello")
-          .pipe(
-            Effect.exit,
-            Effect.timeoutOption("5 minutes"),
-            Effect.forkChild({ startImmediately: true }),
-          );
+        const outcome = yield* Effect.gen(function* () {
+          const turn = yield* thread.startTurn("Hello");
+          if (hungMethod !== "turn/steer") return;
+          yield* turn.awaitStarted();
+          yield* turn.steer("Hurry up.");
+        }).pipe(
+          Effect.exit,
+          Effect.timeoutOption("5 minutes"),
+          Effect.forkChild({ startImmediately: true }),
+        );
         yield* Deferred.await(sent);
         yield* TestClock.adjust("5 minutes");
         const settled = yield* Fiber.join(outcome);
