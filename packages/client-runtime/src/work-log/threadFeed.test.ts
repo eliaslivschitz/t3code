@@ -2580,14 +2580,22 @@ describe("subagent continued by a later turn", () => {
       ].map((entry, index) => projected(entry, index)),
     );
     const rows = deriveThreadFeedPresentation(feed, null, new Set());
-    const [question, ...current] = foldAssistantHistory(rows, new Set(), null);
+    const [question, latest, ...current] = foldAssistantHistory(rows, new Map(), null);
     expect(question).toMatchObject({ question: "text", label: "Prompt first", expanded: false });
+    expect(latest).toMatchObject({ question: "text", label: "Prompt next", expanded: true });
     expect(current.map((row) => row.id)).toEqual(["next", "latest"]);
-    expect(foldAssistantHistory(rows, new Set(), null)[0]).toBe(question);
-    if (question?.type !== "run-fold") throw new Error("Missing question");
-    const opened = foldAssistantHistory(rows, new Set([question.runId]), null);
-    expect(opened.slice(1)).toEqual(rows);
-    expect(foldAssistantHistory(rows, new Set(), MessageId.make("reply"))).toEqual(rows);
+    expect(foldAssistantHistory(rows, new Map(), null)[0]).toBe(question);
+    if (question?.type !== "run-fold" || latest?.type !== "run-fold")
+      throw new Error("Missing question");
+    const choices = new Map([
+      [question.runId, true],
+      [latest.runId, false],
+    ]);
+    const toggled = foldAssistantHistory(rows, choices, null);
+    expect(toggled.slice(1, -1)).toEqual(rows.slice(0, -2));
+    expect(toggled.at(-1)).toMatchObject({ runId: latest.runId, expanded: false });
+    const revealed = foldAssistantHistory(rows, choices, MessageId.make("latest"));
+    expect(revealed.filter((row) => row.type !== "run-fold" || !row.question)).toEqual(rows);
     const recording = rows.map((row) =>
       row.type === "message" && row.id === "first"
         ? {
@@ -2608,10 +2616,33 @@ describe("subagent continued by a later turn", () => {
           }
         : row,
     );
-    expect(foldAssistantHistory(recording, new Set(), null)[0]).toMatchObject({
+    expect(foldAssistantHistory(recording, new Map(), null)[0]).toMatchObject({
       question: "voice",
       label: "Answer reply",
     });
+  });
+
+  it("lets each sent message fold before its answer, including a steer on the same run", () => {
+    const feed = buildThreadFeed(
+      [
+        user("start", runId, 1, 0),
+        { ...user("follow", runId, 2, 1), inputIntent: "steer" as const },
+        { ...assistant("partial", runId, 3, 2), streaming: true },
+      ].map((entry, index) => projected(entry, index)),
+    );
+    const [first] = foldAssistantHistory(feed.slice(0, 1), new Map(), null);
+    if (first?.type !== "run-fold") throw new Error("Missing first question");
+    expect(first.expanded).toBe(true);
+    const choices = new Map([[first.runId, false]]);
+    const [closed, second, ...live] = foldAssistantHistory(feed, choices, null);
+    expect(closed).toMatchObject({ runId: first.runId, expanded: false });
+    expect(second).toMatchObject({ question: "text", expanded: true });
+    expect(live.map((row) => row.id)).toEqual(["follow", "partial"]);
+    if (second?.type !== "run-fold") throw new Error("Missing follow-up");
+    choices.set(second.runId, false);
+    expect(foldAssistantHistory(feed, choices, null)).toHaveLength(2);
+    choices.set(second.runId, true);
+    expect(foldAssistantHistory(feed, choices, null).slice(2)).toEqual(live);
   });
 
   it("folds live progress without hiding the answer or dropping work on expand", () => {

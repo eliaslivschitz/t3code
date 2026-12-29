@@ -2230,7 +2230,7 @@ function RunFoldButton({
   entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   environmentId: EnvironmentId;
   threadId: ThreadId;
-  onToggle: (runId: RunId) => void;
+  onToggle: (runId: RunId, questionOpen?: boolean) => void;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   iconColor: ColorValue;
 }) {
@@ -2260,7 +2260,7 @@ function RunFoldButton({
   const toggle = () => {
     setFailed(false);
     if (error && entry.expanded) load();
-    else onToggle(entry.runId);
+    else onToggle(entry.runId, entry.question ? entry.expanded : undefined);
   };
 
   return (
@@ -2305,7 +2305,9 @@ function RunFoldButton({
                 : "shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
             }
           >
-            {entry.question && entry.expanded ? gt`Collapse question and answer` : entry.label}
+            {entry.question && entry.expanded
+              ? gt`Collapse question and answer`
+              : entry.label || (entry.question === "voice" ? gt`Voice message` : gt`Message`)}
             {error ? ` · ${error}` : ""}
           </Text>
         )}
@@ -2575,7 +2577,7 @@ function renderFeedEntry(
     readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
-    readonly onToggleTurnFold: (runId: RunId) => void;
+    readonly onToggleTurnFold: (runId: RunId, questionOpen?: boolean) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
@@ -3809,6 +3811,7 @@ function ThreadFeedPlaceholder(props: {
 function useThreadFeedPresentation(
   props: ThreadFeedProps,
   expandedTurnIds: ReadonlySet<RunId>,
+  questionChoices: ReadonlyMap<RunId, boolean>,
   expandedWorkGroups: Record<string, boolean>,
   revealedMessageId: MessageId | null,
 ) {
@@ -3843,7 +3846,7 @@ function useThreadFeedPresentation(
     locale,
   );
   const presentation = appendPendingThreadMessages(
-    foldActiveWork ? foldAssistantHistory(rows, expandedTurnIds, revealedMessageId) : rows,
+    foldActiveWork ? foldAssistantHistory(rows, questionChoices, revealedMessageId) : rows,
     props.feed,
     props.queuedMessages,
   );
@@ -4148,12 +4151,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readonly expandedWorkGroups: Record<string, boolean>;
     readonly expandedWorkRows: Record<string, boolean>;
     readonly runFolds: RunFolds;
+    readonly questionChoices: ReadonlyMap<RunId, boolean>;
     readonly revealedMessageId: MessageId | null;
   }>({
     copiedRowId: null,
     expandedWorkGroups: {},
     expandedWorkRows: {},
     runFolds: INITIAL_RUN_FOLDS,
+    questionChoices: new Map(),
     revealedMessageId: null,
   });
   const { copiedRowId, expandedWorkGroups, expandedWorkRows, runFolds, revealedMessageId } =
@@ -5072,7 +5077,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     presentation: basePresentedFeed,
     failedRunIds,
     openWorkId,
-  } = useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId);
+  } = useThreadFeedPresentation(
+    props,
+    expandedTurnIds,
+    interactionState.questionChoices,
+    expandedWorkGroups,
+    revealedMessageId,
+  );
   // Keep these derivations separate so React Compiler can reuse extraData. A fresh
   // extraData makes LegendList recheck fixed sizes for every row, including offscreen ones.
   const presentedFeed = useMemo(
@@ -5795,8 +5806,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onToggleWorkRow(rowId, anchorKey);
   });
 
-  const onToggleTurnFold = (runId: RunId) => {
+  const onToggleTurnFold = (runId: RunId, questionOpen?: boolean) => {
     preserveDisclosurePosition(`run-fold:${runId}`);
+    if (questionOpen !== undefined) {
+      setInteractionState((current) => ({
+        ...current,
+        questionChoices: new Map(current.questionChoices).set(runId, !questionOpen),
+        revealedMessageId: null,
+      }));
+      return;
+    }
     setInteractionState((current) => ({
       ...current,
       runFolds: toggleRunFold(current.runFolds, runId),

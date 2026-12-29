@@ -2108,21 +2108,18 @@ function isUserMessageEntry(entry: ThreadFeedEntry | undefined): boolean {
   return entry?.type === "message" && entry.message.role === "user";
 }
 
-function canFoldWithQuestion(row: ThreadFeedEntry): boolean {
+function keepVisibleInQuestion(row: ThreadFeedEntry): boolean {
   switch (row.type) {
     case "message":
-      return !row.message.streaming && !isAsyncFeedMessage(row.message);
-    case "run-fold":
-      return !row.workingSince && !row.agents?.active;
+      return isAsyncFeedMessage(row.message);
     case "work-toggle":
-      return !row.live && !row.hasFailure;
+      return row.hasFailure;
     case "activity-group":
       return (
-        !staysOutOfFold(row) &&
-        row.activities.every(
-          (activity) => activity.status !== "failure" && activity.lifecycleStatus !== "inProgress",
-        )
+        staysOutOfFold(row) || row.activities.some((activity) => activity.status === "failure")
       );
+    case "sent-message":
+      return true;
     default:
       return false;
   }
@@ -2131,85 +2128,83 @@ function canFoldWithQuestion(row: ThreadFeedEntry): boolean {
 // Keep older rows stable while the latest answer streams into the list.
 const questionRows = new WeakMap<ThreadFeedEntry, Extract<ThreadFeedEntry, { type: "run-fold" }>>();
 
-/** A local disclosure around an earlier exchange, independent of its nested work log. */
+/** A local disclosure for each user message, independent of its nested work log. */
 export function foldAssistantHistory(
   rows: ReadonlyArray<ThreadFeedEntry>,
-  expanded: ReadonlySet<RunId>,
+  choices: ReadonlyMap<RunId, boolean>,
   revealedMessageId: MessageId | null,
 ): ReadonlyArray<ThreadFeedEntry> {
-  const latest = rows.findLastIndex(isUserMessageEntry);
-  if (latest <= 0) return rows;
+  const latest = rows.findLastIndex(
+    (row) =>
+      row.type === "message" && row.message.role === "user" && row.message.createdBy === "user",
+  );
+  if (latest < 0) return rows;
   const result: ThreadFeedEntry[] = [];
-  for (let i = 0; i < latest;) {
+  for (let i = 0; i < rows.length;) {
     const prompt = rows[i]!;
+    const start = i++;
     if (
       prompt.type !== "message" ||
       prompt.message.role !== "user" ||
-      prompt.message.createdBy !== "user" ||
-      prompt.message.inputIntent === "steer" ||
-      !prompt.message.runId
+      prompt.message.createdBy !== "user"
     ) {
       result.push(prompt);
-      i++;
       continue;
     }
-    const start = i++;
     while (
-      i < latest &&
+      i < rows.length &&
       !isUserMessageEntry(rows[i]) &&
       feedEntryRunId(rows[i]!) === prompt.message.runId
     )
       i++;
     const turn = rows.slice(start, i);
-    const answer = turn.at(-1);
-    if (
-      answer?.type !== "message" ||
-      answer.message.role !== "assistant" ||
-      turn.some(
-        (row) =>
-          (revealedMessageId !== null && threadFeedEntryMatchesSource(row, revealedMessageId)) ||
-          !canFoldWithQuestion(row),
-      )
-    ) {
-      result.push(...turn);
-      continue;
-    }
+    const last = turn.at(-1)!;
+    const answered =
+      last.type === "message" &&
+      last.message.role === "assistant" &&
+      !last.message.streaming &&
+      !isAsyncFeedMessage(last.message);
+    const previous = questionRows.get(prompt);
+    const runId = previous?.runId ?? RunId.make("question:" + prompt.id);
+    const revealed =
+      revealedMessageId !== null &&
+      turn.some((row) => threadFeedEntryMatchesSource(row, revealedMessageId));
+    const open =
+      revealed ||
+      (choices.get(runId) ?? (start === latest || !answered || turn.some(staysOutOfFold)));
     const text = prompt.message.text.trim();
     const attachment = prompt.message.attachments[0];
     const voice = !text && attachment?.mimeType.startsWith("audio/");
-    const source = voice ? answer : prompt;
-    const previous = questionRows.get(source);
-    const label =
-      previous?.label ??
-      (voice
-        ? formatLiveThoughtPreview(answer.message.text.slice(0, 600))
-        : compactWorkEntryText(text || attachment?.name || ""));
-    if (!label) {
-      result.push(...turn);
-      continue;
-    }
-    const runId = previous?.runId ?? RunId.make(`question:${prompt.id}`);
-    const open = expanded.has(runId);
-    const historyEndOrdinal = feedEntryHistoryEndOrdinal(open ? prompt : answer);
-    if (previous?.expanded === open && previous.historyEndOrdinal === historyEndOrdinal) {
+    const label = voice
+      ? answered
+        ? formatLiveThoughtPreview(last.message.text.slice(0, 600))
+        : ""
+      : (previous?.label ?? compactWorkEntryText(text || attachment?.name || ""));
+    const historyEndOrdinal = feedEntryHistoryEndOrdinal(open ? prompt : last);
+    if (
+      previous?.expanded === open &&
+      previous.historyEndOrdinal === historyEndOrdinal &&
+      previous.label === label
+    ) {
       result.push(previous);
     } else {
       const question = {
         type: "run-fold",
         question: voice ? "voice" : "text",
-        id: `run-fold:${runId}`,
+        id: "run-fold:" + runId,
         createdAt: prompt.createdAt,
         runId,
         label,
         expanded: open,
         historyEndOrdinal,
       } as const;
-      questionRows.set(source, question);
+      questionRows.set(prompt, question);
       result.push(question);
     }
     if (open) result.push(...turn);
+    else result.push(...turn.filter(keepVisibleInQuestion));
   }
-  return result.concat(rows.slice(latest));
+  return result;
 }
 
 /**
