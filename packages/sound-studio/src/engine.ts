@@ -892,6 +892,10 @@ export class Engine {
         ? this.o.voice(String(node.params.who ?? ""), def.voice)
         : new Float32Array(0),
       lane = (s.lane = this.laneFor(s));
+    // A comparison can change what the phone offers while the page is open. A model that remembers
+    // cannot change processors in the middle, so a lane hears of it only while nothing is open there.
+    if (!lane.keys.size && this.o.native?.devices.size)
+      lane.post({ op: "native", devices: [...this.o.native.devices] });
     lane.keys.add(s.key);
     lane.cost += def.cost ?? 0.02;
     for (const m of modelsOf(node)) lane.models.add(m);
@@ -919,8 +923,6 @@ export class Engine {
       room = () => !best!.cost || best!.cost + cost <= 0.7 || this.lanes.length >= most || !cost;
     if (best && (speaks || s.gpu || room())) return best;
     const lane = new Lane(this.o.worker, s.gpu, speaks);
-    if (this.o.native?.devices.size)
-      lane.post({ op: "native", devices: [...this.o.native.devices] });
     lane.worker.addEventListener("message", (e: MessageEvent<FromWorker>) =>
       this.receive(lane, e.data),
     );

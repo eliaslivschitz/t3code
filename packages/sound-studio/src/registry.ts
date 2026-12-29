@@ -891,12 +891,13 @@ export function devicesOf(node: Pick<GraphNode, "type" | "params">, here: Here):
   const names = modelsOf(node),
     { tool } = DEFS.get(node.type)!;
   if (tool) return here.tools.has(tool) ? ["npu", "gpu", "cpu"] : [];
-  return (["cpu", "gpu", "npu", "npu-trial"] as const).filter((d) =>
+  return (["cpu", "gpu", "npu", "npu-trial", "npu-checked"] as const).filter((d) =>
     names.some((name) => {
       const m = MODELS[name];
       if (!m) return false;
       if (d === "npu") return m.npu !== undefined && here.native.has("npu");
       if (d === "npu-trial") return m.trial !== undefined && here.native.has("npu-trial");
+      if (d === "npu-checked") return m.checked !== undefined && here.native.has("npu-checked");
       return m.devices.includes(d) && (d === "cpu" || here.gpu || here.native.has("gpu"));
     }),
   );

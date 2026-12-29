@@ -1,6 +1,14 @@
 import type { Pinned } from "./assets.ts";
+import { ENCODER_EDITS } from "./npu-edits.ts";
 import type { Device } from "./types.ts";
 
+/** Turns a pinned file into another one on the phone. */
+export interface Edits {
+  /** Of the result, which is what the NPU runs. */
+  readonly sha256: string;
+  /** How many bytes to drop, what to put there in base64, and the places in the pinned file. */
+  readonly bytes: readonly (readonly [drop: number, put: string, at: readonly number[]])[];
+}
 export interface Model {
   readonly label: string;
   /** Plain ONNX for the CPU and, unless a half-precision `gpu` file can be used, for the GPU. */
@@ -9,6 +17,12 @@ export interface Model {
   /** Runs on the phone's NPU once these free sizes are fixed; the phone compiles it the first time. */
   readonly npu?: Readonly<Record<string, number>>;
   readonly trial?: Trial;
+  /** A file for the NPU that nothing uses until this phone compared it with its CPU; see npu.ts. */
+  readonly checked?: {
+    readonly file: Pinned;
+    readonly dims: Readonly<Record<string, number>>;
+    readonly edits: Edits;
+  };
   readonly devices: readonly Device[];
   /** So quick that the page runs it itself even when the phone could. */
   readonly small?: true;
@@ -45,8 +59,9 @@ export function trialBlocked(
 /** Where a model runs when its node is set to `device`. Parts that cannot run there stay on the CPU. */
 export function placeOf(model: Model, device: Device, native: Iterable<Device>): Device {
   const can =
-    device === "npu" || device === "npu-trial"
-      ? (device === "npu" ? model.npu : model.trial) !== undefined && [...native].includes(device)
+    device === "npu" || device === "npu-trial" || device === "npu-checked"
+      ? { npu: model.npu, "npu-trial": model.trial, "npu-checked": model.checked }[device] !==
+          undefined && [...native].includes(device)
       : model.devices.includes(device);
   return can ? device : "cpu";
 }
@@ -85,6 +100,17 @@ export const MODELS: Record<string, Model> = {
       url: hf(...ASR, "sherpa-onnx/encoder.int8.onnx"),
       bytes: 70478964,
       sha256: "6c6febcb74a09435315a1d872a6539f6e7fc2c333533f14c74edc0e85c49ffcd",
+    },
+    // The NPU cannot run the dynamic int8 of the other file. This one is the same model in half
+    // precision, and N, the number of streams, is the only free size of all its 99 inputs.
+    checked: {
+      file: {
+        url: hf(...ASR, "onnx/encoder.fp16.onnx"),
+        bytes: 131384201,
+        sha256: "d3804a11c950c2925fc94c0a04e8563d9e47955cc9289522450906d93e0a3c2f",
+      },
+      dims: { N: 1 },
+      edits: ENCODER_EDITS,
     },
     devices: ["cpu"],
   },

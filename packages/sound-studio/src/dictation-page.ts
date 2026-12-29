@@ -2,6 +2,8 @@
 import type { FromStepsPage, ToStepsPage } from "@t3tools/client-runtime/voice-input";
 import source from "studio:worker";
 import { connect, ranOf } from "./native.ts";
+import type { PowerMessage } from "./perf.ts";
+import { readPower } from "./power.ts";
 import type { FromWorker, ToWorker } from "./worker.ts";
 
 const { ReactNativeWebView: app } = window as unknown as {
@@ -19,11 +21,15 @@ const say = (message: FromStepsPage) => {
 const worker = new Worker(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
 type Request = Extract<FromWorker, { op: "remote" }> | { op: "forget"; node: string };
 const native = await connect();
-const send = (message: Extract<ToWorker, { op: "remote" | "native" }>) => {
+const send = (message: Extract<ToWorker, { op: "remote" | "native" }> | PowerMessage) => {
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a worker takes no origin.
   worker.postMessage(message);
 };
-if (native) send({ op: "native", devices: [...native.devices] });
+if (native) {
+  const tell = () => send({ op: "native", devices: [...native.devices] });
+  native.onDevices = tell;
+  tell();
+}
 worker.onmessage = ({ data }: MessageEvent<FromStepsPage | Request>) => {
   if (data.op === "forget") return native?.close(data.node);
   if (data.op !== "remote") return say(data);
@@ -42,5 +48,8 @@ window.addEventListener("message", ({ data, source, origin }: MessageEvent<ToSte
   if (!data || typeof data.op !== "string") return;
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a worker takes no origin.
   worker.postMessage(data);
+  // Heat and battery as the dictation begins and ends, without holding its words for the answer.
+  if (data.op === "open" || data.op === "finish")
+    void readPower(native).then((reading) => reading && send({ op: "power", reading }));
 });
 say({ op: "here" });

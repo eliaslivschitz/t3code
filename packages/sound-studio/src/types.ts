@@ -64,8 +64,11 @@ export interface Items {
 }
 export type Item = Items[Kind];
 
-/** "npu-trial" runs a model that was compiled ahead for one phone. Only a person chooses it. */
-export type Device = "cpu" | "gpu" | "npu" | "npu-trial";
+/**
+ * Only a person chooses the last two. "npu-trial" runs a model that was compiled ahead for one phone.
+ * "npu-checked" runs one that this phone compared with its CPU, and is there only after that.
+ */
+export type Device = "cpu" | "gpu" | "npu" | "npu-trial" | "npu-checked";
 export type ParamValue = number | string | boolean;
 export type Params = Readonly<Record<string, ParamValue>>;
 

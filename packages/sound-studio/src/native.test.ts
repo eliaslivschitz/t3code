@@ -28,7 +28,8 @@ async function phone(hello: Head, answer: (head: Head) => Head = () => ({})) {
       { input_features: f32(new Float32Array(1), [1]) },
       {},
     );
-  return { native, asked, places, run };
+  const tell = (head: Head) => pipe.onmessage?.({ data: pack(head) });
+  return { native, asked, places, run, tell };
 }
 const FOLD = { devices: ["cpu", "gpu", "npu"], chip: "SM8850" };
 const CARD = { type: "whisper", params: {} };
@@ -75,6 +76,64 @@ it("stops a failed trial with the phone's reason instead of moving to the proces
   await expect(run()).rejects.toThrow("המודל לא נפתח על ה־NPU. פירוט: 1002");
   expect(asked.map((r) => r.device)).toEqual(["npu"]);
   expect(places).toEqual([]);
+});
+
+it("goes on from the same place on the processor when a checked NPU stops, and forgets the check", async () => {
+  const { cpu, checked } = MODELS["asr-enc"]!,
+    file = checked!.file.sha256,
+    ran = checked!.edits.sha256,
+    passed = { [ran]: { passed: true, at: 1 } },
+    judged: Head[] = [];
+  const { native, asked } = await phone({ ...FOLD, npuChecks: passed }, (head) => {
+    if (head.op === "npu-check") judged.push(head);
+    return head.device === "npu"
+      ? asked.length > 1
+        ? { error: "stopped" }
+        : { partial: false }
+      : {};
+  });
+  const next = (reset: boolean) =>
+    native.run("card", "asr-enc", "npu-checked", {}, { carry: {}, reset });
+  expect(native.devices).toContain("npu-checked");
+  await next(true);
+  await next(false);
+  await next(false);
+  expect(asked).toMatchObject([
+    { device: "npu", edits: { sha256: ran }, model: { sha256: file }, reset: true },
+    { device: "npu", edits: { sha256: ran }, model: { sha256: file } },
+    { device: "cpu", model: { sha256: cpu.sha256 }, adopt: file },
+    { device: "cpu", model: { sha256: cpu.sha256 } },
+  ]);
+  expect(asked.slice(1).filter((head) => head.reset)).toEqual([]);
+  expect(judged).toMatchObject([{ model: ran, check: { passed: false } }]);
+  expect(native.devices).not.toContain("npu-checked");
+
+  const failed = { [ran]: { passed: false, at: 1, why: "" } };
+  for (const hello of [FOLD, { ...FOLD, npuChecks: {} }, { ...FOLD, npuChecks: failed }])
+    expect((await phone(hello)).native.devices).not.toContain("npu-checked");
+});
+
+it("keeps a stream on the processor once it moved there, also when the NPU is allowed again", async () => {
+  const found = (passed: boolean) => ({
+    npuChecks: { [MODELS["asr-enc"]!.checked!.edits.sha256]: { passed, at: 1 } },
+  });
+  const { native, asked, tell } = await phone({ ...FOLD, ...found(true) }, (head) =>
+    head.device === "npu" ? { partial: false } : {},
+  );
+  const next = (key: string, reset: boolean) =>
+    native.run(key, "asr-enc", "npu-checked", {}, { carry: {}, reset });
+  await next("first", true);
+  tell({ event: "npu-checks", ...found(false) });
+  await next("first", false);
+  tell({ event: "npu-checks", ...found(true) });
+  await next("first", false);
+  await next("second", true);
+  expect(asked.map(({ node, device }) => [node, device])).toEqual([
+    ["first", "npu"],
+    ["first", "cpu"],
+    ["first", "cpu"],
+    ["second", "npu"],
+  ]);
 });
 
 it("tells the phone when a run only looks at what a model remembers", async () => {

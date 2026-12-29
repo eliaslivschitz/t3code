@@ -1,7 +1,9 @@
 import type { Mic, MicHooks, MicOptions } from "./audio.ts";
 import type { Pinned } from "./assets.ts";
 import { MODELS, trialBlocked, trialFiles } from "./models.ts";
+import type { NpuCheck, Probed } from "./npu.ts";
 import type { Ran } from "./perf.ts";
+import type { PowerReading } from "./power.ts";
 import type { Gap } from "./store.ts";
 import { SR, type Device, type RunOptions, type Tensor, type Tensors, type Tool } from "./types.ts";
 
@@ -27,6 +29,23 @@ export interface Native {
     x: Float32Array,
     options: Readonly<Record<string, number | string>>,
   ): Promise<Tensors>;
+  /** What this phone found when it compared a model with its CPU. Unset in an app that cannot. */
+  readonly checks: ReadonlyMap<string, NpuCheck> | undefined;
+  /** Runs one file of a model on one processor and nowhere else. "same" is the NPU's file on the CPU. */
+  probe(
+    key: string,
+    model: string,
+    on: "npu" | "same" | "cpu",
+    feeds: Tensors,
+    options: RunOptions,
+  ): Promise<Probed>;
+  /** Keeps what a comparison found. Without it the phone forgets the model and deletes its files. */
+  judge(model: string, check?: NpuCheck): Promise<void>;
+  /** How many bytes the phone keeps of a model for its NPU, whatever a comparison found. */
+  stored(model: string): Promise<number>;
+  /** Set by the page: `devices` changed after a comparison, here or in another page of the app. */
+  onDevices?: () => void;
+  power(): Promise<Omit<PowerReading, "at">>;
   /** The node is gone; whatever its models remember can be dropped. */
   close(key: string): void;
   /** Frees every model that is not in the list. */
@@ -110,6 +129,8 @@ export interface Pipe {
   postMessage(message: ArrayBuffer): void;
   onmessage: ((e: { data: unknown }) => void) | null;
 }
+/** This page's line to the phone. There is one, because the phone closes the last when a new one opens. */
+export let phone: Native | undefined;
 /** Where the phone really ran a model and for how long, by what came out of it. */
 export const ranOf = new WeakMap<Tensors, Ran>();
 /** Undefined in a browser, and in a version of the app that has no runner of its own. */
@@ -150,7 +171,8 @@ export async function connect(
     if (head.event === "load") {
       const m = labels.get(String(head.of));
       if (m) native.onLoad?.(m.label, Number(head.got), m.total);
-    } else {
+    } else if (head.event === "npu-checks") learn(head.npuChecks);
+    else {
       const w = waiting.get(Number(head.id));
       waiting.delete(Number(head.id));
       if (typeof head.error === "string") w?.reject(new Error(head.error));
@@ -223,13 +245,112 @@ export async function connect(
     );
     return tensors;
   };
+  const checks = new Map<string, NpuCheck>(),
+    /** Streams that are open on a checked NPU. */
+    live = new Set<string>();
+  const settle = () => {
+    const all = Object.entries(MODELS).filter(([, m]) => m.checked),
+      ready = devices.has("npu") && all.every(([name]) => checks.get(name)?.passed === true);
+    if (ready === devices.has("npu-checked")) return;
+    if (ready) devices.add("npu-checked");
+    else devices.delete("npu-checked");
+    native.onDevices?.();
+  };
+  const learn = (found: unknown) => {
+    checks.clear();
+    for (const [name, { checked }] of Object.entries(MODELS)) {
+      const check =
+        checked && (found as Record<string, NpuCheck> | undefined)?.[checked.edits.sha256];
+      if (check) checks.set(name, check);
+    }
+    settle();
+  };
+  const toCpu = (key: string, model: string) =>
+    onCpu.set(key, (onCpu.get(key) ?? new Set<string>()).add(model));
+  /**
+   * When the NPU stops or its check is gone, the stream goes on from the same place on the CPU. It
+   * stays there to its end, because what it remembers went along.
+   */
+  const runChecked = async (key: string, model: string, feeds: Tensors, options: RunOptions) => {
+    const { label, cpu, checked } = MODELS[model]!;
+    live.add(key);
+    if (devices.has("npu-checked") && !onCpu.get(key)?.has(model)) {
+      const ran = await native.probe(key, model, "npu", feeds, options).catch((e: Error) => e);
+      if (!(ran instanceof Error) && !ran.partial) {
+        place(key, `${label} רץ על NPU, בלי מעבר ל־CPU.`, ["npu-checked"]);
+        return ran.tensors;
+      }
+      // A stream that was closed meanwhile says nothing about the NPU.
+      if (ran instanceof Error && !live.has(key)) throw ran;
+      toCpu(key, model);
+      const why = ran instanceof Error ? ran.message : "חלק מהמודל רץ על ה־CPU.";
+      void native
+        .judge(model, { passed: false, at: Date.now(), why: `נעצר באמצע הכתבה. ${why}` })
+        .catch(() => undefined);
+      if (!(ran instanceof Error)) return ran.tensors;
+    } else toCpu(key, model);
+    place(key, "ה־NPU נעצר. ממשיך מאותו מקום על ה־CPU.", ["cpu"]);
+    labels.set(cpu.sha256, { label, total: cpu.bytes });
+    const { tensors } = await ask(
+      {
+        op: "run",
+        node: key,
+        device: "cpu",
+        model: cpu,
+        adopt: checked!.file.sha256,
+        ...kept(options),
+      },
+      feeds,
+    );
+    return tensors;
+  };
   const native: Native = {
     devices,
     chip,
+    checks: hello.head.npuChecks ? checks : undefined,
+    async probe(key, model, on, feeds, options) {
+      const { label, cpu, checked } = MODELS[model]!,
+        file = on === "cpu" ? cpu : checked!.file;
+      labels.set(file.sha256, { label, total: file.bytes });
+      const { head, tensors } = await ask(
+        {
+          op: "run",
+          node: key,
+          model: file,
+          ...(on === "npu"
+            ? { device: "npu", dims: checked!.dims, edits: checked!.edits }
+            : { device: "cpu" }),
+          ...kept(options),
+        },
+        feeds,
+      );
+      return {
+        tensors,
+        ms: Number(head.ms),
+        loadMs: Number(head.loadMs),
+        compileMs: Number(head.compileMs),
+        partial: head.partial !== false,
+      };
+    },
+    async judge(model, check) {
+      if (check) checks.set(model, check);
+      else checks.delete(model);
+      settle();
+      const { file, edits } = MODELS[model]!.checked!;
+      await ask({ op: "npu-check", model: edits.sha256, of: file.sha256, check });
+    },
+    async stored(model) {
+      const { file, edits } = MODELS[model]!.checked!;
+      if (!hello.head.npuChecks) return 0;
+      const { head } = await ask({ op: "npu-files", files: [edits.sha256, file.sha256] });
+      return Number(head.bytes);
+    },
+    power: async () => (await ask({ op: "power" })).head,
     tools: new Set(hello.head.tools as Tool[]),
     takes: hello.head.takes as Native["takes"],
     async run(key, model, device, feeds, options) {
       if (device === "npu-trial") return runTrial(key, model, feeds, options);
+      if (device === "npu-checked") return runChecked(key, model, feeds, options);
       if (device === "npu" && onCpu.get(key)?.has(model)) {
         device = "cpu";
         place(key, "ה־NPU לא הצליח להפעיל את המודל. רץ על CPU.", ["cpu"]);
@@ -252,7 +373,7 @@ export async function connect(
       const { head, tensors } = await request(device).catch((error: unknown) => {
         // A recurrent model cannot change processors halfway through a stream.
         if (device !== "npu" || (options.carry && !options.reset)) throw error;
-        onCpu.set(key, (onCpu.get(key) ?? new Set<string>()).add(model));
+        toCpu(key, model);
         place(key, "ה־NPU לא הצליח להפעיל את המודל. רץ על CPU.", ["cpu"]);
         return request("cpu");
       });
@@ -291,6 +412,7 @@ export async function connect(
       return tensors;
     },
     close(key) {
+      live.delete(key);
       onCpu.delete(key);
       placed.delete(key);
       void ask({ op: "forget", node: key }).catch(() => undefined);
@@ -302,6 +424,7 @@ export async function connect(
           MODELS[m]!.cpu.sha256,
           ...(MODELS[m]!.gpu ? [MODELS[m]!.gpu!.sha256] : []),
           ...(MODELS[m]!.trial ? [MODELS[m]!.trial!.open.sha256] : []),
+          ...(MODELS[m]!.checked ? [MODELS[m]!.checked!.file.sha256] : []),
         ]),
       }).catch(() => undefined),
     async openMic(options, hooks, take, from) {
@@ -360,5 +483,7 @@ export async function connect(
     },
     dropTake: (id) => void ask({ op: "mic-drop", take: id }).catch(() => undefined),
   };
+  learn(hello.head.npuChecks);
+  phone = native;
   return native;
 }

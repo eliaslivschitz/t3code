@@ -22,7 +22,8 @@ import { VoiceLearning } from "./voice-learning.ts";
 import { ORT_CPU, type Pinned } from "./assets.ts";
 import type { FromWorker, ToWorker } from "./worker.ts";
 import type { Device, Tensors } from "./types.ts";
-import { FILES, MODELS, placeOf } from "./models.ts";
+import { FILES, MODELS } from "./models.ts";
+import { dictationPlaces } from "./npu.ts";
 import { arrived, drop, isKept, pull, rest, runHere, says, session } from "./ort.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -151,17 +152,7 @@ function open({
     remote = new Map<string, Device>(),
     active = new Set<string>();
   const strict = requiresVoice(graph);
-  for (const [name] of names) {
-    const model = MODELS[name];
-    if (!model) continue;
-    const on = placeOf(model, "npu", native);
-    // Always run NPU-capable models on NPU when available, not only in strict voice-verified graphs.
-    if (on === "npu" && native.includes("npu")) {
-      remote.set(name, "npu");
-    } else if (strict && native.includes(on) && (on !== "cpu" || !model.small)) {
-      remote.set(name, on);
-    }
-  }
+  for (const [name, place] of dictationPlaces(graph.nodes, native, strict)) remote.set(name, place);
   const followed = follow(key, [
     ...Object.values(ORT_CPU),
     ...[...names].flatMap(([name, file]) => (remote.has(name) ? [] : [file])),

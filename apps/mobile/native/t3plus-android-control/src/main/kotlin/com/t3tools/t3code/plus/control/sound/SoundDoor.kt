@@ -38,7 +38,8 @@ internal class SoundDoor private constructor(private val web: WebView, private v
         private val app = web.context.applicationContext
         private val root = File(app.filesDir, "sound-models")
         val processors by lazy { PhoneProcessors(app, root) }
-        private val runner = lazy { SoundModels(root, processors, ::send) { BbLog.w(TAG, "A model failed", it) } }
+        val checks by lazy { NpuChecks.of(app, root) }
+        private val runner = lazy { SoundModels(root, processors, checks, ::send) { BbLog.w(TAG, "A model failed", it) } }
         private val kit = lazy { SoundTools(app, ::send) }
         val models by runner
         val tools by kit
@@ -99,6 +100,8 @@ internal class SoundDoor private constructor(private val web: WebView, private v
                             // Its being here also says that this app opens a model compiled for one chip.
                             .put("trialFolder", BuildConfig.WHISPER_TRIAL_FOLDER)
                             .put("chip", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else "")
+                            // Also says that this app can run a model on the NPU alone and keep what came of it.
+                            .put("npuChecks", fresh.checks.all())
                             .put("tools", if (modelsOnly) JSONArray() else JSONArray(SoundTools.NAMES))
                             .put("takes", if (modelsOnly) JSONArray() else JSONArray(SoundTake.all(web.context).map(::summary))),
                     ),
@@ -119,7 +122,36 @@ internal class SoundDoor private constructor(private val web: WebView, private v
                 emptyList()
             }
             "tool" -> now.tools.handle(head, blocks)
+            "power" -> now.answer(head) {
+                PhonePower.read(web.context, it)
+                emptyList()
+            }
+            "npu-check" -> now.answer(head) {
+                keepCheck(now, head)
+                emptyList()
+            }
+            "npu-files" -> now.answer(head) {
+                val asked = head.getJSONArray("files")
+                val files = (0 until asked.length()).map(asked::getString)
+                require(files.all(SoundModels.SHA::matches)) { "The model has no valid hash" }
+                it.put("bytes", now.checks.stored(files))
+                emptyList()
+            }
             else -> now.models.handle(head, blocks)
+        }
+    }
+
+    /** Keeps what a comparison found, or without one forgets the model. Dictation has a page of its own. */
+    private fun keepCheck(line: Line, head: JSONObject) {
+        val files = listOf(head.getString("model"), head.getString("of"))
+        require(files.all(SoundModels.SHA::matches)) { "The model has no valid hash" }
+        val check = head.optJSONObject("check")
+        if (check == null) line.models.discard(files) else line.checks.put(files.first(), check)
+        val all = line.checks.all()
+        main.post {
+            for (door in doors.values) {
+                door.line?.send(SoundFrames.write(JSONObject().put("event", "npu-checks").put("npuChecks", all)))
+            }
         }
     }
 
@@ -215,7 +247,7 @@ internal class SoundDoor private constructor(private val web: WebView, private v
         private const val MOST = 10 * SoundTake.RATE
         private val doors = WeakHashMap<WebView, SoundDoor>()
 
-        private val MODEL_OPS = setOf("hello", "run", "forget", "keep")
+        private val MODEL_OPS = setOf("hello", "run", "forget", "keep", "power", "npu-check", "npu-files")
 
         fun attach(web: WebView, modelsOnly: Boolean = false) {
             if (doors.containsKey(web)) return

@@ -1,6 +1,7 @@
 import type { SPEECH_CORRECTION_THRESHOLDS } from "@t3tools/contracts/settings";
 import type { Field, NodeDef, Options, Params, Port } from "../board.ts";
 import { DEFS, NODES, type VoiceKind } from "../registry.ts";
+import { PLACE } from "../npu.ts";
 import type { See } from "../see.ts";
 import { voicesOf } from "./dictation-voices.ts";
 import { builtinSays, hexModels, hexName, LANGUAGES, listedHexModels } from "./dictation-way.ts";
@@ -132,6 +133,21 @@ const middleOn = (see: See): readonly NodeDef[] =>
               label: "ללמוד מקטעים ברורים בהודעות שנשלחו",
               hint: "רק אחרי שליחה מהטלפון. נשמרת טביעת קול מקומית בלי ההקלטה. גם ברעש אפשר ללמוד מרצף שתואם היטב לקול המקורי. איפוס באולפן קול תחת קולות.",
               when: (p: Params) => p.verify === true,
+            },
+          ]
+        : []),
+      ...(def.type === "zipformer"
+        ? [
+            {
+              id: PLACE,
+              type: "select" as const,
+              value: "cpu",
+              label: "על מה לרוץ",
+              hint: "NPU עובד רק ב־T3Code+ בטלפון Android, ורק אחרי שהבדיקה כאן למטה עברה בו. בכל מכשיר אחר, גם באייפון ובמחשב, התמלול ממשיך על ה־CPU.",
+              options: [
+                ["cpu", "CPU"],
+                ["npu", "NPU"],
+              ] as const,
             },
           ]
         : []),

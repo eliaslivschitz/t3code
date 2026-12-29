@@ -38,6 +38,7 @@ import {
 import { savedVoices } from "./dictation-archive.ts";
 import { TRY, tryDictation } from "./dictation-try.ts";
 import { STEPS, voicesOf } from "./dictation-voices.ts";
+import { npuPanel } from "./npu-check.ts";
 import { personAction } from "./person-voice.ts";
 import {
   CLEANUP,
@@ -581,6 +582,7 @@ function below(node: BoardNode, desk: PipeDesk) {
               ),
             )
           : undefined,
+        node.type === "zipformer" ? npuPanel(() => desk.shell.again()) : undefined,
         failed && reading.warnings.some((w) => w.node === node.id)
           ? h("p", { class: "dim small detail", dir: "ltr" }, failed.message)
           : undefined,

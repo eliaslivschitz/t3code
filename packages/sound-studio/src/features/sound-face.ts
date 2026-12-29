@@ -16,6 +16,7 @@ export const DEVICE_NAMES = {
   gpu: "GPU",
   npu: "NPU",
   "npu-trial": "NPU בניסיון",
+  "npu-checked": "NPU",
 } as const;
 export const loadText = (rate: number) =>
   rate <= 1

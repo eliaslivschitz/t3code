@@ -11,6 +11,8 @@ import { rms } from "../dsp.ts";
 import { placesOf } from "../engine.ts";
 import { select, type FieldEdit } from "../fields.ts";
 import { MODELS, trialBlocked } from "../models.ts";
+import { phone } from "../native.ts";
+import { checkBlocked } from "../npu.ts";
 import {
   dualSpeakerNodes,
   dualSpeakerWay,
@@ -38,6 +40,7 @@ import { Shelf } from "../shelf.ts";
 import type { Bar, Desk, Feature, Preset, Shell } from "../shell.ts";
 import type { Store } from "../store.ts";
 import { SR } from "../types.ts";
+import { npuPanel, npuReady } from "./npu-check.ts";
 import { DEVICE_NAMES, SoundFace, speakerColor } from "./sound-face.ts";
 
 export const SOUND = {
@@ -60,7 +63,13 @@ export function soundFeature(
 ): Feature {
   let engine: App["engine"] | undefined;
   opening.then(
-    (app) => (engine = app.engine),
+    (app) => {
+      engine = app.engine;
+      npuReady(async () => {
+        const track = await app.demoTrack();
+        return track.read(0, track.samples);
+      });
+    },
     () => undefined,
   );
   return {
@@ -496,7 +505,8 @@ class SoundDesk implements Desk {
       resultCard = this.nodeResultCard(id);
     if ((!modelsOf(n).length && !board.def(id).tool) || !can.length) return resultCard;
     const trial = modelsOf(n).flatMap((m) => MODELS[m]!.trial ?? [])[0],
-      names = ["cpu", "gpu", trial ? "npu-trial" : "npu"] as const,
+      checked = modelsOf(n).some((m) => MODELS[m]!.checked),
+      names = ["cpu", "gpu", trial ? "npu-trial" : checked ? "npu-checked" : "npu"] as const,
       places = placesOf(n, here.native),
       place = board.state(id)?.place,
       why = names
@@ -504,11 +514,13 @@ class SoundDesk implements Desk {
         .map((d) =>
           d === "npu-trial"
             ? trialBlocked(trial!, here.native, here.chip)
-            : here.native.has(d) || (d === "gpu" && here.gpu)
-              ? `המודל הזה לא רץ על ${DEVICE_NAMES[d]}.`
-              : d === "npu"
-                ? "NPU עובד רק מתוך T3Code+‎ בטלפון."
-                : "אין GPU זמין לעמוד הזה.",
+            : d === "npu-checked"
+              ? (checkBlocked(phone) ?? "NPU נפתח לבחירה אחרי שהבדיקה כאן למטה עוברת.")
+              : here.native.has(d) || (d === "gpu" && here.gpu)
+                ? `המודל הזה לא רץ על ${DEVICE_NAMES[d]}.`
+                : d === "npu"
+                  ? "NPU עובד רק מתוך T3Code+‎ בטלפון."
+                  : "אין GPU זמין לעמוד הזה.",
         );
     return [
       resultCard,
@@ -552,6 +564,7 @@ class SoundDesk implements Desk {
           : undefined,
         place ? h("small", {}, place) : undefined,
       ),
+      checked && !checkBlocked(phone) ? npuPanel(() => shell.again()) : undefined,
     ];
   }
   actions(id: string) {

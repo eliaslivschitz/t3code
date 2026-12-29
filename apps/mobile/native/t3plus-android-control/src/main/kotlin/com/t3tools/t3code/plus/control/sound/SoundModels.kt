@@ -6,8 +6,12 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtException
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
+import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -25,6 +29,7 @@ import java.util.concurrent.Executors
 internal class SoundModels(
     private val root: File,
     private val processors: Processors,
+    private val checks: NpuChecks,
     private val send: (ByteArray) -> Unit,
     private val failed: (Throwable) -> Unit,
 ) : AutoCloseable {
@@ -37,9 +42,45 @@ internal class SoundModels(
 
     private class Pinned(val url: String, val bytes: Long, val sha: String)
 
-    /** [data] comes with a model that was compiled ahead for one chip. [file] only names it, by its hash. */
-    private class Spec(val file: Pinned, val data: Pinned?, val device: String, val dims: Map<String, Long>) {
-        val key = "${file.sha}:$device:$dims"
+    /**
+     * [data] comes with a model that was compiled ahead for one chip. [file] only names it, by its hash.
+     * [edits] come with a model that runs on the NPU alone.
+     */
+    private class Spec(
+        val file: Pinned,
+        val data: Pinned?,
+        val device: String,
+        val dims: Map<String, Long>,
+        val edits: Edits?,
+    ) {
+        val key = "${file.sha}:$device:$dims" + if (edits != null) ":edited" else ""
+    }
+
+    /** Small changes to a pinned file. [sha] is of the result, so a wrong one is never opened. */
+    private class Edits(val sha: String, private val bytes: JSONArray) {
+        private class Edit(val at: Long, val drop: Long, val put: ByteArray)
+
+        private fun all() = (0 until bytes.length()).flatMap { i ->
+            val (drop, put, places) = bytes.getJSONArray(i).let { Triple(it.getLong(0), it.getString(1), it.getJSONArray(2)) }
+            (0 until places.length()).map { Edit(places.getLong(it), drop, Base64.decode(put, Base64.DEFAULT)) }
+        }.sortedBy(Edit::at)
+
+        fun make(from: File, to: File) {
+            FileInputStream(from).channel.use { input ->
+                FileOutputStream(to).channel.use { output ->
+                    var at = 0L
+                    for (edit in all()) {
+                        while (at < edit.at) at += input.transferTo(at, edit.at - at, output)
+                        output.write(ByteBuffer.wrap(edit.put))
+                        at += edit.drop
+                    }
+                    while (at < input.size()) at += input.transferTo(at, input.size() - at, output)
+                }
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            to.forEachBlock(1 shl 16) { buffer, n -> digest.update(buffer, 0, n) }
+            if (hex(digest) != sha) throw IOException("the edited model is not the expected one")
+        }
     }
 
     /** What one node's model remembers. Its lock keeps a closing node from freeing tensors in use. */
@@ -48,13 +89,17 @@ internal class SoundModels(
         var gone = false
     }
 
-    private class Loaded(val session: OrtSession, val partial: Boolean, val ms: Long)
+    /** [compileMs] is part of [ms]. */
+    private class Loaded(val session: OrtSession, val partial: Boolean, val ms: Long, val compileMs: Long = 0)
 
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val pool: ExecutorService = Executors.newCachedThreadPool { Thread(it, "Sound studio model") }
     private val gates = ConcurrentHashMap<String, Any>()
     private val sessions = ConcurrentHashMap<String, Loaded>()
     private val memory = ConcurrentHashMap<String, Memory>()
+
+    /** The nodes that are open on the NPU alone, with the hash of what runs there. */
+    private val onNpu = ConcurrentHashMap<String, String>()
 
     @Volatile private var closed = false
 
@@ -69,6 +114,7 @@ internal class SoundModels(
                     "forget" -> {
                         val node = head.getString("node")
                         memory.keys.filter { it.startsWith("$node:") }.forEach(::drop)
+                        leaveNpu(node)
                         emptyList()
                     }
                     "keep" -> {
@@ -109,7 +155,14 @@ internal class SoundModels(
             head.optJSONObject("data")?.let(::pinned),
             device,
             dims?.keys()?.asSequence()?.associateWith(dims::getLong).orEmpty().toSortedMap(),
+            head.optJSONObject("edits")?.takeIf { device == "npu" }?.let(::edits),
         )
+    }
+
+    private fun edits(from: JSONObject): Edits {
+        val sha = from.getString("sha256")
+        require(SHA.matches(sha)) { "The model has no valid hash" }
+        return Edits(sha, from.getJSONArray("bytes"))
     }
 
     private fun run(head: JSONObject, blocks: List<SoundFrames.Block>, reply: JSONObject): List<SoundFrames.Block> {
@@ -122,7 +175,15 @@ internal class SoundModels(
             val trying = File(root, TRYING_GPU).takeIf { known == null && spec.device == "gpu" }
             trying?.apply { root.mkdirs() }?.createNewFile()
             val work = { answer(spec, head, blocks, reply) }
-            val out = if (spec.data == null) work() else ready(spec, work)
+            val out = when {
+                spec.data != null -> ready(spec, work)
+                spec.edits == null -> work()
+                else -> {
+                    // A download has nothing to do with the NPU, so it is not marked.
+                    if (known == null) fetch(spec.file, "onnx")
+                    marked(spec.edits.sha, head.getString("node")) { strictly(spec, work) }
+                }
+            }
             trying?.delete()
             return out
         }
@@ -130,12 +191,61 @@ internal class SoundModels(
 
     private fun answer(spec: Spec, head: JSONObject, blocks: List<SoundFrames.Block>, reply: JSONObject): List<SoundFrames.Block> {
         val loaded = sessions[spec.key] ?: open(spec).also { sessions[spec.key] = it }
+        if (head.has("adopt")) adopt(head.getString("node"), head.getString("adopt"), spec.file.sha)
         val began = System.nanoTime()
         val out = compute(loaded.session, head, blocks)
         reply.put("ms", (System.nanoTime() - began) / 1e6)
             .put("loadMs", loaded.ms)
+            .put("compileMs", loaded.compileMs)
             .put("partial", loaded.partial)
         return out
+    }
+
+    /**
+     * A stream whose NPU stopped goes on with another file of the same model, from what it
+     * remembered after the last sound that succeeded.
+     */
+    private fun adopt(node: String, from: String, to: String) {
+        memory.remove("$node:$from")?.let { memory.putIfAbsent("$node:$to", it) }
+        leaveNpu(node)
+    }
+
+    /**
+     * The mark of an NPU that is in use stays until [node] is closed or goes on elsewhere. The call
+     * holds it too, because a node can be closed while its model still opens.
+     */
+    private fun <T> marked(sha: String, node: String, work: () -> T): T {
+        val call = Any()
+        step("אי אפשר לסמן שה־NPU בשימוש") {
+            checks.hold(sha, call)
+            checks.hold(sha, this to node)
+        }
+        onNpu[node] = sha
+        try {
+            return work()
+        } finally {
+            checks.release(sha, call)
+        }
+    }
+
+    private fun leaveNpu(node: String) {
+        onNpu.remove(node)?.let { checks.release(it, this to node) }
+    }
+
+    /** Nothing takes over from the NPU here, and the page is told at which step it stopped. */
+    private fun <T> strictly(spec: Spec, work: () -> T): T = try {
+        work()
+    } catch (e: OrtException) {
+        // Opening fails in its own words, so this came from a run. Another try opens it again.
+        sessions.remove(spec.key)?.session?.close()
+        throw IllegalStateException("המודל נפתח על ה־NPU, אבל ההרצה נכשלה. פירוט: ${e.message}", e)
+    }
+
+    /** One step of opening a model that has to run on the NPU alone. */
+    private fun <T> step(failed: String, work: () -> T): T = try {
+        work()
+    } catch (e: Exception) {
+        throw IllegalStateException("$failed. פירוט: ${e.message}", e)
     }
 
     /** A model that was compiled ahead runs on its NPU or not at all, and says at which step it stopped. */
@@ -219,6 +329,15 @@ internal class SoundModels(
         return OnnxTensor.createTensor(env, ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder()), dims, info.type)
     }
 
+    /** Frees a model and deletes everything that the phone keeps of its file. */
+    fun discard(shas: List<String>) {
+        fun ours(name: String) = shas.any(name::startsWith)
+        for (key in sessions.keys) {
+            if (ours(key)) synchronized(gates.getOrPut(key) { Any() }) { sessions.remove(key)?.session?.close() }
+        }
+        root.listFiles().orEmpty().filter { ours(it.name) }.forEach(File::delete)
+    }
+
     /** Closes every model whose hash is not in [wanted]. */
     private fun keep(wanted: Set<String>) {
         for ((key, _) in sessions) {
@@ -246,16 +365,31 @@ internal class SoundModels(
         }
         if (spec.device != "npu") return strictFirst { loaded(file, it) }
         // Compiling for the NPU can take a minute, so the result is kept.
-        val compiled = File(root, "${spec.file.sha}-${spec.dims.values.joinToString("x")}.npu.onnx")
+        val compiled = File(root, "${spec.edits?.sha ?: spec.file.sha}-${spec.dims.values.joinToString("x")}.npu.onnx")
         if (compiled.isFile) {
             try {
-                return strictFirst { loaded(compiled, it) }
+                return if (spec.edits != null) loaded(compiled, false) else strictFirst { loaded(compiled, it) }
             } catch (e: OrtException) {
                 compiled.delete()
             }
         }
         val part = File(root, "${compiled.name}.part")
         part.delete()
+        if (spec.edits != null) {
+            val edited = File(root, "${spec.edits.sha}.part")
+            try {
+                step("הכנת הקובץ של המודל ל־NPU נכשלה") { spec.edits.make(file, edited) }
+                step("ההידור של המודל ל־NPU נכשל") {
+                    loaded(edited, false, part).session.close()
+                    if (!part.renameTo(compiled)) throw IOException("could not keep the compiled model")
+                }
+            } finally {
+                edited.delete()
+            }
+            val compileMs = (System.nanoTime() - began) / 1_000_000
+            val opened = step("המודל הודר, אבל לא נפתח על ה־NPU") { loaded(compiled, false) }
+            return Loaded(opened.session, false, opened.ms, compileMs)
+        }
         strictFirst { loaded(file, it, part) }.session.close()
         if (!part.renameTo(compiled)) throw IOException("could not keep the compiled model")
         return strictFirst { loaded(compiled, it) }
@@ -315,7 +449,7 @@ internal class SoundModels(
                     }
                 }
             }
-            val sha = digest.digest().joinToString("") { "%02x".format(it) }
+            val sha = hex(digest)
             if (got != pinned.bytes || sha != pinned.sha) throw IOException("the file is not the pinned one")
             if (!part.renameTo(file)) throw IOException("could not keep the file")
             return file
@@ -334,12 +468,15 @@ internal class SoundModels(
     private fun release() {
         for (key in sessions.keys) synchronized(gates.getOrPut(key) { Any() }) { sessions.remove(key)?.session?.close() }
         memory.keys.toList().forEach(::drop)
+        onNpu.keys.toList().forEach(::leaveNpu)
     }
 
     companion object {
         const val TRYING_GPU = "gpu.trying"
         private const val TRYING_READY = "npu-ready.trying"
-        private val SHA = Regex("[0-9a-f]{64}")
+        val SHA = Regex("[0-9a-f]{64}")
+
+        private fun hex(digest: MessageDigest) = digest.digest().joinToString("") { "%02x".format(it) }
 
         private fun javaType(name: String) = when (name) {
             "float32" -> OnnxJavaType.FLOAT
