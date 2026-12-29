@@ -511,6 +511,12 @@ it.effect("moves a thread to Settings with its skill, and back to the list", () 
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     for (const input of [
+      {
+        action: "mark_settings",
+        featureName: "Memory",
+        settingsPage: "memory",
+        skillName: "adaptive-development",
+      },
       { action: "mark_settings", skillName: "adaptive-development" },
       { action: "mark_settings" },
       { action: "unmark_settings" },
@@ -523,6 +529,14 @@ it.effect("moves a thread to Settings with its skill, and back to the list", () 
         );
     }
     expect(dispatched).toMatchObject([
+      {
+        type: "thread.settings.set",
+        settingsThread: {
+          featureName: "Memory",
+          settingsPage: "memory",
+          skillName: "adaptive-development",
+        },
+      },
       { type: "thread.settings.set", settingsThread: { skillName: "adaptive-development" } },
       { type: "thread.settings.set", settingsThread: {} },
       { type: "thread.settings.set", settingsThread: null },

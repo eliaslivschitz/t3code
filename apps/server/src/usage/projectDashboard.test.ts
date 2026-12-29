@@ -27,6 +27,8 @@ it.effect(
       yield* thread("foreign", "other", null);
       yield* thread("helper", projectId, null);
       yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{"lineage":{"relationshipToParent":"subagent"},"tags":["topic:Android"]}' WHERE thread_id='helper'`;
+      yield* thread("settings", projectId, null);
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{"settingsThread":{},"tags":["topic:Android"]}' WHERE thread_id='settings'`;
       const message = (
         id: string,
         thread: string,

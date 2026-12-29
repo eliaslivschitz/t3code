@@ -31,6 +31,7 @@ import {
   MessageId,
   EnvironmentId,
   NodeId,
+  ForwardCompatibleOptional,
   ForwardCompatibleUnion,
   ForwardCompatibleUnionArray,
   hasUnknownUnionTag,
@@ -630,8 +631,45 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+export const SETTINGS_THREAD_PAGE_IDS = [
+  "general",
+  "appearance",
+  "thread-rows",
+  "chat",
+  "voice",
+  "gemini-live",
+  "providers",
+  "threads",
+  "scheduled-tasks",
+  "tools",
+  "skills",
+  "api-keys",
+  "decision-engine",
+  "magic-composer",
+  "beads",
+  "memory",
+  "stall-watchdog",
+  "hooks",
+  "mcp",
+  "openwa",
+  "projects",
+  "source-control",
+  "worktrees",
+  "connections",
+  "access",
+  "maintenance",
+  "labs",
+] as const;
+
+export const SettingsThreadPageId = Schema.Literals(SETTINGS_THREAD_PAGE_IDS);
+export type SettingsThreadPageId = typeof SettingsThreadPageId.Type;
+
 /** Marks a thread as listed under Settings instead of the main thread lists. */
 export const SettingsThread = Schema.Struct({
+  /** Display label shown as the primary item in Settings → Settings threads. */
+  featureName: Schema.optional(TrimmedNonEmptyString),
+  /** Settings page opened when clicking the row in Settings → Settings threads. */
+  settingsPage: ForwardCompatibleOptional(SettingsThreadPageId),
   /** The skill whose settings page opens this thread, by its exact name. */
   skillName: Schema.optional(TrimmedNonEmptyString),
 });

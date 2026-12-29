@@ -561,9 +561,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             settingsThread:
               input.action === "unmark_settings"
                 ? null
-                : input.skillName === undefined
-                  ? {}
-                  : { skillName: input.skillName },
+                : {
+                    ...(input.featureName === undefined ? {} : { featureName: input.featureName }),
+                    ...(input.settingsPage === undefined
+                      ? {}
+                      : { settingsPage: input.settingsPage }),
+                    ...(input.skillName === undefined ? {} : { skillName: input.skillName }),
+                  },
           };
           break;
         case "pin": {

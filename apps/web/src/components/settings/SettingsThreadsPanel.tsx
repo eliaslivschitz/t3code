@@ -6,13 +6,22 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { searchSettingsThreads } from "@t3tools/client-runtime/state/settings-threads";
+import {
+  hasSettingsThreadFeatureMetadata,
+  normalizeSettingsThread,
+  searchSettingsThreads,
+  settingsThreadDisplayTitle,
+} from "@t3tools/client-runtime/state/settings-threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { SettingsThread } from "@t3tools/contracts/orchestrationV2";
+import {
+  SETTINGS_THREAD_PAGE_IDS,
+  type SettingsThread,
+  type SettingsThreadPageId,
+} from "@t3tools/contracts/orchestrationV2";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages, Var } from "gt-react";
-import { EllipsisIcon, MessageSquareCodeIcon } from "lucide-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { ChevronRightIcon, EllipsisIcon, MessageSquareCodeIcon, SettingsIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useThreadActions } from "../../hooks/useThreadActions";
@@ -44,7 +53,76 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { CatalogCombobox } from "./CatalogCombobox";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { SETTINGS_DEVICE_ONLY_PATHS } from "./SettingsScopeSentence";
+import { SETTINGS_SECTION_LABELS, type SettingsPath, useSearchableSetting } from "./settingsSearch";
+
+const NONE_OPTION_ID = "__none__";
+
+const WEB_SETTINGS_PAGE_TARGETS: Readonly<
+  Record<
+    SettingsThreadPageId,
+    { readonly to: SettingsPath; readonly hash?: string; readonly label: string | Msg }
+  >
+> = {
+  general: { to: "/settings/general", label: SETTINGS_SECTION_LABELS["/settings/general"] },
+  appearance: {
+    to: "/settings/appearance",
+    label: SETTINGS_SECTION_LABELS["/settings/appearance"],
+  },
+  "thread-rows": {
+    to: "/settings/appearance",
+    hash: "sidebar-row-layout",
+    label: msg("Thread rows"),
+  },
+  chat: { to: "/settings/chat", label: SETTINGS_SECTION_LABELS["/settings/chat"] },
+  voice: { to: "/settings/voice", label: SETTINGS_SECTION_LABELS["/settings/voice"] },
+  "gemini-live": {
+    to: "/settings/gemini-live",
+    label: SETTINGS_SECTION_LABELS["/settings/gemini-live"],
+  },
+  providers: { to: "/settings/providers", label: SETTINGS_SECTION_LABELS["/settings/providers"] },
+  threads: { to: "/settings/threads", label: SETTINGS_SECTION_LABELS["/settings/threads"] },
+  "scheduled-tasks": {
+    to: "/settings/scheduled-tasks",
+    label: SETTINGS_SECTION_LABELS["/settings/scheduled-tasks"],
+  },
+  tools: { to: "/settings/tools", label: SETTINGS_SECTION_LABELS["/settings/tools"] },
+  skills: { to: "/settings/skills", label: SETTINGS_SECTION_LABELS["/settings/skills"] },
+  "api-keys": { to: "/settings/api-keys", label: SETTINGS_SECTION_LABELS["/settings/api-keys"] },
+  "decision-engine": {
+    to: "/settings/decision-engine",
+    label: SETTINGS_SECTION_LABELS["/settings/decision-engine"],
+  },
+  "magic-composer": {
+    to: "/settings/magic-composer",
+    label: SETTINGS_SECTION_LABELS["/settings/magic-composer"],
+  },
+  beads: { to: "/settings/beads", label: SETTINGS_SECTION_LABELS["/settings/beads"] },
+  memory: { to: "/settings/memory", label: SETTINGS_SECTION_LABELS["/settings/memory"] },
+  "stall-watchdog": {
+    to: "/settings/stall-watchdog",
+    label: SETTINGS_SECTION_LABELS["/settings/stall-watchdog"],
+  },
+  hooks: { to: "/settings/hooks", label: SETTINGS_SECTION_LABELS["/settings/hooks"] },
+  mcp: { to: "/settings/mcp", label: SETTINGS_SECTION_LABELS["/settings/mcp"] },
+  openwa: { to: "/settings/openwa", label: SETTINGS_SECTION_LABELS["/settings/openwa"] },
+  projects: { to: "/settings/projects", label: SETTINGS_SECTION_LABELS["/settings/projects"] },
+  "source-control": {
+    to: "/settings/source-control",
+    label: SETTINGS_SECTION_LABELS["/settings/source-control"],
+  },
+  worktrees: { to: "/settings/worktrees", label: SETTINGS_SECTION_LABELS["/settings/worktrees"] },
+  connections: {
+    to: "/settings/connections",
+    label: SETTINGS_SECTION_LABELS["/settings/connections"],
+  },
+  access: { to: "/settings/access", label: SETTINGS_SECTION_LABELS["/settings/access"] },
+  maintenance: {
+    to: "/settings/maintenance",
+    label: SETTINGS_SECTION_LABELS["/settings/maintenance"],
+  },
+  labs: { to: "/settings/labs", label: SETTINGS_SECTION_LABELS["/settings/labs"] },
+};
 
 /** Settings → Settings threads: the conversations kept out of the thread lists, on every machine. */
 export function SettingsThreadsPanel() {
@@ -55,10 +133,15 @@ export function SettingsThreadsPanel() {
   const { environments } = useEnvironments();
   const { setThreadSettings } = useThreadActions();
   const [query, setQuery] = useState("");
-  const [linking, setLinking] = useState<EnvironmentThreadShell | null>(null);
+  const [editing, setEditing] = useState<EnvironmentThreadShell | null>(null);
 
   const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
-  const shown = searchSettingsThreads(threads, query, (id) => labels.get(id) ?? null);
+  const shown = searchSettingsThreads(
+    threads,
+    query,
+    (id) => labels.get(id) ?? null,
+    (page) => m(WEB_SETTINGS_PAGE_TARGETS[page].label),
+  );
 
   const save = async (thread: EnvironmentThreadShell, settingsThread: SettingsThread | null) => {
     const result = await setThreadSettings(
@@ -119,7 +202,7 @@ export function SettingsThreadsPanel() {
                 key={`${thread.environmentId}:${thread.id}`}
                 thread={thread}
                 environmentLabel={labels.get(thread.environmentId) ?? null}
-                onLink={() => setLinking(thread)}
+                onEdit={() => setEditing(thread)}
                 onSave={(settingsThread) => void save(thread, settingsThread)}
               />
             ))}
@@ -127,19 +210,19 @@ export function SettingsThreadsPanel() {
         )}
       </SettingsSection>
       <Dialog
-        open={linking !== null}
+        open={editing !== null}
         onOpenChange={(open) => {
-          if (!open) setLinking(null);
+          if (!open) setEditing(null);
         }}
       >
         <DialogPopup>
-          {linking === null ? null : (
-            <LinkSkillForm
-              key={linking.id}
-              thread={linking}
-              onSave={(skillName) => {
-                setLinking(null);
-                void save(linking, { skillName });
+          {editing === null ? null : (
+            <EditFeatureForm
+              key={editing.id}
+              thread={editing}
+              onSave={(next) => {
+                setEditing(null);
+                void save(editing, next);
               }}
             />
           )}
@@ -152,12 +235,12 @@ export function SettingsThreadsPanel() {
 function SettingsThreadRow({
   thread,
   environmentLabel,
-  onLink,
+  onEdit,
   onSave,
 }: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentLabel: string | null;
-  readonly onLink: () => void;
+  readonly onEdit: () => void;
   readonly onSave: (settingsThread: SettingsThread | null) => void;
 }) {
   const gt = useGT();
@@ -165,18 +248,50 @@ function SettingsThreadRow({
   const navigate = useNavigate();
   const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const status = resolveThreadStatusPill({ thread });
+  const settingsPage = thread.settingsThread?.settingsPage;
   const skillName = thread.settingsThread?.skillName;
+  const displayTitle = settingsThreadDisplayTitle(thread);
+  const pageLabel = settingsPage ? m(WEB_SETTINGS_PAGE_TARGETS[settingsPage].label) : null;
+  const hasMetadata = hasSettingsThreadFeatureMetadata(thread.settingsThread);
+  const badges = [
+    pageLabel && pageLabel !== displayTitle ? pageLabel : null,
+    skillName && skillName !== displayTitle && skillName !== pageLabel ? skillName : null,
+  ].filter((badge): badge is string => badge !== null);
+  const openThread = () =>
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+    });
+  const open = settingsPage
+    ? () => {
+        const target = WEB_SETTINGS_PAGE_TARGETS[settingsPage];
+        void navigate({
+          to: target.to,
+          ...(SETTINGS_DEVICE_ONLY_PATHS.has(target.to)
+            ? {}
+            : { search: { machine: thread.environmentId } }),
+          ...(target.hash
+            ? {
+                hash: target.hash,
+                hashScrollIntoView: false,
+                state: { settingsTargetHighlight: true },
+              }
+            : {}),
+        });
+      }
+    : skillName
+      ? () =>
+          void navigate({
+            to: "/settings/skills",
+            search: { machine: thread.environmentId, skill: skillName },
+          })
+      : openThread;
   return (
-    <li className="flex items-center gap-1 rounded-md hover:bg-muted/25">
+    <li className="flex items-center gap-1 rounded-md pr-1 hover:bg-muted/25">
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-        onClick={() =>
-          void navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-          })
-        }
+        onClick={open}
       >
         <span
           className={cn(
@@ -186,18 +301,18 @@ function SettingsThreadRow({
           aria-hidden
         />
         <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
             <span
-              dir={textDirection(thread.title)}
+              dir={textDirection(displayTitle)}
               className="truncate text-sm leading-5 font-medium"
             >
-              {thread.title}
+              {displayTitle}
             </span>
-            {skillName ? (
-              <Badge variant="secondary" size="sm" className="max-w-1/2 shrink-0">
-                <span className="truncate">{skillName}</span>
+            {badges.map((badge) => (
+              <Badge key={badge} variant="secondary" size="sm" className="max-w-1/2 shrink-0">
+                <span className="truncate">{badge}</span>
               </Badge>
-            ) : null}
+            ))}
           </span>
           <span className="block truncate text-xs leading-5 text-muted-foreground">
             {status ? `${m(status.label)} · ` : null}
@@ -210,7 +325,18 @@ function SettingsThreadRow({
             </T>
           </span>
         </span>
+        <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       </button>
+      <Button
+        type="button"
+        size="icon-sm-pill"
+        variant="outline"
+        title={gt`Open settings thread: ${{ title: thread.title }}`}
+        aria-label={gt`Open settings thread: ${{ title: thread.title }}`}
+        onClick={openThread}
+      >
+        <SettingsIcon className="size-4" />
+      </Button>
       {canOperate ? (
         <Menu>
           <MenuTrigger
@@ -219,19 +345,22 @@ function SettingsThreadRow({
                 type="button"
                 size="icon-sm"
                 variant="ghost"
-                aria-label={gt`Actions for ${{ title: thread.title }}`}
+                aria-label={gt`Actions for ${{ title: displayTitle }}`}
               />
             }
           >
             <EllipsisIcon className="size-4" />
           </MenuTrigger>
           <MenuPopup align="end">
-            <MenuItem onClick={onLink}>
-              <T>Link skill</T>
+            <MenuItem onClick={onEdit}>
+              <T>Edit feature</T>
             </MenuItem>
-            {skillName ? (
+            <MenuItem onClick={openThread}>
+              <T>Open thread</T>
+            </MenuItem>
+            {hasMetadata ? (
               <MenuItem onClick={() => onSave({})}>
-                <T>Remove skill link</T>
+                <T>Clear feature link</T>
               </MenuItem>
             ) : null}
             <MenuItem onClick={() => onSave(null)}>
@@ -244,16 +373,22 @@ function SettingsThreadRow({
   );
 }
 
-function LinkSkillForm({
+function EditFeatureForm({
   thread,
   onSave,
 }: {
   readonly thread: EnvironmentThreadShell;
-  readonly onSave: (skillName: string) => void;
+  readonly onSave: (settingsThread: SettingsThread) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [skillName, setSkillName] = useState(thread.settingsThread?.skillName ?? "");
+  const [featureName, setFeatureName] = useState(thread.settingsThread?.featureName ?? "");
+  const [settingsPage, setSettingsPage] = useState<string>(
+    thread.settingsThread?.settingsPage ?? NONE_OPTION_ID,
+  );
+  const [skillName, setSkillName] = useState<string>(
+    thread.settingsThread?.skillName ?? NONE_OPTION_ID,
+  );
   const list = useEnvironmentQuery(
     serverEnvironment.skillList({ environmentId: thread.environmentId, input: {} }),
     m,
@@ -261,39 +396,99 @@ function LinkSkillForm({
   const names = [
     ...new Set(collectSkillRows(list.data?.providers ?? []).map((row) => row.name)),
   ].toSorted((left, right) => left.localeCompare(right));
+  const pageItems = [
+    { id: NONE_OPTION_ID, name: gt`None` },
+    ...SETTINGS_THREAD_PAGE_IDS.map((id) => ({
+      id,
+      name: m(WEB_SETTINGS_PAGE_TARGETS[id].label),
+    })),
+  ];
+  const skillItems = [
+    { id: NONE_OPTION_ID, name: gt`None` },
+    ...names.map((name) => ({ id: name, name })),
+  ];
+  const inputId = `settings-thread-feature-${thread.id}`;
   return (
     <>
       <DialogHeader>
         <DialogTitle>
-          <T>Link skill</T>
+          <T>Edit feature</T>
         </DialogTitle>
         <DialogDescription>
-          <T>The skill's settings get a button that opens this thread.</T>
+          <T>
+            Show this thread under its feature name. Clicking the row opens the linked settings page
+            or skill, and the settings button opens the thread.
+          </T>
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
-        <CatalogCombobox
-          items={names.map((name) => ({ id: name, name }))}
-          value={skillName}
-          onChange={setSkillName}
-          disabled={list.data === null}
-          label={gt`Skill`}
-          placeholder={
-            list.data === null && list.error === null ? gt`Loading skills…` : gt`Search skills`
-          }
-          empty={<T>No skills found</T>}
-        />
-        {list.data === null && list.error !== null ? (
-          <p role="alert" className="pt-2 text-sm text-destructive-foreground">
-            {list.error}
-          </p>
-        ) : null}
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor={inputId} className="block text-sm font-medium">
+              <T>Feature name</T>
+            </label>
+            <Input
+              id={inputId}
+              size="sm"
+              value={featureName}
+              onChange={(event) => setFeatureName(event.target.value)}
+              placeholder={thread.title}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <span className="block text-sm font-medium">
+              <T>Settings page</T>
+            </span>
+            <CatalogCombobox
+              items={pageItems}
+              value={settingsPage}
+              onChange={(next) => setSettingsPage(next || NONE_OPTION_ID)}
+              label={gt`Settings page`}
+              placeholder={gt`Search settings pages`}
+              empty={<T>No settings pages found</T>}
+              showIds={false}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <span className="block text-sm font-medium">
+              <T>Skill</T>
+            </span>
+            <CatalogCombobox
+              items={skillItems}
+              value={skillName}
+              onChange={(next) => setSkillName(next || NONE_OPTION_ID)}
+              disabled={list.data === null}
+              label={gt`Skill`}
+              placeholder={
+                list.data === null && list.error === null ? gt`Loading skills…` : gt`Search skills`
+              }
+              empty={<T>No skills found</T>}
+              showIds={false}
+            />
+            {list.data === null && list.error !== null ? (
+              <p role="alert" className="text-sm text-destructive-foreground">
+                {list.error}
+              </p>
+            ) : null}
+          </div>
+        </div>
       </DialogPanel>
       <DialogFooter variant="bare">
         <DialogClose render={<Button variant="outline" />}>
           <T>Cancel</T>
         </DialogClose>
-        <Button disabled={skillName === ""} onClick={() => onSave(skillName)}>
+        <Button
+          onClick={() =>
+            onSave(
+              normalizeSettingsThread({
+                featureName,
+                settingsPage:
+                  settingsPage === NONE_OPTION_ID ? "" : (settingsPage as SettingsThreadPageId),
+                skillName: skillName === NONE_OPTION_ID ? "" : skillName,
+              }),
+            )
+          }
+        >
           <T>Save</T>
         </Button>
       </DialogFooter>

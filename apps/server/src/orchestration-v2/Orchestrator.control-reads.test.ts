@@ -794,6 +794,11 @@ it.effect(
         assert.deepEqual(shell.updatedAt, beforeOpensOnPage.updatedAt);
       }
       for (const [index, settingsThread] of [
+        {
+          featureName: "Memory",
+          settingsPage: "memory" as const,
+          skillName: "adaptive-development",
+        },
         { skillName: "adaptive-development" },
         {},
         null,

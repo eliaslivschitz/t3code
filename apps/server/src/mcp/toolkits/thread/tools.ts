@@ -14,6 +14,7 @@ import {
   OrchestrationV2ThreadForkSourcePoint,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DispatchCommandResult,
+  SettingsThreadPageId,
   ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -46,7 +47,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. This thread settles or archives at turn end; a failed turn or queued message cancels it. `open_on_page`: opening the thread shows its thread page before the chat; `open_on_chat` undoes it. `mark_settings` moves it from the thread list to Settings, linked to `skillName` if given; `unmark_settings` returns it.",
+    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. This thread settles or archives at turn end; a failed turn or queued message cancels it. `open_on_page`: opening the thread shows its thread page before the chat; `open_on_chat` undoes it. `mark_settings` moves it from the thread list to Settings (optional `featureName`, `settingsPage`, `skillName`); `unmark_settings` returns it.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -65,6 +66,8 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "mark_settings",
       "unmark_settings",
     ]),
+    featureName: Schema.optional(TrimmedNonEmptyString),
+    settingsPage: Schema.optional(SettingsThreadPageId),
     skillName: Schema.optional(TrimmedNonEmptyString),
     snoozedUntil: Schema.optional(IsoDateTime),
   }),

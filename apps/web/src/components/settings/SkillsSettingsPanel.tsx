@@ -11,7 +11,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { settingsThreadForSkill } from "@t3tools/client-runtime/state/settings-threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -56,6 +56,7 @@ import { filterSkillGroups, skillFolder, stripFrontmatter } from "./skillsSettin
 export function SkillsSettingsPanel() {
   const gt = useGT();
   const { environment } = useSettingsScope();
+  const { skill: initialSkill } = useSearch({ from: "/_chat/settings/skills" });
   if (environment === null) {
     return (
       <SettingsPageContainer>
@@ -66,11 +67,21 @@ export function SkillsSettingsPanel() {
     );
   }
   return (
-    <SkillsSections key={environment.environmentId} environmentId={environment.environmentId} />
+    <SkillsSections
+      key={`${environment.environmentId}:${initialSkill ?? ""}`}
+      environmentId={environment.environmentId}
+      initialQuery={initialSkill ?? ""}
+    />
   );
 }
 
-function SkillsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function SkillsSections({
+  environmentId,
+  initialQuery,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly initialQuery: string;
+}) {
   const gt = useGT();
   const m = useMessages();
   const setting = useSearchableSetting();
@@ -88,7 +99,7 @@ function SkillsSections({ environmentId }: { readonly environmentId: Environment
   });
   const [saving, setSaving] = useState(false);
   const [consolidating, setConsolidating] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [viewing, setViewing] = useState<SkillRow | null>(null);
   const [deleting, setDeleting] = useState<{ row: SkillRow; busy: boolean } | null>(null);
