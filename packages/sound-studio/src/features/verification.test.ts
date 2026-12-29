@@ -7,6 +7,9 @@ import { tryGeneral } from "./general-trial.ts";
 import { TrialFlow } from "./dictation-flow.ts";
 import { judgePreview } from "./beads.ts";
 import { threadBehavior } from "./thread.ts";
+import type { PipeDesk } from "../pipe.ts";
+import { video } from "./video.ts";
+import { videoGraph, videoRun } from "./video-runs.ts";
 
 it("requires both judge thresholds, including equality, and respects both switches", () => {
   const values = {
@@ -121,4 +124,105 @@ it("reports nonstandard ports and actual active fanout instead of the last wire"
   trial.receive([{ ...b, readings: [{ at: 150, end: 220, state: "no" }] }]);
   expect(trial.tone(b)).toBe("blocked");
   expect(trial.tone(a)).toBe("passed");
+});
+
+type Take = Parameters<typeof videoGraph>[0];
+const steps = {
+  transcribe: { language: "auto" },
+  title: true,
+  silence: null,
+  sound: null,
+  captions: null,
+  agent: null,
+  post: null,
+  instagram: null,
+} as const;
+const take = (over: Partial<Take> = {}) =>
+  ({
+    takeId: "take-0001",
+    threadId: "camera:take:take-0001",
+    fileName: "clip.mp4",
+    receivedAt: 0,
+    durationMs: 1000,
+    sizeBytes: 5,
+    steps,
+    status: "transcribed",
+    error: null,
+    outputs: [],
+    timeline: [{ step: "transcribe", startedAt: 0, ms: 2000 }],
+    workerPending: false,
+    instagram: null,
+    ...over,
+  }) as Take;
+const file = (key: string) => ({ key, fileName: key.split("/").at(-1)!, sizeBytes: 5 });
+const shown = (over: Partial<Take>) => {
+  const { nodes, wires } = videoGraph(take(over)),
+    fed = (id: string) => wires.find((w) => w.to === id)?.from;
+  expect(fits(video.kit({} as never), { nodes, wires })).toBe(true);
+  expect(fed("transcribe")).toBe("upload");
+  for (const { id } of nodes.slice(2)) expect(fed(id)).toBe("transcribe");
+  return nodes.slice(2).map((n) => n.id);
+};
+const { outputs: _, ...unseen } = take();
+const said = (over: Partial<Take>, id: string) =>
+  videoRun({} as PipeDesk, take(over)).says.get(id)?.[1];
+
+it("shows a video with exactly the versions that the computer found", () => {
+  const revision = "clip_edit-1.mp4",
+    outputs = [file(`edits/${revision}`), file(revision), file("edits/short.mp4")];
+  expect(shown({})).toEqual(["chat"]);
+  expect(videoGraph(unseen).nodes.map((n) => n.id)).toEqual(["upload", "transcribe", "chat"]);
+  expect(shown({ steps: { ...steps, silence: { mode: "all", minSeconds: 1, pad: 0 } } })).toEqual([
+    "render",
+    "chat",
+  ]);
+  expect(shown({ outputs: [file("edits/short.mp4")] })).toEqual(["render", "chat"]);
+  // The first of two files with one name is the edit that counts.
+  expect(shown({ outputs, revision, instagram: { status: "asked" } })).toEqual([
+    "render",
+    `output:${revision}`,
+    "output:edits/short.mp4",
+    "instagram",
+    "chat",
+  ]);
+  // Nobody said which of them counts, and a joined video can lie beside another take.
+  expect(shown({ outputs: outputs.slice(1) })).toEqual([
+    `output:${revision}`,
+    "output:edits/short.mp4",
+    "chat",
+  ]);
+  expect(shown({ outputs: outputs.slice(2), revision })).toEqual([
+    "render",
+    "output:edits/short.mp4",
+    "chat",
+  ]);
+  const { nodes } = videoGraph(take({ outputs, revision })),
+    x = (id: string) => nodes.find((n) => n.id === id)!.x;
+  expect(x("render")).toBe(x("transcribe"));
+  expect(x(`output:${revision}`)).toBeGreaterThan(x("render"));
+  expect(x("chat")).toBeLessThan(x("render"));
+});
+it("tells a failure that is over from one that is tried again, and from a step that was off", () => {
+  const error = "Whisper stopped",
+    failed = [{ step: "transcribe", startedAt: 0, ms: 5, error }] as const,
+    speechless = [{ step: "transcribe", startedAt: 0, ms: 5, error: "No speech was detected." }],
+    edited = { status: "ready", revision: "a.mp4", outputs: [file("a.mp4")] } as const;
+  expect(said({}, "transcribe")).toBe("");
+  expect(said({ status: "failed", timeline: failed }, "transcribe")).toBe("failed");
+  expect(said({ status: "failed", timeline: failed, workerPending: true }, "transcribe")).toBe(
+    "slow",
+  );
+  expect(said({ steps: { ...steps, transcribe: null }, timeline: [] }, "transcribe")).toBe("off");
+  expect(said({ ...edited, timeline: speechless as Take["timeline"] }, "transcribe")).toBe("slow");
+  expect(said({ ...edited, timeline: failed, error }, "transcribe")).toBe("failed");
+  expect(said({ ...edited, timeline: failed, error }, "render")).toBe("");
+  // A good version from the chat ends an older failure, and a later failure still shows beside it.
+  for (const step of ["render", "silence"] as const) {
+    const timeline = [{ step, startedAt: 100, ms: 5, error }];
+    expect(said({ ...edited, timeline, editedAt: 200, workerPending: true }, "render")).toBe("");
+    expect(said({ ...edited, timeline, editedAt: 50 }, "render")).toBe("slow");
+    expect(said({ ...edited, timeline }, "render")).toBe("slow");
+  }
+  expect(said({ instagram: { status: "asked" } }, "instagram")).toBe("slow");
+  expect(said({ instagram: { status: "declined" } }, "instagram")).toBe("off");
 });

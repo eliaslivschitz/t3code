@@ -69,6 +69,13 @@ type ListItem =
 const VIEWER_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 const VIEWER_EXITING = FadeOut.duration(140).reduceMotion(ReduceMotion.System);
 
+/** The conversation of a take, opened on the canvas that shows what was made of it. */
+const takeOnCanvas = (environmentId: EnvironmentId, takeId: string) => ({
+  environmentId,
+  threadId: cameraThreadId(takeId),
+  studio: { feature: "video", at: takeId, env: environmentId },
+});
+
 /** The phone's take journal as a camera roll: every take, and whether the computer has it. */
 export function CameraTakesScreen() {
   const navigation = useNavigation();
@@ -218,16 +225,18 @@ function CameraTakesScreenInner() {
       { reportFailure: false },
     );
     const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));
-    if (appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))) {
-      openThread({ environmentId, threadId });
+    const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+    if (shell) {
+      if (shell.archivedAt === null) openThread(takeOnCanvas(environmentId, take.takeId));
+      else setViewing(take.takeId);
       return;
     }
     setOpening(take.takeId);
     void read
       .then((result) => {
         if (!navigation.isFocused()) return;
-        if (result._tag === "Success" && result.value.threadId) {
-          openThread({ environmentId, threadId: result.value.threadId });
+        if (result._tag === "Success" && result.value.threadId === threadId) {
+          openThread(takeOnCanvas(environmentId, take.takeId));
         } else {
           setViewing(take.takeId);
         }
@@ -705,11 +714,11 @@ function TakeViewer(props: {
                 label={gt`Open thread`}
                 onPress={() => {
                   const environmentId = shownEdit?.environmentId;
-                  if (!environmentId || !shownEdit.threadId) {
+                  if (!environmentId || shownEdit.threadId !== cameraThreadId(takeId)) {
                     setEditError({ takeId, message: gt`Not connected to the computer.` });
                     return;
                   }
-                  openThread({ environmentId, threadId: shownEdit.threadId });
+                  openThread(takeOnCanvas(environmentId, takeId));
                 }}
               />
             </View>

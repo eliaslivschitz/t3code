@@ -18,7 +18,8 @@ const openedThreadByRoute = new Map<string, string>();
 
 /**
  * Opens the page of a page-first thread, once per open, unless the thread waits on the reader;
- * Back returns to the chat. `thread` is null until it loads.
+ * Back returns to the chat. `thread` is null until it loads. `elsewhere` says that the thread was
+ * opened at another place of its own, so the page stays closed for the whole visit.
  */
 export function useOpenOnThreadPage(
   threadKey: string | null,
@@ -27,6 +28,7 @@ export function useOpenOnThreadPage(
     "opensOnPage" | "hasPendingApprovals" | "hasPendingUserInput"
   > | null,
   openPage: (() => void) | undefined,
+  elsewhere = false,
 ): void {
   const routeKey = useRoute().key;
   // A retained tab stays focused while another tab is shown.
@@ -39,11 +41,13 @@ export function useOpenOnThreadPage(
   const showPage = useEffectEvent(() => openPage?.());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- every way of opening a thread (list, sidebar, link, notification) lands on this screen, so it pushes the page once per open; later changes leave the reader's view alone
   useEffect(() => {
-    if (!focused || threadKey === null || opensOnPage === undefined || !canOpen) return;
+    if (!focused || threadKey === null) return;
+    if (elsewhere) openedThreadByRoute.set(routeKey, threadKey);
+    if (opensOnPage === undefined || !canOpen) return;
     if (openedThreadByRoute.get(routeKey) === threadKey) return;
     openedThreadByRoute.set(routeKey, threadKey);
     if (opensOnPage && !awaitingReader) showPage();
-  }, [focused, threadKey, opensOnPage, awaitingReader, canOpen, routeKey]);
+  }, [focused, threadKey, opensOnPage, awaitingReader, canOpen, routeKey, elsewhere]);
 }
 
 /** The page's menu switch: whether opening the thread lands on this page. */

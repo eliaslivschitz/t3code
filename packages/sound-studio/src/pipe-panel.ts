@@ -251,14 +251,16 @@ export class PipePanel implements Panel {
   private readonly desk: PipeDesk;
   private readonly tabs: readonly Tab[];
   private readonly views = new Map<string, TabView>();
-  private open = STATE.id;
+  private open: string;
   private head: HTMLElement | undefined;
   private pane: HTMLElement | undefined;
   private stop: (() => void) | undefined;
 
   constructor(desk: PipeDesk) {
     this.desk = desk;
-    this.tabs = [STATE, ...desk.pipe.tabs, CHECK];
+    // Both are about settings, and a canvas that is only followed has none.
+    this.tabs = desk.pipe.monitor ? desk.pipe.tabs : [STATE, ...desk.pipe.tabs, CHECK];
+    this.open = this.tabs[0]!.id;
   }
   get titles() {
     return this.tabs.map((t) => t.title).join(" · ");

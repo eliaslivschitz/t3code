@@ -50,6 +50,7 @@ import { readSidecar, writeSidecar } from "./edit/sidecar.ts";
 import { runVideo, type VideoRequest } from "./edit/video.ts";
 import { parseSrt } from "./edit/srt.ts";
 import { editedDownloadName, isInsideDirectory, parseEditSidecar } from "./editSidecar.ts";
+import { listTakeOutputs } from "./videoThreadPage.ts";
 
 type TakeId = typeof CameraTakeId.Type;
 
@@ -777,16 +778,42 @@ const make = Effect.gen(function* () {
     loggedStorageError,
   );
 
-  const list = Effect.fn("CameraTakes.list")(function* ({ limit }: CameraTakeListInput) {
+  const outputsOf = Effect.fn("CameraTakes.outputsOf")(
+    function* (record: CameraTakeRecord, current: string | null | undefined) {
+      const found = yield* Effect.tryPromise({
+        try: () => listTakeOutputs(record.path, Infinity),
+        catch: (cause) => new CameraTakeStorageError({ operation: "status", cause }),
+      });
+      const isCurrent = (file: string) =>
+        !!current && path.resolve(file).toLowerCase() === path.resolve(current).toLowerCase();
+      // Two folders can hold the same file name, so the edit that `revision` names goes first.
+      return found
+        .toSorted((left, right) => Number(isCurrent(right.path)) - Number(isCurrent(left.path)))
+        .map(({ path: file, fileName, sizeBytes }) => ({
+          key: path.relative(path.dirname(record.path), file).replaceAll("\\", "/"),
+          fileName,
+          sizeBytes,
+        }));
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not look for the edits of a take", cause).pipe(Effect.as(undefined)),
+    ),
+  );
+
+  const list = Effect.fn("CameraTakes.list")(function* ({ limit, takeId }: CameraTakeListInput) {
     // Another server of this computer follows its own takes, in conversations that are only there.
     const own = (yield* newestFirst).filter(
-      (record) => (record.environmentId ?? environmentId) === environmentId,
+      (record) =>
+        (record.environmentId ?? environmentId) === environmentId &&
+        (takeId === undefined || record.takeId === takeId),
     );
     return yield* Effect.forEach(
       own.slice(0, limit),
       Effect.fnUntraced(function* (record) {
         const note = yield* editNote(record);
         const editedAt = note?.outputPath && (yield* writtenAt(note.outputPath));
+        const worker = yield* workerNote(record);
+        const outputs = takeId && (yield* outputsOf(record, note?.outputPath));
         return {
           takeId: record.takeId,
           threadId: cameraThreadId(record.takeId),
@@ -799,7 +826,9 @@ const make = Effect.gen(function* () {
           error: note?.error ?? null,
           ...(note?.outputPath ? { revision: path.basename(note.outputPath) } : {}),
           ...(editedAt ? { editedAt } : {}),
-          timeline: (yield* workerNote(record))?.timeline ?? [],
+          ...(outputs ? { outputs } : {}),
+          timeline: worker?.timeline ?? [],
+          workerPending: !isSettled(worker, record.steps ?? DEFAULT_CAMERA_TAKES_SETTINGS),
         } satisfies Omit<CameraTakeRun, "instagram">;
       }, loggedStorageError),
       { concurrency: 8 },

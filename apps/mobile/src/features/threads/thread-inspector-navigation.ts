@@ -1,6 +1,7 @@
 import { StackActions, useNavigation, type NavigationState } from "@react-navigation/native";
 import { createContext, use } from "react";
 
+import type { ThreadStudioRequest } from "@t3tools/client-runtime/studio/thread";
 import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
 
 import { useWorkspacePaneState } from "../layout/adaptive-workspace-context";
@@ -93,11 +94,15 @@ export function useReturnToThread() {
     );
 }
 
+interface ThreadDestination {
+  readonly environmentId: string;
+  readonly threadId: string;
+  /** Opens Studio inside the thread, at this place. */
+  readonly studio?: ThreadStudioRequest;
+}
+
 /** Goes back to `thread` when it is the nearest thread route, so it is not stacked twice. */
-export function openThreadAction(
-  state: NavigationState | undefined,
-  thread: { readonly environmentId: string; readonly threadId: string },
-) {
+export function openThreadAction(state: NavigationState | undefined, thread: ThreadDestination) {
   return isNearestThreadRoute(state, thread)
     ? StackActions.popTo("Thread", thread, { merge: true })
     : StackActions.push("Thread", thread);
@@ -105,7 +110,7 @@ export function openThreadAction(
 
 export function useOpenThread() {
   const navigation = useNavigation();
-  return (thread: { readonly environmentId: string; readonly threadId: string }) =>
+  return (thread: ThreadDestination) =>
     navigation.dispatch(openThreadAction(navigation.getState(), thread));
 }
 

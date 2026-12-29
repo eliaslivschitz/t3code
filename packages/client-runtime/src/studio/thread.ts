@@ -1,19 +1,25 @@
-import { isCameraThread } from "@t3tools/contracts/cameraTakes";
+import { CAMERA_THREAD_PREFIX, isCameraThread } from "@t3tools/contracts/cameraTakes";
 import { isStudioThread } from "@t3tools/contracts/studioCanvases";
 
 import type { StudioPlace } from "./protocol.ts";
 
 export type ThreadStudioRequest = Partial<StudioPlace>;
 
-/**
- * Whether Studio itself opens inside this chat. Any other chat has only a canvas of its own
- * settings, so shortcuts to the pipelines never open there.
- */
-export const hostsStudio = (threadId: string, place?: ThreadStudioRequest) =>
-  isStudioThread(threadId) || (isCameraThread(threadId) && place?.feature === "camera");
+const takeOf = (cameraThreadId: string) => cameraThreadId.slice(CAMERA_THREAD_PREFIX.length);
 
 /**
- * Picks the Studio destination when opening Studio from inside a thread.
+ * Whether Studio itself opens inside this chat. The chat of a video has the canvas of that video
+ * and the settings of the camera. Any other chat has only a canvas of its own settings, so
+ * shortcuts to the pipelines never open there.
+ */
+export const hostsStudio = (threadId: string, place?: ThreadStudioRequest) =>
+  isStudioThread(threadId) ||
+  (isCameraThread(threadId) &&
+    (place?.feature === "camera" || (place?.feature === "video" && place.at === takeOf(threadId))));
+
+/**
+ * Picks the Studio destination when opening Studio from inside a thread. The chat of a video always
+ * comes back to that video, also after a visit to the settings of the camera.
  * Regular threads open the canvas of their own settings and nothing else.
  */
 export function defaultThreadStudioPlace(input: {
@@ -21,15 +27,16 @@ export function defaultThreadStudioPlace(input: {
   readonly env?: string | undefined;
   readonly lastPlace?: ThreadStudioRequest | undefined;
 }): ThreadStudioRequest {
+  if (isCameraThread(input.threadId)) {
+    const at = takeOf(input.threadId);
+    return { feature: "video", at, ...(input.env ? { env: input.env } : {}) };
+  }
   const env = input.env ?? input.lastPlace?.env;
-  if (!isStudioThread(input.threadId) && !isCameraThread(input.threadId)) {
+  if (!isStudioThread(input.threadId)) {
     return { feature: "thread", at: input.threadId, ...(env ? { env } : {}) };
   }
   if (input.lastPlace?.feature) {
     return { ...input.lastPlace, ...(env ? { env } : {}) };
-  }
-  if (isCameraThread(input.threadId)) {
-    return { feature: "camera", ...(env ? { env } : {}) };
   }
   return env ? { env } : {};
 }

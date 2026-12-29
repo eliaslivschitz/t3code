@@ -3,14 +3,14 @@ import type { StudioTopics } from "@t3tools/client-runtime/studio/protocol";
 import { button, clock, complain, count, fill, h, iconButton, megabytes } from "../dom.ts";
 import type { Tab } from "../pipe-panel.ts";
 import type { PipeDesk, Run, Values } from "../pipe.ts";
-import { at, CONTENT, STEPS, type Step } from "./camera-steps.ts";
+import { at, STEPS, titleOfStep, type Step } from "./camera-steps.ts";
 
 /** A video, and the computer that has it. */
 type Take = StudioTopics["camera.takes"]["data"][number] & { readonly env: string };
-type Say = Run["says"] extends ReadonlyMap<string, infer S> ? S : never;
+export type Say = Run["says"] extends ReadonlyMap<string, infer S> ? S : never;
 
-const LIMIT = 30,
-  WHEN = new Intl.DateTimeFormat("he", {
+const LIMIT = 30;
+export const WHEN = new Intl.DateTimeFormat("he", {
     day: "numeric",
     month: "numeric",
     hour: "2-digit",
@@ -27,7 +27,7 @@ const LIMIT = 30,
   };
 type PostStatus = NonNullable<Take["instagram"]>["status"];
 /** What the post of a video waits for, or how it ended. */
-const POST: Readonly<Record<PostStatus, Say>> = {
+export const POST: Readonly<Record<PostStatus, Say>> = {
   waiting: ["מחכה שהשלבים יסתיימו", ""],
   writing: ["הטקסט עוד נכתב", ""],
   asked: ["מחכה לאישור שלך", "slow"],
@@ -48,17 +48,16 @@ const REASONS: readonly (readonly [RegExp, string])[] = [
   [/stopped in the middle/, "המחשב נעצר באמצע בכל ניסיון, אז הוא הפסיק לנסות"],
   [/Vibe|Whisper/, "התמלול במחשב לא עבד"],
 ];
-const known = (text: string) => REASONS.find(([reason]) => reason.test(text))?.[1],
+export const known = (text: string) => REASONS.find(([reason]) => reason.test(text))?.[1],
   reason = (text: string) => known(text) ?? text,
-  works = ({ status }: Take) => !["transcribed", "ready", "failed"].includes(status),
+  lasted = (ms: number) => (ms < 60_000 ? `${count(ms / 1000)} שניות` : `${clock(ms / 1000)} דקות`);
+const works = ({ status }: Take) => !["transcribed", "ready", "failed"].includes(status),
   /** One that failed may still get its second try, and an agent starts a moment after the steps. */
   moves = (take: Take) =>
     works(take) ||
     take.status === "failed" ||
     take.agentStarted === false ||
-    (take.instagram !== null && POST_MOVES.includes(take.instagram.status)),
-  lasted = (ms: number) => (ms < 60_000 ? `${count(ms / 1000)} שניות` : `${clock(ms / 1000)} דקות`),
-  titleOf = (step: string) => CONTENT.find((d) => d.type === step)!.title;
+    (take.instagram !== null && POST_MOVES.includes(take.instagram.status));
 
 /** How the video was handled, next to what the canvas would do with it now. */
 function differences({ steps }: Take, now: Values) {
@@ -68,7 +67,7 @@ function differences({ steps }: Take, now: Values) {
       today = now[at(step)] ?? null;
     if (equalJson(then, today)) return [];
     const how = today === null ? "היה אז, ועכשיו לא" : then === null ? "לא היה אז" : "הוגדר אחרת";
-    return [`${titleOf(step)}: ${how}`];
+    return [`${titleOfStep(step)}: ${how}`];
   });
 }
 /** Lights the way of a video from its upload on. Nobody kept with which pipeline it was filmed. */

@@ -284,6 +284,15 @@ export const CameraTakePost = Schema.Struct({
 });
 export type CameraTakePost = typeof CameraTakePost.Type;
 
+/** An edited or split-off video that lies beside its take. */
+export const CameraTakeOutput = Schema.Struct({
+  /** Its place in the take's folder, such as `edits/clip_edit-1.mp4`. Never an absolute path. */
+  key: Schema.String,
+  fileName: Schema.String,
+  sizeBytes: NonNegativeInt,
+});
+export type CameraTakeOutput = typeof CameraTakeOutput.Type;
+
 /** What happened to one take. Never holds its transcript: clients read the list every few seconds. */
 export const CameraTakeRun = Schema.Struct({
   takeId: CameraTakeId,
@@ -301,7 +310,14 @@ export const CameraTakeRun = Schema.Struct({
   revision: Schema.optionalKey(Schema.String),
   /** When that file was finished, by the steps, by the agent or by hand. */
   editedAt: Schema.optionalKey(NonNegativeInt),
+  /**
+   * Every video made from the take, with the file that `revision` names first and then the newest.
+   * Only a request for one take looks for them, so absent means that nobody looked.
+   */
+  outputs: Schema.optionalKey(Schema.Array(CameraTakeOutput)),
   timeline: ForwardCompatibleArray(CameraTakeStepRun),
+  /** Whether the computer still has steps to run or to try again. Absent from an older server. */
+  workerPending: Schema.optionalKey(Schema.Boolean),
   /** Whether the agent got its message. Absent when the take has no agent step. */
   agentStarted: Schema.optionalKey(Schema.Boolean),
   /** Null when nothing was asked to be posted, and from a server that does not post. */
@@ -313,6 +329,8 @@ export type CameraTakeRun = typeof CameraTakeRun.Type;
 
 export const CameraTakeListInput = Schema.Struct({
   limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 })),
+  /** Only this take. An older server ignores it and answers with its newest takes. */
+  takeId: Schema.optionalKey(CameraTakeId),
 });
 export type CameraTakeListInput = typeof CameraTakeListInput.Type;
 

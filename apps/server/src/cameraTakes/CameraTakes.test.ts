@@ -497,8 +497,44 @@ describe("CameraTakes", () => {
           revision: NodePath.basename(captioned),
           editedAt: expect.any(Number),
           timeline: [],
+          workerPending: expect.any(Boolean),
         },
       ]);
+
+      // A second take makes this one no longer the newest, and its name begins the same.
+      const stem = NodePath.basename(source, ".mp4");
+      const later = yield* cameraTakes.createUploadUrl(
+        input({ takeId: "take-0105-abcd", fileName: `${stem}_2.mp4` }),
+      );
+      const laterClaims = yield* cameraTakes.validateToken(tokenOf(later.relativeUrl));
+      const second = yield* cameraTakes.appendChunk(laterClaims!, 0, Stream.make(bytes));
+      const secondSource = second.ok ? second.state.path! : "";
+      const folder = NodePath.dirname(source);
+      expect(secondSource).toBe(NodePath.join(folder, `${stem}_2.mp4`));
+      const edits = NodePath.join(folder, "edits");
+      NodeFS.mkdirSync(edits, { recursive: true });
+      const write = (file: string, day: number) => {
+        NodeFS.writeFileSync(file, bytes);
+        NodeFS.utimesSync(file, day, day);
+      };
+      write(captioned, 100);
+      write(NodePath.join(edits, NodePath.basename(captioned)), 400);
+      write(NodePath.join(edits, `${stem}_short.mp4`), 300);
+      write(NodePath.join(edits, `${stem.toUpperCase()}_LONG.mp4`), 200);
+      write(NodePath.join(edits, `${stem}_preview-1.mp4`), 500);
+      write(NodePath.join(edits, `._caption_${stem}.mp4`), 500);
+      write(secondSource.replace(/\.mp4$/u, "_edit-1.mp4"), 500);
+      write(NodePath.join(edits, `${stem.toUpperCase()}_2_EDIT-2.mp4`), 500);
+      const [only, ...rest] = yield* cameraTakes.list({ limit: 1, takeId: "take-0005-abcd" });
+      expect(rest).toEqual([]);
+      expect(only?.takeId).toBe("take-0005-abcd");
+      expect(only?.outputs?.map((output) => output.key)).toEqual([
+        NodePath.basename(captioned),
+        `edits/${NodePath.basename(captioned)}`,
+        `edits/${stem}_short.mp4`,
+        `edits/${stem.toUpperCase()}_LONG.mp4`,
+      ]);
+      expect(yield* cameraTakes.list({ limit: 5, takeId: "take-9999-none" })).toEqual([]);
       const file = yield* cameraTakes.editedFile("take-0005-abcd");
       expect(file.fileName.endsWith(".mp4")).toBe(true);
 

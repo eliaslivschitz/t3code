@@ -219,28 +219,48 @@ ${extraStyles}
 </html>`;
 }
 
-export async function listTakeOutputs(videoPath: string): Promise<Array<VideoPageOutput>> {
+const TAKE_NOTE = ".t3take.json";
+const withoutExtension = (name: string) => NodePath.basename(name, NodePath.extname(name));
+
+async function namesIn(folder: string): Promise<Array<string>> {
+  try {
+    return await NodeFSP.readdir(folder);
+  } catch (cause) {
+    // No folder means no files. Any other failure is not an answer.
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw cause;
+  }
+}
+
+export async function listTakeOutputs(
+  videoPath: string,
+  limit = MAX_OUTPUTS,
+): Promise<Array<VideoPageOutput>> {
   const dir = NodePath.dirname(videoPath);
-  const stem = NodePath.basename(videoPath, NodePath.extname(videoPath));
+  const stem = withoutExtension(videoPath).toLowerCase();
   const editsDir = NodePath.join(dir, "edits");
   const candidates: Array<VideoPageOutput & { readonly modifiedAt: number }> = [];
+  const beside = await namesIn(dir);
+  const takes = beside
+    .filter((name) => name.endsWith(TAKE_NOTE))
+    .map((name) => name.slice(0, -TAKE_NOTE.length));
+  // "clip (2)" begins with "clip" too, and its files are not those of "clip".
+  const longer = takes
+    .map((name) => withoutExtension(name).toLowerCase())
+    .filter((other) => other !== stem && other.startsWith(stem));
   const normalizedVideoPath = NodePath.resolve(videoPath).toLowerCase();
   for (const folder of [editsDir, dir]) {
-    let entries: string[];
-    try {
-      entries = await NodeFSP.readdir(folder);
-    } catch {
-      continue;
-    }
+    const entries = folder === dir ? beside : await namesIn(folder);
     // Files an agent named itself still belong to the take when it is the folder's only one.
-    const isOnlyTake =
-      folder === dir && entries.filter((name) => name.endsWith(".t3take.json")).length === 1;
+    const isOnlyTake = folder === dir && takes.length === 1;
     for (const name of entries) {
       if (!name.toLowerCase().endsWith(".mp4") || name.startsWith("._")) continue;
       if (name.includes("_preview-")) continue;
       const fullPath = NodePath.join(folder, name);
       if (NodePath.resolve(fullPath).toLowerCase() === normalizedVideoPath) continue;
-      if (!isOnlyTake && !name.startsWith(stem)) continue;
+      const lowerName = name.toLowerCase();
+      if (!isOnlyTake && !lowerName.startsWith(stem)) continue;
+      if (longer.some((other) => lowerName.startsWith(other))) continue;
       try {
         const stat = await NodeFSP.stat(fullPath);
         if (!stat.isFile()) continue;
@@ -256,8 +276,12 @@ export async function listTakeOutputs(videoPath: string): Promise<Array<VideoPag
     }
   }
   return candidates
-    .toSorted((left, right) => right.modifiedAt - left.modifiedAt)
-    .slice(0, MAX_OUTPUTS)
+    .toSorted(
+      (left, right) =>
+        right.modifiedAt - left.modifiedAt ||
+        (left.path < right.path ? -1 : Number(left.path > right.path)),
+    )
+    .slice(0, limit)
     .map(({ fileName, path, sizeBytes }) => ({ fileName, path, sizeBytes }));
 }
 

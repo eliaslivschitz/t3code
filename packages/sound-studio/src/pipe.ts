@@ -9,7 +9,9 @@ import type {
 import type { Voice } from "./app.ts";
 import { sameCanvas } from "./bind.ts";
 import {
+  COLUMN,
   fits,
+  ROW,
   sameWire,
   wireKey,
   type BoardNode,
@@ -233,6 +235,16 @@ export interface Pipe {
    * else: no other pipelines, no ready-made or saved canvases and no steps of one's own.
    */
   readonly alone?: true;
+  /**
+   * Follows what happens to one thing, such as a video, on a canvas that has no settings and so
+   * nothing to save. Runs only while the canvas is on screen. `show` gets the whole canvas each
+   * time, and `say` why there is nothing newer to show. Answers how to stop.
+   */
+  monitor?(
+    desk: PipeDesk,
+    show: (graph: Graph, run: Run) => void,
+    say: (text: string) => void,
+  ): () => void;
 }
 
 /**
@@ -251,7 +263,21 @@ function place(next: Graph, old: Graph) {
   return all;
 }
 
-/** Whether this kit has every card and every wire of a canvas. */
+/** Puts new cards at the end of their row, which is on the left, and leaves the others alone. */
+function beside(next: Graph, old: Graph) {
+  const placed = next.nodes.filter((n) => old.nodes.some((o) => o.id === n.id)),
+    fedBy = (id: string) => next.wires.find((w) => w.to === id)?.from;
+  for (const n of next.nodes) {
+    if (placed.includes(n)) continue;
+    const from = fedBy(n.id),
+      row = placed.filter((o) => fedBy(o.id) === from),
+      above = placed.find((o) => o.id === from);
+    n.x = row.length ? Math.min(...row.map((o) => o.x)) - COLUMN : (above?.x ?? 0);
+    n.y = row.length ? Math.max(...row.map((o) => o.y)) : (above?.y ?? 0) + ROW;
+    placed.push(n);
+  }
+  return next;
+}
 
 interface Kept {
   readonly graph: Graph;
@@ -291,7 +317,11 @@ export class PipeDesk extends PipeEdit implements Desk {
   private readonly shelf: Shelf;
   readonly store: Store;
   private readonly stops: (() => void)[] = [];
-  private trouble: Refusal | undefined;
+  private trouble: { readonly message: string } | undefined;
+  private onScreen = false;
+  private unwatch: (() => void) | undefined;
+  /** A person moved cards of a canvas that is only followed, so they stay where they are. */
+  private byHand = false;
   /** Only metadata for the open canvas. Never retain settings, voice samples or chat text here. */
   readonly sourcesNow = new Map<Source, { at: number; error?: string }>();
   private openedByDefault: { id: string; env?: string | undefined } | undefined;
@@ -394,6 +424,8 @@ export class PipeDesk extends PipeEdit implements Desk {
     this.capture?.cancel();
     const turn = ++this.turn;
     for (const stop of this.stops.splice(0)) stop();
+    this.unwatch?.();
+    this.byHand = false;
     this.begin = undefined;
     this.sourcesNow.clear();
     this.base = undefined;
@@ -446,6 +478,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     this.trouble = undefined;
     this.see.forget();
     this.sourcesNow.clear();
+    this.monitor();
     for (const topic of this.pipe.topics ?? [])
       this.stops.push(
         this.server.watch(
@@ -501,6 +534,51 @@ export class PipeDesk extends PipeEdit implements Desk {
         ),
       );
     }
+  }
+
+  /** Follows what a canvas without settings is about, from now on or no longer. */
+  private monitor() {
+    this.unwatch?.();
+    this.unwatch = undefined;
+    const { turn } = this;
+    if (!this.onScreen || !this.begin || !this.doc) return;
+    this.unwatch = this.pipe.monitor?.(
+      this,
+      (graph, run) => {
+        if (turn === this.turn) this.follows(graph, run);
+      },
+      (text) => {
+        if (turn !== this.turn) return;
+        this.trouble = { message: text };
+        this.refresh();
+      },
+    );
+  }
+  /** News of what is followed. Only other cards or wires change where things stand. */
+  private follows(next: Graph, run: Run) {
+    const { board, shell } = this,
+      old = board.graph,
+      fresh = structuredClone(next),
+      same =
+        place(next, old) &&
+        next.nodes.length === old.nodes.length &&
+        next.wires.length === old.wires.length;
+    this.trouble = undefined;
+    if (same) {
+      for (const n of old.nodes) n.params = next.nodes.find((o) => o.id === n.id)!.params;
+      return this.look(run);
+    }
+    this.run = run;
+    this.byHand ||= board.canUndo;
+    board.open(this.byHand ? beside(next, old) : fresh);
+    if (!this.byHand) board.tidy(shell.canvas.height, false);
+    if (!old.nodes.length) {
+      const across = board.graph.nodes.map((n) => n.x);
+      // A card alone in its row is wider, and only `fit` knows that. Two columns are readable whole.
+      if (Math.max(...across) - Math.min(...across) <= COLUMN) shell.canvas.fit();
+      else shell.canvas.begin();
+    }
+    this.refresh();
   }
 
   /** Empties the canvas. A draft of it stays on this device, and is back when the place is. */
@@ -611,11 +689,15 @@ export class PipeDesk extends PipeEdit implements Desk {
   shown() {
     if (this.pipe.voices && !this.loadingVoices) void this.hearVoices();
     this.settleView();
+    this.onScreen = true;
+    this.monitor();
     this.pictures?.look(true);
   }
   left() {
     this.capture?.cancel();
     if (this.run?.stop) this.look(undefined);
+    this.onScreen = false;
+    this.monitor();
     this.pictures?.look(false);
   }
   /** Looked up each time, because the sound canvas may have recorded another one meanwhile. */
@@ -855,6 +937,7 @@ export class PipeDesk extends PipeEdit implements Desk {
       if (at !== this.doc || env !== this.place) void this.openDoc({ id: at, env });
       return;
     }
+    if (this.pipe.monitor) return this.shell.show(at);
     const link = this.pipe.docs?.opens?.(at, env ?? this.server.env);
     if (link !== undefined) {
       this.wanted = undefined;
@@ -1168,7 +1251,8 @@ export class PipeDesk extends PipeEdit implements Desk {
     return [
       this.lacks(node) === undefined ? undefined : builder(this, id),
       this.about(node).below?.(node, this),
-      this.board.graph.wires.some((w) => w.from === id) &&
+      !this.pipe.monitor &&
+        this.board.graph.wires.some((w) => w.from === id) &&
         button("בדיקת חיבורים מכאן", "tidy", () => this.trace(id), { class: "b quiet" }),
     ];
   }
@@ -1179,6 +1263,7 @@ export class PipeDesk extends PipeEdit implements Desk {
   /** Said on the empty canvas of a feature with many, once it is known what there is to open. */
   get none() {
     if (this.gone) return this.pipe.docs?.gone;
+    if (this.pipe.monitor && !this.board.graph.nodes.length) return this.standing()[0];
     return this.docs && !this.sources.length ? this.pipe.docs?.none : undefined;
   }
   /** A link of a chain can trade places, and a loose card can join it, without pulling wires. */
@@ -1231,6 +1316,11 @@ export class PipeDesk extends PipeEdit implements Desk {
       ? `${here.label} לא מחובר`
       : "אין עכשיו חיבור לאף מחשב";
   }
+  /** How a canvas that is only followed stands, in a few words. */
+  private standing(): readonly [text: string, tone: "" | "warn"] {
+    const amiss = this.trouble?.message ?? this.away;
+    return amiss === undefined ? [this.run?.title ?? "טוען", ""] : [amiss, "warn"];
+  }
   get saveAction() {
     const away = this.away;
     const blocked = away
@@ -1247,6 +1337,11 @@ export class PipeDesk extends PipeEdit implements Desk {
   }
   bar(): Bar {
     if (this.capture) return this.capture.bar;
+    if (this.pipe.monitor) {
+      const { label, icon } = this.main ?? { label: this.pipe.tabs[0]!.title, icon: "words" },
+        [text, tone] = this.standing();
+      return { inspect: undefined, go: { label, icon }, time: "", text, tone, second: "" };
+    }
     const { main, away, saveAction } = this,
       { problems, warnings } = this.reading,
       headline = this.base ? (this.pipe.headline?.(this.reading.values, this.see) ?? "") : "",
@@ -1310,6 +1405,8 @@ export class PipeDesk extends PipeEdit implements Desk {
   }
   go() {
     if (this.capture) return this.capture.finish();
+    if (this.pipe.monitor)
+      return this.main ? this.main.run(this) : this.openTab(this.pipe.tabs[0]!.id);
     if (
       this.main &&
       (this.main.stopping?.(this) ||
@@ -1404,8 +1501,10 @@ class PipeFace implements Face {
     return this.desk.still(id) !== undefined;
   }
   get banner() {
-    const { run } = this.desk;
-    return run && { text: run.title, close: () => this.desk.look(undefined) };
+    const { run, pipe } = this.desk;
+    // A canvas that is only followed has nothing else to show.
+    if (!run || pipe.monitor) return undefined;
+    return { text: run.title, close: () => this.desk.look(undefined) };
   }
   get none() {
     return this.desk.none;

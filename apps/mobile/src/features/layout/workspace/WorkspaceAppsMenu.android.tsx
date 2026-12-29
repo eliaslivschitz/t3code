@@ -72,6 +72,7 @@ function WorkspaceAppsMenuPortal(
     labels: {
       beads: gt`Beads`,
       camera: nativeCamera ? gt`Camera` : undefined,
+      cameraTakes: nativeCamera ? gt`Video Gallery` : undefined,
       sound: gt`Studio`,
       webapps: isAndroidControlAvailable() ? gt`Web apps` : undefined,
       usage: gt`Usage limits`,

@@ -51,10 +51,6 @@ it("opens only the thread's own settings from an ordinary thread", () => {
     at: "abc-123",
     env: "pc",
   });
-  expect(defaultThreadStudioPlace({ threadId: "camera:take:clip-1", env: "pc" })).toEqual({
-    feature: "camera",
-    env: "pc",
-  });
   expect(defaultThreadStudioPlace({ threadId: "studio:canvas-1", env: "pc" })).toEqual({
     env: "pc",
   });
@@ -69,6 +65,17 @@ it("opens only the thread's own settings from an ordinary thread", () => {
     at: "abc-123",
     env: "pc",
   });
+});
+
+it("comes back to the video of a camera chat, whatever its canvas showed last", () => {
+  for (const lastPlace of [
+    undefined,
+    { feature: "camera", env: "pc" },
+    { feature: "video", at: "clip-2", env: "vps" },
+  ])
+    expect(
+      defaultThreadStudioPlace({ threadId: "camera:take:clip-1", env: "pc", lastPlace }),
+    ).toEqual({ feature: "video", at: "clip-1", env: "pc" });
 });
 
 it("distinguishes standalone, fallback-embedded, and composer-embedded mobile safe-area insets", () => {

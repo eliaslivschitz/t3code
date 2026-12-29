@@ -351,6 +351,7 @@ export const CONTENT: readonly NodeDef[] = [
     ],
   }),
 ];
+export const titleOfStep = (step: string) => CONTENT.find((d) => d.type === step)!.title;
 
 const card = (type: string, params: BoardNode["params"]): BoardNode => ({
   id: type,

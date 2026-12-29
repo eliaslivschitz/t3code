@@ -788,6 +788,21 @@ function ThreadDetailBody(
     const frame = requestAnimationFrame(() => composerEditorRef.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
+  const { onCloseStudio } = props;
+  const studioShown = onCloseStudio !== undefined;
+  const writeAfterStudio = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native editor can take the focus only once the canvas is gone and the chat is on screen
+  useEffect(() => {
+    if (studioShown || !writeAfterStudio.current) return;
+    writeAfterStudio.current = false;
+    const frame = requestAnimationFrame(() => composerEditorRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [studioShown, composerEditorRef]);
+  // The canvas of a video leads to the chat to ask for an edit, so writing can start right away.
+  const closeVideoStudio = () => {
+    writeAfterStudio.current = true;
+    onCloseStudio?.();
+  };
   const listRef = useRef<LegendListRef>(null);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
     null,
@@ -2038,7 +2053,9 @@ function ThreadDetailBody(
         >
           <ThreadStudio
             params={props.studioPlace}
-            onClose={props.onCloseStudio}
+            onClose={
+              props.studioPlace?.feature === "video" ? closeVideoStudio : props.onCloseStudio
+            }
             publish={props.publishStudio}
             bottomCovered
           />

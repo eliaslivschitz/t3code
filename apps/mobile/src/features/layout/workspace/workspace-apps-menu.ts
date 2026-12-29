@@ -7,6 +7,7 @@ export type WorkspaceAppId =
   | "whatsapp"
   | "projects"
   | "camera"
+  | "cameraTakes"
   | "sound"
   | "webapps"
   | "beads"
@@ -17,6 +18,7 @@ export type WorkspaceAppIcon =
   | "whatsapp"
   | "folder"
   | "camera"
+  | "play.fill"
   | "waveform"
   | "globe"
   | "circle.inset.filled"
@@ -78,6 +80,7 @@ export function isWorkspaceAppId(value: string): value is WorkspaceAppId {
     value === "whatsapp" ||
     value === "projects" ||
     value === "camera" ||
+    value === "cameraTakes" ||
     value === "sound" ||
     value === "webapps" ||
     value === "beads" ||
@@ -89,6 +92,7 @@ export function isWorkspaceAppId(value: string): value is WorkspaceAppId {
 const WORKSPACE_APP_ROUTES = {
   projects: "ProjectDirectory",
   camera: "Camera",
+  cameraTakes: "CameraTakes",
 } as const;
 
 /** Apps that open a full-screen route instead of a workspace tab. */
@@ -102,7 +106,7 @@ export function workspaceAppRoute(app: keyof typeof WORKSPACE_APP_ROUTES) {
 
 export function buildWorkspaceAppEntries(input: {
   /**
-   * `camera` is set only where its native module is built in (Android). `sound` is the studio.
+   * `camera` and `cameraTakes` are set only where the native camera is built in (Android). `sound` is the studio.
    * `webapps` is set only where the Android control module is built in (T3Code+ Android).
    * `projects` is omitted where Projects already lives in the header or split pane; `settings`
    * is included from the workspace dock now that Settings is hosted inside Apps.
@@ -112,6 +116,7 @@ export function buildWorkspaceAppEntries(input: {
     readonly beads: string;
     readonly usage?: string;
     readonly camera?: string;
+    readonly cameraTakes?: string;
     readonly sound?: string;
     readonly webapps?: string;
     readonly settings?: string;
@@ -142,6 +147,16 @@ export function buildWorkspaceAppEntries(input: {
             id: "camera" as const,
             title: input.labels.camera,
             icon: "camera" as const,
+            selected: false,
+          },
+        ]
+      : []),
+    ...(input.labels.cameraTakes
+      ? [
+          {
+            id: "cameraTakes" as const,
+            title: input.labels.cameraTakes,
+            icon: "play.fill" as const,
             selected: false,
           },
         ]
@@ -201,6 +216,7 @@ export function buildWorkspaceAppMenuActions(input: {
     readonly beads: string;
     readonly usage?: string;
     readonly camera?: string;
+    readonly cameraTakes?: string;
     readonly sound?: string;
     readonly webapps?: string;
     readonly settings?: string;

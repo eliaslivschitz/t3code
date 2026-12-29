@@ -6,6 +6,7 @@ import { report } from "./panel.ts";
 import { pipeFeature } from "./pipe.ts";
 import { Server } from "./server.ts";
 import { thread } from "./features/thread.ts";
+import { video } from "./features/video.ts";
 import { Shell, type Elsewhere, type Feature, type Listed } from "./shell.ts";
 import { Store } from "./store.ts";
 import workerSource from "studio:worker";
@@ -32,6 +33,7 @@ for (const pipe of [...PIPES, ...OF_DEVICE])
       features.push(pipeFeature(pipe, server, store));
   }
 if (server?.has("thread.save")) features.push(pipeFeature(thread, server, store));
+if (server?.has("camera.takes")) features.push(pipeFeature(video, server, store));
 
 const last = await store.get<string>("feature"),
   shell = new Shell(

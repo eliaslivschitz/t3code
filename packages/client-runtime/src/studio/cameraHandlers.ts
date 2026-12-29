@@ -4,7 +4,14 @@ import * as Schema from "effect/Schema";
 
 import type { StudioCameraOps, StudioCameraTopics } from "./cameraProtocol.ts";
 import { Changes, follow, JsonValue, Paths, valueOf } from "./coreHandlers.ts";
-import type { Emit, OpHandlers, StudioCall, StudioHost, TopicHandlers } from "./host.ts";
+import {
+  StudioError,
+  type Emit,
+  type OpHandlers,
+  type StudioCall,
+  type StudioHost,
+  type TopicHandlers,
+} from "./host.ts";
 
 const hasPhone = (host: StudioHost) => host.phone !== undefined;
 const hasCamera = (host: StudioHost) => host.phone?.camera !== undefined;
@@ -38,8 +45,12 @@ function followPhone<Data>(host: StudioHost, read: () => Promise<Data>, emit: Em
 /** With nothing in work only a new video changes the list, and each answer holds all the prompts. */
 const WORKING_MS = 5_000,
   QUIET_MS = 20_000;
-const inWork = ({ status }: CameraTakeRun) =>
-  status !== "transcribed" && status !== "ready" && status !== "failed";
+/** Steps of a post that go on without the owner. The others wait for them, or are over. */
+const POSTING: readonly string[] = ["writing", "approved", "uploading"];
+const inWork = ({ status, workerPending, instagram }: CameraTakeRun) =>
+  workerPending === true ||
+  (status !== "transcribed" && status !== "ready" && status !== "failed") ||
+  (instagram !== null && POSTING.includes(instagram.status));
 
 /** Reads the list again and again, for as long as somebody looks at it. */
 function followTakes(
@@ -57,6 +68,11 @@ function followTakes(
         () => host.registry.refresh(takes),
         list?.some(inWork) ? WORKING_MS : QUIET_MS,
       );
+    // An older server does not know the filter and answers with another video.
+    if (input.takeId !== undefined && list?.some((take) => take.takeId !== input.takeId)) {
+      emit.lose(new StudioError("outdated", "That computer cannot show one video"));
+      return null;
+    }
     return list;
   });
   return () => {

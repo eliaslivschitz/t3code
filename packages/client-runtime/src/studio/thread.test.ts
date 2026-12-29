@@ -29,6 +29,27 @@ it("never redirects a shortcut into another server, draft, inspector, ordinary o
   }
   expect(studioThread(undefined, place)).toBeUndefined();
 });
+it("opens in the chat of a video only that video and the settings of the camera", () => {
+  const threadId = "camera:take:clip-one";
+  const open = (place: object) =>
+    studioThread(
+      { index: 0, routes: [{ name: "Thread", params: { environmentId: "pc", threadId } }] },
+      place,
+    )?.studio;
+  expect(open({ feature: "camera" })).toEqual({ feature: "camera", env: "pc" });
+  expect(open({ feature: "video", at: "clip-one", env: "pc" })).toEqual({
+    feature: "video",
+    at: "clip-one",
+    env: "pc",
+  });
+  for (const elsewhere of [
+    { feature: "video" },
+    { feature: "video", at: "clip-two" },
+    { feature: "video", at: "clip-one", env: "vps" },
+    { feature: "dictation" },
+  ])
+    expect(open(elsewhere)).toBeUndefined();
+});
 it("comes back to the newest studio chat until it is archived", () => {
   const thread = (id: string, environmentId: string, day: number, archivedAt: string | null) => ({
     id,

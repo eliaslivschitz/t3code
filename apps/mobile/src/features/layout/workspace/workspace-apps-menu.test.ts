@@ -7,6 +7,7 @@ import {
   deriveWorkspaceTabAnchorRect,
   isWorkspaceAppId,
   isWorkspaceRouteApp,
+  workspaceAppRoute,
 } from "./workspace-apps-menu";
 import {
   NAVIGATION_TAB_ORDER,
@@ -131,6 +132,36 @@ describe("workspace apps menu", () => {
         settingsOpen: false,
       }).map((entry) => entry.id),
     ).toEqual(["whatsapp", "projects", "camera", "beads", "usage"]);
+  });
+
+  it("lists the Video Gallery between Camera and Studio and opens it as a route", () => {
+    const labels = { beads: "Beads", camera: "Camera", sound: "Studio" };
+    const entries = buildWorkspaceAppEntries({
+      labels: { ...labels, cameraTakes: "Video Gallery" },
+      selectedTab: "threads",
+      settingsOpen: false,
+    });
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "whatsapp",
+      "camera",
+      "cameraTakes",
+      "sound",
+      "beads",
+    ]);
+    expect(entries[2]).toEqual({
+      id: "cameraTakes",
+      title: "Video Gallery",
+      icon: "play.fill",
+      selected: false,
+    });
+    expect(isWorkspaceAppId("cameraTakes")).toBe(true);
+    if (!isWorkspaceRouteApp("cameraTakes")) throw new Error("Expected a route");
+    expect(workspaceAppRoute("cameraTakes")).toBe("CameraTakes");
+    expect(
+      buildWorkspaceAppEntries({ labels, selectedTab: "threads", settingsOpen: false }).map(
+        (entry) => entry.id,
+      ),
+    ).toEqual(["whatsapp", "camera", "sound", "beads"]);
   });
 
   it("includes Settings at the end when its label is provided and marks it selected when open", () => {

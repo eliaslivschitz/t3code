@@ -1,4 +1,4 @@
-import type { CameraTakeRun } from "@t3tools/contracts/cameraTakes";
+import type { CameraTakeListInput, CameraTakeRun } from "@t3tools/contracts/cameraTakes";
 
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
 import type { Json } from "./protocol.ts";
@@ -52,7 +52,7 @@ export interface StudioCameraOps {
 export interface StudioCameraTopics {
   /** Newest first. The server keeps no push for these, so they are read again every few seconds. */
   readonly "camera.takes": {
-    readonly input: { readonly limit: number };
+    readonly input: CameraTakeListInput;
     readonly data: readonly CameraTakeRun[];
   };
   readonly phone: {

@@ -31,6 +31,7 @@ vi.mock("@react-navigation/native", async () => {
 
 import {
   fileReturnToThread,
+  openThreadAction,
   useOpenThreadInspector,
   useReturnToThread,
 } from "./thread-inspector-navigation";
@@ -233,6 +234,22 @@ it.each([
     });
   },
 );
+
+it("opens a thread on its canvas without stacking it twice or losing what its route holds", () => {
+  using screen = setup(false);
+  const studio = { feature: "video", at: "clip-one", env: screen.source.environmentId };
+  screen.dispatch(StackActions.push("ThreadReview", screen.source));
+  screen.dispatch(openThreadAction(screen.state, { ...screen.source, studio }));
+  expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
+  expect(screen.state.routes.at(-1)).toMatchObject({
+    key: screen.parentKey,
+    params: { ...screen.source, prompt: "retained prompt", studio },
+  });
+  const other = { ...screen.source, threadId: "camera:take:clip-one", studio };
+  screen.dispatch(openThreadAction(screen.state, other));
+  expect(screen.state.routes.at(-1)?.params).toEqual(other);
+  expect(screen.state.routes).toHaveLength(3);
+});
 
 it.each([{ confirmFrom: "parent", routes: ["Home", "Thread"] }])(
   "returns from a Git confirmation to the $confirmFrom thread without replacing another",

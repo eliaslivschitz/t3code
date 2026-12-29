@@ -58,6 +58,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import { isCameraThread } from "@t3tools/contracts/cameraTakes";
 import { isStudioThread } from "@t3tools/contracts/studioCanvases";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useConnectionsReady, workspaceConnections } from "../../state/workspace";
@@ -876,7 +877,9 @@ function ThreadRouteContent(
   const showStudioToggleInHeader =
     canShowStudio &&
     !studioOpen &&
-    (isStudioThread(selectedThread.id) || studioVisitedKey === currentThreadStudioKey);
+    (isStudioThread(selectedThread.id) ||
+      isCameraThread(selectedThread.id) ||
+      studioVisitedKey === currentThreadStudioKey);
   const composer = useThreadComposerState({
     startSideChat,
     workspaceMissing: missingWorkspace !== null,
@@ -1194,6 +1197,7 @@ function ThreadRouteContent(
       : null,
     selectedThread,
     handleOpenThreadPage,
+    route.params?.studio?.feature === "video",
   );
 
   const threadGitControlProps = {
