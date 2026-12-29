@@ -167,6 +167,7 @@ function SettingsContentLayout() {
         pathname === "/settings/providers" ||
         pathname === "/settings/tools" ||
         pathname === "/settings/skills" ||
+        pathname === "/settings/services" ||
         pathname === "/settings/openwa"
       ? environment?.environmentId
       : JSON.stringify(search);
@@ -222,6 +223,7 @@ function SettingsRouteLayout() {
         pathname === "/settings/secrets" ||
         pathname === "/settings/tools" ||
         pathname === "/settings/skills" ||
+        pathname === "/settings/services" ||
         pathname === "/settings/openwa"
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}

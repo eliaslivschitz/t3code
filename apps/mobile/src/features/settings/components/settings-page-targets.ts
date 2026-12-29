@@ -19,6 +19,7 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsProviderAccounts",
   "SettingsMemory",
   "SettingsBeads",
+  "SettingsServices",
   "SettingsOpenWa",
   "SettingsStallWatchdog",
   "SettingsHooks",

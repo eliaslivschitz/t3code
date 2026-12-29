@@ -251,6 +251,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`ready work`,
     msg({ context: "settings search keyword" })`project database`,
   ],
+  SettingsServices: ["t3+", "monitor", "health"],
   SettingsOpenWa: [
     "t3+",
     "openwa",

@@ -396,6 +396,7 @@ function useSettingsIndexSections(
           : []),
         serverPage("SettingsHooks", "link", gt`Hooks`),
         serverPage("SettingsMcpServers", "wrench.and.screwdriver", gt`MCP servers`),
+        serverPage("SettingsServices", "stethoscope", gt`Service health`),
         serverPage("SettingsOpenWa", "bubble.left", "OpenWA"),
       ],
     },

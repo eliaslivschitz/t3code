@@ -130,6 +130,7 @@ import { SettingsSkillsRouteScreen } from "./features/settings/SettingsSkillsRou
 import { SettingsThreadHubRouteScreen } from "./features/settings/SettingsThreadHubRouteScreen";
 import { SettingsMemoryRouteScreen } from "./features/settings/SettingsMemoryRouteScreen";
 import { SettingsBeadsRouteScreen } from "./features/settings/SettingsBeadsRouteScreen";
+import { SettingsServicesRouteScreen } from "./features/settings/SettingsServicesRouteScreen";
 import { SettingsOpenWaRouteScreen } from "./features/settings/SettingsOpenWaRouteScreen";
 import { SettingsHooksRouteScreen } from "./features/settings/SettingsHooksRouteScreen";
 import { SettingsStallWatchdogRouteScreen } from "./features/settings/SettingsStallWatchdogRouteScreen";
@@ -229,6 +230,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsMemory: msg("Memory"),
   SettingsMemoryService: msg("Memory"),
   SettingsBeads: msg("Beads"),
+  SettingsServices: msg("Service health"),
   SettingsOpenWa: "OpenWA",
   SettingsStallWatchdog: msg("Stall watchdog"),
   SettingsHooks: msg("Hooks"),
@@ -355,6 +357,11 @@ const SETTINGS_SCREENS = {
   SettingsBeads: createNativeStackScreen({
     screen: SettingsBeadsRouteScreen,
     linking: "settings/beads",
+    options: settingsPage(),
+  }),
+  SettingsServices: createNativeStackScreen({
+    screen: SettingsServicesRouteScreen,
+    linking: "settings/services",
     options: settingsPage(),
   }),
   SettingsOpenWa: createNativeStackScreen({

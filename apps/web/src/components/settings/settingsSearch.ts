@@ -36,6 +36,7 @@ export type SettingsPath =
   | "/settings/beads"
   | "/settings/stall-watchdog"
   | "/settings/hooks"
+  | "/settings/services"
   | "/settings/openwa"
   | "/settings/mcp"
   | "/settings/tools"
@@ -130,6 +131,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/beads": msg("Beads"),
   "/settings/stall-watchdog": msg("Stall watchdog"),
   "/settings/hooks": msg("Hooks"),
+  "/settings/services": msg("Service health"),
   "/settings/openwa": "OpenWA",
   "/settings/mcp": msg("MCP servers"),
   "/settings/threads": msg("Threads"),
@@ -207,6 +209,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/mcp",
       "/settings/skills",
       "/settings/settings-threads",
+      "/settings/services",
       "/settings/openwa",
     ],
   },
@@ -2143,6 +2146,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("continuity memory extraction model dedicated text generation")],
   },
   {
+    id: "service-health",
+    title: msg("Service health"),
+    to: "/settings/services",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("service monitoring status")],
+  },
+  {
     id: "openwa-connection",
     title: msg("WhatsApp connection"),
     to: "/settings/openwa",
@@ -2554,6 +2565,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/beads": "environment",
   "/settings/stall-watchdog": "environment",
   "/settings/hooks": "environment",
+  "/settings/services": "environment",
   "/settings/openwa": "environment",
   "/settings/mcp": null,
   "/settings/threads": null,

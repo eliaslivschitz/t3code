@@ -40,6 +40,7 @@ import { Route as ChatSettingsSourceControlRouteImport } from './routes/_chat.se
 import { Route as ChatSettingsSnapShotRouteImport } from './routes/_chat.settings.snap-shot'
 import { Route as ChatSettingsSkillsRouteImport } from './routes/_chat.settings.skills'
 import { Route as ChatSettingsSettingsThreadsRouteImport } from './routes/_chat.settings.settings-threads'
+import { Route as ChatSettingsServicesRouteImport } from './routes/_chat.settings.services'
 import { Route as ChatSettingsSecretsRouteImport } from './routes/_chat.settings.secrets'
 import { Route as ChatSettingsScheduledTasksRouteImport } from './routes/_chat.settings.scheduled-tasks'
 import { Route as ChatSettingsProvidersRouteImport } from './routes/_chat.settings.providers'
@@ -233,6 +234,11 @@ const ChatSettingsSettingsThreadsRoute =
     path: '/settings-threads',
     getParentRoute: () => ChatSettingsRoute,
   } as any)
+const ChatSettingsServicesRoute = ChatSettingsServicesRouteImport.update({
+  id: '/services',
+  path: '/services',
+  getParentRoute: () => ChatSettingsRoute,
+} as any)
 const ChatSettingsSecretsRoute = ChatSettingsSecretsRouteImport.update({
   id: '/secrets',
   path: '/secrets',
@@ -459,6 +465,7 @@ export interface FileRoutesByFullPath {
   '/settings/providers': typeof ChatSettingsProvidersRoute
   '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute
   '/settings/secrets': typeof ChatSettingsSecretsRoute
+  '/settings/services': typeof ChatSettingsServicesRoute
   '/settings/settings-threads': typeof ChatSettingsSettingsThreadsRoute
   '/settings/skills': typeof ChatSettingsSkillsRoute
   '/settings/snap-shot': typeof ChatSettingsSnapShotRoute
@@ -524,6 +531,7 @@ export interface FileRoutesByTo {
   '/settings/providers': typeof ChatSettingsProvidersRoute
   '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute
   '/settings/secrets': typeof ChatSettingsSecretsRoute
+  '/settings/services': typeof ChatSettingsServicesRoute
   '/settings/settings-threads': typeof ChatSettingsSettingsThreadsRoute
   '/settings/skills': typeof ChatSettingsSkillsRoute
   '/settings/snap-shot': typeof ChatSettingsSnapShotRoute
@@ -591,6 +599,7 @@ export interface FileRoutesById {
   '/_chat/settings/providers': typeof ChatSettingsProvidersRoute
   '/_chat/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute
   '/_chat/settings/secrets': typeof ChatSettingsSecretsRoute
+  '/_chat/settings/services': typeof ChatSettingsServicesRoute
   '/_chat/settings/settings-threads': typeof ChatSettingsSettingsThreadsRoute
   '/_chat/settings/skills': typeof ChatSettingsSkillsRoute
   '/_chat/settings/snap-shot': typeof ChatSettingsSnapShotRoute
@@ -658,6 +667,7 @@ export interface FileRouteTypes {
     | '/settings/providers'
     | '/settings/scheduled-tasks'
     | '/settings/secrets'
+    | '/settings/services'
     | '/settings/settings-threads'
     | '/settings/skills'
     | '/settings/snap-shot'
@@ -723,6 +733,7 @@ export interface FileRouteTypes {
     | '/settings/providers'
     | '/settings/scheduled-tasks'
     | '/settings/secrets'
+    | '/settings/services'
     | '/settings/settings-threads'
     | '/settings/skills'
     | '/settings/snap-shot'
@@ -789,6 +800,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/providers'
     | '/_chat/settings/scheduled-tasks'
     | '/_chat/settings/secrets'
+    | '/_chat/settings/services'
     | '/_chat/settings/settings-threads'
     | '/_chat/settings/skills'
     | '/_chat/settings/snap-shot'
@@ -1034,6 +1046,13 @@ declare module '@tanstack/react-router' {
       path: '/settings-threads'
       fullPath: '/settings/settings-threads'
       preLoaderRoute: typeof ChatSettingsSettingsThreadsRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
+    '/_chat/settings/services': {
+      id: '/_chat/settings/services'
+      path: '/services'
+      fullPath: '/settings/services'
+      preLoaderRoute: typeof ChatSettingsServicesRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
     '/_chat/settings/secrets': {
@@ -1301,6 +1320,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsProvidersRoute: typeof ChatSettingsProvidersRoute
   ChatSettingsScheduledTasksRoute: typeof ChatSettingsScheduledTasksRoute
   ChatSettingsSecretsRoute: typeof ChatSettingsSecretsRoute
+  ChatSettingsServicesRoute: typeof ChatSettingsServicesRoute
   ChatSettingsSettingsThreadsRoute: typeof ChatSettingsSettingsThreadsRoute
   ChatSettingsSkillsRoute: typeof ChatSettingsSkillsRoute
   ChatSettingsSnapShotRoute: typeof ChatSettingsSnapShotRoute
@@ -1344,6 +1364,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsProvidersRoute: ChatSettingsProvidersRoute,
   ChatSettingsScheduledTasksRoute: ChatSettingsScheduledTasksRoute,
   ChatSettingsSecretsRoute: ChatSettingsSecretsRoute,
+  ChatSettingsServicesRoute: ChatSettingsServicesRoute,
   ChatSettingsSettingsThreadsRoute: ChatSettingsSettingsThreadsRoute,
   ChatSettingsSkillsRoute: ChatSettingsSkillsRoute,
   ChatSettingsSnapShotRoute: ChatSettingsSnapShotRoute,

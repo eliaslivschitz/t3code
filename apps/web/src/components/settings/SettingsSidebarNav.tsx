@@ -130,6 +130,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/beads": CircleDotIcon,
   "/settings/stall-watchdog": ActivityIcon,
   "/settings/hooks": WebhookIcon,
+  "/settings/services": ActivityIcon,
   "/settings/openwa": MessageCircleIcon,
   "/settings/mcp": BlocksIcon,
   "/settings/tools": PlugIcon,
