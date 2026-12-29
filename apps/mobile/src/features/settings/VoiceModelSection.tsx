@@ -27,6 +27,7 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Progress } from "../../components/ui/Progress";
 import { formatBytes } from "@t3tools/shared/formatBytes";
+import { useAppActive } from "../../lib/appState";
 import { useEnvironmentScope } from "../../state/session";
 import { SettingsSection } from "./components/SettingsSection";
 import {
@@ -370,17 +371,18 @@ export function ModelMemorySection(props: {
   const gt = useGT();
   const voice = useVoiceModels(props.environmentId, props.label);
   const focused = useIsFocused();
+  const appActive = useAppActive();
   const { status, refreshStatus, statusWaiting } = voice;
   const disabled = !voice.canManage || voice.busy || voice.downloading;
   const loadState = status?.supported ? status.modelLoadState : undefined;
   const tracked = status?.supported === true && status.modelLoadState !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- model memory changes on the environment while this screen is open
   useEffect(() => {
-    if (!tracked || disabled || !focused || statusWaiting) return;
+    if (!tracked || disabled || !focused || !appActive || statusWaiting) return;
     // Wait for each request to finish: refreshing cancels a pending one.
     const timer = setTimeout(refreshStatus, 1_000);
     return () => clearTimeout(timer);
-  }, [tracked, disabled, focused, statusWaiting, refreshStatus]);
+  }, [tracked, disabled, focused, appActive, statusWaiting, refreshStatus]);
   if (!voice.connection || !tracked) return null;
   return (
     <SettingsSection title={gt`Model memory`}>
