@@ -11,6 +11,10 @@
       "types": "./chain.d.ts",
       "default": "./src/chain.ts"
     },
+    "./lab": {
+      "types": "./lab.d.ts",
+      "default": "./src/lab/index.ts"
+    },
     "./steps": "./src/steps.ts",
     "./ways": {
       "types": "./ways.d.ts",

@@ -1,7 +1,7 @@
 // The page behind dictation and assistant calls, between the app and the worker with the models.
 import type { FromStepsPage, ToStepsPage } from "@t3tools/client-runtime/voice-input";
 import source from "studio:worker";
-import { connect } from "./native.ts";
+import { connect, ranOf } from "./native.ts";
 import type { FromWorker, ToWorker } from "./worker.ts";
 
 const { ReactNativeWebView: app } = window as unknown as {
@@ -31,7 +31,7 @@ worker.onmessage = ({ data }: MessageEvent<FromStepsPage | Request>) => {
   if (!native) return send({ op: "remote", id, error: "Native models unavailable" });
   native.onLoad = (_, got, total) => say({ op: "loading", key: node.split("/")[0]!, got, total });
   void native.run(node, model, device, feeds, options).then(
-    (out) => send({ op: "remote", id, out }),
+    (out) => send({ op: "remote", id, out, ran: ranOf.get(out) }),
     (error: unknown) => send({ op: "remote", id, error: String(error) }),
   );
 };

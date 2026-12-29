@@ -1,6 +1,7 @@
 import type { Mic, MicHooks, MicOptions } from "./audio.ts";
 import type { Pinned } from "./assets.ts";
 import { MODELS, trialBlocked, trialFiles } from "./models.ts";
+import type { Ran } from "./perf.ts";
 import type { Gap } from "./store.ts";
 import { SR, type Device, type RunOptions, type Tensor, type Tensors, type Tool } from "./types.ts";
 
@@ -109,6 +110,8 @@ export interface Pipe {
   postMessage(message: ArrayBuffer): void;
   onmessage: ((e: { data: unknown }) => void) | null;
 }
+/** Where the phone really ran a model and for how long, by what came out of it. */
+export const ranOf = new WeakMap<Tensors, Ran>();
 /** Undefined in a browser, and in a version of the app that has no runner of its own. */
 export async function connect(
   pipe: Pipe | undefined = (globalThis as unknown as { t3plusSound?: Pipe }).t3plusSound,
@@ -124,7 +127,20 @@ export async function connect(
   const ask = (head: Head, tensors?: Tensors) =>
     new Promise<{ head: Head; tensors: Tensors }>((resolve, reject) => {
       const id = ++calls;
-      waiting.set(id, { resolve, reject });
+      waiting.set(id, {
+        resolve: (answer) => {
+          const { ms, loadMs, partial } = answer.head;
+          if (head.op === "run" && typeof ms === "number")
+            ranOf.set(answer.tensors, {
+              place: head.device as Ran["place"],
+              ms,
+              partial: partial === true,
+              ...(typeof loadMs === "number" && { loadMs }),
+            });
+          resolve(answer);
+        },
+        reject,
+      });
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a WebMessageListener port takes no origin.
       pipe.postMessage(pack({ ...head, id }, tensors));
     });

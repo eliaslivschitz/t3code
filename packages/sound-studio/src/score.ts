@@ -16,11 +16,11 @@ const letters = (a: string, b: string) => {
   }
   return row[b.length]!;
 };
+export const wordsOf = (text: string) => text.split(/\s+/).filter((w) => plain(w));
 /** Compares what was heard with what was really said, word by word and letter by letter. */
 export function compare(said: string, heard: string) {
-  const split = (s: string) => s.split(/\s+/).filter((w) => plain(w)),
-    a = split(said),
-    b = split(heard),
+  const a = wordsOf(said),
+    b = wordsOf(heard),
     A = a.map(plain),
     B = b.map(plain),
     cost = Array.from({ length: a.length + 1 }, (_, i) =>
@@ -47,6 +47,8 @@ export function compare(said: string, heard: string) {
   const x = A.join(""),
     y = B.join("");
   return {
+    /** Words that were left out, added or replaced. */
+    errors: cost[a.length]![b.length]!,
     words: a.length ? Math.max(0, 1 - cost[a.length]![b.length]! / a.length) : 0,
     letters: x.length ? Math.max(0, 1 - letters(x, y) / x.length) : 0,
     marks: marks.toReversed(),

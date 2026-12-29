@@ -8,6 +8,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type { DictationPerf } from "../voice-input/dictationPerf.ts";
 import { getEnvironmentSpeechStreamUrl } from "../voice-input/environment.ts";
 import { openHexLiveStream } from "../voice-input/hexStream.ts";
 import { openSpeechStream } from "../voice-input/stream.ts";
@@ -49,8 +50,19 @@ export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
       text = "",
       seq = 0;
     let cards: readonly SpeechStepCard[] = [];
-    const onActivity = (activity: readonly SpeechStepActivity[], working?: readonly string[]) =>
-      emit({ seq: ++seq, text, activity, ...(working && { working }) });
+    let perf: DictationPerf | undefined;
+    const onActivity = (
+      activity: readonly SpeechStepActivity[],
+      working?: readonly string[],
+      now?: DictationPerf,
+    ) =>
+      emit({
+        seq: ++seq,
+        text,
+        activity,
+        ...(working && { working }),
+        ...(now && { perf: now }),
+      });
     const onUpdate = ({ add, tentative }: { add: string; tentative: string }) => {
       committed = join(committed, add);
       text = join(committed, tentative);
@@ -67,6 +79,7 @@ export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
           finish: async () => {
             const result = await stream.finish();
             cards = result.cards ?? [];
+            perf = result.perf;
             return result.text;
           },
         };
@@ -141,7 +154,12 @@ export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
         }
         const start = performance.now();
         const result = await stream.finish();
-        return { text: result, cards, ms: Math.round(performance.now() - start) };
+        return {
+          text: result,
+          cards,
+          ms: Math.round(performance.now() - start),
+          ...(perf && { perf }),
+        };
       },
     };
     return () => {

@@ -15,7 +15,8 @@ import {
   type StepsHost,
   type StepsReply,
 } from "@t3tools/sound-studio/steps";
-import { pcm16 } from "./store.ts";
+import { keepPerf, PerfMeter, type PowerMessage, type Ran } from "./perf.ts";
+import { pcm16, Store } from "./store.ts";
 import { base64 } from "./voice-code.ts";
 import { VoiceLearning } from "./voice-learning.ts";
 import { ORT_CPU, type Pinned } from "./assets.ts";
@@ -27,7 +28,10 @@ import { arrived, drop, isKept, pull, rest, runHere, says, session } from "./ort
 declare const self: DedicatedWorkerGlobalScope;
 let native: readonly Device[] = [];
 let nextRun = 0;
-const running = new Map<number, PromiseWithResolvers<Tensors>>();
+const running = new Map<
+  number,
+  PromiseWithResolvers<{ readonly out: Tensors; readonly ran: Ran | undefined }>
+>();
 // The native runner keeps recurrent state by node until the dictation closes.
 const post = (
   message: FromStepsPage | Extract<FromWorker, { op: "remote" }> | { op: "forget"; node: string },
@@ -46,6 +50,10 @@ const PROGRESS_MS = 250;
 interface Entry {
   readonly dictation: StepsDictation;
   readonly assistant: "audio" | "text" | undefined;
+  readonly tried: boolean;
+  readonly meter: PerfMeter;
+  /** Its numbers are done, though the page may still hear of it. */
+  measured: boolean;
   readonly verified: boolean;
   readonly stopOnQuiet: boolean;
   stoppedOnQuiet: boolean;
@@ -68,6 +76,38 @@ const entries = new Map<string, Entry>();
 says.load = (file, label, got) => {
   for (const entry of entries.values()) entry.loading?.(file, label, got);
 };
+/** Models stay open between dictations. */
+const loads = new Map<string, number>();
+says.ready = (model, _device, ms) => loads.set(model, ms);
+let local: Promise<unknown> = Promise.resolve();
+/** The page's own processor does one thing at a time. A model is not charged for the one before it. */
+async function runLocal(meter: PerfMeter, ...input: Parameters<typeof runHere>) {
+  const [, model, device] = input;
+  await session(model, device);
+  const mine = local.then(async () => {
+    const began = performance.now(),
+      out = await runHere(...input);
+    meter.ran(model, {
+      place: "page",
+      ms: performance.now() - began,
+      loadMs: loads.get(model),
+    });
+    return out;
+  });
+  local = mine.catch(() => undefined);
+  return mine;
+}
+let store: Promise<Store> | undefined;
+/** The last dictations are kept for the studio. A tried one is shown there while it goes on. */
+function measured(entry: Entry, how: "finished" | "failed" | "cancelled") {
+  if (entry.measured) return undefined;
+  entry.measured = true;
+  const perf = entry.meter.end(how, performance.now());
+  if (entry.tried) return perf;
+  if (!entry.assistant && perf.audioMs)
+    void (store ??= Store.open()).then((s) => keepPerf(s, perf)).catch(() => undefined);
+  return undefined;
+}
 const asks = new Map<
   number,
   { key: string; resolve: (text: string) => void; reject: (e: Error) => void }
@@ -140,6 +180,7 @@ function open({
       : undefined;
   let soon: ReturnType<typeof setTimeout> | undefined;
   let previewBytes = 0;
+  const meter = new PerfMeter(performance.now());
   const host: StepsHost = {
     assistant: !!assistant,
     ...(previewAudio &&
@@ -166,13 +207,22 @@ function open({
       await followed;
       await rest();
       const device = remote.get(model);
-      if (!device) return runHere(node, model, "cpu", feeds, options);
+      if (!device) return runLocal(meter, node, model, "cpu", feeds, options);
       const id = ++nextRun,
-        answer = Promise.withResolvers<Tensors>();
+        began = performance.now(),
+        answer = Promise.withResolvers<{ out: Tensors; ran: Ran | undefined }>();
       running.set(id, answer);
       active.add(node);
       post({ op: "remote", id, node, model, device, feeds, options });
-      return answer.promise;
+      const { out, ran } = await answer.promise,
+        tripMs = performance.now() - began;
+      meter.ran(
+        model,
+        ran
+          ? { ...ran, tripMs }
+          : { place: device === "cpu" || device === "gpu" ? device : "npu", ms: tripMs },
+      );
+      return out;
     },
     bytes: async (file) => {
       await followed;
@@ -205,6 +255,9 @@ function open({
   const entry: Entry = {
     dictation: new StepsDictation(graph, key, host, [], tried),
     assistant,
+    tried: tried === true,
+    meter,
+    measured: false,
     failed: new Map(),
     verified: requiresVoice(graph),
     stopOnQuiet:
@@ -246,9 +299,22 @@ function news(entry: Entry, { activity, working = [] }: Shown) {
   entry.working = at;
   return changed;
 }
+/** What whoever tries a way can read about once a second. */
+function perfNow({ tried, meter }: Entry) {
+  const perf = tried ? meter.live(performance.now()) : undefined;
+  return perf && { perf };
+}
 /** Between two answers, while a step still holds the next one. */
 function moving(key: string, entry: Entry, now: Required<Shown>) {
-  if (news(entry, now)) post({ op: "update", key, add: "", tentative: entry.tentative, ...now });
+  if (news(entry, now))
+    post({
+      op: "update",
+      key,
+      add: "",
+      tentative: entry.tentative,
+      ...now,
+      ...perfNow(entry),
+    });
 }
 function told(key: string, entry: Entry, reply: StepsReply, samples: number) {
   const changed = news(entry, reply);
@@ -267,6 +333,7 @@ function told(key: string, entry: Entry, reply: StepsReply, samples: number) {
     add: reply.add,
     tentative: reply.tentative,
     ...(reply.activity && { activity: reply.activity, working: reply.working ?? [] }),
+    ...perfNow(entry),
   });
 }
 async function work(key: string, entry: Entry) {
@@ -280,6 +347,9 @@ async function work(key: string, entry: Entry) {
         last = entry.finishing && !later.length;
       entry.waiting = later.length ? [later] : [];
       const reply = await entry.dictation.sound(x.slice(), last);
+      entry.meter.worked(x.length);
+      if (reply.add || reply.tentative !== entry.tentative)
+        entry.meter.text(reply.add, reply.tentative, performance.now());
       if (entry.closed) return;
       if (entry.assistant && reply.problems.length) throw new Error(reply.problems[0]!.message);
       report(key, entry, reply.problems);
@@ -297,11 +367,13 @@ async function work(key: string, entry: Entry) {
         if (reply.activity?.length) moving(key, entry, { activity: reply.activity, working: [] });
         const save = entry.learning?.candidate(!entry.stopOnQuiet);
         if (save) candidate = { key, save };
+        const perf = measured(entry, "finished");
         return post({
           op: "finished",
           key,
           add: reply.add,
           ...(reply.cards && { cards: triedCards(reply.cards, entry.failed) }),
+          ...(perf && { perf }),
           ...(entry.stoppedOnQuiet && entry.learning?.ended && save ? { verifiedQuiet: true } : {}),
         });
       }
@@ -319,6 +391,7 @@ async function work(key: string, entry: Entry) {
     }
   } catch (e) {
     entry.waiting = [];
+    measured(entry, "failed");
     if (!entry.closed) post({ op: "failed", key, message: message(e) });
     entry.closed = true;
   } finally {
@@ -336,7 +409,13 @@ function samples(pcm: string) {
 }
 self.addEventListener(
   "message",
-  ({ data: m }: MessageEvent<ToStepsPage | Extract<ToWorker, { op: "remote" | "native" }>>) => {
+  ({
+    data: m,
+  }: MessageEvent<ToStepsPage | PowerMessage | Extract<ToWorker, { op: "remote" | "native" }>>) => {
+    if (m.op === "power") {
+      for (const { meter } of entries.values()) meter.power(m.reading);
+      return;
+    }
     if (m.op === "native") {
       native = m.devices;
       return;
@@ -344,7 +423,7 @@ self.addEventListener(
     if (m.op === "remote") {
       const run = running.get(m.id);
       running.delete(m.id);
-      if (m.out) run?.resolve(m.out);
+      if (m.out) run?.resolve({ out: m.out, ran: m.ran });
       else run?.reject(new Error(m.error));
       return;
     }
@@ -374,6 +453,7 @@ self.addEventListener(
     const entry = entries.get(m.key);
     if (!entry) return;
     if (m.op === "close") {
+      measured(entry, "cancelled");
       entry.closed = true;
       entries.delete(m.key);
       for (const [id, ask] of asks) {
@@ -388,8 +468,12 @@ self.addEventListener(
     if (m.op === "sound") {
       const x = samples(m.pcm);
       entry.learning?.hear(x);
+      entry.meter.sound(x, performance.now());
       entry.waiting.push(x);
-    } else entry.finishing = true;
+    } else {
+      entry.meter.stop(performance.now());
+      entry.finishing = true;
+    }
     void work(m.key, entry);
   },
 );

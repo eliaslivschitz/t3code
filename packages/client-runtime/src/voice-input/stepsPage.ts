@@ -3,6 +3,7 @@ import type {
   SpeechSteps,
   SpeechStepActivity,
 } from "@t3tools/contracts/speechSteps";
+import type { DictationPerf } from "./dictationPerf.ts";
 import { MAX_PREVIEW_BYTES } from "./drawnSteps.ts";
 import { decodeBase64Bytes } from "./livePcm.ts";
 import { msg } from "gt-i18n";
@@ -62,6 +63,8 @@ export type FromStepsPage =
       readonly activity?: readonly SpeechStepActivity[];
       /** The steps of a tried way that still hold what they were given. */
       readonly working?: readonly string[];
+      /** Of a tried way, about once a second. */
+      readonly perf?: DictationPerf;
       readonly key: string;
       readonly add: string;
       readonly tentative: string;
@@ -77,6 +80,7 @@ export type FromStepsPage =
       readonly add: string;
       readonly verifiedQuiet?: boolean;
       readonly cards?: ReadonlyArray<SpeechStepCard>;
+      readonly perf?: DictationPerf;
     }
   | { readonly op: "failed"; readonly key: string; readonly message: string };
 
@@ -90,6 +94,7 @@ type StepsPageResult = HexLiveFinishResult & {
   readonly verifiedQuiet?: boolean;
   /** Of a way that was only tried. */
   readonly cards?: ReadonlyArray<SpeechStepCard>;
+  readonly perf?: DictationPerf;
 };
 export type StepsPageStream = {
   readonly feedPcm16le: (pcm: Uint8Array) => void;
@@ -113,7 +118,11 @@ export type StepsPageStreamInput = {
   readonly encodeBase64: (bytes: Uint8Array) => string;
   readonly rewrite: (ask: StepsPageRewrite, signal: AbortSignal) => Promise<string>;
   readonly onUpdate: (update: LiveDraftUpdate) => void;
-  readonly onActivity?: (wires: readonly SpeechStepActivity[], working?: readonly string[]) => void;
+  readonly onActivity?: (
+    wires: readonly SpeechStepActivity[],
+    working?: readonly string[],
+    perf?: DictationPerf,
+  ) => void;
   readonly onQuietLimit: () => void;
   /** Part of the files that came, from 0 to 1, and null once all are here or it is `over`. */
   readonly onLoading: (share: number | null, over?: true) => void;
@@ -219,7 +228,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
           add: message.add,
           tentative: message.tentative,
         });
-        input.onActivity?.(message.activity ?? [], message.working);
+        input.onActivity?.(message.activity ?? [], message.working, message.perf);
         break;
       case "quiet":
         input.onQuietLimit();
@@ -256,6 +265,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
           ...preview(),
           ...(message.verifiedQuiet ? { verifiedQuiet: true } : {}),
           ...(message.cards && { cards: message.cards }),
+          ...(message.perf && { perf: message.perf }),
         });
         break;
       case "failed":

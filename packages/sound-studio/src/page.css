@@ -1729,6 +1729,51 @@ small.warn,
 .draft-actions .b {
   white-space: normal;
 }
+.perf dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.perf dt {
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+.perf dd {
+  margin: 0;
+  font-weight: 600;
+}
+.model-perf {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.model-perf .meter {
+  flex: 1 0 100%;
+}
+.lab-table {
+  overflow-x: auto;
+}
+.lab-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.lab-table :is(th, td) {
+  padding: 6px 4px;
+  text-align: start;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+.lab-table :is(th, td):first-child {
+  min-width: 8em;
+}
+.lab-table .now {
+  font-weight: 600;
+}
 /* What happened somewhere, a line for every choice. */
 .story p {
   margin: 10px 0;

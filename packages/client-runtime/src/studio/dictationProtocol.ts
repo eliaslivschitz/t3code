@@ -12,6 +12,7 @@ import type {
 
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
 import type { AssistantPipeline } from "../voice-input/assistantPipeline.ts";
+import type { DictationPerf } from "../voice-input/dictationPerf.ts";
 
 /** What the person chose on this device. Where the sound goes is chosen on the voice page only. */
 export interface StudioVoiceDevice {
@@ -91,6 +92,8 @@ export interface StudioDictationOps {
       readonly text: string;
       readonly cards: readonly SpeechStepCard[];
       readonly ms: number;
+      /** Told where this device runs the steps. */
+      readonly perf?: DictationPerf;
     };
   };
   /** The same on this device itself, where it runs the drawn steps. The sound does not leave it. */
@@ -117,6 +120,8 @@ export interface StudioDictationTopics {
       readonly activity: readonly SpeechStepActivity[];
       /** The cards that still hold what they were given. Told where this device runs the steps. */
       readonly working?: readonly string[];
+      /** About once a second, where this device runs the steps. */
+      readonly perf?: DictationPerf;
     };
   };
   /**

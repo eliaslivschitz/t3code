@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 
 import { recordingReplayUrl } from "./recordingTranscripts.ts";
+import type { DictationPerf } from "./dictationPerf.ts";
 import { openStepsPageStream } from "./stepsPage.ts";
 
 it("stops assistant audio at the first failed step even if the page continues without it", () => {
@@ -61,15 +62,36 @@ it("keeps the trial trace and verified silence result across the phone bridge", 
   );
   const activity = [{ from: "mic", out: "out", to: "engine", in: "in" }];
   receive({ op: "update", key: "trial", activity, working: ["vad"], add: "", tentative: "" });
-  expect(onActivity).toHaveBeenCalledWith(activity, ["vad"]);
-  receive({ op: "update", key: "trial", activity, working: [], add: "first", tentative: "maybe" });
-  expect(onActivity).toHaveBeenLastCalledWith(activity, []);
+  expect(onActivity).toHaveBeenCalledWith(activity, ["vad"], undefined);
+  const perf: DictationPerf = {
+    v: 1,
+    at: 0,
+    audioMs: 100,
+    soundMs: 0,
+    speechMs: 0,
+    tentativeMs: 90,
+    finalMs: null,
+    gapMs: null,
+    endMs: null,
+    queuedMs: 0,
+    models: [],
+  };
+  receive({
+    op: "update",
+    key: "trial",
+    activity,
+    working: [],
+    perf,
+    add: "first",
+    tentative: "maybe",
+  });
+  expect(onActivity).toHaveBeenLastCalledWith(activity, [], perf);
   expect(onUpdate).toHaveBeenCalledWith(
     expect.objectContaining({ add: "first", tentative: "maybe" }),
   );
   const result = stream.finish();
-  receive({ op: "finished", key: "trial", add: "ok", verifiedQuiet: true, cards: [] });
-  expect(await result).toMatchObject({ text: "first ok", verifiedQuiet: true, cards: [] });
+  receive({ op: "finished", key: "trial", add: "ok", verifiedQuiet: true, cards: [], perf });
+  expect(await result).toMatchObject({ text: "first ok", verifiedQuiet: true, cards: [], perf });
 });
 
 it("never delivers a late rewrite to the next page, which can reuse the request number", async () => {

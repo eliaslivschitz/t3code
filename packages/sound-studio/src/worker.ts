@@ -1,5 +1,7 @@
 /// <reference lib="webworker" />
+import { labHere, type LabAsk, type LabPart } from "./lab/page.ts";
 import { FILES, MODELS, placeOf } from "./models.ts";
+import type { Ran } from "./perf.ts";
 import { drop, preferGpu, pull, rest, runHere, says } from "./ort.ts";
 import { splitRecording, type SplitPart } from "./split-recording.ts";
 import { PROCESSORS } from "./processors.ts";
@@ -17,14 +19,16 @@ import type {
 
 export type ToWorker =
   | { op: "split"; node: string; samples: Float32Array; voice: Float32Array; threshold: number }
+  | { op: "lab"; node: string; ask: LabAsk }
   | { op: "open"; node: string; type: string; params: Params; device: Device; voice: Float32Array }
   | { op: "push"; node: string; port: string; item: Item }
   | { op: "flush"; node: string }
   | { op: "close"; node: string }
   | { op: "native"; devices: readonly Device[] }
-  | { op: "remote"; id: number; out?: Tensors; error?: string };
+  | { op: "remote"; id: number; out?: Tensors; error?: string; ran?: Ran | undefined };
 export type FromWorker =
   | { op: "split"; node: string; part?: SplitPart }
+  | { op: "lab"; node: string; part: LabPart }
   | { op: "opened"; node: string }
   | { op: "emit"; node: string; port: string; kind: Kind; item: Item }
   | { op: "done"; node: string; ms: number }
@@ -160,6 +164,11 @@ self.addEventListener("message", ({ data }: MessageEvent<ToWorker>) => {
     ).then(
       () => post({ op: "split", node }),
       (e: unknown) => post({ op: "failed", node, message: message(e) }),
+    );
+  } else if (data.op === "lab") {
+    const { node, ask } = data;
+    labHere(ask, (part) => post({ op: "lab", node, part })).catch((e: unknown) =>
+      post({ op: "failed", node, message: message(e) }),
     );
   } else if (data.op === "native") native = data.devices;
   else if (data.op === "open") open(data);

@@ -12,6 +12,7 @@ import type { Bar } from "../shell.ts";
 import { base64 } from "../voice-code.ts";
 import { trialArchive } from "./dictation-archive.ts";
 import { TrialFlow } from "./dictation-flow.ts";
+import { perfLine, perfTable } from "./dictation-perf.ts";
 import { DRAFT } from "./dictation-cards.ts";
 import { canFix, checksFirst, fixedOn, swaps, type Tried } from "./dictation-fix.ts";
 import { effectiveSteps, lacking, onTheWay, running } from "./dictation-steps.ts";
@@ -252,12 +253,16 @@ export function recording(desk: PipeDesk) {
   let opened = 0,
     answered = 0;
   const partial = h("p", { class: "story", dir: "auto", hidden: true });
+  const numbers = h("div");
+  let speed = "";
   const clearLive = () => {
     recent.clear();
     working.clear();
     opened = answered = 0;
     partial.hidden = true;
     partial.textContent = "";
+    numbers.replaceChildren();
+    speed = "";
   };
   const openLive = (plan: ReturnType<typeof snapshot>) => {
     const flow = new TrialFlow(plan.trial);
@@ -291,9 +296,13 @@ export function recording(desk: PipeDesk) {
         device: local,
         steps: plan.steps,
       },
-      ({ text, activity, working: still }) => {
+      ({ text, activity, working: still, perf }) => {
         if (signal.aborted) return;
         const now = performance.now();
+        if (perf) {
+          numbers.replaceChildren(perfTable(perf));
+          speed = perfLine(perf);
+        }
         if (text || !still?.length) answered ||= now;
         flow.receive(activity);
         for (const wire of activity) {
@@ -416,7 +425,7 @@ export function recording(desk: PipeDesk) {
     note = h("p", { class: "dim small" }),
     acts = h("div", { class: "actions" }),
     out = h("div", { class: "story", role: "status" }),
-    el = h("div", {}, note, level, acts, partial, out);
+    el = h("div", {}, note, level, acts, partial, numbers, out);
 
   const route = () => {
     const device = desk.see.get("voice.device");
@@ -501,6 +510,7 @@ export function recording(desk: PipeDesk) {
               h("small", {}, trialSummary(result)),
             ),
             fixed && swaps(fixed),
+            heard.perf && perfTable(heard.perf),
             i === 0 && state === "idle" ? approve(result) : undefined,
             i === 0 && desk.run && desk.shell.narrow.matches
               ? h(
@@ -603,7 +613,7 @@ export function recording(desk: PipeDesk) {
           holdup() ??
           (live
             ? (stream?.flow.reason(!!this.transcript) ??
-              (this.transcript ? "הטקסט הגיע לטיוטה" : levelText))
+              (speed || (this.transcript ? "הטקסט הגיע לטיוטה" : levelText)))
             : resting()),
         time: clock(length / SR),
         second: "ביטול",
