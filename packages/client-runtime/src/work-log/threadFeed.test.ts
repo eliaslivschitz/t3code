@@ -2580,22 +2580,20 @@ describe("subagent continued by a later turn", () => {
       ].map((entry, index) => projected(entry, index)),
     );
     const rows = deriveThreadFeedPresentation(feed, null, new Set());
-    const [question, latest, ...current] = foldAssistantHistory(rows, new Map(), null);
-    expect(question).toMatchObject({ question: "text", label: "Prompt first", expanded: false });
-    expect(latest).toMatchObject({ question: "text", label: "Prompt next", expanded: true });
-    expect(current.map((row) => row.id)).toEqual(["next", "latest"]);
+    const [question, latest, answer] = foldAssistantHistory(rows, new Map(), null);
+    expect(question).toMatchObject({ id: "first", type: "message", questionExpanded: false });
+    expect(latest).toMatchObject({ id: "next", type: "message", questionExpanded: true });
+    expect(answer?.id).toBe("latest");
     expect(foldAssistantHistory(rows, new Map(), null)[0]).toBe(question);
-    if (question?.type !== "run-fold" || latest?.type !== "run-fold")
-      throw new Error("Missing question");
     const choices = new Map([
-      [question.runId, true],
-      [latest.runId, false],
+      [MessageId.make("first"), true],
+      [MessageId.make("next"), false],
     ]);
     const toggled = foldAssistantHistory(rows, choices, null);
-    expect(toggled.slice(1, -1)).toEqual(rows.slice(0, -2));
-    expect(toggled.at(-1)).toMatchObject({ runId: latest.runId, expanded: false });
+    expect(toggled.map((row) => row.id)).toEqual(rows.slice(0, -1).map((row) => row.id));
+    expect(toggled.at(-1)).toMatchObject({ id: "next", questionExpanded: false });
     const revealed = foldAssistantHistory(rows, choices, MessageId.make("latest"));
-    expect(revealed.filter((row) => row.type !== "run-fold" || !row.question)).toEqual(rows);
+    expect(revealed.map((row) => row.id)).toEqual(rows.map((row) => row.id));
     const recording = rows.map((row) =>
       row.type === "message" && row.id === "first"
         ? {
@@ -2617,8 +2615,9 @@ describe("subagent continued by a later turn", () => {
         : row,
     );
     expect(foldAssistantHistory(recording, new Map(), null)[0]).toMatchObject({
-      question: "voice",
-      label: "Answer reply",
+      type: "message",
+      questionExpanded: false,
+      message: { text: "", attachments: [{ name: "voice.m4a" }] },
     });
   });
 
@@ -2630,19 +2629,26 @@ describe("subagent continued by a later turn", () => {
         { ...assistant("partial", runId, 3, 2), streaming: true },
       ].map((entry, index) => projected(entry, index)),
     );
-    const [first] = foldAssistantHistory(feed.slice(0, 1), new Map(), null);
-    if (first?.type !== "run-fold") throw new Error("Missing first question");
-    expect(first.expanded).toBe(true);
-    const choices = new Map([[first.runId, false]]);
-    const [closed, second, ...live] = foldAssistantHistory(feed, choices, null);
-    expect(closed).toMatchObject({ runId: first.runId, expanded: false });
-    expect(second).toMatchObject({ question: "text", expanded: true });
-    expect(live.map((row) => row.id)).toEqual(["follow", "partial"]);
-    if (second?.type !== "run-fold") throw new Error("Missing follow-up");
-    choices.set(second.runId, false);
-    expect(foldAssistantHistory(feed, choices, null)).toHaveLength(2);
-    choices.set(second.runId, true);
-    expect(foldAssistantHistory(feed, choices, null).slice(2)).toEqual(live);
+    expect(foldAssistantHistory(feed.slice(0, 1), new Map(), null)).toMatchObject([
+      { id: "start", questionExpanded: true },
+    ]);
+    const choices = new Map([[MessageId.make("start"), false]]);
+    expect(foldAssistantHistory(feed, choices, null)).toMatchObject([
+      { id: "start", questionExpanded: false },
+      { id: "follow", questionExpanded: true },
+      { id: "partial" },
+    ]);
+    choices.set(MessageId.make("follow"), false);
+    expect(foldAssistantHistory(feed, choices, null).map((row) => row.id)).toEqual([
+      "start",
+      "follow",
+    ]);
+    choices.set(MessageId.make("follow"), true);
+    expect(foldAssistantHistory(feed, choices, null).map((row) => row.id)).toEqual([
+      "start",
+      "follow",
+      "partial",
+    ]);
   });
 
   it("folds live progress without hiding the answer or dropping work on expand", () => {

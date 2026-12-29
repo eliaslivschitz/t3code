@@ -2220,6 +2220,95 @@ function RunFoldWorking(props: {
   );
 }
 
+const QUESTION_TOGGLE_WIDTH = 48;
+const USER_BUBBLE_SHAPE = "min-w-0 rounded-[20px]";
+
+function LiteQuestionBubble(props: {
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly bubbleColor: ColorValue;
+  readonly iconColor: ColorValue;
+  readonly maxWidth: number | "85%";
+  readonly fontSize: number;
+  readonly lineHeight: number;
+  readonly text: string;
+  readonly attachment: ChatAttachment | undefined;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  const { expanded, attachment } = props;
+  const style = { backgroundColor: props.bubbleColor, maxWidth: props.maxWidth };
+  const arrow = (
+    <SymbolView
+      name={expanded ? "chevron.up" : "chevron.down"}
+      size={14}
+      tintColor={props.iconColor}
+    />
+  );
+  if (expanded)
+    return (
+      <View style={style} className={cn(USER_BUBBLE_SHAPE, "min-h-[48px] flex-row items-start")}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Collapse question and answer`}
+          accessibilityState={{ expanded }}
+          style={{ width: QUESTION_TOGGLE_WIDTH }}
+          className="h-[48px] items-center justify-center active:opacity-60"
+          onPress={props.onToggle}
+        >
+          {arrow}
+        </Pressable>
+        <View className="min-w-0 shrink items-end self-center">{props.children}</View>
+      </View>
+    );
+  const text = composerFileLinksToPlainText(
+    replaceComposerContextReferences(props.text, (ref) => ref.label),
+  ).trim();
+  const voice = attachment?.mimeType.startsWith("audio/");
+  const duration = attachment && voice ? voiceMessageDuration(attachment) : null;
+  const seconds = duration === null ? null : Math.round(duration);
+  const time =
+    seconds === null
+      ? ""
+      : " · " + Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+  const label = text || (voice ? gt`Voice message` + time : attachment?.name || gt`Message`);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={gt`Show question and answer`}
+      accessibilityState={{ expanded }}
+      style={style}
+      className={cn(
+        USER_BUBBLE_SHAPE,
+        "min-h-[48px] flex-row items-center py-2.5 pr-3.5 active:opacity-70",
+      )}
+      onPress={props.onToggle}
+    >
+      <View style={{ width: QUESTION_TOGGLE_WIDTH }} className="items-center">
+        {arrow}
+      </View>
+      {attachment ? (
+        <View className="mr-2">
+          <SymbolView
+            name={voice ? "mic" : attachment.type === "image" ? "photo" : "doc.text"}
+            size={17}
+            tintColor={props.iconColor}
+          />
+        </View>
+      ) : null}
+      <Text
+        className="min-w-0 shrink text-user-bubble-foreground"
+        style={{ fontSize: props.fontSize, lineHeight: props.lineHeight }}
+        numberOfLines={2}
+        ellipsizeMode="tail"
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 function RunFoldButton({
   entry,
   environmentId,
@@ -2231,7 +2320,7 @@ function RunFoldButton({
   entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   environmentId: EnvironmentId;
   threadId: ThreadId;
-  onToggle: (runId: RunId, questionOpen?: boolean) => void;
+  onToggle: (runId: RunId) => void;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   iconColor: ColorValue;
 }) {
@@ -2261,7 +2350,7 @@ function RunFoldButton({
   const toggle = () => {
     setFailed(false);
     if (error && entry.expanded) load();
-    else onToggle(entry.runId, entry.question ? entry.expanded : undefined);
+    else onToggle(entry.runId);
   };
 
   return (
@@ -2274,7 +2363,7 @@ function RunFoldButton({
         className="min-w-0 flex-1 flex-row items-center gap-2"
         style={{
           minHeight: Math.max(
-            entry.collapsibleWhileWorking || entry.question
+            entry.collapsibleWhileWorking
               ? 48
               : entry.workingSince || entry.agents
                 ? 44
@@ -2283,13 +2372,6 @@ function RunFoldButton({
           ),
         }}
       >
-        {entry.question ? (
-          <SymbolView
-            name={entry.question === "voice" ? "mic" : "bubble.left"}
-            size={16}
-            tintColor={iconColor}
-          />
-        ) : null}
         {entry.workingSince ? (
           <RunFoldWorking
             environmentId={environmentId}
@@ -2299,16 +2381,10 @@ function RunFoldButton({
         ) : (
           <Text
             key={rowSizing.textSizeKey}
-            numberOfLines={entry.question ? 2 : 1}
-            className={
-              entry.question
-                ? "flex-1 py-2 font-t3-medium text-sm text-foreground"
-                : "shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
-            }
+            numberOfLines={1}
+            className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
           >
-            {entry.question && entry.expanded
-              ? gt`Collapse question and answer`
-              : entry.label || (entry.question === "voice" ? gt`Voice message` : gt`Message`)}
+            {entry.label}
             {error ? ` · ${error}` : ""}
           </Text>
         )}
@@ -2578,7 +2654,8 @@ function renderFeedEntry(
     readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
-    readonly onToggleTurnFold: (runId: RunId, questionOpen?: boolean) => void;
+    readonly onToggleQuestion: (id: MessageId, open: boolean) => void;
+    readonly onToggleTurnFold: (runId: RunId) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
@@ -3082,7 +3159,11 @@ function renderFeedEntry(
     }
     if (isUser) {
       const enterAnimated = isFreshTimestamp(message.createdAt);
-      const bubbleContentMaxWidth = props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2;
+      const question = entry.questionExpanded !== undefined;
+      const bodyMaxWidth = question
+        ? Math.max(1, props.userBubbleMaxWidth - QUESTION_TOGGLE_WIDTH)
+        : props.userBubbleMaxWidth;
+      const bubbleContentMaxWidth = bodyMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2;
       const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
       // A linked environment's agent sent it from a thread there.
       const senderRef =
@@ -3133,33 +3214,19 @@ function renderFeedEntry(
         (foldRowId !== null ||
           renderedText.trim().length > 0 ||
           visibleAttachments.length + pendingBubbleAttachments.length > 0);
-      return (
-        <Animated.View
-          // A prompt sits close to its own response; the answer's margin separates turns.
-          className={cn("items-end", entry.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
-          {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
-        >
-          {presentation.attribution === "t3code" || presentation.attribution === "page" ? (
-            <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
-              {presentation.attribution === "page"
-                ? props.m(THREAD_PAGE_MESSAGE_LABEL)
-                : m(msg("Sent by T3 Code"))}
-            </Text>
-          ) : null}
-          {presentation.guestName !== undefined ? (
-            <GuestMessageName name={presentation.guestName} />
-          ) : null}
+      const content = (
+        <>
           {mediaAttachments.length + pendingMedia.length > 0 ? (
             <View
               className={hasBubble ? "mb-2" : undefined}
-              style={{ width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }}
+              style={{ width: props.duoColumns && !question ? "85%" : bodyMaxWidth }}
             >
               <UserMessageMedia
                 messageId={message.id}
                 attachments={mediaAttachments}
                 pendingAttachments={pendingMedia}
                 environmentId={props.environmentId}
-                maxWidth={props.userBubbleMaxWidth}
+                maxWidth={bodyMaxWidth}
                 onPressPreview={props.onPressPreview}
                 onPlaybackStart={props.onPlaybackStart}
               />
@@ -3168,7 +3235,7 @@ function renderFeedEntry(
           {fileCards ? (
             <View
               className="items-end"
-              style={{ maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth }}
+              style={{ maxWidth: props.duoColumns && !question ? "85%" : bodyMaxWidth }}
             >
               {fileCards.map((file) => {
                 const pendingFile = pendingAttachments.find(
@@ -3196,16 +3263,16 @@ function renderFeedEntry(
           ) : null}
           {hasBubble ? (
             <View
-              className="min-w-0 rounded-[20px]"
+              className={USER_BUBBLE_SHAPE}
               style={{
                 backgroundColor: voiceOnly ? undefined : userBubbleColor,
-                maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
+                maxWidth: props.duoColumns && !question ? "85%" : bodyMaxWidth,
                 ...(!bubbleBodyVisible
                   ? null
                   : hasReviewCommentContext
                     ? { width: props.reviewCommentBubbleWidth }
                     : hasWideBlock || foldExpanded
-                      ? { width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }
+                      ? { width: props.duoColumns && !question ? "85%" : bodyMaxWidth }
                       : null),
               }}
             >
@@ -3324,7 +3391,7 @@ function renderFeedEntry(
                         typographyKey={`${props.workRowSizing.textSizeKey}:${styles.nativeTextStyle.fontFamily ?? ""}:${styles.nativeTextStyle.monoFontFamily}`}
                         messageId={message.id}
                         measuredFolds={props.measuredFolds}
-                        collapsible={foldRowId === null}
+                        collapsible={!question && foldRowId === null}
                         expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
                         onToggle={() =>
                           props.onToggleUserMessage(`message:${message.id}`, entry.id)
@@ -3350,9 +3417,44 @@ function renderFeedEntry(
               ) : null}
             </View>
           ) : null}
-          {bubbleBodyVisible ? null : collapsedProblem}
+        </>
+      );
+      return (
+        <Animated.View
+          // A prompt sits close to its own response; the answer's margin separates turns.
+          className={cn("items-end", entry.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
+          {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
+        >
+          {presentation.attribution === "t3code" || presentation.attribution === "page" ? (
+            <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
+              {presentation.attribution === "page"
+                ? props.m(THREAD_PAGE_MESSAGE_LABEL)
+                : m(msg("Sent by T3 Code"))}
+            </Text>
+          ) : null}
+          {presentation.guestName !== undefined ? (
+            <GuestMessageName name={presentation.guestName} />
+          ) : null}
+          {question ? (
+            <LiteQuestionBubble
+              expanded={entry.questionExpanded === true}
+              onToggle={() => props.onToggleQuestion(message.id, entry.questionExpanded === true)}
+              bubbleColor={userBubbleColor}
+              maxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
+              text={renderedText}
+              attachment={attachments[0]}
+              fontSize={styles.nativeTextStyle.fontSize}
+              lineHeight={styles.nativeTextStyle.lineHeight}
+              iconColor={iconSubtleColor}
+            >
+              {content}
+            </LiteQuestionBubble>
+          ) : (
+            content
+          )}
+          {bubbleBodyVisible && entry.questionExpanded !== false ? null : collapsedProblem}
           {modelSwitchNote}
-          {bubbleBodyVisible ? (
+          {bubbleBodyVisible && entry.questionExpanded !== false ? (
             <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
                 <OpenSenderThreadButton
@@ -3812,7 +3914,7 @@ function ThreadFeedPlaceholder(props: {
 function useThreadFeedPresentation(
   props: ThreadFeedProps,
   expandedTurnIds: ReadonlySet<RunId>,
-  questionChoices: ReadonlyMap<RunId, boolean>,
+  questionChoices: ReadonlyMap<MessageId, boolean>,
   expandedWorkGroups: Record<string, boolean>,
   revealedMessageId: MessageId | null,
 ) {
@@ -4152,7 +4254,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readonly expandedWorkGroups: Record<string, boolean>;
     readonly expandedWorkRows: Record<string, boolean>;
     readonly runFolds: RunFolds;
-    readonly questionChoices: ReadonlyMap<RunId, boolean>;
+    readonly questionChoices: ReadonlyMap<MessageId, boolean>;
     readonly revealedMessageId: MessageId | null;
   }>({
     copiedRowId: null,
@@ -5859,16 +5961,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onToggleWorkRow(rowId, anchorKey);
   });
 
-  const onToggleTurnFold = (runId: RunId, questionOpen?: boolean) => {
+  const onToggleQuestion = useStableCallback((id: MessageId, open: boolean) => {
+    preserveDisclosurePosition(id);
+    setInteractionState((current) => ({
+      ...current,
+      questionChoices: new Map(current.questionChoices).set(id, !open),
+      revealedMessageId: null,
+    }));
+  });
+
+  const onToggleTurnFold = (runId: RunId) => {
     preserveDisclosurePosition(`run-fold:${runId}`);
-    if (questionOpen !== undefined) {
-      setInteractionState((current) => ({
-        ...current,
-        questionChoices: new Map(current.questionChoices).set(runId, !questionOpen),
-        revealedMessageId: null,
-      }));
-      return;
-    }
     setInteractionState((current) => ({
       ...current,
       runFolds: toggleRunFold(current.runFolds, runId),
@@ -5901,7 +6004,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       case "run-fold":
         if (
           entry.collapsibleWhileWorking ||
-          entry.question ||
           entry.agents ||
           entry.agentsOnly ||
           entry.deferredWorkItemIds?.length
@@ -6086,6 +6188,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onToggleToolRow,
             onToggleUserMessage,
             onToggleTurnFold,
+            onToggleQuestion,
             onPressPreview,
             onPlaybackStart: onInlinePlaybackStart,
             markdownLinkHandlers,
