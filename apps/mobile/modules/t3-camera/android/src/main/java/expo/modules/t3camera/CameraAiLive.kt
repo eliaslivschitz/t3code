@@ -487,7 +487,9 @@ class CameraAiLive(
       recorder.startRecording()
       while (out.size() < targetBytes && micActive.get()) {
         val read = recorder.read(chunk, 0, chunk.size)
-        if (read > 0) out.write(chunk, 0, read)
+        // An error comes back at once, so asking again would spin until listening stops.
+        if (read < 0) break
+        out.write(chunk, 0, read)
       }
     } finally {
       micActive.set(false)
