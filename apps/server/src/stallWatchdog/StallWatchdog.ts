@@ -72,7 +72,13 @@ const MESSAGE_CHARS = 600;
 const EVIDENCE_LINES = 12;
 const WATCHDOG_ACTOR = "t3:watchdog";
 const STALLED_LABEL = "stall-watchdog";
+/** Names one filing on its bead, so a retry finds a bead whose first answer got lost. */
+const FILING_KEY = "stall_watchdog_filing";
+const ANY_BEAD_STATUS = ["open", "in_progress", "blocked", "deferred", "closed"];
 const MINUTE_MS = 60_000;
+// The waits double: a judge or Beads that is down gets five tries over 75 minutes.
+const MAX_FAILURES = 5;
+const FIRST_RETRY_MS = 5 * MINUTE_MS;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 const STATUS_CHANGES_BUFFER = 8;
 const HISTORY_SEED_ROWS = 5000;
@@ -216,6 +222,16 @@ const make = Effect.gen(function* () {
   const givenUpAt = new Map<ThreadId, number>();
   const titles = new Map<ThreadId, string>();
   const settledHandledAt = new Map<ThreadId, number>();
+  type Setback = {
+    readonly itemCount: number;
+    readonly failures: number;
+    readonly retryAtMs: number;
+  };
+  /** Failures since the thread last moved. A filing retry asks the judge again, so each counts alone. */
+  const setbacks = { judge: new Map<ThreadId, Setback>(), bead: new Map<ThreadId, Setback>() };
+  const filing = new Set<ThreadId>();
+  /** When a filing that failed was first tried; its bead may still have been written. */
+  const unconfirmedFilings = new Map<ThreadId, number>();
 
   const counts = yield* Ref.make(NO_COUNTS);
   const runState = yield* Ref.make<RunState>({
@@ -562,6 +578,71 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /** Counts a failed judge call or filing, and says whether the thread gets another try. */
+  const setBack = Effect.fn("StallWatchdog.setBack")(function* (
+    shell: OrchestrationV2ThreadShell,
+    trigger: StallTrigger,
+    what: "judge" | "bead",
+    cause: Cause.Cause<unknown>,
+    nowMs: number,
+  ) {
+    const previous = setbacks[what].get(shell.id);
+    const failures = previous?.itemCount === shell.itemCount ? previous.failures + 1 : 1;
+    setbacks[what].set(shell.id, {
+      itemCount: shell.itemCount,
+      failures,
+      retryAtMs: nowMs + FIRST_RETRY_MS * 2 ** (failures - 1),
+    });
+    const gaveUp = failures >= MAX_FAILURES;
+    yield* record({
+      kind: "error",
+      shell,
+      trigger,
+      outcome: `${what}_${gaveUp ? "gave_up" : "failed"}`,
+      detail: `${gaveUp ? `Left alone until the thread moves, after ${failures} failed tries. ` : ""}${causeText(cause, 300)}`,
+    });
+    return gaveUp ? ("cleared" as const) : ("retry" as const);
+  });
+
+  const fileBead = Effect.fn("StallWatchdog.fileBead")(function* (
+    shell: OrchestrationV2ThreadShell,
+    trigger: StallTrigger,
+    why: string,
+    nowMs: number,
+    recentMs: number,
+  ) {
+    const triedAt = unconfirmedFilings.get(shell.id);
+    const unconfirmed = triedAt !== undefined && nowMs - triedAt < recentMs ? triedAt : undefined;
+    if (unconfirmed !== undefined) {
+      const page = yield* beads.request(shell.projectId, {
+        method: "GET",
+        path: "/issues",
+        query: {
+          metadata_field: [`${BEADS_THREAD_KEY}=${shell.id}`, `${FILING_KEY}=${unconfirmed}`],
+          status: ANY_BEAD_STATUS,
+          limit: 1,
+        },
+      });
+      const items = Predicate.isObject(page) ? Reflect.get(page, "items") : null;
+      if (Array.isArray(items) && items.length > 0) return;
+    }
+    const filingId = unconfirmed ?? nowMs;
+    unconfirmedFilings.set(shell.id, filingId);
+    yield* beads.request(shell.projectId, {
+      method: "POST",
+      path: "/issues",
+      body: {
+        actor: WATCHDOG_ACTOR,
+        title: `Stalled: ${clipHead(oneLine(shell.title), 160)}`,
+        description: `The stall watchdog flagged this thread: ${TRIGGER_REASON[trigger]}. ${why}`,
+        issue_type: "task",
+        priority: 1,
+        labels: [STALLED_LABEL],
+        metadata: { [BEADS_THREAD_KEY]: shell.id, [FILING_KEY]: String(filingId) },
+      },
+    });
+  });
+
   /** A thread the watchdog cannot move becomes a bead on that thread, for the owner. */
   const giveToOwner = Effect.fn("StallWatchdog.giveToOwner")(function* (
     shell: OrchestrationV2ThreadShell,
@@ -570,19 +651,23 @@ const make = Effect.gen(function* () {
     nowMs: number,
     config: ActConfig,
   ) {
+    const recentMs = config.tunables.recentHours * 60 * MINUTE_MS;
     const earlier = givenUpAt.get(shell.id);
-    if (earlier !== undefined && nowMs - earlier < config.tunables.recentHours * 60 * MINUTE_MS) {
-      return;
+    if (earlier !== undefined && nowMs - earlier < recentMs) {
+      return "cleared";
     }
-    givenUpAt.set(shell.id, nowMs);
+    // A pass and a settled turn can get here together; the second one waits for the outcome.
+    if (filing.has(shell.id)) return "retry";
     titles.set(shell.id, shell.title);
-    yield* Effect.logWarning("stall watchdog gave a thread to the owner", {
+    const logGivenUp = Effect.logWarning("stall watchdog gave a thread to the owner", {
       threadId: shell.id,
       trigger,
       why,
     });
     const onlyNudges = config.tunables.response === "nudge";
     if (onlyNudges || !config.beadsEnabled) {
+      givenUpAt.set(shell.id, nowMs);
+      yield* logGivenUp;
       yield* record({
         kind: "skip",
         shell,
@@ -590,42 +675,28 @@ const make = Effect.gen(function* () {
         outcome: "give_up",
         detail: `${why} ${onlyNudges ? "The settings ask only for nudges" : "Beads are off"}, so no bead was filed.`,
       });
-      return;
+      return "cleared";
     }
-    yield* beads
-      .request(shell.projectId, {
-        method: "POST",
-        path: "/issues",
-        body: {
-          actor: WATCHDOG_ACTOR,
-          title: `Stalled: ${clipHead(oneLine(shell.title), 160)}`,
-          description: `The stall watchdog flagged this thread: ${TRIGGER_REASON[trigger]}. ${why}`,
-          issue_type: "task",
-          priority: 1,
-          labels: [STALLED_LABEL],
-          metadata: { [BEADS_THREAD_KEY]: shell.id },
+    // No step may yield between the check above and this.
+    filing.add(shell.id);
+    return yield* logGivenUp.pipe(
+      Effect.andThen(fileBead(shell, trigger, why, nowMs, recentMs)),
+      Effect.matchCauseEffect({
+        onSuccess: () => {
+          givenUpAt.set(shell.id, nowMs);
+          unconfirmedFilings.delete(shell.id);
+          return record({ kind: "bead", shell, trigger, outcome: "filed", detail: why }).pipe(
+            Effect.as("cleared" as const),
+          );
         },
-      })
-      .pipe(
-        Effect.matchCauseEffect({
-          onSuccess: () => record({ kind: "bead", shell, trigger, outcome: "filed", detail: why }),
-          onFailure: (cause) =>
-            Effect.logWarning("stall watchdog could not file a bead", {
-              threadId: shell.id,
-              cause,
-            }).pipe(
-              Effect.andThen(
-                record({
-                  kind: "error",
-                  shell,
-                  trigger,
-                  outcome: "bead_failed",
-                  detail: causeText(cause, 400),
-                }),
-              ),
-            ),
-        }),
-      );
+        onFailure: (cause) =>
+          Effect.logWarning("stall watchdog could not file a bead", {
+            threadId: shell.id,
+            cause,
+          }).pipe(Effect.andThen(setBack(shell, trigger, "bead", cause, nowMs))),
+      }),
+      Effect.ensuring(Effect.sync(() => filing.delete(shell.id))),
+    );
   });
 
   /** The pass and the judge take time; a thread that moved, settled or was turned off meanwhile is left alone. */
@@ -671,6 +742,9 @@ const make = Effect.gen(function* () {
   ) {
     yield* Effect.annotateCurrentSpan({ threadId: shell.id, trigger });
     const { tunables } = config;
+    for (const failed of [setbacks.judge.get(shell.id), setbacks.bead.get(shell.id)]) {
+      if (failed?.itemCount === shell.itemCount && nowMs < failed.retryAtMs) return "retry";
+    }
     // A decision hook chooses what follows this run, and a nudge would undo a "done". One that
     // comes to nothing leaves the thread to a later pass.
     if (shell.status === "completed" && shell.latestRunId !== null) {
@@ -681,14 +755,13 @@ const make = Effect.gen(function* () {
     }
     // A turn that is still running is never interrupted or steered; the owner decides.
     if (trigger === "silent_run" || trigger === "wait_cycle") {
-      yield* giveToOwner(
+      return yield* giveToOwner(
         shell,
         trigger,
         "Its turn is still running, so the watchdog did not touch it.",
         nowMs,
         config,
       );
-      return "cleared";
     }
     if (trigger !== "cut_by_restart" && !config.canJudge) return "cleared";
     // Judging during the cooldown would only repeat a verdict the watchdog cannot act on yet.
@@ -713,20 +786,12 @@ const make = Effect.gen(function* () {
               Effect.andThen(
                 Metrics.increment(Metrics.stallWatchdogJudgeCallsTotal, { outcome: "failure" }),
               ),
-              Effect.andThen(
-                record({
-                  kind: "error",
-                  shell,
-                  trigger,
-                  outcome: "judge_failed",
-                  detail: causeText(cause, 400),
-                }),
-              ),
-              Effect.as(null),
+              Effect.andThen(setBack(shell, trigger, "judge", cause, nowMs)),
             ),
         }),
       );
-      if (result === null) return "retry";
+      if (typeof result === "string") return result;
+      setbacks.judge.delete(shell.id);
       const stalled = result.answers["stalled"];
       const action = result.answers["action"];
       const stalledScore = stalled?.type === "noul" ? stalled.noul : null;
@@ -763,21 +828,25 @@ const make = Effect.gen(function* () {
       return "cleared";
     }
     if (tunables.response === "owner") {
-      yield* giveToOwner(shell, trigger, "The settings ask not to nudge threads.", nowMs, config);
-      return "cleared";
+      return yield* giveToOwner(
+        shell,
+        trigger,
+        "The settings ask not to nudge threads.",
+        nowMs,
+        config,
+      );
     }
     // Given up only after the judge agrees, so a thread that finished meanwhile is not filed.
     const budget = nudgeBudget(nudgedAt.get(shell.id) ?? [], nowMs, tunables);
     if (budget === "cooling_down") return yield* coolingDown(shell, trigger, tunables);
     if (budget === "give_up") {
-      yield* giveToOwner(
+      return yield* giveToOwner(
         shell,
         trigger,
         `${tunables.maxNudges} nudges did not get it moving.`,
         nowMs,
         config,
       );
-      return "cleared";
     }
     yield* nudge(shell, trigger, nowMs, tunables);
     return "acted";
@@ -789,6 +858,8 @@ const make = Effect.gen(function* () {
       watches.clear();
       watchedSince.clear();
       settledHandledAt.clear();
+      setbacks.judge.clear();
+      setbacks.bead.clear();
       return;
     }
     yield* seedFromHistory;

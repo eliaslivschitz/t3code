@@ -1,8 +1,10 @@
 import { expect, it } from "@effect/vitest";
 import { MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  DecisionEngineDecideInput,
-  DecisionEngineDecideResult,
+import { BeadsError } from "@t3tools/contracts/beads";
+import {
+  type DecisionEngineDecideInput,
+  type DecisionEngineDecideResult,
+  DecisionEngineError,
 } from "@t3tools/contracts/decisionEngine";
 import type {
   OrchestrationV2Command,
@@ -52,6 +54,10 @@ interface HarnessOptions {
   readonly shell: Partial<OrchestrationV2ThreadShell>;
   readonly lastAssistantText?: string;
   readonly answer?: DecisionEngineDecideResult;
+  /** How many judge calls fail before one answers. */
+  readonly judgeFailures?: number;
+  /** Answers the Beads requests. Without it every one succeeds. */
+  readonly beads?: (request: BeadsService.BeadsHttpRequest) => Effect.Effect<unknown, BeadsError>;
   readonly enabled?: boolean;
   readonly watchdog?: Partial<StallWatchdogSettings>;
   /** What a decision hook made of the latest run. */
@@ -139,12 +145,15 @@ const harness = (options: HarnessOptions) => {
         Layer.succeed(BeadsService.BeadsService, {
           request: (_project: ProjectId, request: BeadsService.BeadsHttpRequest) => {
             beadRequests.push(request);
-            return Effect.succeed({});
+            return options.beads?.(request) ?? Effect.succeed({});
           },
         } as unknown as BeadsService.BeadsService["Service"]),
         Layer.succeed(DecisionEngine.DecisionEngine, {
           decide: (input: DecisionEngineDecideInput) => {
             decides.push(input);
+            if (decides.length <= (options.judgeFailures ?? 0)) {
+              return Effect.fail(new DecisionEngineError({ message: "The judge is down" }));
+            }
             return Effect.succeed(options.answer ?? verdict(0, "nothing"));
           },
         }),
@@ -291,6 +300,101 @@ it.effect("files a bead for a turn that runs silently, and never messages it", (
     expect(h.beadRequests).toHaveLength(1);
   }).pipe(Effect.provide(h.layer));
 });
+
+it.effect("stops asking a judge that keeps failing until the thread moves", () => {
+  const h = harness({
+    shell: { status: "completed" },
+    lastAssistantText: "I'll check and then queue both.",
+    judgeFailures: Infinity,
+  });
+  return Effect.gen(function* () {
+    const watchdog = yield* StallWatchdog.StallWatchdog;
+    const passes = (count: number) =>
+      Effect.forEach(
+        Array.from({ length: count }),
+        () => watchdog.tick.pipe(Effect.andThen(TestClock.adjust(Duration.minutes(5)))),
+        { discard: true },
+      );
+    yield* passes(60);
+    expect(h.decides).toHaveLength(5);
+    expect((yield* watchdog.history({})).entries.map((entry) => entry.outcome)).toEqual([
+      "judge_gave_up",
+      "judge_failed",
+      "judge_failed",
+      "judge_failed",
+      "judge_failed",
+    ]);
+    expect((yield* watchdog.status).suspects).toMatchObject([{ threadId, stage: "cleared" }]);
+    yield* h.stallAgain;
+    yield* passes(4);
+    expect(h.decides.length).toBeGreaterThan(5);
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("failed judge calls do not use up the tries of a filing", () => {
+  let posts = 0;
+  const h = harness({
+    shell: { status: "completed" },
+    lastAssistantText: "I'll check and then queue both.",
+    answer: verdict(0.9, "nudge"),
+    judgeFailures: 4,
+    watchdog: { response: "owner" },
+    beads: (request) =>
+      Effect.suspend(() => {
+        if (request.method === "GET") return Effect.succeed({ items: [], has_more: false });
+        posts += 1;
+        return posts > 1
+          ? Effect.succeed({})
+          : Effect.fail(new BeadsError({ message: "The request timed out" }));
+      }),
+  });
+  return Effect.gen(function* () {
+    const watchdog = yield* StallWatchdog.StallWatchdog;
+    yield* Effect.forEach(
+      Array.from({ length: 30 }),
+      () => watchdog.tick.pipe(Effect.andThen(TestClock.adjust(Duration.minutes(5)))),
+      { discard: true },
+    );
+    expect(posts).toBe(2);
+    expect((yield* watchdog.status).nudged).toMatchObject([{ threadId, givenUp: true }]);
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("files a bead again after a failed filing, but never twice", () =>
+  Effect.gen(function* () {
+    for (const landed of [false, true]) {
+      const stored: Array<unknown> = [];
+      let posts = 0;
+      const h = harness({
+        shell: { status: "running", activeRunId: runId },
+        beads: (request) =>
+          Effect.suspend(() => {
+            if (request.method === "GET") return Effect.succeed({ items: stored, has_more: false });
+            posts += 1;
+            if (posts > 1 || landed) stored.push(request.body);
+            return posts > 1
+              ? Effect.succeed({})
+              : Effect.fail(new BeadsError({ message: "The request timed out" }));
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const watchdog = yield* StallWatchdog.StallWatchdog;
+        yield* h.twoPasses(21);
+        expect((yield* watchdog.status).nudged).toEqual([]);
+        yield* h.twoPasses(10);
+        yield* h.twoPasses(60);
+        // The first one was written although its answer never came.
+        expect(posts).toBe(landed ? 1 : 2);
+        expect(stored).toHaveLength(1);
+        expect((yield* watchdog.status).nudged).toMatchObject([{ threadId, givenUp: true }]);
+        expect((yield* watchdog.history({})).entries.map((entry) => entry.outcome)).toEqual([
+          "filed",
+          "bead_failed",
+        ]);
+      }).pipe(Effect.provide(h.layer));
+    }
+  }),
+);
 
 it.effect("judges a settled turn immediately, without the quiet wait", () => {
   const h = harness({
