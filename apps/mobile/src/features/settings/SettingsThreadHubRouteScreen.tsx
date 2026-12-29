@@ -7,7 +7,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
 } from "@t3tools/client-runtime/state/thread-status";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { SettingsThread } from "@t3tools/contracts/orchestrationV2";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -125,6 +125,7 @@ function SettingsThreadRow(props: {
   const m = useMessages();
   const { thread, environmentLabel } = props;
   const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+  const canListSkills = useEnvironmentScope(thread.environmentId, AuthFilesystemReadScope);
   const skillName = thread.settingsThread?.skillName;
   const rowStatus = resolveThreadListRowStatus(thread);
   const status = threadRowStatusLabel(rowStatus, {
@@ -136,7 +137,7 @@ function SettingsThreadRow(props: {
   const actionsLabel = gt`Actions for ${{ title: thread.title }}`;
   const showActions = () =>
     void Dialog.choose(thread.title, [
-      { text: gt`Link skill`, onPress: props.onLink },
+      ...(canListSkills ? [{ text: gt`Link skill`, onPress: props.onLink }] : []),
       ...(skillName ? [{ text: gt`Remove skill link`, onPress: () => props.onSave({}) }] : []),
       { text: gt`Return to thread list`, onPress: () => props.onSave(null) },
     ]);

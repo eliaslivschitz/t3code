@@ -213,7 +213,6 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const selectedTab = useWorkspaceTabsSelector((state) => state.selectedTab) ?? "threads";
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
-  const indexSections = useSettingsIndexSections();
   const androidIntegrationRow = useAndroidIntegrationRow();
   const update = useAndroidUpdateRow();
   const connectionRows = [...props.connections];
@@ -226,6 +225,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
     });
   }
   if (androidIntegrationRow) connectionRows.push(androidIntegrationRow);
+  const indexSections = useSettingsIndexSections(overflowRows, connectionRows);
   const sections = filterSettingsSections<SettingsListRow, SettingsListSection>(
     [
       {
@@ -233,8 +233,6 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
           ? [{ id: "update", ...update.row, terms: [gt`Updates`, update.row.value ?? ""] }]
           : [],
       },
-      { rows: overflowRows },
-      { title: gt`Connections`, rows: connectionRows },
       ...indexSections,
     ],
     query,
@@ -313,7 +311,10 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   );
 }
 
-function useSettingsIndexSections(): SettingsListSection[] {
+function useSettingsIndexSections(
+  overflowRows: readonly SettingsListRow[],
+  connectionRows: readonly SettingsListRow[],
+): SettingsListSection[] {
   const gt = useGT();
   const { availableTargets, selectedTargets, projectGroups, selectedProjectKey } =
     useSettingsEnvironmentFilter();
@@ -344,8 +345,15 @@ function useSettingsIndexSections(): SettingsListSection[] {
   ): SettingsListRow => ({ id: target, icon, label, target, ...extra });
   const serverPage = (target: SettingsPageTarget, icon: SettingsListRow["icon"], label: string) =>
     page(target, icon, label, { disabled: noServerTargets });
-  // The same pages and groups as Settings on web, minus what mobile has no setting for.
   return [
+    {
+      rows: [
+        serverPage("SettingsThreadHub", "quote.bubble", gt`Settings threads`),
+        serverPage("SettingsSkills", "wand.and.stars", gt`Skills`),
+      ],
+    },
+    { rows: overflowRows },
+    { title: gt`Connections`, rows: connectionRows },
     {
       rows: [
         page("SettingsOrganization", "gearshape", gt`General`),
@@ -388,8 +396,6 @@ function useSettingsIndexSections(): SettingsListSection[] {
           : []),
         serverPage("SettingsHooks", "link", gt`Hooks`),
         serverPage("SettingsMcpServers", "wrench.and.screwdriver", gt`MCP servers`),
-        serverPage("SettingsSkills", "wand.and.stars", gt`Skills`),
-        serverPage("SettingsThreadHub", "quote.bubble", gt`Settings threads`),
         serverPage("SettingsOpenWa", "bubble.left", "OpenWA"),
       ],
     },
