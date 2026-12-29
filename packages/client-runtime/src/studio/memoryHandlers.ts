@@ -1,15 +1,14 @@
 import {
-  AuthProvidersManageScope,
   McpServerAvailabilityMode,
   resolveMcpServerAvailability,
-  sessionGrantsScope,
-  type ContinuityMemoryDiagnostics,
   type McpServerConfig,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { AuthProvidersManageScope, sessionGrantsScope } from "@t3tools/contracts/auth";
+import type { ContinuityMemoryDiagnostics } from "@t3tools/contracts/rpc";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { buildEnvironmentMcpServerAvailabilityPatch } from "../mcpServers.ts";
 import { applyChanges } from "./changes.ts";

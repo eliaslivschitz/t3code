@@ -8,13 +8,14 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import {
   type McpHttpTransport,
   type McpServerTransport,
   type McpStdioTransport,
   mcpServerVariableRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
 
 const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
 const INIT_TIMEOUT_MS = 15_000;

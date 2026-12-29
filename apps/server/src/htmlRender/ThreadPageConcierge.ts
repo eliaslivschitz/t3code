@@ -1,10 +1,7 @@
-import {
-  THREAD_PAGE_WHOLE_PAGE_ITEM_ID,
-  ThreadPagePatchOp,
-  type ModelSelection,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { THREAD_PAGE_WHOLE_PAGE_ITEM_ID, ThreadPagePatchOp } from "@t3tools/contracts/threadPage";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Clock from "effect/Clock";

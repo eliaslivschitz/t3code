@@ -1,4 +1,7 @@
-import type { MagicComposerAnswerEffect, MagicComposerFlow } from "@t3tools/contracts";
+import type {
+  MagicComposerAnswerEffect,
+  MagicComposerFlow,
+} from "@t3tools/contracts/magicComposer";
 import { equalJson } from "@t3tools/client-runtime/studio/changes";
 import { isMagicComposerStepType } from "@t3tools/client-runtime/studio/magic-flow";
 import type { Json } from "@t3tools/client-runtime/studio/protocol";

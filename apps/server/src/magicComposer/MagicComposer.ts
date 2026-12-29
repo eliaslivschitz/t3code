@@ -1,10 +1,13 @@
+import type { MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DECISION_ENGINE_LIMITS,
   DecisionEngineError,
-  MAGIC_COMPOSER_HISTORY_MAX_ENTRIES,
-  MagicComposerHistoryEntry,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
+} from "@t3tools/contracts/decisionEngine";
+import {
+  MAGIC_COMPOSER_HISTORY_MAX_ENTRIES,
+  MagicComposerHistoryEntry,
   type MagicComposerBacktestInput,
   type MagicComposerBacktestResult,
   type MagicComposerAnsweredQuestion,
@@ -30,17 +33,15 @@ import {
   type MagicComposerSegment,
   type MagicComposerSettings,
   type MagicComposerStepRules,
-  type ModelSelection,
-  type MessageId,
-  type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
+} from "@t3tools/contracts/magicComposer";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   type ServerSettings as ServerSettingsValue,
   type ServerSettingsPatch,
-  type ThreadId,
   resolveProjectProviderInstanceEnabled,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import {
   materializeMagicComposerTasks,
   namesMagicComposerProject,

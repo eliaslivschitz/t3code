@@ -2,16 +2,16 @@ import {
   AuthOrchestrationReadScope,
   type AuthSessionState,
   AuthSettingsWriteScope,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  type MagicComposerSettingsPatch,
-  ProjectId,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { MagicComposerSettingsPatch } from "@t3tools/contracts/magicComposer";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { createMagicComposerSync, toggleMagicComposerSystemProject } from "./magicComposerSync.ts";

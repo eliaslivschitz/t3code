@@ -1,5 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { AuthOrchestrationOperateScope, missingWorkspacePath } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { missingWorkspacePath } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { mobileLiveNotebook } from "./geminiLiveNotebook";

@@ -1,7 +1,8 @@
 import { isTrashedSkill } from "@t3tools/client-runtime/skill-library";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { collectSkillRows } from "@t3tools/client-runtime/skill-library";
-import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";

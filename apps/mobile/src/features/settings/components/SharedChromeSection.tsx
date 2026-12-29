@@ -2,11 +2,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthPreviewOperateScope,
-  type EnvironmentId,
-  type SharedChromeStatus,
-} from "@t3tools/contracts";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SharedChromeStatus } from "@t3tools/contracts/sharedChrome";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";

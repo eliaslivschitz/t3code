@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { CameraSilenceStep } from "@t3tools/contracts";
+import type { CameraSilenceStep } from "@t3tools/contracts/cameraTakes";
 
 import { detectSilence, edgeTrim, keepSpeech, probeClip } from "./join.ts";
 import {

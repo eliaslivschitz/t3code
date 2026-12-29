@@ -10,7 +10,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { localCaptionTranscriberAtom } from "./phoneSteps";
 import { cacheRecordingPreview } from "./recordingPreview";
 import { mobileTranscripts } from "./recordingTranscripts";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import {
   encodeSpeechWav,
   m4aRecordingName,
@@ -73,6 +73,7 @@ export async function attachVoiceRecording(input: {
     }
     const rejected = appendComposerDraftAttachments(input.draftKey, [attachment], {
       maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - existingCount,
+      addition: operation.addition,
     });
     if (rejected) {
       throw new VoiceTranscriptionError({

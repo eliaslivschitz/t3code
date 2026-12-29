@@ -1,4 +1,5 @@
-import type { LifecycleHookRun, StallWatchdogStatus } from "@t3tools/contracts";
+import type { LifecycleHookRun } from "@t3tools/contracts/lifecycleHooks";
+import type { StallWatchdogStatus } from "@t3tools/contracts/stallWatchdog";
 
 export interface StudioHookOps {
   "hooks.cancel": { readonly input: { readonly hookRunId: string }; readonly output: null };

@@ -1,12 +1,8 @@
 import { useStudioOpener } from "../studio/StudioWorkspace";
 import { useAtomValue } from "@effect/atom-react";
 import { magicComposerSettingsFor } from "@t3tools/client-runtime/state/magic-composer";
-import type {
-  EnvironmentId,
-  MagicComposerSettingsPatch,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { MagicComposerSettingsPatch } from "@t3tools/contracts/magicComposer";
 import {
   isSameMagicPipeline,
   MAGIC_COMPOSER_DESTINATION_KINDS,

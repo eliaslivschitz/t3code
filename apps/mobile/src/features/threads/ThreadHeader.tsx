@@ -11,14 +11,10 @@ import {
   threadTitleActions,
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";

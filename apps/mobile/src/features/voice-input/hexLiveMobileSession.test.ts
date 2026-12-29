@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, HEX_LIVE_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { HEX_LIVE_PROTOCOL_VERSION } from "@t3tools/contracts/speech";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 
 import { createFloatingDictation } from "../../../../../packages/client-runtime/src/voice-input/floatingDictation";

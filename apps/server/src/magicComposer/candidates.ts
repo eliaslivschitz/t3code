@@ -1,10 +1,10 @@
-import {
-  type MagicComposerCandidateInput,
-  type MagicComposerCandidateResult,
-  type ServerProvider,
-  repositoryGroupingKeyOf,
-  resolveProjectProviderInstanceEnabled,
-} from "@t3tools/contracts";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import type {
+  MagicComposerCandidateInput,
+  MagicComposerCandidateResult,
+} from "@t3tools/contracts/magicComposer";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import { resolveEffectiveMagicComposerForScope } from "@t3tools/shared/magicComposer";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Clock from "effect/Clock";

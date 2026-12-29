@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import type { EnvironmentId, LifecycleHookNotice } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { LifecycleHookNotice } from "@t3tools/contracts/lifecycleHooks";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";

@@ -12,7 +12,7 @@ import type { LiveCallFailure } from "./liveCallFailure.ts";
 import type { AssistantPipeline, OpenAssistantInput } from "./assistantPipeline.ts";
 import { GEMINI_LIVE_SETUP_TIMEOUT_MS } from "./liveConnection.ts";
 import { LIVE_WAIT_CUE_DELAY_MS } from "./liveWaitCue.ts";
-import { GEMINI_LIVE_MODEL } from "@t3tools/contracts";
+import { GEMINI_LIVE_MODEL } from "@t3tools/contracts/environmentHttp";
 import { expect, it, vi } from "vite-plus/test";
 import {
   GEMINI_LIVE_AUDIO_MIME,

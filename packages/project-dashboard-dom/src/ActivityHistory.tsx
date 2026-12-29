@@ -1,4 +1,4 @@
-import type { ProjectDashboard } from "@t3tools/contracts";
+import type { ProjectDashboard } from "@t3tools/contracts/projectDashboard";
 import type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useState } from "react";
 

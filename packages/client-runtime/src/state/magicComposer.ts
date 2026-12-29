@@ -1,7 +1,6 @@
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   MAGIC_COMPOSER_MODEL_RANKING_LIMIT,
-  WS_METHODS,
-  EnvironmentId,
   type MagicComposerAssessInput,
   type MagicComposerAssessResult,
   type MagicComposerAssessTarget,
@@ -20,12 +19,11 @@ import {
   type MagicComposerRouteTask,
   type MagicComposerSettings,
   MagicComposerStepParams,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   materializeMagicComposerTasks,
   resolveEffectiveMagicComposerForScope,
@@ -33,7 +31,7 @@ import {
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

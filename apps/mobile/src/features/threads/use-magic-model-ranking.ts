@@ -4,12 +4,9 @@ import {
   magicModelRecommendations,
   magicRotationCacheKey,
 } from "@t3tools/client-runtime/state/magic-composer";
-import type {
-  EnvironmentId,
-  MagicComposerModelRecommendation,
-  ServerSettings,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { MagicComposerModelRecommendation } from "@t3tools/contracts/magicComposer";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import { isMagicComposerOn } from "@t3tools/shared/magicComposerFlow";
 import { useEffect, useEffectEvent, useState } from "react";

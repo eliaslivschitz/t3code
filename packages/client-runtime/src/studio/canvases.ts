@@ -1,5 +1,5 @@
 /** What the studio keeps as canvases, and not as settings, as every computer has a copy of it. */
-import type { StudioCanvas } from "@t3tools/contracts";
+import type { StudioCanvas } from "@t3tools/contracts/studioCanvases";
 import { canvasKey, editedCanvas, EXTRA_CARD, type Canvases } from "@t3tools/shared/studioCanvases";
 
 import {

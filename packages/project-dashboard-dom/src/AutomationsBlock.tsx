@@ -1,4 +1,4 @@
-import type { ProjectAndroidRelease } from "@t3tools/contracts";
+import type { ProjectAndroidRelease } from "@t3tools/contracts/projectDashboard";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { fillLabel, type ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { formatRelativeActivity } from "@t3tools/shared/projectVisit";

@@ -14,7 +14,9 @@ import {
   type QuotaInstance,
   type QuotaSource,
 } from "@t3tools/client-runtime/state/usage-attribution";
-import { EnvironmentId, type ProviderDriverKind, type UsageProviderKind } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { formatPercent } from "@t3tools/shared/usageFormat";
 import {
   collectLimitAccounts,
@@ -25,7 +27,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useLocale, plural, part } from "gt-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, View, type GestureResponderEvent } from "react-native";

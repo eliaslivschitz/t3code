@@ -1,10 +1,5 @@
-import type {
-  BeadsOwnerActionInput,
-  BeadsThreadIssue,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BeadsOwnerActionInput, BeadsThreadIssue } from "@t3tools/contracts/beads";
 import { useGT } from "gt-react-native";
 import { use } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";

@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { quotaBreakdownDriver } from "@t3tools/client-runtime/state/usage-attribution";
 import { threadStatisticsView } from "@t3tools/client-runtime/thread-statistics";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";

@@ -12,7 +12,7 @@ import {
   type McpServerAvailabilityMode,
   type McpServerConfig,
   type McpServerName,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
 import * as Result from "effect/Result";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";

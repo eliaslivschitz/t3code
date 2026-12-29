@@ -1,4 +1,5 @@
-import { ThreadId, type ProjectDashboard } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectDashboard } from "@t3tools/contracts/projectDashboard";
 import { expect, it } from "vite-plus/test";
 
 import {

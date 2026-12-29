@@ -1,4 +1,4 @@
-import type { UserQuestionStatus } from "@t3tools/contracts";
+import type { UserQuestionStatus } from "@t3tools/contracts/userQuestions";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

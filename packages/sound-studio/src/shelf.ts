@@ -1,5 +1,5 @@
 import type { StudioValues } from "@t3tools/client-runtime/studio/protocol";
-import type { STUDIO_CANVAS_MAX_LENGTH } from "@t3tools/contracts";
+import type { STUDIO_CANVAS_MAX_LENGTH } from "@t3tools/contracts/studioCanvases";
 import type { Graph } from "./board.ts";
 import { Refusal, type Server } from "./server.ts";
 import type { SavedCanvas } from "./shell.ts";

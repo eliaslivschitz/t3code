@@ -1,10 +1,10 @@
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
 import {
-  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   SPEECH_STEPS_TRY_SECONDS,
   SpeechSteps,
   type SpeechStepCard,
   type SpeechStepActivity,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speechSteps";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

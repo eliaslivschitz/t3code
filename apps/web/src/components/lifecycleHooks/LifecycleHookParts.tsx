@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { hookStatusTone } from "@t3tools/client-runtime/lifecycle-hooks";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";

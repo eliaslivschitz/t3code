@@ -1,23 +1,25 @@
 import {
   EnvironmentId,
+  NonNegativeInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   MAGIC_COMPOSER_RULES_REVISION_MAX_CHARS,
   MagicComposerAssessResult,
   MagicComposerComposeInput,
   MagicComposerComposeResult,
   MagicComposerPreparedActionRef,
-  NonNegativeInt,
-  OrchestratorMcpFailure,
-  ProviderInstanceId,
   MagicComposerRouteTask,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- MCP idempotency needs deterministic SHA-256.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 
 import * as MagicComposer from "../../../magicComposer/MagicComposer.ts";
 import type { DeliveryCaller } from "../../../magicComposer/delivery.ts";

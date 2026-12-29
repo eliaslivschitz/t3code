@@ -1,4 +1,5 @@
-import { EnvironmentId, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import * as CameraPosts from "../../../cameraTakes/CameraPosts.ts";

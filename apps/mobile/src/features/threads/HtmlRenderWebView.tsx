@@ -1,7 +1,13 @@
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import {
+  HTML_RENDER_CITE_HEIGHT,
+  htmlRenderCiteTop,
+} from "@t3tools/client-runtime/html-render-citation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import {
   THREAD_PAGE_APP_STATE_METHOD,
@@ -18,6 +24,8 @@ import {
 } from "@t3tools/shared/threadPage";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
+  HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  readHtmlRenderSelection,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
@@ -32,17 +40,29 @@ import {
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { T, useGT } from "gt-react-native";
 import { use, useEffect, useRef, useState } from "react";
-import { Keyboard, Platform, Pressable, View, type ColorValue } from "react-native";
+import {
+  Dimensions,
+  Keyboard,
+  Platform,
+  Pressable,
+  View,
+  type ColorValue,
+  type ViewInstance,
+} from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
+import { useBarOverlap, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { checkRecentAndroidUserInteraction } from "../../lib/native/android-control";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets";
 import { flushThreadPageViews, openThreadPageView } from "../../state/threadPageViewState";
 import { PromptLinkOpenerContext } from "../prompt-links/PromptLinkOpenerContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -133,9 +153,11 @@ export function HtmlRenderWebView(props: {
   readonly uri?: string;
   readonly html?: string;
   readonly title: string;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
   /** Where `t3-thread://` links in the page resolve from; without it they do nothing. */
   readonly environmentId?: EnvironmentId | null;
+  readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
   readonly timeline?: {
     readonly ref: React.RefObject<WebView<object> | null>;
@@ -159,6 +181,13 @@ export function HtmlRenderWebView(props: {
       }
     | undefined;
 }) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const [selected, setSelected] = useState("");
+  const barOverlap = useBarOverlap();
+  const bottomInset = useUnadjustedBottomInset();
+  const [citeTop, setCiteTop] = useState(8);
+  const container = useRef<ViewInstance>(null);
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
   const environmentId = props.environmentId ?? null;
@@ -231,14 +260,18 @@ export function HtmlRenderWebView(props: {
       props.onLoadError?.();
       return;
     }
+    setSelected("");
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
     setGeneration((value) => value + 1);
   };
+  const cutLoad = useCutWebViewLoad(() => props.onLoadError?.());
   const scrollable = !props.nested || overflow.x || overflow.y;
   return (
     <View
+      ref={container}
+      collapsable={false}
       onTouchStartCapture={touched}
       onTouchEndCapture={touched}
       style={
@@ -247,6 +280,7 @@ export function HtmlRenderWebView(props: {
           : {
               flex: 1,
               paddingHorizontal: FULL_SCREEN_GUTTER,
+              paddingBottom: bottomInset,
               backgroundColor: theme.variables["--background"],
             }
       }
@@ -288,8 +322,14 @@ export function HtmlRenderWebView(props: {
           if (appPath !== null) openTouchedPromptLink(appPath);
           else if (/^https?:/i.test(url)) void openLink(url);
         }}
-        onLoadStart={() => props.timeline?.close()}
+        onLoadStart={() => {
+          props.timeline?.close();
+          cutLoad.handleLoadStart();
+        }}
+        onLoadProgress={cutLoad.handleLoadProgress}
+        onLoad={(event) => void (event.nativeEvent.loading || props.onLoad?.())}
         onLoadEnd={() => {
+          cutLoad.handleLoadEnd();
           setLoaded(true);
           if (props.timeline) {
             webView.current?.injectJavaScript(
@@ -307,7 +347,8 @@ export function HtmlRenderWebView(props: {
           (props.nested ? OVERFLOW_SCRIPT : "") +
           // The page's controls come with the app, so they do not wait for the server to update.
           (props.threadPage === undefined ? "" : THREAD_PAGE_REACTIONS_CODE) +
-          HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+          HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
+          HTML_RENDER_NATIVE_SELECTION_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
           // Opening the trusted view only reads engine and profile status; it never starts capture
@@ -396,11 +437,48 @@ export function HtmlRenderWebView(props: {
             props.threadPage?.onRequest(pageRequest);
             return;
           }
+          const selection = readHtmlRenderSelection(message);
+          if (selection !== undefined) setSelected(selection?.text ?? "");
+          if (selection && props.nested) {
+            container.current?.measureInWindow((_x, top, _width, height) =>
+              setCiteTop(
+                htmlRenderCiteTop({
+                  selection,
+                  frame: { top, height },
+                  screen: { top: 0, height: Dimensions.get("window").height },
+                }),
+              ),
+            );
+          }
           const next = props.nested ? readOverflowMessage(message) : null;
           if (next !== null) setOverflow(next);
         }}
       />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
+      {props.onCite && selected ? (
+        <Pressable
+          accessibilityRole="button"
+          className="absolute right-3 justify-center rounded-lg bg-card px-4 py-2"
+          style={{
+            top: props.nested ? citeTop : barOverlap + 8,
+            minHeight: HTML_RENDER_CITE_HEIGHT,
+          }}
+          onPress={() => {
+            if (selected.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+              Dialog.alert(
+                gt`Quote is too long`,
+                gt`Select up to ${{ max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(locale) }} characters to cite.`,
+              );
+              return;
+            }
+            if (props.onCite?.(selected)) setSelected("");
+          }}
+        >
+          <Text className="text-foreground">{gt({
+            context: "verb, quote selected text",
+          })`Cite`}</Text>
+        </Pressable>
+      ) : null}
       {loaded ? null : (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
           <AppActivityIndicator />
@@ -410,7 +488,18 @@ export function HtmlRenderWebView(props: {
   );
 }
 
+/** Mounted only for a page that failed: a thread can show many that need not follow the connection. */
+function NewSessionListener(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onSession: () => void;
+}) {
+  useNewSession(props.environmentId, props.onSession);
+  return null;
+}
+
 export function ThreadHtmlRender(props: {
+  readonly onCite?: ((text: string) => boolean) | undefined;
+  readonly citeItemId: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
@@ -430,7 +519,7 @@ export function ThreadHtmlRender(props: {
     disposition: "inline" as const,
   };
   const asset = useAssetUrlState(props.environmentId, resource);
-  const refresh = useRefreshAssetUrl(props.environmentId, resource);
+  const refresh = () => refreshAssetUrl(props.environmentId, resource).catch(() => null);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
   if (uri === null && asset._tag === "Success") setUri(asset.url);
@@ -444,10 +533,16 @@ export function ThreadHtmlRender(props: {
     }
     retried.current = true;
     void refresh().then((next) => {
-      if (next === null) setFailed(true);
-      else if (next !== uri) setUri(next);
+      setFailed(next === null);
+      if (next === null) return;
+      if (next !== uri) setUri(next);
       else setAttempt((value) => value + 1);
     });
+  };
+  const reload = () => {
+    retried.current = false;
+    setFailed(false);
+    if (uri === null) void refresh().then((next) => next !== null && setUri(next));
   };
 
   return (
@@ -468,6 +563,7 @@ export function ThreadHtmlRender(props: {
                 mimeType: "text/html",
                 sizeBytes: "0",
                 htmlRender: "1",
+                ...(props.citeItemId ? { citeItemId: props.citeItemId } : {}),
               })
             }
           >
@@ -486,25 +582,33 @@ export function ThreadHtmlRender(props: {
             key={`${uri}:${attempt}`}
             uri={uri}
             title={title}
+            onCite={props.onCite}
             nested
             environmentId={props.environmentId}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Reload ${{ title }}`}
-            className="flex-1 items-center justify-center"
-            onPress={() => {
-              retried.current = false;
-              setFailed(false);
-              if (uri === null) void refresh().then((next) => next !== null && setUri(next));
-            }}
-          >
-            <Text className="text-sm text-foreground-muted">
-              <T>Page unavailable</T>
-            </Text>
-          </Pressable>
+          <>
+            {failed ? (
+              <NewSessionListener
+                environmentId={props.environmentId}
+                onSession={() => {
+                  retried.current = false;
+                  handleLoadError();
+                }}
+              />
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Reload ${{ title }}`}
+              className="flex-1 items-center justify-center"
+              onPress={reload}
+            >
+              <Text className="text-sm text-foreground-muted">
+                <T>Page unavailable</T>
+              </Text>
+            </Pressable>
+          </>
         ) : (
           <View className="flex-1 items-center justify-center">
             <AppActivityIndicator />

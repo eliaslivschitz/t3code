@@ -1,9 +1,8 @@
+import type { CameraNetworkStep, CameraPostStep } from "@t3tools/contracts/cameraTakes";
 import type {
-  CameraNetworkStep,
-  CameraPostStep,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2UserInputQuestion,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 const DECLINE = "לא לפרסם";
 /** Whole answers in these words approve. The owner often answers by voice, not with the button. */

@@ -1,4 +1,4 @@
-import type { TopGitGraphSnapshot } from "@t3tools/contracts";
+import type { TopGitGraphSnapshot } from "@t3tools/contracts/topGitGraph";
 import { createRoot } from "react-dom/client";
 import { ThreadGraphDom } from "@t3tools/thread-graph-dom";
 import "@t3tools/thread-graph-dom/style.css";

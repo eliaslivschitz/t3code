@@ -5,17 +5,19 @@ import {
   resolveProjectDevAssistant,
   type AssistantSourceThread,
 } from "@t3tools/client-runtime/voice-input";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   type EnvironmentId,
-  type ModelSelection,
   type ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
   type ProviderInteractionMode,
   type RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Option from "effect/Option";
 import { mSource, msg } from "gt-react-native";

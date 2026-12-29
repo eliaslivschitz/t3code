@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EMPTY_TOTALS } from "@t3tools/provider-core/server/usage";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";

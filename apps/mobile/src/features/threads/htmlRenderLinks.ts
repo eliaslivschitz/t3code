@@ -21,7 +21,7 @@ export function htmlRenderNavigation(
   const appPath = promptLinkAppPath(url);
   if (appPath !== null) return { kind: "prompt-link", appPath };
   if (request.isTopFrame === false) {
-    return { kind: /^(?:https?:|about:blank)/i.test(url) ? "load" : "block" };
+    return { kind: /^(?:https?:|about:(?:blank|srcdoc))/i.test(url) ? "load" : "block" };
   }
   if (/^(?:mailto|tel):/i.test(url)) return { kind: "web-link", url };
   const own =

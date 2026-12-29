@@ -1,4 +1,4 @@
-import type { ProjectDashboard } from "@t3tools/contracts";
+import type { ProjectDashboard } from "@t3tools/contracts/projectDashboard";
 import {
   compareProjectThreads,
   projectThreadLane,

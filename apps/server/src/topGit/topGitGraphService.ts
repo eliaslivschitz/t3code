@@ -1,13 +1,13 @@
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { threadTagText } from "@t3tools/contracts/threadTags";
 import {
-  threadTagText,
   TopGitGraphOperationError,
-  type OrchestrationV2ThreadShell,
   type TopGitGraphInput,
   type TopGitGraphSnapshot,
   type TopGitLinkThreadsInput,
   type TopGitThreadEdge,
   type TopGitUnlinkThreadsInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/topGitGraph";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

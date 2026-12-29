@@ -6,7 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import type { CameraTranscribeStep } from "@t3tools/contracts";
+import type { CameraTranscribeStep } from "@t3tools/contracts/cameraTakes";
 
 import { parseWords, srtFromWords } from "./words.ts";
 

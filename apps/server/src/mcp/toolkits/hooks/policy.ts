@@ -1,4 +1,6 @@
-import { canonicalJsonDigest, type LifecycleHookFlow, type ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import type { LifecycleHookFlow } from "@t3tools/contracts/lifecycleHooks";
 import * as Struct from "effect/Struct";
 
 const SETTINGS = "Ask the owner to change it in Settings → Hooks.";

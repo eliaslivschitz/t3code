@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthSettingsWriteScope,
   DEFAULT_STALL_WATCHDOG_SETTINGS,
   STALL_WATCHDOG_HISTORY_DEFAULT_LIMIT,
-  type EnvironmentId,
   type StallWatchdogCounts,
   type StallWatchdogHealth,
   type StallWatchdogHistoryCursor,
@@ -13,8 +13,7 @@ import {
   type StallWatchdogSettingsPatch,
   type StallWatchdogStatus,
   type StallWatchdogTrigger,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/stallWatchdog";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";

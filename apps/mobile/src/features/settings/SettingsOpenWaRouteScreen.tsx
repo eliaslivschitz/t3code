@@ -12,13 +12,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthWhatsAppReadScope,
-  AuthWhatsAppSendScope,
-  type EnvironmentId,
-  type OpenWaGatewayStatus,
-  type WhatsAppAccount,
-} from "@t3tools/contracts";
+import { AuthWhatsAppReadScope, AuthWhatsAppSendScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OpenWaGatewayStatus, WhatsAppAccount } from "@t3tools/contracts/whatsapp";
 import * as Clipboard from "expo-clipboard";
 import { mSource as m, useGT } from "gt-react-native";
 import { type ReactNode, useEffect, useState } from "react";

@@ -1,15 +1,12 @@
+import { CommandId, MessageId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   CameraTakeEditError,
   cameraThreadId,
-  CommandId,
   DEFAULT_CAMERA_TAKES_SETTINGS,
-  MessageId,
-  ProjectId,
   type CameraTakeEdit,
   type CameraTakeListInput,
   type CameraTakeRecord,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/cameraTakes";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as Schema from "effect/Schema";

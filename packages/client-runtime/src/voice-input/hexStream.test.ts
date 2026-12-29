@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { HEX_LIVE_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { HEX_LIVE_PROTOCOL_VERSION } from "@t3tools/contracts/speech";
 import { openHexLiveStream, type HexLiveUpdate } from "./hexStream.ts";
 
 class FakeWebSocket {

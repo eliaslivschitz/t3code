@@ -18,7 +18,8 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { Persistence } from "@t3tools/client-runtime/platform";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
-import { AuthAccessTokenType, EnvironmentId } from "@t3tools/contracts";
+import { AuthAccessTokenType } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

@@ -1,4 +1,4 @@
-import { type EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assistantInbox, isAssistantInbox } from "@t3tools/shared/assistantInbox";
 import type { EnvironmentProject, EnvironmentThreadShell } from "../state/models.ts";
 import { isScratchProject } from "../state/projects.ts";

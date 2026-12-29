@@ -1,16 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
   MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS,
-  type EnvironmentId,
   type MagicComposerAssessResult,
   type MagicComposerBacktestResult,
   type MagicComposerDecisionTrace,
   type MagicComposerHistoryEntry,
   type MagicComposerSettings as MagicComposerSettingsData,
   type MagicComposerSettingsPatch,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
 import { magicComposerReason } from "@t3tools/client-runtime/state/magic-composer";
 import {
   hasDecisionEngineKey,

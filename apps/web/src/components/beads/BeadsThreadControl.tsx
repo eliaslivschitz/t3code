@@ -1,14 +1,12 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   beadsIsSetUp,
   type BeadsProjectStatus,
   type BeadsThreadIssue,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/beads";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { CircleDotIcon, TriangleAlertIcon } from "lucide-react";

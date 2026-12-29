@@ -1,15 +1,12 @@
-import {
-  ProjectId,
-  ProjectScript,
-  type ResolvedKeybindingsConfig,
-  type ServerSettings,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { ProjectScript } from "@t3tools/contracts/project";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { clearProjectSettingsOverrides } from "@t3tools/shared/projectSettings";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import {
   commandForProjectScript,

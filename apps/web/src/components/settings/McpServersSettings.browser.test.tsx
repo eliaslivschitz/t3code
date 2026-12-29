@@ -1,13 +1,12 @@
 import "~/index.css";
 
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  McpServerName,
-  ProjectId,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

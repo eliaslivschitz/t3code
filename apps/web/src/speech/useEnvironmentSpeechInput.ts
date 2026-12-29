@@ -21,25 +21,26 @@ import type {
   EnvironmentPresentation as BaseEnvironmentPresentation,
   PreparedConnection,
 } from "@t3tools/client-runtime/connection";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
 import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  EnvironmentId,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-} from "@t3tools/contracts";
-import type {
-  EnvironmentSpeechModel,
-  EnvironmentSpeechStatus,
-  ProjectId,
-  SpeechBenchmarkTier,
-} from "@t3tools/contracts";
+  type EnvironmentSpeechModel,
+  type EnvironmentSpeechStatus,
+  type SpeechBenchmarkTier,
+} from "@t3tools/contracts/speech";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import { useMessages, msg } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -133,7 +134,9 @@ export type VoiceInputPersistentDraft = {
 type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
-  readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<File | void>) | undefined;
+  readonly attachAudio?:
+    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<File | void>)
+    | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
   /** The draft's project: its vocabulary on that environment and its name become recognition hints. */
@@ -401,6 +404,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       startRequestRef.current += 1;
       hexSession?.onOwnerChanged(latestRef.current.input.ownerKey);
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new destination runs the cleanup, which drops setup requests for the old one
   }, [destinationSession, hexSession]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a recording that cannot outlive its editor, even when it belongs to a previous destination
   useEffect(() => () => session?.ownerChanged(latestRef.current.input.ownerKey), [session]);
@@ -667,40 +671,45 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return {
       ownerKey: owner,
       attachRecording: rawAudio
-        ? async (uri, { signal }) => {
-            const response = await fetch(uri, { signal });
-            const samples = new Float32Array(await response.arrayBuffer());
-            signal.throwIfAborted();
-            const current = latestRef.current.input;
-            if (!live() || current.disabled || !current.attachAudio) {
-              throw new VoiceTranscriptionError({
-                code: "unavailable",
-                ...translatableMessage(msg("This draft is no longer available.")),
-              });
-            }
-            const file = await current.attachAudio(encodeSpeechWav(samples));
-            if (!file || !grantId || !destination.clientHost) return;
-            const consent = bindAudioGrant(grantId);
-            const pcm = new Uint8Array(samples.buffer);
-            void webTranscripts.capture(
-              current.environmentId,
-              { name: file.name, sizeBytes: file.size },
-              async (captionSignal) => {
-                if (!consent()) return "";
-                const speechLanguage = startContext.clientSettings.speechLanguage;
-                if (!prepared) return "";
-                const result = await runEnvironmentSpeech(
-                  transcribeEnvironmentPcm(
-                    prepared,
-                    pcm,
-                    { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage },
-                    consent,
-                  ),
-                  { signal: captionSignal },
-                );
-                return result.text;
-              },
-            );
+        ? (uri, { signal }) => {
+            // The recording has ended: what joins the draft while it is read goes behind it.
+            const addition = beginAttachmentAddition();
+            const attach = async () => {
+              const response = await fetch(uri, { signal });
+              const samples = new Float32Array(await response.arrayBuffer());
+              signal.throwIfAborted();
+              const current = latestRef.current.input;
+              if (!live() || current.disabled || !current.attachAudio) {
+                throw new VoiceTranscriptionError({
+                  code: "unavailable",
+                  ...translatableMessage(msg("This draft is no longer available.")),
+                });
+              }
+              const file = await current.attachAudio(encodeSpeechWav(samples), addition);
+              if (!file || !grantId || !destination.clientHost) return;
+              const consent = bindAudioGrant(grantId);
+              const pcm = new Uint8Array(samples.buffer);
+              void webTranscripts.capture(
+                current.environmentId,
+                { name: file.name, sizeBytes: file.size },
+                async (captionSignal) => {
+                  if (!consent()) return "";
+                  const speechLanguage = startContext.clientSettings.speechLanguage;
+                  if (!prepared) return "";
+                  const result = await runEnvironmentSpeech(
+                    transcribeEnvironmentPcm(
+                      prepared,
+                      pcm,
+                      { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage },
+                      consent,
+                    ),
+                    { signal: captionSignal },
+                  );
+                  return result.text;
+                },
+              );
+            };
+            return attach().finally(() => endAttachmentAddition(addition));
           }
         : null,
       label: latestRef.current.input.label ?? null,

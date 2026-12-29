@@ -4,12 +4,14 @@ import {
   AdaptiveDevelopmentPublication,
   DEFAULT_ADAPTIVE_DEVELOPMENT_PIPELINE as original,
   reviseAdaptiveDevelopmentPipeline,
+} from "@t3tools/contracts/adaptiveDevelopment";
+import {
   STUDIO_CANVAS_MAX_LENGTH,
   StudioCanvas,
   StudioCanvasesError,
   type StudioCanvasesEvent,
   type StudioCanvasesPutResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/studioCanvases";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import {
   canvasesBeyond,

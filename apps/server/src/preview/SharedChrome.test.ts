@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { normalizeSharedChromeOrigin } from "@t3tools/contracts";
+import { normalizeSharedChromeOrigin } from "@t3tools/contracts/sharedChrome";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

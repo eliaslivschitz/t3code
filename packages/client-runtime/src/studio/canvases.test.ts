@@ -1,4 +1,4 @@
-import type { StudioCanvas } from "@t3tools/contracts";
+import type { StudioCanvas } from "@t3tools/contracts/studioCanvases";
 import { joinCanvases } from "@t3tools/shared/studioCanvases";
 import { expect, it } from "vite-plus/test";
 

@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadPageStoredView, ThreadPageViewSnapshot } from "@t3tools/shared/threadPage";
 import { expect, it, vi } from "vite-plus/test";
 

@@ -2,7 +2,7 @@
  * How copies of the studio's canvases become equal. The server and every device use this same code,
  * so it never matters who meets whom first.
  */
-import type { StudioCanvas } from "@t3tools/contracts";
+import type { StudioCanvas } from "@t3tools/contracts/studioCanvases";
 import * as Equal from "effect/Equal";
 
 type Edits = StudioCanvas["edits"];

@@ -1,4 +1,4 @@
-import type { ProjectAndroidRelease } from "@t3tools/contracts";
+import type { ProjectAndroidRelease } from "@t3tools/contracts/projectDashboard";
 import { AutomationsBlock } from "@t3tools/project-dashboard-dom";
 import "@t3tools/project-dashboard-dom/style.css";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";

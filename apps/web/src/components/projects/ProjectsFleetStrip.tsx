@@ -8,12 +8,13 @@ import {
   runningPrograms,
 } from "@t3tools/client-runtime/machine-status";
 import { environmentWorkingThreadCounts } from "@t3tools/client-runtime/state/thread-inbox";
-import { AuthDiagnosticsReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { projectCountLabels } from "@t3tools/shared/projectDashboardCopy";
 import { Link } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { ChevronRightIcon, SmartphoneIcon } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";

@@ -1,5 +1,5 @@
 import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
-import type { PreviewAnnotationPayload, PreviewStreamHostSetup } from "@t3tools/contracts";
+import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
 import type {
   PreviewStreamControl,
   PreviewStreamDownload,
@@ -39,8 +39,6 @@ export type PreviewStreamMessage =
   | ({ readonly type: "download" } & PreviewStreamDownload)
   | { readonly type: "fileChooser"; readonly chooser: PreviewStreamFileChooser | null }
   | { readonly type: "selectMenu"; readonly menu: PreviewStreamSelectMenu | null }
-  | { readonly type: "picking"; readonly active: boolean }
-  | { readonly type: "picked"; readonly annotation: PreviewAnnotationPayload }
   | {
       readonly type: "pictureInPicture";
       readonly supported: boolean;

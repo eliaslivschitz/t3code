@@ -8,7 +8,7 @@ import {
   type DecisionEngineName,
   type DecisionEngineQuestion,
   type DecisionEngineUsage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/decisionEngine";
 import * as Schema from "effect/Schema";
 
 export interface DecisionRequest {

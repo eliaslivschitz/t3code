@@ -2,7 +2,7 @@
  * What the drawn way of dictation asks of the app that hears. The studio page bundles this file
  * too, to say the same about a canvas, so it must not import any runtime code.
  */
-import type { SpeechSteps } from "@t3tools/contracts";
+import type { SpeechSteps } from "@t3tools/contracts/speechSteps";
 
 /** Up to ten minutes of 16 kHz, mono, signed 16-bit recognition audio. */
 export const MAX_PREVIEW_BYTES = 16_000 * 2 * 600;

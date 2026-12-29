@@ -16,10 +16,9 @@ import {
   AuthPreviewOperateScope,
   AuthWhatsAppReadScope,
   AuthWhatsAppSendScope,
-  type EnvironmentId,
-  type OpenWaGatewayStatus,
-  type WhatsAppAccount,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OpenWaGatewayStatus, WhatsAppAccount } from "@t3tools/contracts/whatsapp";
 import { mSource, T, useGT } from "gt-react";
 import { useState } from "react";
 

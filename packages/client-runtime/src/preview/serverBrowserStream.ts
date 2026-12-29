@@ -3,10 +3,10 @@ import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
-  type PreviewAnnotationPayload,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -66,6 +66,8 @@ export type PreviewStreamInput =
   | { readonly type: "releaseControl" }
   | {
       readonly type: "dialog";
+      /** The dialog the person saw; another may have opened since. */
+      readonly dialogId?: string | undefined;
       readonly accept: boolean;
       readonly promptText?: string;
       readonly authChallengeId?: string | undefined;

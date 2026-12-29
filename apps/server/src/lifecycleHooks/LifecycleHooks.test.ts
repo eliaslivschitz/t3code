@@ -1,25 +1,30 @@
 import { assert, it } from "@effect/vitest";
 import {
-  canonicalJsonDigest,
   CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import {
   type DecisionEngineDecideInput,
   DecisionEngineError,
-  EventId,
+} from "@t3tools/contracts/decisionEngine";
+import {
   type LifecycleHookFlow,
   lifecycleHookFlowsPatch,
   type LifecycleHookRule,
   type LifecycleHookRunResult,
-  MessageId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  PhoneBridgeError,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/lifecycleHooks";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { PhoneBridgeError } from "@t3tools/contracts/phoneBridge";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";

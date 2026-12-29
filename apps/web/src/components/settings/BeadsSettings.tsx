@@ -1,19 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
   beadsFollowThreadsPatch,
   beadsIsSetUp,
   beadsThreadEnds,
-  DEFAULT_DECISION_ENGINE_SETTINGS,
-  DEFAULT_MAGIC_COMPOSER_SETTINGS,
   type BeadsState,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/beads";
+import { DEFAULT_DECISION_ENGINE_SETTINGS } from "@t3tools/contracts/decisionEngine";
+import { DEFAULT_MAGIC_COMPOSER_SETTINGS } from "@t3tools/contracts/magicComposer";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { isSecretReference } from "@t3tools/contracts";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";

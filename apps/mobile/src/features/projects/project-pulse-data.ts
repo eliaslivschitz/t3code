@@ -4,7 +4,7 @@ import type {
   ProjectPulseTasksSummary,
   ProjectSinceVisitSummary,
 } from "@t3tools/project-dashboard-dom";
-import type { BeadsProjectStatus, BeadsProjectTasks } from "@t3tools/contracts";
+import type { BeadsProjectStatus, BeadsProjectTasks } from "@t3tools/contracts/beads";
 
 type ProjectShell = Pick<
   EnvironmentThreadShell,

@@ -1,4 +1,4 @@
-import type { ContinuityMemoryDiagnosticEvent } from "@t3tools/contracts";
+import type { ContinuityMemoryDiagnosticEvent } from "@t3tools/contracts/rpc";
 
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
 

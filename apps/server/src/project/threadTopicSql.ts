@@ -1,4 +1,4 @@
-import { THREAD_TOPIC_TAG_PREFIX } from "@t3tools/contracts";
+import { THREAD_TOPIC_TAG_PREFIX } from "@t3tools/contracts/threadTags";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 /**

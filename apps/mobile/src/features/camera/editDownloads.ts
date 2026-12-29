@@ -1,5 +1,5 @@
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { getMessages, msg } from "gt-react-native";
 import { ToastAndroid } from "react-native";
 

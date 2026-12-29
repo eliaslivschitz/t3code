@@ -1,6 +1,7 @@
 ﻿import { expect, it } from "vite-plus/test";
-import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { buildGeminiLiveSetupMessage } from "./geminiLive.ts";
 import { defaultLivePreferences } from "./geminiLiveHistory.ts";
 import { liveThreadFeed } from "./liveThreadFeed.ts";

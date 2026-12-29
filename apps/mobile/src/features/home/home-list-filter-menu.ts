@@ -1,6 +1,7 @@
 import type { ThreadListDensity } from "@t3tools/client-runtime/semantic-zoom";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";

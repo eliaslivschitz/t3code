@@ -1,4 +1,4 @@
-import type { BbHistoryStatus } from "@t3tools/contracts";
+import type { BbHistoryStatus } from "@t3tools/contracts/projectDashboard";
 
 interface BbThread {
   id: string;

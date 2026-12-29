@@ -3,21 +3,24 @@ import {
   AuthProvidersManageScope,
   type AuthSessionState,
   AuthSettingsWriteScope,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { LifecycleHookRule } from "@t3tools/contracts/lifecycleHooks";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import {
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  type LifecycleHookRule,
-  ProjectId,
-  ProviderInstanceId,
-  type ServerProvider,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { setupProjectScript } from "@t3tools/shared/projectScripts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { takeNewerUserSettings, timeUserSettings } from "@t3tools/shared/userSettings";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import type { EnvironmentProject } from "./models.ts";

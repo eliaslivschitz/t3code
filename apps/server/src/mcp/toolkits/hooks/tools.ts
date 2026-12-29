@@ -1,3 +1,4 @@
+import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   LIFECYCLE_HOOK_MAX_NEXT_STEPS,
   LIFECYCLE_HOOK_MAX_PROMPT_LENGTH,
@@ -10,17 +11,17 @@ import {
   LifecycleHookRunOutcome,
   LifecycleHookScriptAction,
   LifecycleHookWorkflowAction,
+} from "@t3tools/contracts/lifecycleHooks";
+import {
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
-  ProjectId,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as LifecycleHooks from "../../../lifecycleHooks/LifecycleHooks.ts";
 import * as OwnerNotifications from "../../../lifecycleHooks/OwnerNotifications.ts";

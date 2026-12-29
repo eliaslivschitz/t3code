@@ -1,12 +1,8 @@
-import {
-  mcpClientScopes,
-  LIVE_ACTION_TIMEOUT_MS,
-  type OrchestrationV2ThreadShell,
-  type AuthEnvironmentScope,
-  type AuthSessionId,
-  managedCapabilityDenial,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { mcpClientScopes, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import type { AuthSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { LIVE_ACTION_TIMEOUT_MS } from "@t3tools/contracts/environmentHttp";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -17,7 +13,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as InProcessToolbox from "../mcp/InProcessToolbox.ts";
@@ -348,7 +344,7 @@ export const make = Effect.fn("LiveActions.make")(function* (
     const found = yield* ranking.search(`live-call:${input.threadId}`, input.query, {
       mode: "deferred-proxy",
     });
-    return found.map((tool) => ({
+    return found.tools.map((tool) => ({
       name: tool.name,
       description: bounded(tool.description, MAX_DESCRIPTION_CHARS),
       ...(tool.inputSchema === undefined ? {} : { inputSchema: tool.inputSchema }),

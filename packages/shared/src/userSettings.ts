@@ -2,37 +2,40 @@
 // it was last changed, so the user's apps can carry the newest change of each to every computer.
 
 import {
-  AgentInstructionsSettingsPatch,
-  BeadsSettingsPatch,
-  CameraTakesSettingsPatch,
-  ContinuityMemorySettingsPatch,
-  DEFAULT_SERVER_SETTINGS,
-  globalIdleCompaction,
-  isManagedSettingPath,
-  LifecycleHookAnyRules,
-  lifecycleHookFlows,
-  lifecycleHookFlowsPatch,
-  LifecycleHookSettingsPatch,
-  type ManagedPolicySummary,
   McpServerAvailabilityMode,
   type McpServerConfig,
   mcpServerAvailabilityFields,
   McpServerName,
   type McpServerProjectOverride,
-  ModelSelection,
-  ProjectId,
-  ProjectScript,
-  type ProjectSettingsOverrides,
   resolveMcpServerAvailability,
+} from "@t3tools/contracts/agentTools";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { BeadsSettingsPatch } from "@t3tools/contracts/beads";
+import { CameraTakesSettingsPatch } from "@t3tools/contracts/cameraTakes";
+import { ContinuityMemorySettingsPatch } from "@t3tools/contracts/continuityMemory";
+import {
+  LifecycleHookAnyRules,
+  lifecycleHookFlows,
+  lifecycleHookFlowsPatch,
+  LifecycleHookSettingsPatch,
+} from "@t3tools/contracts/lifecycleHooks";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProjectScript } from "@t3tools/contracts/project";
+import {
+  AgentInstructionsSettingsPatch,
+  DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
+  type ProjectSettingsOverrides,
   type ServerSettings,
   ServerSettingsPatch,
-  SpeechCustomWords,
+} from "@t3tools/contracts/settings";
+import { SpeechCustomWords } from "@t3tools/contracts/speech";
+import {
   StallWatchdogSettingsPatch,
   StallWatchdogTriggerSettings,
-  TrimmedNonEmptyString,
-  USER_HOOK_RULE_KEY,
-  type UserSettingEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/stallWatchdog";
+import { USER_HOOK_RULE_KEY, type UserSettingEntry } from "@t3tools/contracts/userSettings";
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";

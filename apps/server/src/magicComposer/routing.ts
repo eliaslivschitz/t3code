@@ -1,24 +1,24 @@
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DECISION_ENGINE_LIMITS,
-  MAGIC_COMPOSER_MODEL_RANKING_LIMIT,
   type DecisionChoiceAnswer,
   type DecisionChoiceQuestion,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
+} from "@t3tools/contracts/decisionEngine";
+import {
+  MAGIC_COMPOSER_MODEL_RANKING_LIMIT,
   type MagicComposerDestination,
   type MagicComposerModelRecommendation,
   type MagicComposerNamedChoice,
   type MagicComposerRotationEntry,
   type MagicComposerRouteTask,
   type MagicComposerSegment,
-  type ModelSelection,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  isProviderAvailable,
-  type ProjectId,
-  type ProviderOptionDescriptor,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@t3tools/contracts/orchestrationV2";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as Equal from "effect/Equal";
 

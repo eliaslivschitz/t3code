@@ -1,6 +1,6 @@
 import { reportAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { holdsThreadPageAnswers } from "@t3tools/client-runtime/thread-page-relay";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as Updates from "expo-updates";
 import { Appearance, AppState, DeviceEventEmitter } from "react-native";
 

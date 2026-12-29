@@ -1,5 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { DecisionEngineDecideInput, DecisionEngineDecideResult } from "@t3tools/contracts";
+import type {
+  DecisionEngineDecideInput,
+  DecisionEngineDecideResult,
+} from "@t3tools/contracts/decisionEngine";
 
 import { buildStartsRequest, readStarts } from "./segments.ts";
 

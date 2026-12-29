@@ -4,7 +4,7 @@ import {
   RECORDING_TRANSCRIPT_LABEL,
   replayRecording,
 } from "@t3tools/client-runtime/voice-input";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { voiceMessageDuration, encodeSpeechPcm16, encodeSpeechWav } from "@t3tools/shared/speech";
 import { useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";

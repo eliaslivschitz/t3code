@@ -1,4 +1,4 @@
-import type { BeadsState } from "@t3tools/contracts";
+import type { BeadsState } from "@t3tools/contracts/beads";
 
 /** The task database of one project. */
 export interface StudioTaskBook {

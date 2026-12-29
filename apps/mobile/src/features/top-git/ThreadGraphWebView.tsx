@@ -1,4 +1,4 @@
-import { ThreadId, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { RegistryContext } from "@effect/atom-react";
 import threadGraphHtml from "@t3tools/mobile-thread-graph";

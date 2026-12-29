@@ -7,7 +7,7 @@ import {
   type ApiActionTrust,
   type ApiPendingApproval,
   type ApiResolveApprovalInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sharedChrome";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";

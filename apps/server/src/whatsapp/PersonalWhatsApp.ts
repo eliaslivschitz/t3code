@@ -1,3 +1,4 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   WhatsAppAccount,
   WhatsAppChat,
@@ -7,7 +8,7 @@ import {
   type WhatsAppSendInput,
   type WhatsAppHistoryHeadInput,
   type WhatsAppSyncChatsInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/whatsapp";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Hash each sidebar row synchronously while traversing the gateway page.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
@@ -23,7 +24,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { ServerConfig } from "../config.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as FileSystem from "effect/FileSystem";
-import { ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const Binding = Schema.Struct({

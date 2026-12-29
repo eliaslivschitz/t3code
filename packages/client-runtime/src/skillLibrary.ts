@@ -1,4 +1,5 @@
-import type { ProviderInstanceId, ServerProvider, ServerProviderSkill } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderSkill } from "@t3tools/contracts/server";
 
 /** What a provider list or `skills.list` entry offers: enough to collect its skills. */
 export type SkillSource = Pick<ServerProvider, "instanceId"> & {

@@ -4,7 +4,7 @@ import type {
   MagicComposerHistoryEntry,
   MagicComposerRun,
   MagicComposerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
 
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
 

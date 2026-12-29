@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { type ChildProcess, ChildProcessSpawner } from "effect/process";
+import type * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 class CommandError extends Schema.TaggedError<CommandError>()("CommandError", {
   message: Schema.String,

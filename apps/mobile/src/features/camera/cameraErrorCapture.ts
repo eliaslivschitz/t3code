@@ -1,16 +1,11 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
-import {
-  AuthOrchestrationOperateScope,
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Application from "expo-application";
 import * as SecureStore from "expo-secure-store";
 import * as Updates from "expo-updates";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";

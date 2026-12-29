@@ -4,7 +4,7 @@ import {
   type BeadsBranchState,
   type BeadsProjectTasks,
   type BeadsTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/beads";
 import type { ProjectTaskLabels } from "@t3tools/shared/projectTasksCopy";
 
 export const PROJECT_WORK_VIEWS = ["topics", "tasks"] as const;

@@ -1,5 +1,5 @@
 import type { ThreadListDensity } from "@t3tools/client-runtime/semantic-zoom";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";

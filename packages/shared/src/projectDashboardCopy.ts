@@ -1,4 +1,4 @@
-import { THREAD_TOPIC_TAG_PREFIX } from "@t3tools/contracts";
+import { THREAD_TOPIC_TAG_PREFIX } from "@t3tools/contracts/threadTags";
 import { msg, part, plural, type M } from "gt-i18n";
 import type { ProjectThreadLane, ProjectThreadMark } from "./projectThreadLane.ts";
 

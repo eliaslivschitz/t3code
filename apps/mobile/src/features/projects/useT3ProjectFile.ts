@@ -1,7 +1,7 @@
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { ProjectReadFileResult } from "@t3tools/contracts";
-import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 
 import { useMessages } from "gt-react-native";

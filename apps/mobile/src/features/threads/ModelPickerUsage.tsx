@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentId, ServerProvider, UsageLimitSourceSnapshots } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   collectLimitAccounts,
   collectLimitPools,

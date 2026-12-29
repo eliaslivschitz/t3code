@@ -3,7 +3,7 @@
  * Keeps the pipelines of this phone's camera as canvases too, so that they can travel. The camera
  * goes on reading and saving its own list, which stays readable for an older version of the app.
  */
-import type { StudioCanvas } from "@t3tools/contracts";
+import type { StudioCanvas } from "@t3tools/contracts/studioCanvases";
 import {
   canvasesBeyond,
   canvasKey,

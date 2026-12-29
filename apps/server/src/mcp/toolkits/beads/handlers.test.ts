@@ -1,20 +1,19 @@
 import { expect, it } from "@effect/vitest";
 import {
-  BeadsError,
-  type BeadsState,
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
-  type RuntimeMode,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { BeadsError, type BeadsState } from "@t3tools/contracts/beads";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 
 import * as BeadBranchStatus from "../../../beads/BeadBranchStatus.ts";
 import * as BeadsService from "../../../beads/BeadsService.ts";

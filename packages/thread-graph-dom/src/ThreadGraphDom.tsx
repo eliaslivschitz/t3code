@@ -2,7 +2,7 @@ import type {
   ThreadGraphEdgeKind,
   ThreadGraphEdgeLayer,
   TopGitGraphSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/topGitGraph";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Sigma from "sigma";
 

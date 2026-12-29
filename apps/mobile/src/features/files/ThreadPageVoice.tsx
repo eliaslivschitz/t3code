@@ -2,7 +2,7 @@ import {
   restoreThreadPageSpeech,
   splitThreadPageSpeech,
 } from "@t3tools/client-runtime/voice-input";
-import type { ThreadPageSpeech } from "@t3tools/contracts";
+import type { ThreadPageSpeech } from "@t3tools/contracts/threadPage";
 import { useGT } from "gt-react-native";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Pressable, View } from "react-native";

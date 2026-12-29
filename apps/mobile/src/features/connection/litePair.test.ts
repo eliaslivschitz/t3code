@@ -14,11 +14,9 @@ import {
 import { ClientCapabilities, Persistence } from "@t3tools/client-runtime/platform";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { layerRemoteHttpClient, type RpcSession } from "@t3tools/client-runtime/rpc";
-import {
-  AuthAccessTokenType,
-  EnvironmentId,
-  ORCHESTRATION_PROTOCOL_VERSION,
-} from "@t3tools/contracts";
+import { AuthAccessTokenType } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

@@ -1,4 +1,4 @@
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import {
   secretRequestAnswerInput,
   secretRequestApiKeyNote,
@@ -19,11 +19,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -38,6 +36,7 @@ import {
 } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { textDirection } from "~/textDirection";
 
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -71,7 +70,7 @@ export function SecretRequestCard(props: {
         wrapLabel
         label={
           <>
-            {item.label} · {display.label}
+            <bdi dir={textDirection(item.label)}>{item.label}</bdi> · {display.label}
           </>
         }
       />
@@ -206,7 +205,7 @@ function PendingSecretRequestForm(props: {
     }
     setValues(typed);
     if (!isAtomCommandInterrupted(result)) {
-      pipe(
+      Function.pipe(
         squashAtomCommandFailure(result),
         (failure) => secretRequestFailureMessage(failure, messages),
         setError,
@@ -228,6 +227,7 @@ function PendingSecretRequestForm(props: {
   };
 
   const reason = secretRequestReasonParts(item);
+  const labelDirection = textDirection(item.label);
   const privacyNote = secretRequestPrivacyNote(item, messages);
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
@@ -269,12 +269,12 @@ function PendingSecretRequestForm(props: {
       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5">
         <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning" />
         {multiple ? (
-          <p dir="auto" className="flex-1 truncate text-sm font-medium text-foreground">
+          <p dir={labelDirection} className="flex-1 truncate text-sm font-medium text-foreground">
             {item.label}
           </p>
         ) : (
           <label
-            dir="auto"
+            dir={labelDirection}
             htmlFor={inputId(0)}
             className="flex-1 truncate text-sm font-medium text-foreground"
           >
@@ -304,14 +304,19 @@ function PendingSecretRequestForm(props: {
             padding="compact"
             touchBackdrop
           >
-            <p className="text-sm font-medium wrap-anywhere">{item.label}</p>
+            <p dir={labelDirection} className="text-sm font-medium wrap-anywhere">
+              {item.label}
+            </p>
             <p className="text-xs text-muted-foreground">{privacyNote}</p>
           </PopoverPopup>
         </Popover>
       </div>
       <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5">
         {reason.before !== "" || reason.link !== null ? (
-          <p className="min-w-0 px-1 text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">
+          <p
+            dir={textDirection(item.reason)}
+            className="min-w-0 px-1 text-sm wrap-anywhere whitespace-pre-line text-muted-foreground"
+          >
             {reason.before}
             {reason.link !== null ? (
               <HostLink href={reason.link.href} host={reason.link.host} />
@@ -477,6 +482,7 @@ function SecretRequestField(props: {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <label
+        dir={input.labelDirection}
         htmlFor={props.id}
         className="px-1 text-xs font-medium wrap-anywhere text-muted-foreground"
       >

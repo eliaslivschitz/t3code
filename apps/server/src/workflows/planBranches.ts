@@ -1,4 +1,5 @@
-import type { DecisionChoiceAnswer, MagicComposerModelRecommendation } from "@t3tools/contracts";
+import type { DecisionChoiceAnswer } from "@t3tools/contracts/decisionEngine";
+import type { MagicComposerModelRecommendation } from "@t3tools/contracts/magicComposer";
 
 export interface Candidate {
   readonly id: string;

@@ -1,5 +1,6 @@
 import { threadPageCacheFileStem } from "@t3tools/client-runtime/thread-page-cache";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { writeFileAtomically } from "./atomic-file";
 

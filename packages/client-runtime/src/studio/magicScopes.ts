@@ -1,15 +1,15 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   MagicComposerSettingsPatch,
-  ProjectId,
   type MagicComposerOverride,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   editMagicComposerOverride,
   resolveEffectiveMagicComposerForScope,
 } from "@t3tools/shared/magicComposer";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { applyChanges, nestPaths } from "./changes.ts";
 import {

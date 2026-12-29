@@ -3,7 +3,8 @@ import {
   createThreadPageViewStore,
   MAX_THREAD_PAGE_VIEWS,
 } from "@t3tools/client-runtime/thread-page-view-state";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { readThreadPageStoredView } from "@t3tools/shared/threadPage";
 
 import { resolveStorage } from "~/lib/storage";

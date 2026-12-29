@@ -1,4 +1,4 @@
-import { MY_CHROME_BROWSER_PROFILE } from "@t3tools/contracts";
+import { MY_CHROME_BROWSER_PROFILE } from "@t3tools/contracts/browserProfile";
 import * as Effect from "effect/Effect";
 import * as Preview from "../../../preview/Manager.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";

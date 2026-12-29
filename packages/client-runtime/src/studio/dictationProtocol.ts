@@ -2,11 +2,13 @@ import type {
   EnvironmentSpeechModelState,
   HexModelEntry,
   HexPhase,
+} from "@t3tools/contracts/speech";
+import type {
   SpeechStepCard,
   SpeechStepFailure,
   SpeechStepActivity,
   SpeechSteps,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speechSteps";
 
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
 import type { AssistantPipeline } from "../voice-input/assistantPipeline.ts";

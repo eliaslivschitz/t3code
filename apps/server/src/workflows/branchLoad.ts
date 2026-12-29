@@ -1,4 +1,4 @@
-import { worstHostPressureLevel } from "@t3tools/contracts";
+import { worstHostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

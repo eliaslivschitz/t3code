@@ -12,17 +12,17 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
-import {
-  type MemoryOverview,
-  type McpServerAvailabilityMode,
-  type McpServerName,
-  type McpServerTransport,
-  OrchestratorMcpFailure,
-  type ProjectId,
-  type ResolvedMcpServer,
-  type ThreadToolOverrides,
-} from "@t3tools/contracts";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import type {
+  McpServerAvailabilityMode,
+  McpServerName,
+  McpServerTransport,
+  ResolvedMcpServer,
+  ThreadToolOverrides,
+} from "@t3tools/contracts/agentTools";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { MemoryOverview } from "@t3tools/contracts/rpc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { readMemoryOverview } from "./readMemoryOverview.ts";

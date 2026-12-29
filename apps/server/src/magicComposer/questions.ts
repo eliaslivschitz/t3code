@@ -1,16 +1,18 @@
-import {
-  type DecisionEngineDecideInput,
-  type DecisionEngineDecideResult,
-  type MagicComposerAnswer,
-  type MagicComposerAnswerEffect,
-  type MagicComposerAnsweredQuestion,
-  type MagicComposerDestination,
-  type MagicComposerNamedTrace,
-  type MagicComposerQuestion,
-  type MagicComposerSettings,
-  type ModelSelection,
-  ProjectId,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DecisionEngineDecideInput,
+  DecisionEngineDecideResult,
+} from "@t3tools/contracts/decisionEngine";
+import type {
+  MagicComposerAnswer,
+  MagicComposerAnswerEffect,
+  MagicComposerAnsweredQuestion,
+  MagicComposerDestination,
+  MagicComposerNamedTrace,
+  MagicComposerQuestion,
+  MagicComposerSettings,
+} from "@t3tools/contracts/magicComposer";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { MAGIC_COMPOSER_DESTINATION_KINDS } from "@t3tools/shared/magicComposer";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";

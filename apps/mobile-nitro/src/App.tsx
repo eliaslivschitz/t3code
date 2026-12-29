@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -20,6 +20,7 @@ import pierrePullRequestFillIcon from "./ui/icons/pierre/pull-request-fill.svg";
 import pierrePullRequestIcon from "./ui/icons/pierre/pull-request.svg";
 import squircleDotFillIcon from "./ui/icons/pierre/squircle-dot-fill.svg";
 import squircleDotIcon from "./ui/icons/pierre/squircle-dot.svg";
+import { installStoreUpdateChecks } from "./features/appStore/storeUpdate.ts";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
@@ -31,17 +32,13 @@ import { installIncomingShareRuntime } from "./features/sharing/incomingShareRun
 import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayout.ts";
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
 import { installAppIntents } from "./features/intents/intentsRuntime.ts";
-import { installDoneThreadAppBadge } from "./features/notifications/appBadgeSync.ts";
-import { startQuickDictation } from "./features/voice/quickDictation.ts";
-import { QuickDictationPill } from "./features/voice/QuickDictationPill.tsx";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
-import { UsageBreakdownScreen } from "./features/usage/UsageBreakdownScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
+import { WrappedScreen } from "./features/wrapped/WrappedScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
-import { createSheetStackNavigator } from "./navigation/createSheetStackNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
 import {
   NAVIGATION_TAB_LABELS,
@@ -63,9 +60,6 @@ import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./route
 import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { installIdleThreadPages } from "./state/threads.ts";
-import { magicComposerSync } from "./state/magicComposerSync.ts";
-import { userSettingsSync } from "./state/userSettingsSync.ts";
-import { startCanvasSync } from "./state/studioCanvases.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { installMovedThreadDrafts } from "./state/threadRun.ts";
@@ -77,7 +71,7 @@ import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } fr
 
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
-const UsageStack = createSheetStackNavigator<UsageRoutes>();
+const UsageStack = createStackNavigator<UsageRoutes>();
 // Tab roots sit in native split navigators (collapsing to a single stack on phones and expanding
 // to sidebar + detail columns on iPad, iPhone Duo, foldables, and tablets).
 const TabStack = createSheetSplitNavigator<TabStackRoutes>();
@@ -159,9 +153,9 @@ function UsageTab() {
         options={{ title: m(msg({ context: "screen title" })`Account`) }}
       />
       <UsageStack.Screen
-        name="UsageBreakdown"
-        component={UsageBreakdownScreen}
-        options={{ title: m(msg("Who used it")) }}
+        name="Wrapped"
+        component={WrappedScreen}
+        options={{ title: m(msg("Wrapped 2026")) }}
       />
     </UsageStack.Navigator>
   );
@@ -191,17 +185,11 @@ export function App() {
     const stopAgentRowLayout = installAgentThreadRowLayout();
     const stopMovedThreadDrafts = installMovedThreadDrafts();
     const stopIdleThreadPages = installIdleThreadPages();
-    const stopDoneThreadBadge = installDoneThreadAppBadge();
-    const stopMagicComposerSync = magicComposerSync.start(appAtomRegistry);
-    const stopUserSettingsSync = userSettingsSync.start(appAtomRegistry);
-    const stopCanvasSync = startCanvasSync();
+    const stopStoreUpdateChecks = installStoreUpdateChecks();
     return () => {
-      stopCanvasSync();
-      stopUserSettingsSync();
-      stopMagicComposerSync();
-      stopDoneThreadBadge();
       stopMovedThreadDrafts();
       stopIdleThreadPages();
+      stopStoreUpdateChecks();
       stopDraftFlush();
       stopAgentRowLayout();
       stopShortcuts();
@@ -231,7 +219,6 @@ export function App() {
       </NavigationContainer>
       <WelcomeCoordinator />
       <GlobalVoiceInputControl />
-      <QuickDictationPill />
       <HardwareKeyboardCommandProvider />
     </RegistryContext.Provider>
   );
@@ -280,7 +267,6 @@ function TabsScreen() {
     tabsEdited || !homeTab ? "SettingsTab" : ROUTE_FOR_TAB[homeTab];
 
   const composeTitle = m(msg("New chat"));
-  const holdHint = m(msg("Hold to dictate"));
   const cancelTitle = m(msg("Cancel"));
   const okTitle = m(msg("OK"));
 
@@ -294,18 +280,11 @@ function TabsScreen() {
     ) as ReadonlyArray<NavigationTab>;
     // Selected-state symbols per tab, in active tab order: Chats fills its bubble like apps/mobile.
     const selectedSymbols = activeTabs.map((tab) => (tab === "threads" ? "text.bubble.fill" : ""));
-    installComposeTab(
-      composeTitle,
-      "square.and.pencil",
-      selectedSymbols,
-      holdHint,
-      () => {
-        beginNewChat();
-        openNewChatWithDraft();
-      },
-      () => startQuickDictation({ kind: "new-thread" }),
-    );
-  }, [composeTitle, holdHint, visibleTabsKey]);
+    installComposeTab(composeTitle, "square.and.pencil", selectedSymbols, () => {
+      beginNewChat();
+      openNewChatWithDraft();
+    });
+  }, [composeTitle, visibleTabsKey]);
 
   useEffect(() => setAlertButtonTitles(cancelTitle, okTitle), [cancelTitle, okTitle]);
 

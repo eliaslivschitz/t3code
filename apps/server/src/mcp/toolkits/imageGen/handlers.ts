@@ -1,8 +1,8 @@
-import {
-  OrchestratorMcpFailure,
-  type PhoneBridgeDeviceSummary,
-  type PhoneBridgeRequestCaller,
-} from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type {
+  PhoneBridgeDeviceSummary,
+  PhoneBridgeRequestCaller,
+} from "@t3tools/contracts/phoneBridge";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

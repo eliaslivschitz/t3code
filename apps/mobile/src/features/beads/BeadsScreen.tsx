@@ -1,7 +1,8 @@
 import { RegistryContext } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import { beadsIsSetUp, type BeadsProjectSummary, type EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { beadsIsSetUp, type BeadsProjectSummary } from "@t3tools/contracts/beads";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react-native";
 import { use } from "react";
 import { View } from "react-native";

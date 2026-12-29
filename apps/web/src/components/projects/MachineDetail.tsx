@@ -1,6 +1,6 @@
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { environmentWorkingThreads } from "@t3tools/client-runtime/state/thread-inbox";
-import { AuthDiagnosticsReadScope } from "@t3tools/contracts";
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import { Link } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 

@@ -1,14 +1,15 @@
+import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_GATE_TIMEOUT_SECONDS,
   DEFAULT_SCHEDULED_TASK_AFTER_RUN,
   reportedScheduledRunStatus,
-  ScheduledTaskId,
   scheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
   type ScheduledTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { applyChanges, equalJson } from "./changes.ts";
 import {

@@ -1,4 +1,4 @@
-import type { ThreadGraphEdgeKind, TopGitGraphSnapshot } from "@t3tools/contracts";
+import type { ThreadGraphEdgeKind, TopGitGraphSnapshot } from "@t3tools/contracts/topGitGraph";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
 import type { ThreadGraphDomStrings } from "@t3tools/thread-graph-dom";
 

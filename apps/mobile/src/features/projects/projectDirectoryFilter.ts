@@ -7,7 +7,7 @@ import {
   isRowFiltered,
   type ProjectDirectoryFilterRow as FilterRow,
 } from "@t3tools/client-runtime/state/project-directory";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useState } from "react";
 import { useMessages } from "gt-react-native";
 

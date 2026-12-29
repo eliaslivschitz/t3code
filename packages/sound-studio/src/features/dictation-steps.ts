@@ -1,6 +1,6 @@
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
 import { deviceDictationSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
-import type { SpeechSteps } from "@t3tools/contracts";
+import type { SpeechSteps } from "@t3tools/contracts/speechSteps";
 import { PORTABLE } from "@t3tools/sound-studio/chain";
 import { sameCanvas } from "../bind.ts";
 import {

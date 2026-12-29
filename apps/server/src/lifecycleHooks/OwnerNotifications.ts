@@ -1,6 +1,7 @@
 // Tells the owner something in two places: a notice in the thread, which marks it unread in every
 // client, and a notification on their own phone. The phone is best effort; the thread is the record.
-import { CommandId, isListedThreadLineage, type ThreadId } from "@t3tools/contracts";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";

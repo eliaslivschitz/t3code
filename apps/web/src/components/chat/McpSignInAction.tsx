@@ -1,11 +1,7 @@
-import {
-  AuthSettingsWriteScope,
-  McpServerName,
-  type EnvironmentId,
-  type McpStartupFailure,
-  type ProviderThreadId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { McpStartupFailure } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";

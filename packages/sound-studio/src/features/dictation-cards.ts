@@ -1,4 +1,4 @@
-import type { SPEECH_CORRECTION_THRESHOLDS } from "@t3tools/contracts";
+import type { SPEECH_CORRECTION_THRESHOLDS } from "@t3tools/contracts/settings";
 import type { Field, NodeDef, Options, Params, Port } from "../board.ts";
 import { DEFS, NODES, type VoiceKind } from "../registry.ts";
 import type { See } from "../see.ts";

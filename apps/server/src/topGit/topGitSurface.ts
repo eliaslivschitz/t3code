@@ -3,11 +3,10 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as Schema from "effect/Schema";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  ProjectId,
   PullRequestOperationError,
   PullRequestUnavailableError,
-  SourceControlProviderKind,
   type PullRequestActivity,
   type PullRequestCheck,
   type PullRequestChecks,
@@ -22,7 +21,8 @@ import {
   type PullRequestListState,
   type PullRequestPreview,
   type PullRequestSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import { TopGitBlockedError, TopGitUnavailableError } from "./errors.ts";
 import {

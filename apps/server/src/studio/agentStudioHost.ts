@@ -2,22 +2,22 @@ import type { StudioHost } from "@t3tools/client-runtime/studio/host";
 import type { ToStudio } from "@t3tools/client-runtime/studio/protocol";
 import { openStudioSession } from "@t3tools/client-runtime/studio/session";
 import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthEnvironmentScope,
-  type ExecutionEnvironmentDescriptor,
-  type ManagedPolicySummary,
-  type OrchestrationProjectShell,
-  type ResolvedKeybindingsConfig,
-  type ScheduledTaskListResult,
-  type ServerProvider,
-  type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type { Canvases } from "@t3tools/shared/studioCanvases";
 import { openStudioAgent } from "@t3tools/sound-studio/agent";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { AgentStudioError } from "./AgentStudio.ts";
 

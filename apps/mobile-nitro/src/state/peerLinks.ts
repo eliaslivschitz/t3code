@@ -14,12 +14,10 @@ import {
 } from "@t3tools/client-runtime/state/peerLinks";
 import { createPeerPairingCodeCommand } from "@t3tools/client-runtime/state/peerPairingCode";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessReadScope,
-  type AuthMcpClientAccess,
-  type EnvironmentId,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Result from "effect/Result";
 import { useState } from "react";
 
@@ -32,19 +30,9 @@ import {
   reachesEnvironment,
 } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { environmentSession, sessionHasScope } from "./server.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
-export const peerLinkHostsAtom = Atom.make((get) =>
-  [...get(environmentPresentations.presentationsAtom)].flatMap(([environmentId, host]) =>
-    host.connection.phase === "connected" &&
-    offersLinkedEnvironments(host.serverConfig) &&
-    sessionHasScope(get(environmentSession.sessionStateAtom(environmentId)), AuthAccessReadScope)
-      ? [{ environmentId, label: host.entry.target.label }]
-      : [],
-  ),
-).pipe(Atom.withLabel("nitro:peer-links:hosts"));
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
 
 const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);

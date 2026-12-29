@@ -1,4 +1,4 @@
-import type { ExecutionEnvironmentPlatform } from "@t3tools/contracts";
+import type { ExecutionEnvironmentPlatform } from "@t3tools/contracts/environment";
 
 export type CameraErrorSource =
   | "render"

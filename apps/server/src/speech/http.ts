@@ -1,25 +1,30 @@
-import { SpeechSynthesisError } from "@t3tools/contracts";
-import { hasM4aHeader, makeVoiceDecoder } from "@t3tools/shared/m4a";
-import { decodeSpeechUpload, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
-  DEFAULT_SERVER_SETTINGS,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import {
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
+  EnvironmentVoiceBodyLimit,
+} from "@t3tools/contracts/environmentHttp";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { SpeechSynthesisError, type SpeechSynthesisCatalog } from "@t3tools/contracts/readAloud";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  requiredScopesForServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+import {
   type EnvironmentHexStatus,
   type EnvironmentSpeechModels,
-  type SpeechSteps as SpeechStepsSettings,
   type SpeechTranscriptionOptions,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   LiveCallError,
-  type SpeechSynthesisCatalog,
-  EnvironmentVoiceBodyLimit,
-  requiredScopesForServerSettingsPatch,
-  TextGenerationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
+import type { SpeechSteps as SpeechStepsSettings } from "@t3tools/contracts/speechSteps";
+import { hasM4aHeader, makeVoiceDecoder } from "@t3tools/shared/m4a";
+import { decodeSpeechUpload, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -102,6 +107,7 @@ const mapSpeechError = <A, R>(effect: Effect.Effect<A, SpeechService.SpeechError
       SpeechBusyError: () => failEnvironmentInvalidRequest("speech_busy"),
       SpeechDownloadCancelledError: () => failEnvironmentInvalidRequest("speech_busy"),
       SpeechModelNotFoundError: () => failEnvironmentInvalidRequest("invalid_command"),
+      SpeechModelUnmatchedError: () => failEnvironmentInvalidRequest("speech_model_unmatched"),
       SpeechOperationError: (error) =>
         failEnvironmentInternal(
           "internal_error",

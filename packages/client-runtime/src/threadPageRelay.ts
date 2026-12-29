@@ -5,7 +5,7 @@ import {
   type ThreadPageItemState,
   type ThreadPageSpeech,
   type ThreadPageState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPage";
 import type { ThreadPageRequest, ThreadPageShown } from "@t3tools/shared/threadPage";
 
 import { squashAtomCommandFailure, type AtomCommandResult } from "./state/runtime.ts";

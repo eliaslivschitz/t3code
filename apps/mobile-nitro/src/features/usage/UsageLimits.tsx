@@ -2,7 +2,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -20,7 +20,7 @@ import {
   collectLimitNotices,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { memo, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -37,7 +37,6 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { QuotaBreakdownRow } from "./UsageBreakdownScreen.tsx";
 import {
   accountHue,
   emailInitials,
@@ -138,22 +137,39 @@ function AccountChip(props: { readonly email: string }) {
 const FILL = { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 } as const;
 
 /** Where the window would be at an even burn rate, with a card-colored gap so it reads on any fill. */
-function PaceTick(props: { readonly timeLeft: number | null }) {
+function PaceTick(props: { readonly timeLeft: number | null; readonly notched?: boolean }) {
   const theme = useTheme();
   const fraction = paceTickFraction(props.timeLeft);
   if (fraction === null) return null;
+  const mark = (
+    <View
+      layout={{ width: 2, flex: 1 }}
+      style={{ background: theme.foreground, cornerRadius: 1 }}
+    />
+  );
   return (
     <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
       {fraction > 0 ? <View layout={{ flex: fraction }} /> : null}
-      <View
-        layout={{ width: 6, alignItems: "center", paddingTop: 2, paddingBottom: 2 }}
-        style={{ background: theme.groupedCard }}
-      >
+      {props.notched ? (
+        <View layout={{ width: 6, justifyContent: "space-between" }}>
+          {[0, 1].map((edge) => (
+            <View
+              key={edge}
+              layout={{ height: 6, alignItems: "center", paddingTop: 1, paddingBottom: 1 }}
+              style={{ background: theme.groupedCard }}
+            >
+              {mark}
+            </View>
+          ))}
+        </View>
+      ) : (
         <View
-          layout={{ width: 2, flex: 1 }}
-          style={{ background: theme.foreground, cornerRadius: 1 }}
-        />
-      </View>
+          layout={{ width: 6, alignItems: "center", paddingTop: 2, paddingBottom: 2 }}
+          style={{ background: theme.groupedCard }}
+        >
+          {mark}
+        </View>
+      )}
       {fraction < 1 ? <View layout={{ flex: 1 - fraction }} /> : null}
     </View>
   );
@@ -201,7 +217,6 @@ function PoolWindowRow(props: {
 
   const single = pool.columns.length === 1 ? pool.members[0] : undefined;
   const resetDetail = refill ?? (single && resetLabels(single.window, now, m)?.full);
-  const untilCreditExpiry = (nextRefill?.member.window ?? single?.window)?.creditExpiresAt;
   const summary = (
     <View layout={{ gap: 6 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -273,6 +288,7 @@ function PoolWindowRow(props: {
               ) : null}
               <PaceTick
                 timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
+                notched={!single}
               />
             </>
           );
@@ -309,13 +325,9 @@ function PoolWindowRow(props: {
       </View>
       {resetDetail || pool.pace ? (
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          {refill !== null || untilCreditExpiry ? (
-            <Icon
-              name={untilCreditExpiry ? "ticket" : "arrow.clockwise"}
-              size={12}
-              color={theme.secondary}
-            />
-          ) : null}
+          {refill === null ? null : (
+            <Icon name="arrow.clockwise" size={12} color={theme.secondary} />
+          )}
           <Text fontSize={12} color={theme.secondary} layout={{ flex: 1 }} numberOfLines={0}>
             {resetDetail ?? ""}
           </Text>
@@ -382,17 +394,13 @@ function PoolWindowRow(props: {
               </Text>
               {reset ? (
                 <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <Icon
-                    name={window.creditExpiresAt ? "ticket" : "arrow.clockwise"}
-                    size={12}
-                    color={theme.secondary}
-                  />
+                  <Icon name="arrow.clockwise" size={12} color={theme.secondary} />
                   <Text fontSize={12} color={theme.secondary}>
                     {reset.compact}
                   </Text>
                 </View>
               ) : null}
-              {window.creditExpiresAt ? null : <CreditCount account={account} />}
+              <CreditCount account={account} />
             </Pressable>
           );
         })}
@@ -405,26 +413,6 @@ const CARD_SLOT_LAYOUT = { paddingTop: 12 } as const;
 const EMPTY_PRESENTATIONS_ATOM = Atom.make<
   Atom.Type<typeof environmentPresentations.presentationsWithProvidersAtom>
 >(new Map());
-
-/** Reads the presentations itself, so the memoized card above does not have to pass them in. */
-function LimitPoolBreakdown(props: {
-  readonly pool: LimitPool;
-  readonly environmentIds: readonly string[] | null;
-}) {
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  return (
-    <QuotaBreakdownRow
-      pool={props.pool}
-      environmentIds={props.environmentIds}
-      presentations={selectPresentations(
-        presentations,
-        props.environmentIds === null
-          ? null
-          : new Set(props.environmentIds.map((id) => EnvironmentId.make(id))),
-      )}
-    />
-  );
-}
 
 const LimitPoolCard = memo(function LimitPoolCard(props: {
   readonly pool: LimitPool;
@@ -478,7 +466,6 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
             description={details?.description}
           />
         ))}
-        <LimitPoolBreakdown pool={pool} environmentIds={environmentIds} />
       </View>
     </View>
   );

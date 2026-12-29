@@ -1,4 +1,4 @@
-import { type OpenWaGatewayStatus, WhatsAppError } from "@t3tools/contracts";
+import { type OpenWaGatewayStatus, WhatsAppError } from "@t3tools/contracts/whatsapp";
 import * as Schema from "effect/Schema";
 
 /** One state for the OpenWA settings screens, from the gateway's answer and its session status. */

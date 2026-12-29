@@ -11,12 +11,9 @@ import {
   type QuickDictation,
   type QuickDictationDelivery,
 } from "@t3tools/client-runtime/voice-input";
-import {
-  AuthOrchestrationOperateScope,
-  CommandId,
-  MessageId,
-  type ModelSelection,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import type { AnyRouter } from "@tanstack/react-router";
 import { getMessages, msg } from "gt-react";

@@ -9,17 +9,15 @@ import {
   runningPrograms,
 } from "@t3tools/client-runtime/machine-status";
 import { environmentWorkingThreadCounts } from "@t3tools/client-runtime/state/thread-inbox";
-import {
-  AuthDiagnosticsReadScope,
-  type EnvironmentId,
-  type HostPressure,
-  type HostPressureLevel,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HostPressure, HostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { projectCountLabels } from "@t3tools/shared/projectDashboardCopy";
 import * as Option from "effect/Option";
-import type { AsyncResult, Atom } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { type ComponentProps, type ReactNode, use, useState } from "react";
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";

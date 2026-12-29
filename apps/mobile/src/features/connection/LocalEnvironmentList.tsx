@@ -3,7 +3,7 @@ import {
   orderPinnedEnvironmentsFirst,
 } from "@t3tools/client-runtime/state/presentation";
 import { T, useMessages } from "gt-react-native";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ComponentProps } from "react";
 import { View } from "react-native";
 

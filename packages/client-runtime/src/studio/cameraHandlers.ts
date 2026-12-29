@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- Runs beside a message handler, outside any Effect fiber.
-import { CameraTakeListInput, type CameraTakeRun } from "@t3tools/contracts";
+import { CameraTakeListInput, type CameraTakeRun } from "@t3tools/contracts/cameraTakes";
 import * as Schema from "effect/Schema";
 
 import type { StudioCameraOps, StudioCameraTopics } from "./cameraProtocol.ts";

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { M } from "gt-i18n";
 
 import { scopedProjectKey, scopeProjectRef } from "../environment/scoped.ts";

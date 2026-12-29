@@ -1,12 +1,6 @@
-import {
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-  type BeadsProjectStatus,
-  type BeadsThreadIssue,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BeadsProjectStatus, BeadsThreadIssue } from "@t3tools/contracts/beads";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   finishThreadMessageJump,

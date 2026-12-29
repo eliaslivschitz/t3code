@@ -16,12 +16,10 @@ import {
   type ThreadPageSyncOutcome,
   type ThreadPageSyncThread,
 } from "@t3tools/client-runtime/thread-page-cache";
-import {
-  type EnvironmentId,
-  type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type ThreadPageState,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPageState } from "@t3tools/contracts/threadPage";
 import { parseThreadPageScripts, threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

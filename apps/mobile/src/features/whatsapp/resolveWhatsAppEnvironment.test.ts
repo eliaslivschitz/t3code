@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  AuthWhatsAppReadScope,
-  type AuthSessionState,
-  type EnvironmentId,
-  type WhatsAppAccount,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AuthWhatsAppReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WhatsAppAccount } from "@t3tools/contracts/whatsapp";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
   resolveWhatsAppEnvironment,

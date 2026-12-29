@@ -38,8 +38,11 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { Argument, Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
@@ -210,6 +213,12 @@ const checkInput = new RegExp(
   `${generatedInput.source}|${declarationInput.source}|${envInput.source}`,
 );
 const inNodeModules = /(^|\/)node_modules\//;
+// Astro regenerates these declarations before checking them. Counting its own
+// outputs as inputs prevents a fresh worktree's first pass from being cached.
+const astroOutputs = new Set([
+  "apps/marketing/.astro/content.d.ts",
+  "apps/marketing/.astro/types.d.ts",
+]);
 
 const INPUT_CATEGORY_LABELS = {
   tracked: "tracked files",
@@ -348,6 +357,7 @@ export const ignoredCheckInputs = Effect.fn("checkChanged.ignoredCheckInputs")(f
   }
   // A nested repository is listed by its directory.
   return [...new Set(found)]
+    .filter((file) => !astroOutputs.has(file))
     .filter((file) => !inNodeModules.test(file) && (file.endsWith("/") || checkInput.test(file)))
     .sort();
 });
@@ -437,18 +447,24 @@ const scanChanges = Effect.fn("checkChanged.scanChanges")(function* (root: strin
   // `-z` output is "<meta>\0<path>\0" per file, so splitting leaves one trailing "".
   const records = raw.toString().split("\0");
   const trailing = records.pop();
-  const regular = /^:(?:100644|100755|000000) (?:100644|100755|000000) [a-f0-9]+ [a-f0-9]+ [AMD]$/;
+  // Staging replaces Git's zero destination ID with a blob ID. Hash the modes
+  // and worktree bytes so staging an unchanged edit keeps the passing result.
+  const regular =
+    /^:((?:100644|100755|000000) (?:100644|100755|000000)) [a-f0-9]+ [a-f0-9]+ [AMD]$/;
+  const paths = records.filter((_, i) => i % 2);
+  const modes = records.filter((_, i) => i % 2 === 0).map((meta) => regular.exec(meta)?.[1]);
   // Links, submodules, unmerged records and non-UTF8 paths still need the full patch.
   const needsPatch =
     trailing !== "" ||
     records.length % 2 !== 0 ||
-    records.some((value, i) => (i % 2 ? value.includes("\uFFFD") : !regular.test(value)));
+    modes.includes(undefined) ||
+    paths.some((file) => file.includes("\uFFFD"));
   const tracked = needsPatch
     ? {
         files: yield* gitPaths(root, "diff", ["--name-only", "--no-renames", base, "--"]),
         fingerprint: yield* git(root, ["diff", "--binary", ...flags]),
       }
-    : { files: records.filter((_, i) => i % 2), fingerprint: raw };
+    : { files: paths, fingerprint: Buffer.from(modes.join("\0")) };
   return {
     base,
     scan,

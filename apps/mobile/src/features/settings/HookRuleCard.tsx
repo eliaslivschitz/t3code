@@ -1,17 +1,14 @@
+import { ProjectId, ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   LIFECYCLE_HOOK_MAX_GUIDANCE_LENGTH,
   LIFECYCLE_HOOK_MAX_PROMPT_LENGTH,
   LIFECYCLE_HOOK_MAX_REVIEWERS,
   LIFECYCLE_HOOK_SCRIPT_TIMEOUT_SECONDS,
-  ProjectId,
-  ThreadId,
-  type EnvironmentId,
   type LifecycleHookRule,
   type LifecycleHookReviewer,
-  type ModelSelection,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/lifecycleHooks";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { useAtomValue } from "@effect/atom-react";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { useGT, useMessages } from "gt-react-native";

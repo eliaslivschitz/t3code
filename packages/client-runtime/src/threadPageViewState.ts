@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Runs in the client beside the page, outside an Effect runtime.
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   readThreadPageStoredView,
   threadPageViewRestoreMessage,

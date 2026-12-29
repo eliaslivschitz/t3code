@@ -1,4 +1,4 @@
-import type { SpeechSteps, SpeechStepVoice } from "@t3tools/contracts";
+import type { SpeechSteps, SpeechStepVoice } from "@t3tools/contracts/speechSteps";
 import type { Options } from "../board.ts";
 import type { Values } from "../pipe.ts";
 import type { VoiceKind } from "../registry.ts";

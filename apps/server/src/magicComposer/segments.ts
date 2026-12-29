@@ -3,8 +3,8 @@ import {
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
   JEV_DECISION_LIMITS,
-  type MagicComposerSegment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/decisionEngine";
+import type { MagicComposerSegment } from "@t3tools/contracts/magicComposer";
 
 const TITLE_CHARS = 96;
 /** More than this many tasks are only counted, not placed. */

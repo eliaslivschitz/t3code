@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DictationWays, DictationWaysView } from "@t3tools/sound-studio/ways";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";

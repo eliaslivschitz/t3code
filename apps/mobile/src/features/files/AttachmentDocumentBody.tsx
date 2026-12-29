@@ -1,4 +1,6 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadPageState } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadPageState } from "@t3tools/contracts/threadPage";
 import { useGT } from "gt-react-native";
 import { useFocusEffect, useIsFocused } from "@react-navigation/native";
 import { useCallback, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
@@ -51,7 +53,10 @@ type ShownDocument = Pick<
   | "refreshUrl"
   | "retry"
   | "revision"
-> & { readonly fileRevision?: string | undefined };
+> &
+  Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents">> & {
+    readonly fileRevision?: string | undefined;
+  };
 
 type DocumentLoad = Pick<ShownDocument, "uri" | "revision" | "fileRevision">;
 
@@ -103,6 +108,7 @@ export function AttachmentDocumentBody(props: {
   readonly document: ShownDocument;
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly htmlRender: boolean;
   readonly threadPage?: boolean;
   /** The thread whose page this is; with it the page's reactions reach that thread. */
@@ -207,7 +213,8 @@ export function AttachmentDocumentBody(props: {
     );
   }
   if (!uri) return null;
-  if (document.kind === "epub") return <EpubFilePreview key={uri} uri={uri} name={props.name} />;
+  if (document.kind === "epub")
+    return <EpubFilePreview key={uri} uri={uri} name={props.name} {...document.loadEvents} />;
   if (document.kind === "audio") {
     const recording = { name: props.name, sizeBytes: props.sizeBytes ?? 0 };
     const duration = voiceMessageDuration(recording);
@@ -229,7 +236,14 @@ export function AttachmentDocumentBody(props: {
           onRetry={document.retry}
         />
       );
-    return <AudioFilePreview key={document.revision} uri={uri} onRetry={document.retry} />;
+    return (
+      <AudioFilePreview
+        key={document.revision}
+        uri={uri}
+        environmentId={props.environmentId}
+        onRetry={document.retry}
+      />
+    );
   }
   if (document.kind === "html") {
     return props.htmlRender && props.threadPageOf ? (
@@ -246,15 +260,17 @@ export function AttachmentDocumentBody(props: {
       />
     ) : props.htmlRender ? (
       <HtmlRenderWebView
+        onCite={props.onCite}
         key={load}
         uri={uri}
         title={props.name}
         nested={false}
         environmentId={props.environmentId}
-        onLoadError={() => setFailed(load)}
+        onLoad={document.loadEvents?.onLoad}
+        onLoadError={document.loadEvents?.onLoadError ?? (() => setFailed(load))}
       />
     ) : (
-      <WorkspaceFileWebPreview uri={uri} />
+      <WorkspaceFileWebPreview uri={uri} {...document.loadEvents} />
     );
   }
   return (

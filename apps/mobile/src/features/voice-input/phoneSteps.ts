@@ -12,9 +12,10 @@ import {
   type StepsPageRewrite,
   type ToStepsPage,
 } from "@t3tools/client-runtime/voice-input";
-import { ModelSelection, type SpeechSteps, type SpeechStepActivity } from "@t3tools/contracts";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { SpeechSteps, SpeechStepActivity } from "@t3tools/contracts/speechSteps";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react-native";
 
 import { environmentCatalog } from "../../connection/catalog";

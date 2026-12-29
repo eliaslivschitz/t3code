@@ -3,7 +3,7 @@ import {
   type SavedCameraCanvases,
 } from "@t3tools/client-runtime/studio/camera-canvases";
 import { syncCanvases } from "@t3tools/client-runtime/studio/canvas-sync";
-import { StudioCanvas } from "@t3tools/contracts";
+import { StudioCanvas } from "@t3tools/contracts/studioCanvases";
 import * as Device from "expo-device";
 import * as Schema from "effect/Schema";
 

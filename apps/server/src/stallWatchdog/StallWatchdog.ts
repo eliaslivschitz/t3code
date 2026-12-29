@@ -1,15 +1,18 @@
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BEADS_THREAD_KEY } from "@t3tools/contracts/beads";
+import type {
+  DecisionEngineDecideInput,
+  DecisionEngineSettings,
+} from "@t3tools/contracts/decisionEngine";
 import {
-  BEADS_THREAD_KEY,
-  CommandId,
-  DEFAULT_STALL_WATCHDOG_SETTINGS,
-  type DecisionEngineDecideInput,
-  type DecisionEngineSettings,
   isListedThreadLineage,
-  MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ShellThreadStatus,
   type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  DEFAULT_STALL_WATCHDOG_SETTINGS,
   STALL_WATCHDOG_HISTORY_DEFAULT_LIMIT,
   STALL_WATCHDOG_STATUS_LIST_MAX,
   type StallWatchdogCounts,
@@ -20,8 +23,7 @@ import {
   type StallWatchdogHistoryResult,
   type StallWatchdogSettings,
   type StallWatchdogStatus,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/stallWatchdog";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { routineSpan } from "@t3tools/shared/observability";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";

@@ -1,10 +1,10 @@
+import type { MessageId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type {
-  MessageId,
-  NodeId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
-} from "@t3tools/contracts";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/orchestrationV2";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
 import { terminalRunStatus } from "../state/models.ts";
 

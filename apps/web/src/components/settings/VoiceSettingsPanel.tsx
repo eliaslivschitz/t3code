@@ -17,20 +17,18 @@ import {
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import {
-  AuthFilesystemReadScope,
-  AuthSettingsWriteScope,
-  EnvironmentId,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  type EnvironmentSpeechModel,
-  type EnvironmentSpeechStatus,
-  type ProjectId,
-  type SpeechAcceleration,
-  type SpeechBenchmarkTier,
-  type SpeechCustomWords,
-  type SpeechModelUnloadTimeout,
-  type VoiceShortcutMode,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import type { VoiceShortcutMode } from "@t3tools/contracts/settings";
+import type {
+  EnvironmentSpeechModel,
+  EnvironmentSpeechStatus,
+  SpeechAcceleration,
+  SpeechBenchmarkTier,
+  SpeechCustomWords,
+  SpeechModelUnloadTimeout,
+} from "@t3tools/contracts/speech";
 import * as Option from "effect/Option";
 import {
   chooseSetupSpeechModel,
@@ -121,7 +119,7 @@ import {
   SettingsSection,
   useSettingsControlLock,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { DictationPipelineRow } from "./StudioSettingsRow";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -1275,6 +1273,7 @@ function TranscriptionTest(props: {
 }
 
 export function VoiceSettingsPanel() {
+  const subsection = useSettingsSubsection();
   const [rawAudio, setRawAudio] = useRawAudioChoice();
   const output = rawAudio === true ? "audio" : "text";
   const messages = useMessages();
@@ -1360,6 +1359,7 @@ export function VoiceSettingsPanel() {
     "voice-input",
     "voice-microphone",
     "microphone-test",
+    "speech-translate-to-english",
     "speech-silence-filtering",
     "remove-filler-words",
     "speech-streaming",
@@ -1378,6 +1378,10 @@ export function VoiceSettingsPanel() {
       searchTargetFallbacks={{
         "speech-engine": studioEnvironmentId ? undefined : "voice-transcription-destination",
         "speech-language": model ? undefined : "voice-transcription-destination",
+        "speech-translate-to-english":
+          prepared && (catalog.loading || model?.supportsTranslation)
+            ? undefined
+            : "voice-transcription-destination",
         "speech-models": prepared ? undefined : "voice-transcription-destination",
         "speech-hardware": prepared && model ? undefined : "voice-transcription-destination",
         "speech-streaming": prepared && model ? undefined : "voice-transcription-destination",
@@ -1420,7 +1424,7 @@ export function VoiceSettingsPanel() {
           }
         />
       </SettingsSection>
-      <SettingsSection id="voice-transcription" title={gt`Transcription`}>
+      <SettingsSection {...subsection("voice-transcription")}>
         <SettingsRow
           {...setting("voice-transcription-destination")}
           devicePreference
@@ -1622,6 +1626,7 @@ export function VoiceSettingsPanel() {
           <AdvancedGroup title={gt`Recognition`}>
             {model?.supportsTranslation ? (
               <SettingsRow
+                {...setting("speech-translate-to-english")}
                 title={gt`Translate to English`}
                 devicePreference
                 description={gt`Speak any language and get English text.`}

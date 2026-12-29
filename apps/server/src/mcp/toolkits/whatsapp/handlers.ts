@@ -1,4 +1,5 @@
-import { WhatsAppError, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WhatsAppError } from "@t3tools/contracts/whatsapp";
 import * as Effect from "effect/Effect";
 import { PersonalWhatsApp } from "../../../whatsapp/PersonalWhatsApp.ts";
 import * as Invocation from "../../McpInvocationContext.ts";

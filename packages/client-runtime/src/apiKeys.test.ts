@@ -1,11 +1,7 @@
-import {
-  type ApiKeyTarget,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  savedApiKey,
-  SecretProviderId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { type ApiKeyTarget, savedApiKey } from "@t3tools/contracts/apiKeys";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { describe, expect, it } from "vite-plus/test";
 

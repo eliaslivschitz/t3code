@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import {
   DEFAULT_CAMERA_TAKES_SETTINGS as defaults,
   type CameraTakeRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/cameraTakes";
 import { describe, expect, it, vi } from "@effect/vitest";
 
 import { edgeTrim, joinClips, keepSpeech, parseSilencedetect } from "./join.ts";

@@ -10,16 +10,16 @@ import {
   type ScopedMcpServerRow,
 } from "@t3tools/client-runtime/mcp-servers";
 import {
-  AuthSettingsWriteScope,
-  isManagedSettingPath,
   type McpServerAvailabilityMode,
   mcpServerTransportSummary,
   type McpServerConfig,
   type McpServerName,
   type McpServerOAuthStatusEntry,
-  type ProjectId,
   resolveMcpServerAvailability,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -58,7 +58,7 @@ import { McpServerOAuthDialog } from "./McpServerOAuthDialog";
 import {
   classifyProviderEnvironmentAccess,
   resolveRemoteOperateAccess,
-} from "./ProviderSettingsPanel.logic";
+} from "@t3tools/client-runtime/provider-instance-settings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";

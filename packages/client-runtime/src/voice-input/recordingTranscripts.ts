@@ -1,4 +1,4 @@
-import type { SpeechSteps } from "@t3tools/contracts";
+import type { SpeechSteps } from "@t3tools/contracts/speechSteps";
 import { deviceDictationSteps } from "./drawnSteps.ts";
 import type { StepsPageStreamInput, StepsPageStream } from "./stepsPage.ts";
 import { msg } from "gt-i18n";

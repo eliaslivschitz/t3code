@@ -2,12 +2,12 @@
 import * as NodeCrypto from "node:crypto";
 import { FileStore } from "@tus/file-store";
 import { Server as TusServer } from "@tus/server";
+import { type ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   CAMERA_TAKE_TUS_ROUTE_PREFIX,
   CAMERA_TAKE_UPLOAD_MAX_CHUNK_BYTES,
   CAMERA_THREAD_PREFIX,
   isCameraThread,
-  type ThreadId,
   CAMERA_TAKE_UPLOAD_ROUTE_PREFIX,
   CAMERA_TAKE_UPLOAD_URL_TTL_MS,
   CameraTakeCapture,
@@ -19,13 +19,12 @@ import {
   CameraTakeStorageError,
   cameraThreadId,
   DEFAULT_CAMERA_TAKES_SETTINGS,
-  ProjectId,
   type CameraTakeCreateUploadUrlInput,
   type CameraTakeCreateUploadUrlResult,
   type CameraTakeListInput,
   type CameraTakeRun,
   type CameraTakeUploadState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/cameraTakes";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

@@ -7,7 +7,8 @@ import {
   type LocalCameraTake,
 } from "@t3tools/client-runtime/state/camera-takes";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, CAMERA_TAKE_TUS_ROUTE_PREFIX } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CAMERA_TAKE_TUS_ROUTE_PREFIX } from "@t3tools/contracts/cameraTakes";
 import * as Option from "effect/Option";
 
 import { connectionAtomRuntime } from "../../connection/runtime";

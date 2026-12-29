@@ -1,4 +1,5 @@
 import type { ThreadStudioRequest } from "@t3tools/client-runtime/studio/thread";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 
 export type NewTaskDraftRouteParams = {
   readonly requestId?: string;
@@ -11,6 +12,8 @@ export type NewTaskDraftRouteParams = {
   readonly draftId?: string | string[];
   readonly incomingShareId?: string | string[];
   readonly studio?: ThreadStudioRequest | undefined;
+  /** The group the new thread joins, when the draft starts from a group heading. */
+  readonly group?: ThreadGroup;
 };
 
 export function isDraftThreadRoute(
@@ -45,5 +48,6 @@ export function draftRouteIdentity(draft: NewTaskDraftRouteParams): string {
     draft.worktreePath ?? null,
     first(draft.incomingShareId),
     draft.studio ?? null,
+    draft.group?.id ?? null,
   ]);
 }

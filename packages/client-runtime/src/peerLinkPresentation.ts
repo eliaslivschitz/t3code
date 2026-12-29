@@ -1,4 +1,4 @@
-import type { PeerLinkSummary } from "@t3tools/contracts";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, part, plural } from "gt-i18n";
 

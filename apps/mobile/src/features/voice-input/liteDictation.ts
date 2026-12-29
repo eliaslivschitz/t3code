@@ -1,7 +1,7 @@
-import { SpeechSteps } from "@t3tools/contracts";
+import { SpeechSteps } from "@t3tools/contracts/speechSteps";
 import type { DeviceDictationWay } from "@t3tools/sound-studio/ways";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
 

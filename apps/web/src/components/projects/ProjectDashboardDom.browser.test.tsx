@@ -1,9 +1,6 @@
-import {
-  ProjectId,
-  ThreadId,
-  type BeadsProjectTasks,
-  type ProjectDashboard,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BeadsProjectTasks } from "@t3tools/contracts/beads";
+import type { ProjectDashboard } from "@t3tools/contracts/projectDashboard";
 import {
   ProjectDashboardDom,
   ProjectDirectoryDom,

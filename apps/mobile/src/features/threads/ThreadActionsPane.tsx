@@ -1,11 +1,6 @@
-import {
-  lifecycleHookFlows,
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
-  type LifecycleHookSettings,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { lifecycleHookFlows, type LifecycleHookSettings } from "@t3tools/contracts/lifecycleHooks";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { use, useState } from "react";
 import { ScrollView, View } from "react-native";

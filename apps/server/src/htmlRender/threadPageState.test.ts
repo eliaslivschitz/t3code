@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { THREAD_PAGE_MESSAGE_RECORD } from "@t3tools/contracts";
+import { THREAD_PAGE_MESSAGE_RECORD } from "@t3tools/contracts/threadPage";
 
 import {
   applyAcks,

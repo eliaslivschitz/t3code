@@ -1,14 +1,14 @@
+import type { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BEADS_THREAD_KEY,
   BEADS_WAITING_OWNER_LABEL,
   type BeadsSettings,
   beadsThreadEnds,
-  type CommandId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2StoredEvent,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/beads";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

@@ -2,15 +2,13 @@
  * Makes the copies of the studio's canvases equal, on this device and on every connected computer.
  * The computers need not know each other, so each app carries over what one of them lacks.
  */
-import {
-  ADAPTIVE_DEVELOPMENT_PUBLICATIONS,
-  STUDIO_CANVAS_MAX_LENGTH,
-  type EnvironmentId,
-  type StudioCanvas,
-} from "@t3tools/contracts";
+import { ADAPTIVE_DEVELOPMENT_PUBLICATIONS } from "@t3tools/contracts/adaptiveDevelopment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { STUDIO_CANVAS_MAX_LENGTH, type StudioCanvas } from "@t3tools/contracts/studioCanvases";
 import { canvasesBeyond, joinCanvases, type Canvases } from "@t3tools/shared/studioCanvases";
 import * as Equal from "effect/Equal";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { runAtomCommand } from "../state/runtime.ts";
 import type { DeviceCanvases } from "./cameraCanvases.ts";

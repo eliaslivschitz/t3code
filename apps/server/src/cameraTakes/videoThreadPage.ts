@@ -5,7 +5,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import type { CameraTakeEdit, CameraTakeRecord, ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { CameraTakeEdit, CameraTakeRecord } from "@t3tools/contracts/cameraTakes";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
 

@@ -1,8 +1,5 @@
-import {
-  type ThreadStatistics,
-  type ThreadStatisticsInput,
-  UsageReadError,
-} from "@t3tools/contracts";
+import type { ThreadStatistics, ThreadStatisticsInput } from "@t3tools/contracts/threadStatistics";
+import { UsageReadError } from "@t3tools/contracts/usage";
 import { calculateDevHours } from "@t3tools/shared/devHours";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { INTERACTIVE_REQUEST_TYPES } from "@t3tools/shared/turnFoldReplies";

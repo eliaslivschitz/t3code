@@ -1,4 +1,5 @@
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { RECORDING_TRANSCRIPT_LABEL } from "@t3tools/client-runtime/voice-input";
 import { useMessages } from "gt-react";

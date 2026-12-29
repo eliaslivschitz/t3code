@@ -3,6 +3,12 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import {
+  MessageId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   BEADS_MESSAGE_KEY,
   BEADS_OWNER_CLOSES_LABEL,
   BEADS_THREAD_KEY,
@@ -20,13 +26,11 @@ import {
   type BeadsTask,
   type BeadsThreadIssue,
   DEFAULT_BEADS_SETTINGS,
-  MessageId,
+} from "@t3tools/contracts/beads";
+import {
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   type OrchestrationV2ThreadShell,
-  ThreadId,
-  TrimmedNonEmptyString,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveEffectiveMagicComposerForScope } from "@t3tools/shared/magicComposer";
 import {

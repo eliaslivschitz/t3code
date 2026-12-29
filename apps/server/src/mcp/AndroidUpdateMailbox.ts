@@ -4,8 +4,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves and validates spool paths inside stateDir.
 import * as NodePath from "node:path";
+import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthAccessWriteScope,
   type AndroidUpdateArtifactKind,
   type AndroidUpdateEnrollmentSummary,
   type AndroidUpdateJobState,
@@ -14,7 +14,7 @@ import {
   type PhoneBridgeMailboxEnrollInput,
   type PhoneBridgeMailboxEnrollResult,
   PhoneBridgeError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/phoneBridge";
 import { computeDpopJwkThumbprint, type DpopPublicJwk } from "@t3tools/shared/dpop";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

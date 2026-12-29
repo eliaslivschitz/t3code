@@ -1,17 +1,17 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type {
+  OrchestrationV2AppThreadLineage,
+  OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
-  type OrchestrationV2AppThreadLineage,
-  type OrchestrationV2ServerCommand,
-  ProjectId,
-  type ProviderInteractionMode,
-  type RuntimeMode,
   sameThreadTopic,
-  TextGenerationError,
-  ThreadId,
   threadTopicFromTags,
   withThreadTopic,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadTags";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

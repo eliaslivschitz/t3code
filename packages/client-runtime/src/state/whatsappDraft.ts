@@ -1,5 +1,7 @@
-import type { EnvironmentId, WhatsAppConversation, WhatsAppSendInput } from "@t3tools/contracts";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WhatsAppConversation, WhatsAppSendInput } from "@t3tools/contracts/whatsapp";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 interface Draft {
   readonly text: string;

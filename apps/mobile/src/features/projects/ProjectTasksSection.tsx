@@ -1,4 +1,4 @@
-import { BEADS_ABANDON_REASON_MAX_LENGTH } from "@t3tools/contracts";
+import { BEADS_ABANDON_REASON_MAX_LENGTH } from "@t3tools/contracts/beads";
 import {
   abandonReason,
   branchWord,

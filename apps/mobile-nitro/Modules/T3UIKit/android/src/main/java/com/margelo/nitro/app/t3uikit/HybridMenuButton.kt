@@ -1,5 +1,7 @@
 package com.margelo.nitro.app.t3uikit
 
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
@@ -24,7 +26,6 @@ private constructor(
 
   private var onSelectListener: Callback<(id: String) -> Unit>? = null
   private var onPressListener: Callback<() -> Unit>? = null
-  private var onLongPressListener: Callback<() -> Unit>? = null
 
   override fun setOnSelect(listener: Callback<(id: String) -> Unit>?) {
     onSelectListener = listener
@@ -32,15 +33,6 @@ private constructor(
 
   override fun setOnPress(listener: Callback<() -> Unit>?) {
     onPressListener = listener
-  }
-
-  override fun setOnLongPress(hint: String, listener: Callback<() -> Unit>?) {
-    onLongPressListener = listener
-    nativeState.view.apply {
-      // JavaScript gives the one haptic tick when it accepts the hold.
-      isHapticFeedbackEnabled = listener == null
-      labelLongPress(hint)
-    }
   }
 
   private fun showPopup() {
@@ -53,6 +45,7 @@ private constructor(
   }
 
   private val feedback = MenuTriggerFeedback(nativeState.view)
+  private var longPressed = false
 
   init {
     nativeState.bind(this)
@@ -68,16 +61,32 @@ private constructor(
       }
     }
     view.setOnLongClickListener {
-      val onLongPress = onLongPressListener
-      if (onLongPress != null) {
-        onLongPress.callAndForget()
-        true
-      } else if (opensOnLongPress && items.isNotEmpty()) {
+      if (opensOnLongPress && items.isNotEmpty()) {
+        longPressed = true
         showPopup()
         true
       } else {
         false
       }
+    }
+    // JavaScript shares the main thread, so a busy app can take the release before Android's
+    // long-press timer. The touch's own times still tell a hold from a tap.
+    view.setOnTouchListener { _, event ->
+      if (event.actionMasked == MotionEvent.ACTION_DOWN) longPressed = false
+      val lateHold =
+        event.actionMasked == MotionEvent.ACTION_UP &&
+          opensOnLongPress &&
+          !longPressed &&
+          event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout() &&
+          event.x in 0f..view.width.toFloat() &&
+          event.y in 0f..view.height.toFloat() &&
+          view.performLongClick()
+      if (lateHold) {
+        val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+        view.onTouchEvent(cancel)
+        cancel.recycle()
+      }
+      lateHold
     }
   }
 

@@ -9,7 +9,7 @@ import {
   CameraTakesSettings,
   DEFAULT_CAMERA_TAKES_SETTINGS,
   type CameraTakeStepRun,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/cameraTakes";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

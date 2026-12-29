@@ -1,15 +1,11 @@
-import {
-  type EnvironmentId,
-  OrchestratorMcpFailure,
-  type Project,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { isActivePeerProject, peerProjectKey } from "@t3tools/shared/peerProject";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
-import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { ProjectToolkit, type ProjectListRow } from "../mcp/toolkits/project/tools.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -55,10 +51,10 @@ export const makePeerProjects = Effect.gen(function* () {
     const key = here
       ? peerProjectKey({ workspaceRoot: here.workspaceRoot, repositoryIdentity })
       : null;
-    const byId = new Map<ProjectId, Project>();
+    const byId = new Map<ProjectId, ProjectListRow>();
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const page: { projects: ReadonlyArray<Project>; nextCursor: number | null } =
+      const page: { projects: ReadonlyArray<ProjectListRow>; nextCursor: number | null } =
         yield* forwarding.call(scope, ProjectToolkit.tools.t3_project_list, environmentId, {
           limit: 100,
           cursor,

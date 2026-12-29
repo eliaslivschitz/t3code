@@ -1,8 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { type ApiKeyService, SecretProviderId } from "@t3tools/contracts";
+import type { ApiKeyService } from "@t3tools/contracts/apiKeys";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 
 import * as ServerSettings from "../serverSettings.ts";

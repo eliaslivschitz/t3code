@@ -12,20 +12,17 @@ import {
   type MagicComposerSessionIdentity,
   type MagicComposerSessionInput,
 } from "@t3tools/client-runtime/state/magic-composer-session";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
-  type EnvironmentId,
-  type HostResourcesSnapshot,
   type MagicComposerAssessResult,
   type MagicComposerCandidateResult,
   type MagicComposerDraftFill,
   type MagicComposerRouteTask,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import {

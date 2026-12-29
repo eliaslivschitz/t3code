@@ -1,23 +1,27 @@
 import * as NodeOS from "node:os";
 
 import {
-  type CheckResponseTimeInput,
-  isOrchestrationV2WorkActive,
-  LONG_RESPONSE_MS,
   type MessageId,
+  type RunId,
+  type ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isOrchestrationV2WorkActive,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2RunStatus,
   type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  type CheckResponseTimeInput,
+  LONG_RESPONSE_MS,
   type ResponseTimeActivity,
   ResponseTimeCheck,
   ResponseTimesError,
   type ResponseTimeVerdict,
-  type RunId,
-  type ThreadId,
   type ThreadResponse,
   type ThreadResponseTimes,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/responseTimes";
 import {
   replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,

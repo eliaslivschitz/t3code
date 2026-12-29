@@ -4,7 +4,8 @@ import {
   linkedThreadFailure,
   linkedThreadSendError,
 } from "@t3tools/client-runtime/linked-thread";
-import { ORCHESTRATOR_MCP_PROMPT_MAX_LENGTH, type ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ORCHESTRATOR_MCP_PROMPT_MAX_LENGTH } from "@t3tools/contracts/orchestratorMcp";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ArrowUpIcon, EyeIcon, PlugIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";

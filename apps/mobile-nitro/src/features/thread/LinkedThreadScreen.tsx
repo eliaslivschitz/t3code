@@ -4,22 +4,21 @@ import {
   type LinkedThreadFailure,
   type LinkedThreadTarget,
   linkedThreadFailure,
-  linkedThreadSendError,
 } from "@t3tools/client-runtime/linked-thread";
 import {
   buildThreadFeed,
   createThreadFeedCache,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { EnvironmentId, ORCHESTRATOR_MCP_PROMPT_MAX_LENGTH, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
-import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -36,6 +35,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
   const theme = useTheme();
+  const m = useMessages();
   const { entry } = props;
   if (entry.type === "activity-group") {
     return (
@@ -54,7 +54,9 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       </View>
     );
   }
-  if (entry.type === "sent-message") return <Markdown text={entry.text} />;
+  if (entry.type === "sent-message") {
+    return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
+  }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
     <View
@@ -73,7 +75,7 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       </Text>
     </View>
   ) : (
-    <Markdown text={entry.message.text} />
+    <Markdown text={markdownWithCodexArtifactTemplateNames(entry.message.text, m)} />
   );
 }
 
@@ -115,62 +117,10 @@ export type LinkedThreadInspectorProps = DetailRoutes["LinkedThread"] & {
   readonly onBackToAgents?: () => void;
 };
 
-function LinkedThreadComposer(props: {
-  readonly target: LinkedThreadTarget;
-  readonly status: string;
-  readonly offline: boolean;
-}) {
-  const m = useMessages();
-  const theme = useTheme();
-  const reply = useAtomValue(peerLinkEnvironment.threadReply(props.target));
-  const input = useRef<TextInputRef>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Nitro reads defaultValue only on mount, so clear its native buffer after delivery.
-  useEffect(() => {
-    if (reply?.text === "" && input.current?.text) input.current.setText("");
-  }, [reply?.text]);
-  return (
-    <View layout={{ gap: 4 }}>
-      {reply === null ? (
-        <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
-          {m(msg("Read-only"))}
-        </Text>
-      ) : null}
-      <Text fontSize={12} color={theme.secondary} numberOfLines={2} iosRenderer="label">
-        {props.status}
-      </Text>
-      {reply?.error === undefined ? null : (
-        <Text fontSize={13} color={theme.danger}>
-          {linkedThreadSendError(reply.error, m)}
-        </Text>
-      )}
-      {reply === null ? null : (
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <TextInput
-            ref={input}
-            multiline
-            defaultValue={reply.text}
-            placeholder={m(msg("Reply…"))}
-            layout={{ flex: 1, minHeight: 44, maxHeight: 144 }}
-            onTextChanged={(change) => reply.onChangeText(change.text)}
-            onBeforeTextChange={(edit) =>
-              reply.sending || edit.proposedText.length > ORCHESTRATOR_MCP_PROMPT_MAX_LENGTH ? edit.text : edit.proposedText
-            }
-          />
-          {reply.sending ? <ActivityIndicator /> : (
-            <Button
-              label={m(msg("Send"))}
-              compact
-              tone="contrast"
-              disabled={props.offline || !reply.text.trim()}
-              onPress={() => void reply.send(randomUUID)}
-            />
-          )}
-        </View>
-      )}
-    </View>
-  );
-}
-
+/**
+ * apps/mobile's LinkedThreadSheet: a linked environment's thread, read through the environment
+ * this app is connected to. The app never connects to the linked one, so the view only reads.
+ */
 export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadInspectorProps }) {
   const locale = useLocale();
   const theme = useTheme();
@@ -313,13 +263,14 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           gap: 2,
         }}
       >
-        <LinkedThreadComposer
-          target={target}
-          offline={failure !== null}
-          status={working
+        <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
+          {m(msg("Read-only"))}
+        </Text>
+        <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+          {working
             ? m(msg`On ${{ label: target.label }} via ${{ via }} · Working`)
             : m(msg`On ${{ label: target.label }} via ${{ via }}`)}
-        />
+        </Text>
       </GlassSurface>
     </View>
   );

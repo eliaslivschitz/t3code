@@ -5,7 +5,7 @@ import type {
   SpeechStepReading,
   SpeechStepCard,
   SpeechSteps,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speechSteps";
 import {
   Chain,
   decodeVoice,

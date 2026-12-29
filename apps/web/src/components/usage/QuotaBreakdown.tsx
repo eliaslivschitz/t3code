@@ -14,7 +14,8 @@ import {
   type QuotaSource,
 } from "@t3tools/client-runtime/state/usage-attribution";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId, UsageProviderKind } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { formatDateTimeShort, formatPercent } from "@t3tools/shared/usageFormat";
 import {
   collectLimitAccounts,
@@ -25,7 +26,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useLocale, plural, part } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 import { createContext, useContext, useState } from "react";

@@ -1,14 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthSettingsWriteScope,
   decisionEngineTestInput,
-  isSecretReference,
   type DecisionEngineName,
-  type EnvironmentId,
-  type SecretReference,
+} from "@t3tools/contracts/decisionEngine";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import {
+  isSecretReference,
   type SettingsSecretValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsSecretValue";
 import * as Cause from "effect/Cause";
 import { T, useGT } from "gt-react";
 import { useState } from "react";

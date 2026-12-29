@@ -1,22 +1,26 @@
 import { expect, it } from "@effect/vitest";
 import {
-  DecisionEngineError,
-  type DecisionEngineDecideInput,
-  type DecisionEngineDecideResult,
   EventId,
   type MessageId,
   MessageId as MessageIdSchema,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2TurnItem,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  DecisionEngineError,
+  type DecisionEngineDecideInput,
+  type DecisionEngineDecideResult,
+} from "@t3tools/contracts/decisionEngine";
+import {
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

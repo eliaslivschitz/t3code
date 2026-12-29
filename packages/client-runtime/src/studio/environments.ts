@@ -5,9 +5,10 @@ import {
   AuthSettingsWriteScope,
   sessionGrantsScope,
   type AuthEnvironmentScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentDisplayLabel } from "../connection/routes.ts";
 import { runAtomCommand } from "../state/runtime.ts";

@@ -4,15 +4,12 @@ import {
   magicModelRecommendations,
   magicRotationCacheKey,
 } from "@t3tools/client-runtime/state/magic-composer";
-import type {
-  EnvironmentId,
-  MagicComposerAssessResult,
-  ServerConfig,
-  ServerSettings,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { MagicComposerAssessResult } from "@t3tools/contracts/magicComposer";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useEffectEvent } from "react";
 import { create } from "zustand";
 

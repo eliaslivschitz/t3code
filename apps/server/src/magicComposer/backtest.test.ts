@@ -1,10 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  type MagicComposerAssessResult,
-  type MagicComposerRouteTask,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  MagicComposerAssessResult,
+  MagicComposerRouteTask,
+} from "@t3tools/contracts/magicComposer";
 
 import { routedProjectsOf } from "./backtest.ts";
 

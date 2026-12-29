@@ -1,5 +1,5 @@
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import {
-  type ExecutionEnvironmentDescriptor,
   LIFECYCLE_HOOK_DEFAULT_DECISION_CONFIDENCE,
   LIFECYCLE_HOOK_MAX_REVIEWERS,
   type LifecycleHookActionType,
@@ -8,7 +8,7 @@ import {
   type LifecycleHookRule,
   type LifecycleHookRun,
   type LifecycleHookRunOutcome,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/lifecycleHooks";
 import { magicComposerProjectKey, namesMagicComposerProject } from "@t3tools/shared/magicComposer";
 import { msg, type M } from "gt-i18n";
 

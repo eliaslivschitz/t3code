@@ -1,17 +1,16 @@
-import {
-  type AuthSessionState,
-  EnvironmentId,
-  type EnvironmentSpeechStepsTryResult,
-  type ReadAloudSettings,
-  type ScopedThreadRef,
-  type SpeechPostProcessingPromptSettings,
-  type SpeechSteps,
-} from "@t3tools/contracts";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
+import type { SpeechPostProcessingPromptSettings } from "@t3tools/contracts/speech";
+import type { EnvironmentSpeechStepsTryResult, SpeechSteps } from "@t3tools/contracts/speechSteps";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
-import type { HttpClient } from "effect/http";
-import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import type * as HttpClient from "effect/http/HttpClient";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import type { StepsPageStream, StepsPageStreamInput } from "../voice-input/stepsPage.ts";

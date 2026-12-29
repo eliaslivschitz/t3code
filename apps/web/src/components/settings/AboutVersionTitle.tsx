@@ -1,8 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 
-import { APP_BUILD } from "../../branding";
+import { APP_BUILD, APP_VERSION } from "../../branding";
+
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useRunningAppVersion } from "../../state/desktopUpdate";
 import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -10,6 +12,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export function AboutVersionTitle() {
   const gt = useGT();
   const messages = useMessages();
+  const runningVersion = useRunningAppVersion();
+  const version = runningVersion === APP_VERSION ? APP_BUILD : runningVersion;
   const { copyToClipboard } = useCopyToClipboard<void>({
     target: {
       target: "version",
@@ -37,10 +41,10 @@ export function AboutVersionTitle() {
           render={
             <InlineButton
               tone="muted"
-              aria-label={gt`Copy version ${{ version: APP_BUILD }}`}
-              onClick={() => copyToClipboard(APP_BUILD, undefined)}
+              aria-label={gt`Copy version ${{ version }}`}
+              onClick={() => copyToClipboard(version, undefined)}
             >
-              {APP_BUILD}
+              {version}
             </InlineButton>
           }
           label={

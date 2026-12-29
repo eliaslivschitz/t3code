@@ -1,8 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   MagicComposerAssessResult,
   MagicComposerDeliverInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
 import { msg } from "gt-i18n";
 import {
   createMagicComposerDeliveryController,

@@ -5,7 +5,7 @@ import {
   type ResponseTimeVerdict,
   type ThreadResponse,
   type ThreadResponseTimes,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/responseTimes";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { msg, type M } from "gt-i18n";
 

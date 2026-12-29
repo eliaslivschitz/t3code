@@ -1,8 +1,8 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   type EnvironmentSpeechPostProcessingRequest,
-  type ModelSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

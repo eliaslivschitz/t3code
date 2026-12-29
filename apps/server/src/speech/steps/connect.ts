@@ -1,4 +1,4 @@
-import { SPEECH_STREAM_MAX_CHUNK_BYTES } from "@t3tools/contracts";
+import { SPEECH_STREAM_MAX_CHUNK_BYTES } from "@t3tools/contracts/speech";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";

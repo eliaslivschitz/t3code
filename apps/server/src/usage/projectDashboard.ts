@@ -1,9 +1,7 @@
-﻿import {
-  ThreadId,
-  threadTopicFromTags,
-  UsageReadError,
-  type ProjectDashboardInput,
-} from "@t3tools/contracts";
+﻿import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectDashboardInput } from "@t3tools/contracts/projectDashboard";
+import { threadTopicFromTags } from "@t3tools/contracts/threadTags";
+import { UsageReadError } from "@t3tools/contracts/usage";
 import { calculateDevHours } from "@t3tools/shared/devHours";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

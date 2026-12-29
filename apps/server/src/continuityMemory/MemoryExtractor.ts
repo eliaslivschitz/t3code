@@ -1,11 +1,11 @@
+import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   isProviderAvailable,
   isProviderTextGenerationCapable,
-  type ModelSelection,
   type ServerProvider,
-  type ServerSettings as ServerSettingsData,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import type { ServerSettings as ServerSettingsData } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import { resolveContinuityMemoryExtractionModelSelection } from "@t3tools/shared/serverSettings";

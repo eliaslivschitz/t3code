@@ -1,12 +1,7 @@
-import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  EnvironmentId,
-  ServerSettings,
-  StudioCanvasesError,
-  type ServerSettingsPatch,
-  type StudioCanvas,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ServerSettings, type ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { StudioCanvasesError, type StudioCanvas } from "@t3tools/contracts/studioCanvases";
 import type {
   StudioHost,
   StudioLocalShelf,
@@ -19,7 +14,9 @@ import { canvasKey, type Canvases } from "@t3tools/shared/studioCanvases";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import {

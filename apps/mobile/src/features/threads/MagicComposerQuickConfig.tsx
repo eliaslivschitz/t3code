@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   MagicComposerSettings,
   MagicComposerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
 import {
   isSameMagicPipeline,
   MAGIC_COMPOSER_DESTINATION_KINDS,

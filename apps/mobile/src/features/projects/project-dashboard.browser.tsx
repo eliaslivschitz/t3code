@@ -8,7 +8,8 @@ import {
 } from "@t3tools/project-dashboard-dom";
 import type { ComponentProps } from "react";
 import "@t3tools/project-dashboard-dom/style.css";
-import type { BeadsProjectTasks, ProjectDashboard } from "@t3tools/contracts";
+import type { BeadsProjectTasks } from "@t3tools/contracts/beads";
+import type { ProjectDashboard } from "@t3tools/contracts/projectDashboard";
 import type { ProjectPageAction, ProjectPageState } from "./project-page-bridge";
 import { projectWorkProps } from "./project-work-dom";
 

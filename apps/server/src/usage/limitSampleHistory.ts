@@ -1,5 +1,5 @@
-import { USAGE_ATTRIBUTION_MAX_DAYS, UsageLimitSample } from "@t3tools/contracts";
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { USAGE_ATTRIBUTION_MAX_DAYS, UsageLimitSample } from "@t3tools/contracts/usageAttribution";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

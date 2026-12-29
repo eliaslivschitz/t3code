@@ -2,10 +2,11 @@ import {
   CommandId,
   MessageId,
   ThreadId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  DEFAULT_RUNTIME_MODE,
-  isRuntimeModeAbove,
   type EnvironmentId,
+  type ProjectId,
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type MagicComposerAssessInput,
   type MagicComposerAssessResult,
   MagicComposerOperationError,
@@ -15,15 +16,20 @@ import {
   type MagicComposerDeliveryTaskResult,
   type MagicComposerPreparedActionRef,
   type MagicComposerRouteTask,
-  type ModelSelection,
-  type OrchestrationV2CreationSource,
-  type ProjectId,
+} from "@t3tools/contracts/magicComposer";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2CreationSource,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
+  isRuntimeModeAbove,
   type ProviderInteractionMode,
-  type RunId,
   type RuntimeMode,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  resolveProjectProviderInstanceEnabled,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- command ids need deterministic UUIDs before the intake call
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";

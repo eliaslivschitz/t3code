@@ -1,7 +1,7 @@
 import type {
   THREAD_PAGE_COMMENT_MAX_CHARS,
   THREAD_PAGE_WHOLE_PAGE_ITEM_ID,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPage";
 
 export const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
 export const OPEN_LINK_METHOD = "ui/open-link";
@@ -15,9 +15,12 @@ export const THEME_FRAGMENT_KEY = "t3-theme";
 
 export const CONTAIN_SCROLL_FRAGMENT_KEY = "t3-contain-scroll";
 
+export const INERT_LINKS_FRAGMENT_KEY = "t3-inert-links";
+
 export const FILE_PREVIEW_SCROLL_METHOD = "t3/notifications/file-preview-scroll";
 export const FILE_PREVIEW_RESTORE_SCROLL_METHOD = "t3/file-preview/restore-scroll";
 export const FILE_PREVIEW_SCROLL_RESTORED_METHOD = "t3/notifications/file-preview-scroll-restored";
+export const SELECTION_METHOD = "t3/notifications/selection";
 
 // A thread page's script and the host that answers it; `threadPage.ts` reads and writes these.
 export const THREAD_PAGE_READY_METHOD = "t3/thread-page/ready";

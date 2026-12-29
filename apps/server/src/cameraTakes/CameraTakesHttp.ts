@@ -2,11 +2,13 @@ import {
   CAMERA_TAKE_TUS_ROUTE_PREFIX,
   CAMERA_TAKE_UPLOAD_OFFSET_HEADER,
   CAMERA_TAKE_UPLOAD_ROUTE_PREFIX,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/cameraTakes";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as CameraTakes from "./CameraTakes.ts";
 

@@ -9,19 +9,14 @@ import {
   type QuickDictationDelivery,
 } from "@t3tools/client-runtime/voice-input";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import {
-  AuthOrchestrationOperateScope,
-  CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  MessageId,
-  ThreadId,
-  type ModelSelection,
-  type ProjectId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, MessageId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import Constants from "expo-constants";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { StackActions } from "@react-navigation/native";
 import { mSource, msg } from "gt-react-native";
 

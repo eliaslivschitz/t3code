@@ -1,3 +1,4 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
   type MagicComposerAnswerEffect,
@@ -6,9 +7,8 @@ import {
   MagicComposerStepParams,
   type MagicComposerStepRules,
   type MagicComposerStepType,
-  type OrchestrationProjectShell,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { namesMagicComposerProject } from "@t3tools/shared/magicComposer";
 import {
   isMagicComposerStepType,

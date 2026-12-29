@@ -1,17 +1,16 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  DEFAULT_SERVER_SETTINGS,
   LIFECYCLE_HOOK_ACTIVE_RUNS_PER_THREAD,
   LIFECYCLE_HOOK_MAX_RULES,
   lifecycleHookRuleStartsWork,
   lifecycleHookRules,
   lifecycleHookRulesPatch,
-  type EnvironmentId,
   type LifecycleHookRule,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/lifecycleHooks";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react-native";
 import { use, useState } from "react";
 import { View } from "react-native";

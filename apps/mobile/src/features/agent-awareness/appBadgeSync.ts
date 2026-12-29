@@ -4,7 +4,8 @@ import {
   type ThreadDoneBadgeInput,
 } from "@t3tools/client-runtime/state/thread-status";
 import * as Notifications from "expo-notifications";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { Platform } from "react-native";
 
 import { environmentCatalog } from "../../connection/catalog";

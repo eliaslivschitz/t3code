@@ -2,7 +2,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthPreviewOperateScope, type SharedChromeStatus } from "@t3tools/contracts";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import type { SharedChromeStatus } from "@t3tools/contracts/sharedChrome";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

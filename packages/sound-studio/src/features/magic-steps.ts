@@ -2,7 +2,7 @@ import type {
   MagicComposerFlow,
   MagicComposerSettings,
   MagicComposerStepRules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
 import { equalJson } from "@t3tools/client-runtime/studio/changes";
 import {
   hasGateThatAlwaysAsks,

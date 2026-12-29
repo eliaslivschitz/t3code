@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The optional seed is a separate read-only SQLite database.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
-import { BbHistoryStatus, UsageReadError } from "@t3tools/contracts";
+import { BbHistoryStatus } from "@t3tools/contracts/projectDashboard";
+import { UsageReadError } from "@t3tools/contracts/usage";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";

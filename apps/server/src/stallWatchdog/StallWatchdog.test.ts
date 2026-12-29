@@ -1,16 +1,17 @@
 import { expect, it } from "@effect/vitest";
+import { MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DecisionEngineDecideInput,
+  DecisionEngineDecideResult,
+} from "@t3tools/contracts/decisionEngine";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_STALL_WATCHDOG_SETTINGS,
-  type DecisionEngineDecideInput,
-  type DecisionEngineDecideResult,
-  MessageId,
-  type OrchestrationV2Command,
-  type OrchestrationV2ThreadShell,
-  ProjectId,
-  RunId,
   type StallWatchdogSettings,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/stallWatchdog";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

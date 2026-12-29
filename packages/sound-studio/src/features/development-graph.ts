@@ -2,7 +2,7 @@ import type {
   AdaptiveDevelopmentAction,
   AdaptiveDevelopmentPipeline,
   AdaptiveDevelopmentStep,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/adaptiveDevelopment";
 import { COLUMN, kitOf, ROW, tidy, wireProblem, type Graph, type NodeDef } from "../board.ts";
 import type { Note } from "../pipe.ts";
 

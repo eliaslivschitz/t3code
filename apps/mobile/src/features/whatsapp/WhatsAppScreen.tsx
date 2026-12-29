@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import { AuthWhatsAppReadScope } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AuthWhatsAppReadScope } from "@t3tools/contracts/auth";
+import * as Atom from "effect/reactivity/Atom";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { Platform, View } from "react-native";

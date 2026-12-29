@@ -1,4 +1,4 @@
-import type { ThreadListDensity } from "@t3tools/client-runtime/semantic-zoom";
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadRowProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
@@ -6,16 +6,19 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import {
   findSearchTokenRanges,
   splitSearchText,
   type SearchTextPart,
 } from "@t3tools/shared/paletteSearch";
+import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
+import { m as mNow, useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon, type ProjectFaviconSource } from "../../ui/ProjectFavicon.tsx";
@@ -25,16 +28,6 @@ import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.
 const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
-
-const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
-  server: "server.rack",
-  cloud: "cloud",
-  linux: "terminal",
-  desktop: "desktopcomputer",
-  laptop: "laptopcomputer",
-  "mac-mini": "macmini",
-  "mac-studio": "macstudio",
-};
 
 // One object per shape, so a re-rendered row hands the native view the layout it already has.
 const lineLayouts = new Map<number, ReturnType<typeof makeLineLayout>>();
@@ -174,7 +167,6 @@ export interface ThreadRowPrDisplay {
 export interface ThreadRowItemContent {
   /** The row's text colors on its surface; the screen's when absent. */
   readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
-  readonly density?: ThreadListDensity | undefined;
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleColor?: string;
@@ -191,6 +183,7 @@ export interface ThreadRowItemContent {
     readonly faviconPath: string | null | undefined;
     readonly projectIcon: EnvironmentProject["projectIcon"];
   } | null;
+  readonly projectDisplayName: string | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks?: ReadonlyArray<ProjectFaviconSource> | undefined;
   readonly branch: string | null;
@@ -248,18 +241,13 @@ export function renderThreadRowToken(
   token: SidebarRowToken,
   content: ThreadRowItemContent,
   theme: Theme,
+  m: MessageResolver = mNow,
 ): ReactNode {
   const fade = content.fade === true;
   const opacity = fade ? FADE_OPACITY : 1;
   const dimStyle = fade ? FADE_STYLE : undefined;
   const foreground = content.tone?.foreground ?? theme.foreground;
   const tertiary = content.tone?.tertiary ?? theme.tertiary;
-
-  const density = content.density ?? "default";
-  const projectIconSize = density === "compact" ? 16 : density === "expanded" ? 28 : PROJECT_ICON_SIZE;
-  const titleFontSize = density === "compact" ? 15 : density === "expanded" ? 17 : 16;
-  const titleLineHeight = density === "expanded" ? 24 : TITLE_LINE_HEIGHT;
-  const providerIconSize = density === "compact" ? 12 : density === "expanded" ? 16 : 14;
 
   switch (token.id) {
     case "title": {
@@ -275,8 +263,8 @@ export function renderThreadRowToken(
       }
       return (
         <Text
-          fontSize={titleFontSize}
-          lineHeight={titleLineHeight}
+          fontSize={16}
+          lineHeight={TITLE_LINE_HEIGHT}
           fontWeight={content.recede === true ? "regular" : "medium"}
           color={content.titleColor ?? foreground}
           numberOfLines={token.form === "truncate" ? 1 : 2}
@@ -296,7 +284,7 @@ export function renderThreadRowToken(
           workspaceRoot={content.project.workspaceRoot}
           faviconPath={content.project.faviconPath}
           projectIcon={content.project.projectIcon}
-          size={projectIconSize}
+          size={PROJECT_ICON_SIZE}
           opacity={opacity}
           {...(content.projectIconFallbacks === undefined
             ? {}
@@ -304,7 +292,7 @@ export function renderThreadRowToken(
         />
       );
     case "projectName":
-      if (!content.project?.title) return null;
+      if (!content.projectDisplayName) return null;
       return (
         <Text
           fontSize={13}
@@ -315,7 +303,7 @@ export function renderThreadRowToken(
           ellipsizeMode="tail"
           style={dimStyle}
         >
-          {content.project.title}
+          {content.projectDisplayName}
         </Text>
       );
     case "environment": {
@@ -345,7 +333,8 @@ export function renderThreadRowToken(
       );
     }
     case "branch": {
-      if (!content.branch) return null;
+      const branchLabel = content.branch || (content.isWorktree ? m(msg("Detached HEAD")) : null);
+      if (!branchLabel) return null;
       const branchIcon = content.isWorktree ? (
         <WorktreeIcon size={13} color={tertiary} opacity={opacity} />
       ) : (
@@ -365,7 +354,7 @@ export function renderThreadRowToken(
             layout={FLEX_SHRINK_LAYOUT}
             style={dimStyle}
           >
-            {content.branch}
+            {branchLabel}
           </Text>
         </View>
       );
@@ -423,7 +412,7 @@ export function renderThreadRowToken(
           ))}
           <ProviderInstanceIcon
             driver={instance.driverKind}
-            size={providerIconSize}
+            size={14}
             iconUrl={iconUrl}
             displayName={instance.displayName}
             accentColor={instance.accentColor}
@@ -488,6 +477,7 @@ export function ThreadRowLines(props: {
   readonly belowTitle?: ReactNode;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const { content, layout } = props;
   const status = props.status ?? null;
   const titleLine =
@@ -503,7 +493,7 @@ export function ThreadRowLines(props: {
             props.projectIconReplacement !== undefined &&
             content.project !== null
           ? props.projectIconReplacement
-          : renderThreadRowToken(token, content, theme);
+          : renderThreadRowToken(token, content, theme, m);
     nodes.set(token, node);
     return node;
   };

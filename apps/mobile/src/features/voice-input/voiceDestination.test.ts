@@ -1,7 +1,8 @@
 import { deviceDictationSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
 import type { ToStepsPage } from "@t3tools/client-runtime/voice-input";
-import { EnvironmentId, type SpeechSteps } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SpeechSteps } from "@t3tools/contracts/speechSteps";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {

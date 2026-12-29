@@ -3,7 +3,7 @@ import type {
   LifecycleHookRunOutcome,
   LifecycleHookRunReviewer,
   LifecycleHookRunStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/lifecycleHooks";
 import { useGT } from "gt-react-native";
 
 export function useHookLabels() {

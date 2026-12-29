@@ -2,7 +2,7 @@ import type { VoiceInputErrorCode, VoiceInputState } from "@t3tools/client-runti
 import { dictationPipelineLabel } from "@t3tools/client-runtime/voice-input/voice-menu";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { memo, use, useEffect, useRef, useState, useSyncExternalStore, type Ref } from "react";
@@ -206,6 +206,7 @@ function VoiceActionButton(props: {
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
   readonly icon: AppSymbolName;
+  readonly variant?: "ghost" | "secondary";
   readonly loading?: boolean;
   /** Keeps the icon while `loading` has not lasted long enough to show a spinner. */
   readonly holdsIcon?: boolean;
@@ -221,7 +222,11 @@ function VoiceActionButton(props: {
   const loading = props.loading === true;
   const touchIcon = useRef<AppSymbolName | null>(null);
   const longPressed = useRef(false);
-  const iconSize = Math.round((props.size === "large" ? 24 : 20) * scale);
+  const secondary = props.variant === "secondary";
+  const iconSize = Math.round(
+    (props.size === "large" ? (secondary ? 20 : 24) : secondary ? 16 : 20) * scale,
+  );
+  const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
   const longPressAction = props.onCancel ?? props.onChoose;
 
   return (
@@ -277,12 +282,20 @@ function VoiceActionButton(props: {
       {props.loading && !props.holdsIcon ? (
         <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
       ) : (
-        <SymbolView
-          name={props.icon}
-          size={iconSize}
-          tintColorClassName="accent-icon"
-          type="monochrome"
-        />
+        <View
+          style={{ width: circleSize, height: circleSize }}
+          className={cn(
+            "items-center justify-center rounded-full",
+            secondary && "border border-secondary-border bg-secondary",
+          )}
+        >
+          <SymbolView
+            name={props.icon}
+            size={iconSize}
+            tintColorClassName={secondary ? "accent-secondary-foreground" : "accent-icon"}
+            type="monochrome"
+          />
+        </View>
       )}
     </Pressable>
   );
@@ -541,6 +554,7 @@ export function ComposerDictationButton(props: {
       }
       disabled={busy || (!recording && props.disabled)}
       icon={icon}
+      variant={recording ? "secondary" : "ghost"}
       loading={busy}
       holdsIcon={pending && shownPending === null}
       onCancel={busy || recording ? props.onCancel : undefined}

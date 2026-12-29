@@ -1,4 +1,4 @@
-import { isCameraThread } from "@t3tools/contracts";
+import { isCameraThread } from "@t3tools/contracts/cameraTakes";
 import type { WorkspaceSelections } from "../../../persistence/mobile-preferences";
 import {
   SETTINGS_PAGE_TARGETS,

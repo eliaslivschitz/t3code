@@ -7,7 +7,7 @@ import {
   type ParamListBase,
 } from "@react-navigation/native";
 import type { StudioHost } from "@t3tools/client-runtime/studio/host";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { environmentCatalog } from "../../connection/catalog";
 import {

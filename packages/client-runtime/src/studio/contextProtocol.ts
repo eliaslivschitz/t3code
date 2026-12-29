@@ -1,4 +1,4 @@
-import type { McpServerAvailabilityMode } from "@t3tools/contracts";
+import type { McpServerAvailabilityMode } from "@t3tools/contracts/agentTools";
 
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
 

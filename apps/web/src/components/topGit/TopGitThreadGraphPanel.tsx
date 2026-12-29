@@ -1,9 +1,5 @@
-import {
-  type EnvironmentId,
-  type ProjectId,
-  ThreadId,
-  type ThreadGraphEdgeKind,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadGraphEdgeKind } from "@t3tools/contracts/topGitGraph";
 import { ThreadGraphDom, type ThreadGraphDomStrings } from "@t3tools/thread-graph-dom";
 import "@t3tools/thread-graph-dom/style.css";
 import { useNavigate } from "@tanstack/react-router";

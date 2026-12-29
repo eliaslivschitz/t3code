@@ -2,12 +2,10 @@ import {
   latestSideChatExplainReply,
   type AssistantExplainTarget,
 } from "@t3tools/client-runtime/assistant-explain";
-import {
-  CommandId,
-  type ModelSelection,
-  type RuntimeMode,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { useGT } from "gt-react";
 import { ExternalLinkIcon, Loader2Icon, SendIcon, XIcon } from "lucide-react";

@@ -2,7 +2,8 @@
 import * as NodeFSP from "node:fs/promises";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Validate absolute native tool and custody paths.
 import * as NodePath from "node:path";
-import { CommandId, MessageId, PhoneBridgeError, ThreadId } from "@t3tools/contracts";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PhoneBridgeError } from "@t3tools/contracts/phoneBridge";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";

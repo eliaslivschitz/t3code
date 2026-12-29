@@ -3,15 +3,14 @@ import {
   resolveMcpServerSettingsLink,
 } from "@t3tools/client-runtime/mcp-servers";
 import {
-  AuthProvidersManageScope,
-  isManagedSettingPath,
   resolveMcpServerAvailability,
-  type ContinuityMemoryDiagnosticEvent,
-  type EnvironmentId,
-  type ManagedPolicySummary,
   type McpServerAvailabilityMode,
   type McpServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { ContinuityMemoryDiagnosticEvent } from "@t3tools/contracts/rpc";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveContinuityMemoryExtractionModelSelection } from "@t3tools/shared/serverSettings";
 import { useNavigate } from "@tanstack/react-router";
@@ -481,7 +480,11 @@ function ExtractionModelRow({
     selection.model,
   );
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
+  const modelDisabledReason = useScopedModelDisabledReason(
+    "continuityMemoryExtractionModelSelection",
+    settings,
+    instanceEntries,
+  );
 
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);

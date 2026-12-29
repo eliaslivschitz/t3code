@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { OrchestratorMcpFailure, type ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 
 import * as ProjectService from "../../../project/ProjectService.ts";
 import { isGuestOrSubagentThread } from "../../../continuityMemory/ownerMessage.ts";

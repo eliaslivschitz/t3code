@@ -3,7 +3,7 @@ import {
   adaptiveDevelopmentWorkflowAction,
   advanceAdaptiveDevelopmentRun,
   startAdaptiveDevelopmentRun,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/adaptiveDevelopment";
 import * as Schema from "effect/Schema";
 import type { StudioDevelopmentOps } from "./developmentProtocol.ts";
 import { StudioError, type OpHandlers } from "./host.ts";

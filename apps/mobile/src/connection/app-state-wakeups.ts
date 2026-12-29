@@ -1,5 +1,5 @@
 import type { Wakeups } from "@t3tools/client-runtime/connection";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 const MOBILE_MIN_BACKGROUND_FOR_WAKEUP_MS = 1_000;
 const MOBILE_LONG_BACKGROUND_AFTER_MS = 10_000;

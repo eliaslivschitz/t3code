@@ -145,6 +145,7 @@ const applicationActiveChanges = Stream.callback<NitroApplicationActiveWakeup>((
 );
 
 const layerWakeups = Wakeups.layer({
+  appState: { current: currentAppState, onChange: onAppStateChange },
   changes: Stream.mergeAll(
     [
       applicationActiveChanges,

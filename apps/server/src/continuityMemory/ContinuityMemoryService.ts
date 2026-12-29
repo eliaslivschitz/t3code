@@ -1,13 +1,10 @@
-import {
-  type CommandId,
-  type ContinuityMemoryDiagnosticEvent,
-  type ContinuityMemoryDiagnostics,
-  DEFAULT_CONTINUITY_MEMORY_SETTINGS,
-  type MessageId,
-  type OrchestrationV2AppThread,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_CONTINUITY_MEMORY_SETTINGS } from "@t3tools/contracts/continuityMemory";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import type {
+  ContinuityMemoryDiagnosticEvent,
+  ContinuityMemoryDiagnostics,
+} from "@t3tools/contracts/rpc";
 import type { ProviderAdapterAppContextEntry } from "@t3tools/provider-core/server/appContextPrompt";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Clock from "effect/Clock";

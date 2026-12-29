@@ -1,5 +1,5 @@
 import * as EffectNodeStream from "@effect/platform-node/NodeStream";
-import { PhoneBridgeError } from "@t3tools/contracts";
+import { PhoneBridgeError } from "@t3tools/contracts/phoneBridge";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 

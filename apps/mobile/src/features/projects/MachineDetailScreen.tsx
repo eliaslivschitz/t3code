@@ -1,7 +1,8 @@
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { environmentWorkingThreads } from "@t3tools/client-runtime/state/thread-inbox";
-import { EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { StaticScreenProps } from "@react-navigation/native";
 import { isolateText } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useMessages } from "gt-react-native";

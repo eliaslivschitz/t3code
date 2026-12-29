@@ -5,7 +5,7 @@
 import { equalJson } from "@t3tools/client-runtime/studio/changes";
 import { openStudioSession } from "@t3tools/client-runtime/studio/session";
 import type { StudioChange, ToStudio } from "@t3tools/client-runtime/studio/protocol";
-import type { SpeechSteps } from "@t3tools/contracts";
+import type { SpeechSteps } from "@t3tools/contracts/speechSteps";
 import type * as Ways from "../ways.d.ts";
 import type { Voice } from "./app.ts";
 import type { Graph } from "./board.ts";

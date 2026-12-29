@@ -1,4 +1,4 @@
-import { SpeechSteps } from "@t3tools/contracts";
+import { SpeechSteps } from "@t3tools/contracts/speechSteps";
 import * as Schema from "effect/Schema";
 import type { LiveCallOptions } from "./geminiLive.ts";
 import type { LiveProvider } from "./geminiLiveHistory.ts";

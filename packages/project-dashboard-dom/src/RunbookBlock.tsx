@@ -1,4 +1,5 @@
-import type { ProjectScript, T3ProjectFileLink } from "@t3tools/contracts";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { T3ProjectFileLink } from "@t3tools/contracts/t3ProjectFile";
 import type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 
 const SCRIPT_GLYPHS: Record<ProjectScript["icon"], string> = {

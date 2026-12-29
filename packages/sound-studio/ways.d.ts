@@ -4,7 +4,7 @@
  * `src/ways.ts` takes its types from here, so they cannot part.
  */
 import type { StudioHost } from "@t3tools/client-runtime/studio/host";
-import type { SpeechSteps } from "@t3tools/contracts";
+import type { SpeechSteps } from "@t3tools/contracts/speechSteps";
 
 /** Device-only recognition. Undefined follows the shared way, null selects the regular recognizer. */
 export interface DeviceDictationWay {

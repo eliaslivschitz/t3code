@@ -1,4 +1,4 @@
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { resolveNavigationTabOrder, type NavigationTab } from "./navigation-tab-order";
 
 export function resolveWorkspaceTabOrder(saved: readonly unknown[] | undefined) {

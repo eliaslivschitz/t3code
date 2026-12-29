@@ -4,14 +4,11 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  type AuthMcpClientAccess,
-  AuthOrchestrationReadScope,
-  MY_CHROME_BROWSER_PROFILE,
-  PEER_LINK_BROWSER_ROUTE,
-  type PreviewAutomationRequest,
-  ThreadId,
-} from "@t3tools/contracts";
+import { type AuthMcpClientAccess, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MY_CHROME_BROWSER_PROFILE } from "@t3tools/contracts/browserProfile";
+import { PEER_LINK_BROWSER_ROUTE } from "@t3tools/contracts/peerLink";
+import type { PreviewAutomationRequest } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -19,7 +16,8 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServer } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";

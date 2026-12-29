@@ -1,4 +1,4 @@
-import type { CameraTakeRun } from "@t3tools/contracts";
+import type { CameraTakeRun } from "@t3tools/contracts/cameraTakes";
 
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
 import type { Json } from "./protocol.ts";

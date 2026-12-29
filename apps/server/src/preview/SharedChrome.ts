@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- Manages a local Chrome process and Playwright CDP connection outside Effect timers.
+import { MY_CHROME_BROWSER_PROFILE } from "@t3tools/contracts/browserProfile";
 import {
-  MY_CHROME_BROWSER_PROFILE,
   normalizeSharedChromeOrigin,
   SHARED_CHROME_APPROVED_ORIGINS_MAX,
   SHARED_CHROME_PROFILE_NAME,
@@ -8,14 +8,14 @@ import {
   type SharedChromeConnectionState,
   type SharedChromeErrorReason,
   type SharedChromeStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sharedChrome";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { constVoid } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
@@ -145,7 +145,7 @@ const targetIdOf = async (page: Page) => {
   try {
     return (await cdp.send("Target.getTargetInfo")).targetInfo.targetId;
   } finally {
-    await cdp.detach().catch(constVoid);
+    await cdp.detach().catch(Function.constVoid);
   }
 };
 
@@ -178,14 +178,14 @@ const openBackgroundPage = async (
         .then(({ windowId }) =>
           cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "minimized" } }),
         )
-        .catch(constVoid);
+        .catch(Function.constVoid);
     }
     return page;
   } catch (cause) {
-    if (targetId) await cdp.send("Target.closeTarget", { targetId }).catch(constVoid);
+    if (targetId) await cdp.send("Target.closeTarget", { targetId }).catch(Function.constVoid);
     throw cause;
   } finally {
-    await cdp.detach().catch(constVoid);
+    await cdp.detach().catch(Function.constVoid);
   }
 };
 
@@ -258,7 +258,7 @@ const defaultSpawnChrome = (executable: string, profileDir: string) => {
     { stdio: "ignore", detached: true },
   );
   // An unhandled spawn error would crash the server; connect already reports the missing endpoint.
-  child.on("error", constVoid);
+  child.on("error", Function.constVoid);
   child.unref();
 };
 
@@ -404,7 +404,7 @@ const make = Effect.gen(function* () {
     if (previous !== null) {
       yield* PubSub.publish(disconnectedEvents, undefined);
       // With connectOverCDP, close() detaches CDP only and keeps Chrome running.
-      yield* Effect.promise(() => previous.close().catch(constVoid));
+      yield* Effect.promise(() => previous.close().catch(Function.constVoid));
     }
     return snapshotStatus();
   });
@@ -429,14 +429,14 @@ const make = Effect.gen(function* () {
       Effect.tap((attached) =>
         Effect.sync(() => {
           if (generation !== expectedGen) {
-            void attached.close().catch(constVoid);
+            void attached.close().catch(Function.constVoid);
             return;
           }
           browser = attached;
           state = "connected";
           lastError = undefined;
           // Without a listener Playwright dismisses every dialog, even in the user's own tabs.
-          attached.contexts()[0]?.on("dialog", constVoid);
+          attached.contexts()[0]?.on("dialog", Function.constVoid);
           attached
             .watchDownloads((download) => runFork(PubSub.publish(downloadEvents, download)))
             .catch((cause: unknown) =>
@@ -551,7 +551,7 @@ const make = Effect.gen(function* () {
       context,
       close: async () => {
         agentPages.delete(page);
-        if (!page.isClosed()) await page.close().catch(constVoid);
+        if (!page.isClosed()) await page.close().catch(Function.constVoid);
       },
     };
   }, lock.withPermits(1));
@@ -618,7 +618,7 @@ const make = Effect.gen(function* () {
           }
           return out;
         } finally {
-          await cdp.detach().catch(constVoid);
+          await cdp.detach().catch(Function.constVoid);
         }
       },
       catch: (cause) => new SharedChromeError({ reason: "connect-failed", cause }),

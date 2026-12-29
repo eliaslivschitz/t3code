@@ -2,7 +2,7 @@ import {
   enabledEnvironmentIds,
   type EnvironmentCatalogState,
 } from "@t3tools/client-runtime/state/connections";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { AppRegistry, AppState, Platform } from "react-native";
 
 import {

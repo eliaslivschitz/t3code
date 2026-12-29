@@ -1,12 +1,13 @@
 // oxlint-disable effecttsgo/global-date -- A run's elapsed time is read on demand by a voice socket, outside an Effect runtime.
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
-  RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { resolveActiveThreadRun } from "../state/threadWorkflows.ts";
 import { terminalRunStatus, type ThreadStructureTurnItem } from "../state/models.ts";
 import { liveQueueEntries, type LiveQueueEntry } from "./liveControl.ts";

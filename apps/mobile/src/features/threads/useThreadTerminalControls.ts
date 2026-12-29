@@ -1,10 +1,7 @@
 import { useNavigation } from "@react-navigation/native";
-import {
-  AuthTerminalOperateScope,
-  AuthTerminalReadScope,
-  DEFAULT_SERVER_SETTINGS,
-  type ProjectScript,
-} from "@t3tools/contracts";
+import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   projectScriptCwd,
   projectScriptRuntimeEnv,

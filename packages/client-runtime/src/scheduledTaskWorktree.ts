@@ -1,9 +1,7 @@
-import {
-  trimAsciiWhitespace,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  type ScheduledTask,
-  type VcsRef,
-} from "@t3tools/contracts";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import type { VcsRef } from "@t3tools/contracts/git";
+import type { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@t3tools/contracts/orchestrationV2";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { refSearchMatcher, sanitizeNewRefName } from "@t3tools/shared/git";
 
 /** An empty base is automatic: the project's default branch, else `main` or `master`. */

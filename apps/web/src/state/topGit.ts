@@ -3,7 +3,7 @@ import {
   createTopGitEnvironmentAtoms,
   type TopGitTitleMode,
 } from "@t3tools/client-runtime/state/top-git";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 

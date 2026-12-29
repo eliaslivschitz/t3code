@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { CameraCaptionStyle, type CameraTakeRecord } from "@t3tools/contracts";
+import { CameraCaptionStyle, type CameraTakeRecord } from "@t3tools/contracts/cameraTakes";
 import * as Schema from "effect/Schema";
 
 import { burnCaptioned } from "./burn.ts";

@@ -1,7 +1,8 @@
 import type { EnvironmentConnectionSummary } from "@t3tools/client-runtime/state/presentation";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { MarkedText } from "@t3tools/client-runtime/errors";
-import { EnvironmentId, ThreadId, type ServerConfig } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 
 export interface EnvironmentRuntimeState {
   readonly connectionState: EnvironmentConnectionPhase;

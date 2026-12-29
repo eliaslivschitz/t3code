@@ -18,7 +18,8 @@ import {
 import { useState, useEffect, useSyncExternalStore, useRef } from "react";
 
 import * as Option from "effect/Option";
-import type { EnvironmentId, GeminiLiveVoice } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { GeminiLiveVoice } from "@t3tools/contracts/environmentHttp";
 import { usePreparedConnection } from "../../state/session";
 import { runSpeech } from "../voice-input/voiceDestination";
 import { mobileAssistantPipelines } from "../voice-input/assistantPipeline";

@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- joins candidate paths for the probed HostProcess.Platform (win32 or posix).
 import * as NodePath from "node:path";
 
-import type { McpServerName, ResolvedMcpServer } from "@t3tools/contracts";
+import type { McpServerName, ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

@@ -1,10 +1,6 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type UsageAttribution,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { UsageAttribution } from "@t3tools/contracts/usageAttribution";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildQuotaBreakdown, usageAttributionInput } from "./usageAttribution.ts";

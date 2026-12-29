@@ -1,13 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
-  beadsFollowThreadsPatch,
-  beadsIsSetUp,
-  beadsThreadEnds,
-  DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { beadsFollowThreadsPatch, beadsIsSetUp, beadsThreadEnds } from "@t3tools/contracts/beads";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";

@@ -5,7 +5,7 @@ import {
   responseTimesCopy,
   responseTimesView,
 } from "@t3tools/client-runtime/response-times";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages } from "gt-react";
 import { ChevronRightIcon, TimerIcon } from "lucide-react";
 import { useState } from "react";

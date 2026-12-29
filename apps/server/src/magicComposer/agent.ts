@@ -1,9 +1,9 @@
-import {
-  type MagicComposerDestination,
-  type MagicComposerNamedChoice,
-  type MagicComposerRouteTask,
-  type ModelSelection,
-} from "@t3tools/contracts";
+import type {
+  MagicComposerDestination,
+  MagicComposerNamedChoice,
+  MagicComposerRouteTask,
+} from "@t3tools/contracts/magicComposer";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { materializeMagicComposerTasks } from "@t3tools/shared/magicComposer";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Clock from "effect/Clock";

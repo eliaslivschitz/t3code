@@ -1,11 +1,6 @@
-import {
-  BEADS_MESSAGE_KEY,
-  BEADS_THREAD_KEY,
-  type MessageId,
-  OrchestratorMcpFailure,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BEADS_MESSAGE_KEY, BEADS_THREAD_KEY } from "@t3tools/contracts/beads";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import * as BeadBranchStatus from "../../../beads/BeadBranchStatus.ts";

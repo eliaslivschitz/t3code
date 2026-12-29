@@ -2,7 +2,7 @@ import {
   THREAD_PAGE_ATTACHED_SPEECH_MAX_CHARS,
   THREAD_PAGE_PENDING_SPEECH_MAX_CHARS,
   type ThreadPageSpeech,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPage";
 
 /** A word of a live transcript and when it first showed up. */
 export interface HeardWord {

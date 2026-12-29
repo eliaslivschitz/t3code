@@ -1,12 +1,22 @@
 export const SYSTEM_LANGUAGE = "system";
 
-// Shown in their own language so a user can find theirs from any UI language.
-const NATIVE_LANGUAGE_NAMES: Readonly<Record<string, string>> = {
-  en: "English",
+// Menus show `native` so a user can find theirs from any UI language.
+const LANGUAGE_NAMES: Readonly<
+  Record<string, { readonly native: string; readonly english: string }>
+> = {
+  en: { native: "English", english: "English" },
 };
 
 export function nativeLanguageName(locale: string): string {
-  return NATIVE_LANGUAGE_NAMES[locale] ?? locale;
+  return LANGUAGE_NAMES[locale]?.native ?? locale;
+}
+
+/** Names that find the Language setting in settings search: each language's own and its English one. */
+export function languageSearchTerms(locales: ReadonlyArray<string>): ReadonlyArray<string> {
+  return locales.flatMap((locale) => {
+    const names = LANGUAGE_NAMES[locale];
+    return names ? [names.native, names.english] : [locale];
+  });
 }
 
 // Our `zh` is Simplified, so Traditional tags only match an exact locale.

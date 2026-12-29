@@ -1,10 +1,6 @@
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
-import {
-  cameraThreadId,
-  ThreadId,
-  type CameraTakeEdit,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { cameraThreadId, type CameraTakeEdit } from "@t3tools/contracts/cameraTakes";
 import { isUnkeptClip, type LocalCameraTake } from "@t3tools/client-runtime/state/camera-takes";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";

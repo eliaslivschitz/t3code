@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { openThreadPageRelay } from "@t3tools/client-runtime/thread-page-relay";
-import type { ScopedThreadRef, ThreadPageState } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadPageState } from "@t3tools/contracts/threadPage";
 import type { ThreadPageRequest } from "@t3tools/shared/threadPage";
 import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 

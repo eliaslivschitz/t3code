@@ -1,4 +1,5 @@
-import { BEADS_WAITING_OWNER_LABEL, type ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { BEADS_WAITING_OWNER_LABEL } from "@t3tools/contracts/beads";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

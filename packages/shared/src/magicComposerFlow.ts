@@ -8,7 +8,7 @@ import type {
   MagicComposerSettings,
   MagicComposerStepRules,
   MagicComposerStepType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
 
 /**
  * The split of a message into tasks. In measured messages every answer at least this sure was

@@ -1,10 +1,10 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
-  type EnvironmentId,
   type MagicComposerSettings,
   type MagicComposerSettingsPatch,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   MAGIC_COMPOSER_DESTINATION_KINDS,
   type MagicComposerDestinationKind,

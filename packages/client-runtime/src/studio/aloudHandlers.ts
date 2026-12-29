@@ -1,11 +1,11 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CloudSpeechSynthesisProvider,
-  type EnvironmentId,
   ReadAloudSettings,
   SPEECH_SYNTHESIS_MAX_TEXT,
   type SpeechSynthesisCatalog,
   type SpeechSynthesisProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

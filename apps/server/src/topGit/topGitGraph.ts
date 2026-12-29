@@ -3,9 +3,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
 import * as Schema from "effect/Schema";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ProjectId,
-  ThreadId,
   TopGitGraphOperationError,
   type ThreadGraphEdgeKind,
   type TopGitGraphSnapshot,
@@ -13,7 +12,7 @@ import {
   type TopGitHiddenLinkSuggestion,
   type TopGitThreadEdge,
   type TopGitThreadNode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/topGitGraph";
 
 import type { TopGitThreadEdgeRecord } from "./records.ts";
 import {

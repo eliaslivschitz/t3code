@@ -1,4 +1,5 @@
-import { DEFAULT_MAGIC_COMPOSER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import { DEFAULT_MAGIC_COMPOSER_SETTINGS } from "@t3tools/contracts/magicComposer";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, it } from "@effect/vitest";
 
 import {

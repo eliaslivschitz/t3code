@@ -1,4 +1,5 @@
-import type { ProjectDashboardUsage, ThreadStatistics } from "@t3tools/contracts";
+import type { ProjectDashboardUsage } from "@t3tools/contracts/projectDashboard";
+import type { ThreadStatistics } from "@t3tools/contracts/threadStatistics";
 import { formatCost, formatCount, formatTokens, turnsCost } from "@t3tools/shared/usageFormat";
 import { msg, part, plural, type M } from "gt-i18n";
 

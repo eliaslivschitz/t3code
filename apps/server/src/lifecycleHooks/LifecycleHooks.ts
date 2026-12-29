@@ -3,6 +3,13 @@
 // as a system_notice item. Nothing here starts a run on the source thread unless a rule asks to wake it.
 import {
   CommandId,
+  MessageId,
+  type RunId,
+  type ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import {
   LIFECYCLE_HOOK_DEFAULT_DECISION_CONFIDENCE,
   LIFECYCLE_HOOK_MAX_OUTPUT_LENGTH,
   LIFECYCLE_HOOK_MAX_REVIEWERS,
@@ -24,18 +31,15 @@ import {
   type LifecycleHookRunStatus,
   type LifecycleHooksListRunsInput,
   type LifecycleHooksListRunsResult,
-  MessageId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadShell,
-  type RunId,
-  type RuntimeMode,
-  type ServerSettings as ServerSettingsValue,
-  type ProjectId,
-  ThreadId,
-  canonicalJsonDigest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/lifecycleHooks";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,

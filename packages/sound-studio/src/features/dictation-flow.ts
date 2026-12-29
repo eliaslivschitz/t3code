@@ -1,4 +1,7 @@
-import type { SpeechStepActivity, SpeechStepReading as Reading } from "@t3tools/contracts";
+import type {
+  SpeechStepActivity,
+  SpeechStepReading as Reading,
+} from "@t3tools/contracts/speechSteps";
 import { wireKey, type Graph, type Wire } from "../board.ts";
 import { h } from "../dom.ts";
 

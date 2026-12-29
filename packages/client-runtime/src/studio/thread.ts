@@ -1,4 +1,5 @@
-import { isCameraThread, isStudioThread } from "@t3tools/contracts";
+import { isCameraThread } from "@t3tools/contracts/cameraTakes";
+import { isStudioThread } from "@t3tools/contracts/studioCanvases";
 
 import type { StudioPlace } from "./protocol.ts";
 

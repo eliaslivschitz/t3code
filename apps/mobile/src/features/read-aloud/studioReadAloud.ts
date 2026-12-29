@@ -1,8 +1,8 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { StudioError, type StudioReadAloud } from "@t3tools/client-runtime/studio/host";
-import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Speech from "expo-speech";
 
 import { appAtomRegistry } from "../../state/atom-registry";

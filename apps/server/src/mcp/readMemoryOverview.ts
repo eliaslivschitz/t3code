@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ExternalMcpConnection } from "./ExternalMcpClient.ts";
 
 const workspace = Schema.Struct({ peer_count: Schema.Number, session_count: Schema.Number });

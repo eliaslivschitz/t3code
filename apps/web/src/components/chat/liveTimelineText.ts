@@ -1,6 +1,6 @@
 import { proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
 import { buildCollapsedProposedPlanPreviewMarkdown } from "../../proposedPlan";
-import { isThreadMoveMessage } from "@t3tools/contracts";
+import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { liveMessageAuthor, visibleLiveMessage } from "@t3tools/client-runtime/voice-input";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";

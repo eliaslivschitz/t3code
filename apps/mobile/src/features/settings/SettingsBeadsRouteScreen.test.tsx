@@ -1,4 +1,4 @@
-import type { BeadsStatus } from "@t3tools/contracts";
+import type { BeadsStatus } from "@t3tools/contracts/beads";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";

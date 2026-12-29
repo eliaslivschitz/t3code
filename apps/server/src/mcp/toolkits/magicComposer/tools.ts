@@ -1,9 +1,11 @@
 import {
   MagicComposerComposeInput,
   MagicComposerComposeResult,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+} from "@t3tools/contracts/magicComposer";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as MagicComposer from "../../../magicComposer/MagicComposer.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

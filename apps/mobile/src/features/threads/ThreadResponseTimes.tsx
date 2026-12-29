@@ -5,7 +5,7 @@ import {
   responseTimesCopy,
   responseTimesView,
 } from "@t3tools/client-runtime/response-times";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { useMessages } from "gt-react-native";
 import { useState } from "react";

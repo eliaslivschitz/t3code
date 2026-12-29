@@ -17,9 +17,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { foldLatinDiacritics } from "@t3tools/shared/path";
-import { graphemeCutIndex } from "@t3tools/shared/String";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -38,6 +37,7 @@ import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { middleEllipsis } from "../../ui/middleEllipsis.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -49,7 +49,7 @@ import { useNewChatContext } from "./newChatContext.ts";
  * apps/mobile's getProjectScopeSelectionTarget: the group's open copy on a connected environment,
  * the draft's environment first, a repository root ahead of a sub-folder.
  */
-export function selectionTarget(
+function selectionTarget(
   scope: HomeProjectScope,
   preferredEnvironmentId: EnvironmentId | null,
   connected: ReadonlySet<EnvironmentId>,
@@ -68,25 +68,14 @@ export function selectionTarget(
   );
 }
 
-// Nitro's label only truncates at the tail, and a path's end is what tells workspaces apart.
 // About what a 12 pt line holds in a phone-width row; wider rows rarely need it.
 const SUBTITLE_MAX_CHARS = 40;
-export function middleEllipsis(text: string): string {
-  const characters = Array.from(text);
-  if (characters.length <= SUBTITLE_MAX_CHARS) return text;
-  const head = graphemeCutIndex(characters, Math.ceil((SUBTITLE_MAX_CHARS - 1) / 2));
-  let tail = characters.length - Math.floor((SUBTITLE_MAX_CHARS - 1) / 2);
-  while (graphemeCutIndex(characters, tail) !== tail) tail += 1;
-  return `${characters.slice(0, head).join("")}…${characters.slice(tail).join("")}`;
-}
 
-export function PickerRow(props: {
+function PickerRow(props: {
   readonly leading: React.ReactNode;
   readonly title: string;
   readonly subtitle: string;
   readonly disabled?: boolean;
-  /** Replaces the chevron: a checkmark on the chosen row, nothing on the others. */
-  readonly selected?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -123,65 +112,13 @@ export function PickerRow(props: {
           iosRenderer="label"
           ellipsizeMode="tail"
         >
-          {middleEllipsis(props.subtitle)}
+          {middleEllipsis(props.subtitle, SUBTITLE_MAX_CHARS)}
         </Text>
       </View>
-      {props.selected === undefined ? (
-        <Icon name="chevron.right" size={12} color={theme.chevron} />
-      ) : props.selected ? (
-        <Icon name="checkmark" size={14} color={theme.iconMuted} />
-      ) : null}
+      <Icon name="chevron.right" size={12} color={theme.chevron} />
     </View>
   );
   return props.disabled === true ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
-}
-
-/** The project groups worth picking, ordered like the home list; the scratch folder has its own row. */
-export function useListedProjectScopes(
-  allProjects: ReadonlyArray<EnvironmentProject>,
-): ReadonlyArray<HomeProjectScope> {
-  const m = useMessages();
-  const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
-  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
-  const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
-  const scopes = useMemo(
-    () =>
-      pickableProjectGroups(
-        sortHomeProjectScopes({
-          scopes: buildHomeProjectScopes(
-            { projects: allProjects, environmentId: null, projectGroupingMode },
-            m,
-          ),
-          threads,
-          pendingTasks: [],
-          projectSortOrder: "updated_at",
-        }),
-      ),
-    [allProjects, projectGroupingMode, threads, m],
-  );
-  return scopes.filter(
-    (scope) =>
-      !scope.projects.every((project) =>
-        isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
-      ),
-  );
-}
-
-export function filterProjectScopes(
-  scopes: ReadonlyArray<HomeProjectScope>,
-  query: string,
-): ReadonlyArray<HomeProjectScope> {
-  const fold = (text: string) => foldLatinDiacritics(text).toLowerCase();
-  const needle = fold(query.trim());
-  if (needle === "") return scopes;
-  return scopes.filter(
-    (scope) =>
-      fold(scope.title).includes(needle) ||
-      scope.projects.some(
-        (project) =>
-          fold(project.title).includes(needle) || fold(project.workspaceRoot).includes(needle),
-      ),
-  );
 }
 
 function ProjectPicker(props: { readonly draft: NewChatDraft }) {
@@ -190,6 +127,9 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const context = useNewChatContext(props.draft);
   const { allProjects, environmentId, targets } = context;
+  const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const [query, setQuery] = useState("");
   // A scratch folder still being created must not land after another choice or after leaving.
   const pendingScratchRef = useRef<AbortController | null>(null);
@@ -205,8 +145,42 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     };
   }, [navigation]);
 
-  const listed = useListedProjectScopes(allProjects);
-  const visible = filterProjectScopes(listed, query);
+  const scopes = useMemo(
+    () =>
+      pickableProjectGroups(
+        sortHomeProjectScopes({
+          scopes: buildHomeProjectScopes(
+            { projects: allProjects, environmentId: null, projectGroupingMode },
+            m,
+          ),
+          threads,
+          pendingTasks: [],
+          projectSortOrder: "updated_at",
+        }),
+      ),
+    [allProjects, projectGroupingMode, threads, m],
+  );
+  // The scratch folder has its own row above the list.
+  const listed = scopes.filter(
+    (scope) =>
+      !scope.projects.every((project) =>
+        isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
+      ),
+  );
+  const fold = (text: string) => foldLatinDiacritics(text).toLowerCase();
+  const needle = fold(query.trim());
+  const visible =
+    needle === ""
+      ? listed
+      : listed.filter(
+          (scope) =>
+            fold(scope.title).includes(needle) ||
+            scope.projects.some(
+              (project) =>
+                fold(project.title).includes(needle) ||
+                fold(project.workspaceRoot).includes(needle),
+            ),
+        );
   const connected = new Set(
     targets.flatMap((target) => (target.connected ? [target.environmentId] : [])),
   );

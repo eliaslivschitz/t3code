@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing needs no service.
 import * as NodeCrypto from "node:crypto";
 
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import * as LifecycleHooks from "../../../lifecycleHooks/LifecycleHooks.ts";

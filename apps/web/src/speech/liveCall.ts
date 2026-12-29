@@ -9,7 +9,7 @@ import {
   type LiveLevels,
   type LiveProvider,
 } from "@t3tools/client-runtime/voice-input";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useSyncExternalStore } from "react";
 
 import { resolveLiveComposerDraftTarget, type ComposerThreadTarget } from "../composerDraftStore";

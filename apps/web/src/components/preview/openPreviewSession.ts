@@ -1,17 +1,17 @@
-import {
-  MY_CHROME_BROWSER_PROFILE,
-  type EnvironmentId,
-  type PreviewAppearancePreference,
-  type PreviewOpenInput,
-  type PreviewRuntime,
-  type PreviewSessionSnapshot,
-  type PreviewViewportSetting,
-  type PreviewZoomFactor,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { MY_CHROME_BROWSER_PROFILE } from "@t3tools/contracts/browserProfile";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  PreviewAppearancePreference,
+  PreviewOpenInput,
+  PreviewRuntime,
+  PreviewSessionSnapshot,
+  PreviewViewportSetting,
+  PreviewZoomFactor,
+} from "@t3tools/contracts/preview";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
 import { BrowserSettingsReadError, isBrowserSettingsReadError } from "~/browser/openFileInPreview";

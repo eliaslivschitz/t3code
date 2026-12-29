@@ -7,7 +7,7 @@ import {
   threadOverview,
   threadWorkTree,
 } from "@t3tools/client-runtime/thread-overview";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react";
 import {
   RefreshCwIcon,

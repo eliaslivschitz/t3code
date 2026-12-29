@@ -1,8 +1,6 @@
-import {
-  type ServerSettingsError,
-  type SettingsSecretUnresolvedError,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
+import type { SettingsSecretUnresolvedError } from "@t3tools/contracts/settingsSecretValue";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";

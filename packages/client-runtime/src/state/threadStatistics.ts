@@ -1,13 +1,10 @@
-import {
-  type EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
-  type ThreadId,
-  type ThreadStatistics,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ThreadStatistics } from "@t3tools/contracts/threadStatistics";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { request } from "../rpc/client.ts";

@@ -1,19 +1,20 @@
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MY_CHROME_BROWSER_PROFILE } from "@t3tools/contracts/browserProfile";
 import {
-  MY_CHROME_BROWSER_PROFILE,
   PEER_LINK_BROWSER_ROUTE,
   PeerLinkBrowserRequest,
   PeerLinkBrowserTabChange,
-  type PreviewAutomationOpenInput,
-  PreviewListResult,
-  PreviewOpenInput,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/peerLink";
+import { PreviewListResult, PreviewOpenInput } from "@t3tools/contracts/preview";
+import type { PreviewAutomationOpenInput } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { eventStreamResponse } from "../eventStreamResponse.ts";
 import * as PreviewManager from "../preview/Manager.ts";

@@ -4,12 +4,12 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   StallWatchdogHistoryEntry,
   StallWatchdogHistoryKind,
-  ThreadId,
   type StallWatchdogCounts,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/stallWatchdog";
 
 import { PersistenceDecodeError, PersistenceSqlError } from "./Errors.ts";
 

@@ -1,21 +1,24 @@
+import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import type {
-  AssetResource,
   EnvironmentId,
-  ProviderDriverKind,
   MessageId,
   ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
   PullRequestActor,
   PullRequestListEntry,
   PullRequestReviewPosition,
   PullRequestSummary,
-  SourceControlProviderKind,
-  ThreadId,
-  ThreadGroup,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
 export type RootRoutes = {
@@ -61,13 +64,14 @@ export type AddProjectRoutes = {
 export type DetailRoutes = AddProjectRoutes & {
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
+  /** Pushed over the chat that ran `/wrapped`, so Back returns to it. */
+  Wrapped: undefined;
   /** The draft's pickers: branch, the worktree's repository checklist, project and environment. */
   NewChatBranch: undefined;
   NewChatRepositories: undefined;
   NewChatProject: undefined;
   NewChatEnvironment: undefined;
   Thread: {
-    readonly studio?: import("@t3tools/client-runtime/studio/thread").ThreadStudioRequest | undefined;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly title: string;
@@ -89,12 +93,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly path?: string;
     /** A draft line comment written on an older head; the next line pressed moves it there. */
     readonly replacingDraftId?: string;
-    /** Lines of `path` drawn selected, as a review guide excerpt opens them. */
-    readonly focus?: {
-      readonly side: "old" | "new";
-      readonly start: number;
-      readonly end: number;
-    };
+    /** Lines of `path` drawn selected, as a guide excerpt or a comment on a line opens them. */
+    readonly focus?: GuideDiffFocus | undefined;
   };
   /** One stop of the pull request's review guide, from the guide it was opened in. */
   PullRequestGuideStop: DetailRoutes["PullRequest"] & {
@@ -159,6 +159,7 @@ export type DetailRoutes = AddProjectRoutes & {
   };
   /** An agent's HTML render full screen. */
   HtmlRender: {
+    readonly citeItemId?: TurnItemId;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly attachmentId: string;
@@ -247,7 +248,6 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
     readonly confirmAction: DefaultBranchConfirmableAction;
   };
-  ThreadWorkTree: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   /** apps/mobile's thread sheets, pushed: this turn's agents, background work, linked PRs, guest link. */
   ThreadAgents: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -327,6 +327,11 @@ export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
+  Access: undefined;
+  AccessPermissions: undefined;
+  /** One client, by its row's key; `everywhere` shows it past the Settings filter. */
+  AccessClient: { readonly clientKey: string; readonly everywhere?: boolean };
+  PairingLink: { readonly environmentId: EnvironmentId };
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
   AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
   Notifications: undefined;
@@ -342,6 +347,49 @@ export type SettingsRoutes = {
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;
+  /** One provider account on several environments, by the keys of its row. */
+  ProviderEnvironments: { readonly accountKeys: ReadonlyArray<string> };
+  Provider: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
+  ProviderModels: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+  };
+  /** The custom model form and its pages, on the draft `startCustomModel` made. */
+  CustomModel: undefined;
+  CustomModelOption: { readonly optionKey: string };
+  CustomModelChoice: { readonly optionKey: string; readonly choiceKey: string };
+  CustomModelCopy: undefined;
+  /** Forms over the Provider page, which holds the instance they save to. */
+  ProviderSessions: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly projectId?: ProjectId;
+  };
+  ProviderSecret: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly settingId: string;
+  };
+  ProviderVariable: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    /** Null adds one. */
+    readonly name: string | null;
+  };
+  /** One place quotas are read from, by its row's key. */
+  UsageSource: { readonly sourceKey: string };
+  UsageSourceForm: undefined;
+  TextGenerator: { readonly generatorKey: string };
+  TextGeneratorForm: undefined;
+  TextGeneratorModels: { readonly generatorKey: string };
+  /** The Add provider sheet and its pages, on the form `startAddProvider` made. */
+  AddProvider: undefined;
+  AddProviderEnvironments: undefined;
+  AddProviderAgent: undefined;
+  AddProviderDetails: undefined;
+  AddProviderSecret: { readonly settingId: string };
+  AddProviderVariable: { readonly variableId: number };
+  AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
@@ -354,9 +402,8 @@ export type SettingsRoutes = {
   };
   ScheduledTasks: undefined;
   Tools: undefined;
-  /** The canvas of every pipeline; `at` is one canvas of `feature`, such as a scheduled task. */
-  Studio: { readonly feature?: string; readonly env?: string; readonly at?: string } | undefined;
-  ApiKeys: undefined;
+  /** One MCP server, by its row's key; `everywhere` shows it past the Settings filter. */
+  ToolsServer: { readonly serverKey: string; readonly everywhere?: boolean };
   /** The MCP server form, on the draft `startMcpServerEditor` made. */
   McpServer: undefined;
   McpServerVariable: { readonly variableId: number };
@@ -369,11 +416,7 @@ export type SettingsRoutes = {
   };
   ScheduledTaskBranch: undefined;
   ScheduledTaskThread: undefined;
-  /** The project directory; `ManageProjects` is the rename, pin, archive and remove list. */
   Projects: undefined;
-  ManageProjects: undefined;
-  /** A host machine in full; client-only devices have no page. */
-  MachineDetail: { readonly environmentId: EnvironmentId };
   Project: { readonly groupKey: string };
   About: undefined;
   ClientStorage: undefined;
@@ -382,15 +425,6 @@ export type SettingsRoutes = {
   LicenseDetail: { readonly entryKey: string };
   Legal: undefined;
   Labs: undefined;
-  Skills: undefined;
-  /** One skill's SKILL.md and files; the name, description and `deletable` come from the list row. */
-  Skill: {
-    readonly environmentId: EnvironmentId;
-    readonly name: string;
-    readonly path: string;
-    readonly description: string | null;
-    readonly deletable: boolean;
-  };
   Archive: undefined;
   /** apps/mobile's ConnectOnboarding: the account's environments, after a T3 Connect sign-in. */
   ConnectOnboarding: undefined;
@@ -403,16 +437,13 @@ export type SettingsRoutes = {
 
 export type UsageRoutes = {
   Usage: undefined;
-  UsageBreakdown: {
-    readonly driver: ProviderDriverKind;
-    readonly environmentIds: readonly string[] | null;
-  };
   UsageAccount: {
     readonly accountKey: string;
     readonly windowId: string;
     readonly windowKind: "session" | "weekly" | "monthly" | "other";
     readonly environmentIds: readonly string[] | null;
   };
+  Wrapped: undefined;
 };
 
 /** The Chats, PRs, and Issues tabs' stacks: their root screen, then the details they push. */

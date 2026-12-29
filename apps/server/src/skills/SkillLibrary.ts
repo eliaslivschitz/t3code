@@ -1,14 +1,13 @@
 import {
-  ProviderInstanceId,
   SkillLibraryError,
-  type ServerProviderSkill,
   type SkillDeleteInput,
   type SkillDeleteResult,
   type SkillFileEntry,
-  type SkillList,
   type SkillRead,
   type SkillReadInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderSkill, SkillList } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

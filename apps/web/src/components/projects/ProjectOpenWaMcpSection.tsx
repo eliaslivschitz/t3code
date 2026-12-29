@@ -4,14 +4,10 @@ import {
   PROJECT_OPENWA_MCP_SERVER_NAME,
   readProjectOpenWaConnection,
 } from "@t3tools/client-runtime/mcp-servers";
-import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
-  isManagedSettingPath,
-  type EnvironmentId,
-  type ProjectId,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Result from "effect/Result";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";

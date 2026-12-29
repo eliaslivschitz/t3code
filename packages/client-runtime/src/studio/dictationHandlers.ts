@@ -1,13 +1,12 @@
 // oxlint-disable effecttsgo/global-timers -- A topic asks again while a model loads, outside any Effect fiber.
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CLOUD_SPEECH_LABELS,
   EnvironmentDraftCorrectionRequest,
-  EnvironmentSpeechStepsTryRequest,
   SpeechCorrectionCue,
   SpeechPostProcessingPromptSettings,
-  SpeechSteps,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
+import { EnvironmentSpeechStepsTryRequest, SpeechSteps } from "@t3tools/contracts/speechSteps";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

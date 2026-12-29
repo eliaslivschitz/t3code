@@ -1,15 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   MAGIC_COMPOSER_EFFORT_LEVELS,
   MAGIC_COMPOSER_MAX_ROTATION_ENTRIES,
   MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS,
   MAGIC_COMPOSER_NOTE_MAX_CHARS,
-  type EnvironmentId,
   type MagicComposerRotationEntry,
   type MagicComposerSettings,
   type MagicComposerSettingsPatch,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   magicComposerSystemProjectState,
   mergeMagicComposerProviders,

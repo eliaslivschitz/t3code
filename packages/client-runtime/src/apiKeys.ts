@@ -2,22 +2,25 @@ import {
   ApiKeyService,
   type ApiKeyState,
   type ApiKeyTarget,
+  OtherApiKeyName,
+  savedApiKey,
+} from "@t3tools/contracts/apiKeys";
+import {
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   type AuthSessionState,
   AuthSettingsWriteScope,
-  CloudSpeechApiKey,
-  type EnvironmentId,
-  isManagedSettingPath,
-  isSecretReference,
-  OtherApiKeyName,
-  savedApiKey,
-  type ServerConfig,
-  type ServerSettingsPatch,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import { CloudSpeechApiKey } from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

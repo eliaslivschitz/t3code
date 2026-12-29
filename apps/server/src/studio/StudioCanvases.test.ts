@@ -3,9 +3,8 @@ import { assert, it } from "@effect/vitest";
 import {
   ADAPTIVE_DEVELOPMENT_PUBLICATIONS,
   DEFAULT_ADAPTIVE_DEVELOPMENT_PIPELINE as original,
-  STUDIO_CANVAS_MAX_LENGTH,
-  type StudioCanvas,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/adaptiveDevelopment";
+import { STUDIO_CANVAS_MAX_LENGTH, type StudioCanvas } from "@t3tools/contracts/studioCanvases";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";

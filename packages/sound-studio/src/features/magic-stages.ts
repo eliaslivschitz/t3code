@@ -1,4 +1,4 @@
-import type { MagicComposerFlow } from "@t3tools/contracts";
+import type { MagicComposerFlow } from "@t3tools/contracts/magicComposer";
 
 export const PREFIX = "magicComposer.";
 export const TRIAL = "trial-input";

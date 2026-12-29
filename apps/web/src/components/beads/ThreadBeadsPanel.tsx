@@ -1,6 +1,8 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
-import type { BeadsThreadIssue, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { BeadsThreadIssue } from "@t3tools/contracts/beads";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { RefreshCwIcon, SettingsIcon, TriangleAlertIcon } from "lucide-react";

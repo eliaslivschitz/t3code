@@ -1,4 +1,4 @@
-import { cameraThreadId } from "@t3tools/contracts";
+import { cameraThreadId } from "@t3tools/contracts/cameraTakes";
 import { describe, expect, it } from "vite-plus/test";
 import {
   workspaceSelectionsIn,

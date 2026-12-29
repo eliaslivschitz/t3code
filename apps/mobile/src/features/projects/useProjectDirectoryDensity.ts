@@ -4,7 +4,7 @@ import {
   parseProjectDirectoryDensity,
   type ProjectDirectoryDensity,
 } from "@t3tools/client-runtime/semantic-zoom";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Haptics from "expo-haptics";
 import { useCallback } from "react";
 

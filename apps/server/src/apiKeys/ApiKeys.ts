@@ -2,18 +2,22 @@ import {
   ApiKeyService,
   type ApiKeyState,
   type ApiKeyStates,
-  CloudSpeechApiKey,
-  isSecretReference,
   savedApiKey,
-  type ServerSettingsError,
+} from "@t3tools/contracts/apiKeys";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
+import {
+  isSecretReference,
   type SettingsSecretValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsSecretValue";
+import { CloudSpeechApiKey } from "@t3tools/contracts/speech";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as ServerSettings from "../serverSettings.ts";
 import { JEV_DECISION_URL } from "../topGit/topGitDecisionClient.ts";

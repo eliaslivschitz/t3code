@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 const MAX_EXTRACTION_TEXT_BYTES = 8_192;
 

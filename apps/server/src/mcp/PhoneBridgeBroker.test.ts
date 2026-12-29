@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
-import { type PhoneBridgeRequestEvent, PhoneBridgeError } from "@t3tools/contracts";
+import { type PhoneBridgeRequestEvent, PhoneBridgeError } from "@t3tools/contracts/phoneBridge";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ConfigProvider from "effect/ConfigProvider";

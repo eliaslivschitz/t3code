@@ -1,3 +1,4 @@
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   LIFECYCLE_HOOK_MAX_RULES,
   type LifecycleHookDecisionProblem,
@@ -8,11 +9,9 @@ import {
   type LifecycleHookRun,
   lifecycleHookRunAction,
   LifecycleHookSettingsPatch,
-  OrchestratorMcpFailure,
-  type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/lifecycleHooks";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -2,20 +2,17 @@
 // so every machine keeps a copy. The user's apps keep those copies the same: the newest change of
 // each setting goes to the machines that lack it, also to one that was off when it was made.
 
+import { type AuthSessionState, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { LifecycleHookFlow } from "@t3tools/contracts/lifecycleHooks";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  type AuthSessionState,
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type LifecycleHookFlow,
-  type ManagedPolicySummary,
-  ProjectId,
   requiredScopesForServerSettingsPatch,
-  type ServerProvider,
   type ServerSettings,
   type ServerSettingsPatch,
-  USER_HOOK_RULE_KEY,
-  type UserSettingEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { USER_HOOK_RULE_KEY, type UserSettingEntry } from "@t3tools/contracts/userSettings";
 import { magicComposerProjectKey } from "@t3tools/shared/magicComposer";
 import {
   isLockedUserSetting,
@@ -26,7 +23,9 @@ import {
 } from "@t3tools/shared/userSettings";
 import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
-import { type AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import type { EnvironmentProject } from "./models.ts";

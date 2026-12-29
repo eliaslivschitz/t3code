@@ -6,7 +6,7 @@ import {
   HEX_LIVE_MAX_STEP_BYTES,
   HEX_LIVE_PROTOCOL_VERSION,
   SpeechStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
 import type { SpeechTrial } from "./stream.ts";
 

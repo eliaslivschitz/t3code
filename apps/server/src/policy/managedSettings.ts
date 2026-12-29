@@ -1,14 +1,17 @@
+import type {
+  MagicComposerSettings,
+  MagicComposerSettingsPatch,
+} from "@t3tools/contracts/magicComposer";
+import type { McpServerProjectOverride } from "@t3tools/contracts/agentTools";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicySetting } from "@t3tools/contracts/managedPolicy";
+import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   DEFAULT_SERVER_SETTINGS,
-  isRuntimeModeAbove,
-  type MagicComposerSettings,
-  type MagicComposerSettingsPatch,
-  type ManagedPolicySetting,
   ProjectSettingsOverrides,
-  type RuntimeMode,
   ServerSettings,
   withIdleCompaction,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { MAGIC_COMPOSER_WAY_RULE_KEYS } from "@t3tools/shared/magicComposerFlow";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -333,6 +336,40 @@ export const findLockedMagicComposerOverridePath = (
   if (flowBarredBy !== undefined && override.flow !== undefined) return flowBarredBy;
   return undefined;
 };
+const mapProjectMcpServers = (
+  settings: ServerSettings,
+  map: (
+    server: McpServerProjectOverride,
+    projectId: ProjectId,
+    name: string,
+  ) => McpServerProjectOverride,
+): ServerSettings => ({
+  ...settings,
+  projectSettingsOverrides: Object.fromEntries(
+    Object.entries(settings.projectSettingsOverrides).map(([id, overrides]) => {
+      const projectId = ProjectId.make(id);
+      if (overrides.mcpServers === undefined) return [projectId, overrides];
+      const mcpServers = Object.fromEntries(
+        Object.entries(overrides.mcpServers).map(([name, server]) => [
+          name,
+          map(server, projectId, name),
+        ]),
+      );
+      return [projectId, { ...overrides, mcpServers }];
+    }),
+  ),
+});
+
+/** A project server's own startup choice would otherwise win over the locked `eagerMcpServers`. */
+const withoutProjectStartupChoices = (settings: ServerSettings) =>
+  mapProjectMcpServers(settings, ({ eager: _, ...server }) => server);
+
+/** Puts back the choices the lock hides, which a client saving a whole project entry leaves out. */
+const withStoredStartupChoices = (settings: ServerSettings, stored: ServerSettings) =>
+  mapProjectMcpServers(settings, (server, projectId, name) => {
+    const eager = stored.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.eager;
+    return server.transport === undefined || eager === undefined ? server : { ...server, eager };
+  });
 
 /**
  * Every path a policy can manage, with its built-in default. Fields come from the schema, since
@@ -514,6 +551,7 @@ export function makeManagedSettings(
   const lockedPaths = locks.map((entry) => entry.path);
   const flowBarredBy = magicComposerFlowBarredBy(lockedPaths);
   const idleCompactionLocked = lockedPaths.includes("idleCompaction");
+  const startupLocked = lockedPaths.includes("eagerMcpServers");
   const lockCache = new WeakMap<ServerSettings, ServerSettings>();
 
   const applyLocks = (current: ServerSettings): ServerSettings => {
@@ -542,7 +580,8 @@ export function makeManagedSettings(
               strippedFlows,
             ),
           );
-    const derived = idleCompactionLocked ? syncIdleCompaction(locked) : locked;
+    const synced = idleCompactionLocked ? syncIdleCompaction(locked) : locked;
+    const derived = startupLocked ? withoutProjectStartupChoices(synced) : synced;
     const result =
       maxRuntimeMode === undefined ? derived : clampDefaultRuntimeModes(derived, maxRuntimeMode);
     lockCache.set(current, result);
@@ -591,7 +630,11 @@ export function makeManagedSettings(
         }, tree),
       after,
     );
-    return { _tag: "Allowed", settings: decodeSettings(kept) };
+    const settings = decodeSettings(kept);
+    return {
+      _tag: "Allowed",
+      settings: startupLocked ? withStoredStartupChoices(settings, current) : settings,
+    };
   };
 
   // A file from before a setting replaced its legacy key holds the user's choice in that key, which

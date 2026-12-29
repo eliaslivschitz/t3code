@@ -16,12 +16,10 @@ import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
   SCHEDULED_TASK_TEMPLATES,
+  scheduledTaskGateScriptExample,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
-import {
-  scheduledTaskCheckout,
-  scheduledTaskWorktreeBaseRef,
-} from "@t3tools/client-runtime/scheduled-task-worktree";
+import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
@@ -34,33 +32,35 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ProjectId, trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   managedRuntimeModeDenial,
+} from "@t3tools/contracts/managedPolicy";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
-  ProjectId,
-  resolveProjectProviderInstanceEnabled,
-  resolveReportedProviderEnabled,
-  trimAsciiWhitespace,
-  type EnvironmentId,
   type ScheduledTask,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
+import {
+  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
+} from "@t3tools/contracts/settings";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
-import { openStudio } from "../../navigation/rootNavigation.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -71,12 +71,12 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
-import { StudioSettingsRow } from "../studio/StudioSettingsRow.tsx";
-import { ActionRow, Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage, TextBlock, ValueRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import {
@@ -227,7 +227,6 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
           {...(result._tag === "Failure" ? { tone: "danger" as const } : {})}
         />
       )}
-      <StudioSettingsRow key="studio" feature="tasks" environmentId={environmentId} />
       {tasks.map((task) => (
         <View
           key={task.id}
@@ -271,13 +270,10 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
               ...(task.schedule.type === "webhook"
                 ? []
                 : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
-              { id: "studio", title: m(msg("Open in studio")) },
               { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
             ]}
             onSelect={(id) => {
               if (id === "edit") edit(task);
-              else if (id === "studio")
-                openStudio({ feature: "tasks", env: environmentId, at: task.id });
               else if (id === "delete") {
                 void showAlert(m(msg("Delete task?")), task.title, [
                   { title: m(msg("Cancel")), style: "cancel" },
@@ -396,7 +392,7 @@ export function ScheduledTaskScreen() {
 }
 
 /** apps/mobile's FormField: a caption over an input inside a grouped card. */
-export function FormField(props: {
+function FormField(props: {
   readonly label: string;
   readonly defaultValue: string;
   readonly onChange: (value: string) => void;
@@ -419,57 +415,6 @@ export function FormField(props: {
         layout={props.multiline === true ? { minHeight: 96 } : { minHeight: 32 }}
       />
     </View>
-  );
-}
-
-/** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
-export function ValueRow(props: {
-  readonly label: string;
-  readonly value: string;
-  readonly chevron: "down" | "right";
-  readonly onPress?: () => void;
-  readonly menu?: ReactNode;
-  readonly disabled?: boolean;
-}) {
-  const theme = useTheme();
-  const disabled = props.disabled === true;
-  const content = (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        minHeight: 52,
-        paddingLeft: 18,
-        paddingRight: 18,
-      }}
-      style={{ opacity: disabled ? 0.5 : 1 }}
-    >
-      <Text fontSize={17} color={theme.foreground}>
-        {props.label}
-      </Text>
-      <Text
-        fontSize={15}
-        color={theme.secondary}
-        numberOfLines={1}
-        iosRenderer="label"
-        textAlign="end"
-        layout={{ flex: 1 }}
-      >
-        {props.value}
-      </Text>
-      <Icon
-        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
-        size={14}
-        color={theme.tertiary}
-      />
-      {disabled ? null : props.menu}
-    </View>
-  );
-  return props.onPress === undefined || disabled ? (
-    content
-  ) : (
-    <Pressable onPress={props.onPress}>{content}</Pressable>
   );
 }
 
@@ -788,9 +733,7 @@ function ScheduledTaskEditor(props: {
       ...(currentDraft.sendMode === (task?.sendMode ?? "queue")
         ? {}
         : { sendMode: currentDraft.sendMode }),
-      workspaceStrategy: scheduledTaskCheckout(
-        task,
-        currentDraft.projectId,
+      workspaceStrategy:
         currentDraft.workspace === "root"
           ? { type: "root" }
           : currentDraft.workspace === "existing_worktree"
@@ -800,7 +743,6 @@ function ScheduledTaskEditor(props: {
                 baseRef: worktreeBaseRef,
                 startFromOrigin: currentDraft.startFromOrigin,
               },
-      ),
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
         currentDraft.runtimeMode,
@@ -866,6 +808,7 @@ function ScheduledTaskEditor(props: {
               ),
             );
 
+  const symbolOf = useEnvironmentSymbol();
   return (
     <SettingsPage lazy>
       {canOperate ? null : (
@@ -889,6 +832,7 @@ function ScheduledTaskEditor(props: {
                   items={targets.map((target) => ({
                     id: target.environmentId,
                     title: target.label,
+                    systemImage: symbolOf(target.environmentId),
                     group: "env",
                     on: target.environmentId === environmentId,
                   }))}
@@ -1345,7 +1289,7 @@ function ScheduledTaskEditor(props: {
                 disabled={disabled}
                 onChange={(replayKey) => updateSchedule({ replayKey })}
               />
-              <Caption>{m(msg("Requests with the same key run only once within 7 days, or within the days chosen in the studio."))}</Caption>
+              <Caption>{m(msg("Requests with the same key run only once within 7 days."))}</Caption>
             </View>
             <Hairline key="coalesce-key-separator" />
             <FormField
@@ -1382,8 +1326,7 @@ function ScheduledTaskEditor(props: {
             <FormField
               key={base.gateScript}
               label={m(msg("Gate script (optional)"))}
-              // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-              placeholder='test -n "$(git status --porcelain)"'
+              placeholder={scheduledTaskGateScriptExample(config.environment.platform.os)}
               defaultValue={draft.gateScript}
               disabled={disabled}
               onChange={(gateScript) => updateDraft((current) => ({ ...current, gateScript }))}
@@ -1410,6 +1353,7 @@ function ScheduledTaskEditor(props: {
           <Switch
             value={draft.enabled}
             disabled={disabled}
+            accessibilityTitle={m(msg({ context: "switch label, whether the task runs" })`Enabled`)}
             onChange={(enabled) => updateDraft((current) => ({ ...current, enabled }))}
           />
         </View>

@@ -1,7 +1,8 @@
-import type { MagicComposerOverride, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { MagicComposerOverride } from "@t3tools/contracts/magicComposer";
 import { resolveEffectiveMagicComposerForScope } from "@t3tools/shared/magicComposer";
 import { isMagicComposerOn, magicComposerFlow } from "@t3tools/shared/magicComposerFlow";
-import type { McpSchema } from "effect/ai";
+import type * as McpSchema from "effect/ai/McpSchema";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

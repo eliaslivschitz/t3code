@@ -5,7 +5,7 @@ import type {
   MagicComposerNamedTrace,
   MagicComposerRun,
   MagicComposerRunStage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

@@ -1,7 +1,7 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   THREAD_PAGE_MESSAGE_RECORD,
   THREAD_PAGE_WHOLE_PAGE_ITEM_ID,
-  ThreadId,
   ThreadPageAckStatus,
   ThreadPageElementSnapshot,
   ThreadPageInteractionKind,
@@ -11,7 +11,7 @@ import {
   type ThreadPageItemState,
   type ThreadPageSpeech,
   type ThreadPageState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPage";
 import type { ThreadPageItemDeclaration } from "@t3tools/shared/threadPage";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

@@ -1,4 +1,8 @@
-import type { SpeechStepCard, SpeechSteps, SpeechStepActivity } from "@t3tools/contracts";
+import type {
+  SpeechStepCard,
+  SpeechSteps,
+  SpeechStepActivity,
+} from "@t3tools/contracts/speechSteps";
 import { MAX_PREVIEW_BYTES } from "./drawnSteps.ts";
 import { decodeBase64Bytes } from "./livePcm.ts";
 import { msg } from "gt-i18n";

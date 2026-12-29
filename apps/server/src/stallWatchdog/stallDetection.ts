@@ -1,9 +1,11 @@
+import type {
+  OrchestrationV2ProviderFailureClass,
+  OrchestrationV2ShellThreadStatus,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_STALL_WATCHDOG_SETTINGS,
-  type OrchestrationV2ProviderFailureClass,
-  type OrchestrationV2ShellThreadStatus,
   type StallWatchdogSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/stallWatchdog";
 
 export type StallTrigger =
   | "cut_by_restart"

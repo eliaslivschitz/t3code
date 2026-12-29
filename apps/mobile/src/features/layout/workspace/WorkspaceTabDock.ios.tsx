@@ -54,7 +54,7 @@ const NativeSidebarTabBar = requireNativeView<
 
 /**
  * The workspace tab bar wherever it's drawn. A sidebar column hosts it so it slides with the
- * column; over a page the window hosts it at the column's width, so both draw the same bar.
+ * column. A page uses that same width, or the whole window when the split is collapsed.
  */
 export function WorkspaceTabDock(props: { readonly placement: "column" | "window" }) {
   const workspace = useWorkspaceTabs()!;
@@ -79,11 +79,9 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const width =
     props.placement === "column"
       ? undefined
-      : deviceType === "pad" && compact
-        ? Math.min(280, windowWidth)
-        : layout.usesSplitView
-          ? nativeSidebarColumnWidth(layout)
-          : windowWidth;
+      : layout.usesSplitView
+        ? nativeSidebarColumnWidth(layout)
+        : windowWidth;
   const appsMenu = useWorkspaceAppsMenuAnchor(
     `${props.placement}:${width ?? "auto"}:${compact}:${onCompose !== undefined}`,
   );

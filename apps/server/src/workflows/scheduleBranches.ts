@@ -1,10 +1,10 @@
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   DecisionEngineName,
-  ProviderInstanceId,
-  TrimmedNonEmptyString,
   type DecisionEngineDecideResult,
-  type MagicComposerComposeResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/decisionEngine";
+import type { MagicComposerComposeResult } from "@t3tools/contracts/magicComposer";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

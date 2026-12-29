@@ -1,4 +1,5 @@
-import { ProjectId, ThreadId, type TopGitGraphSnapshot } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { TopGitGraphSnapshot } from "@t3tools/contracts/topGitGraph";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

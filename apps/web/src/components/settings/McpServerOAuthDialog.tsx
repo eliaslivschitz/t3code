@@ -1,4 +1,5 @@
-import type { EnvironmentId, McpServerName, ProjectId } from "@t3tools/contracts";
+import type { McpServerName } from "@t3tools/contracts/agentTools";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { getMessages, T, useGT, Var } from "gt-react";

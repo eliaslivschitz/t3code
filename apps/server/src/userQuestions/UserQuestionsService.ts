@@ -1,9 +1,5 @@
+import { IsoDateTime, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  IsoDateTime,
-  MessageId,
-  ProjectId,
-  RunId,
-  ThreadId,
   type UserQuestion,
   type UserQuestionSource,
   type UserQuestionStatus,
@@ -14,7 +10,7 @@ import {
   UserQuestionsError,
   type UserQuestionsListInput,
   type UserQuestionsListResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/userQuestions";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

@@ -1,12 +1,11 @@
-import {
-  type MagicComposerOverride,
-  type MagicComposerSegment,
-  type MagicComposerSettingSource,
-  type MagicComposerSettings,
-  type ProjectId,
-  type RepositoryIdentity,
-  repositoryGroupingKeyOf,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type RepositoryIdentity, repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import type {
+  MagicComposerOverride,
+  MagicComposerSegment,
+  MagicComposerSettingSource,
+  MagicComposerSettings,
+} from "@t3tools/contracts/magicComposer";
 
 import { MAGIC_COMPOSER_WAY_RULE_KEYS } from "./magicComposerFlow.ts";
 import { workspaceRelativeFilePath } from "./path.ts";

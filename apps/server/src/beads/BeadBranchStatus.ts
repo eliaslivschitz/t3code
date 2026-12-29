@@ -1,11 +1,10 @@
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BeadsError,
   type BeadsBranchActionInput,
   type BeadsBranchLink,
   type BeadsBranchState,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/beads";
 import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import { isCommitSha } from "@t3tools/source-control-core/server/pullRequestUtils";
 import * as Context from "effect/Context";

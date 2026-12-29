@@ -1,10 +1,9 @@
+import type { ProjectScript, ProjectScriptIcon } from "@t3tools/contracts/project";
 import {
   THREAD_PAGE_WHOLE_PAGE_ITEM_ID,
   ThreadPageInteraction,
-  type ProjectScript,
-  type ProjectScriptIcon,
   type ThreadPageState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPage";
 import * as Schema from "effect/Schema";
 
 import { fnv1a64 } from "./fnv1a64.ts";

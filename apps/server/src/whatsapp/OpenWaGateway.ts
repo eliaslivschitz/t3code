@@ -1,10 +1,14 @@
-import { WhatsAppError, type OpenWaGatewayStatus, type WhatsAppAccount } from "@t3tools/contracts";
+import {
+  WhatsAppError,
+  type OpenWaGatewayStatus,
+  type WhatsAppAccount,
+} from "@t3tools/contracts/whatsapp";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import type { PlatformError } from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import { ServerConfig } from "../config.ts";
 import { FileBinding, keepsGatewayRunning, Session, sessionEndpoint } from "./PersonalWhatsApp.ts";
@@ -56,7 +60,7 @@ const isGatewayHttpError = Schema.is(GatewayHttpError);
  * Uses the client key, as the inbox does, so a client can manage only what it can already read.
  */
 export function makeOpenWaGateway(
-  readText: (path: string) => Effect.Effect<string, PlatformError>,
+  readText: (path: string) => Effect.Effect<string, PlatformError.PlatformError>,
   configPath: string,
   transport = fetch,
 ) {

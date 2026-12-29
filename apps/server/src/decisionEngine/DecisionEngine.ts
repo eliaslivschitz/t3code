@@ -4,8 +4,8 @@ import {
   type DecisionEngineDecideResult,
   DecisionEngineError,
   type DecisionEngineName,
-  type SettingsSecretValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/decisionEngine";
+import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

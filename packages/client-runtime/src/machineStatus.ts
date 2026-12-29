@@ -1,11 +1,12 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PhoneBridgeDeviceSummary,
   PhoneBridgeListResult,
   PhoneBridgeVariant,
-  ServerProcessDiagnosticsEntry,
-} from "@t3tools/contracts";
-import { Atom, type AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/phoneBridge";
+import type { ServerProcessDiagnosticsEntry } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 
 export interface RunningProgram {
   readonly name: string;

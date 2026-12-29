@@ -1,4 +1,4 @@
-import type { BeadsBranchLink, BeadsBranchState, BeadsTask } from "@t3tools/contracts";
+import type { BeadsBranchLink, BeadsBranchState, BeadsTask } from "@t3tools/contracts/beads";
 import { describe, expect, it } from "vite-plus/test";
 import { projectTaskBoard } from "./tasks.ts";
 

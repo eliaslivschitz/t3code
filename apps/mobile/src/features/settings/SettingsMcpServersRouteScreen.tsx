@@ -22,19 +22,16 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
-  isManagedSettingPath,
   mcpServerTransportSummary,
   resolveMcpServerAvailability,
-  type EnvironmentId,
   type McpServerAvailabilityMode,
   type McpServerConfig,
   type McpServerName,
-  type ProjectId,
-  type ServerSettings,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as Result from "effect/Result";
 import { mSource as m, T, useGT, useMessages } from "gt-react-native";

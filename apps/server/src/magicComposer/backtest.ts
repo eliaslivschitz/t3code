@@ -1,11 +1,13 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   MagicComposerAssessResult,
   MagicComposerBacktestResult,
   MagicComposerBacktestSample,
+} from "@t3tools/contracts/magicComposer";
+import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ThreadShell,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 /** Threads a person started, newest first: their opening message is the replayed prompt. */

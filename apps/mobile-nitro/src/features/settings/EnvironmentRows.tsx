@@ -1,7 +1,6 @@
-import { unsavedRelayMachines } from "@t3tools/client-runtime/state/presentation";
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import {
-  activeRouteLabel,
   connectionCatalogDisplayUrl,
   connectionDiagnosisText,
   type ConnectionDiagnosis,
@@ -15,11 +14,9 @@ import {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Discovery, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
@@ -38,13 +35,12 @@ import {
   environmentPresentations,
   updateBearerConnection,
 } from "../../state/environments.ts";
-import { environmentSession } from "../../state/server.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
-import { Switch } from "./controls.tsx";
 import {
   connectionDiagnosis,
   connectionState,
@@ -52,16 +48,6 @@ import {
   phaseColor,
 } from "./environmentStatus.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
-
-export const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
-  server: "server.rack",
-  cloud: "cloud",
-  linux: "terminal",
-  desktop: "desktopcomputer",
-  laptop: "laptopcomputer",
-  "mac-mini": "macmini",
-  "mac-studio": "macstudio",
-};
 
 export function StatusDot(props: {
   readonly phase: EnvironmentConnectionPhase;
@@ -339,15 +325,10 @@ export function ConnectionEnvironmentRow(props: {
   const [urlInput, setUrlInput] = useState(displayUrl);
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
-  const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const route =
-    connection.phase === "connected" && Option.isSome(prepared)
-      ? activeRouteLabel(entry, prepared.value.target, m)
-      : null;
   const statusLabel =
     !entry.enabled && !status.unsupported
       ? m(msg({ context: "environment is switched off" })`Off`)
-      : [environmentStatusText(connection, m), route].filter(Boolean).join(" · ");
+      : environmentStatusText(connection, m);
   const traceId = status.enabled ? connection.traceId : null;
   const failed = status.enabled && connection.error !== null;
   const freeze = status.enabled
@@ -401,6 +382,11 @@ export function ConnectionEnvironmentRow(props: {
               {label}
             </Text>
           </View>
+          {!relay && displayUrl.trim() !== "" ? (
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+              {displayUrl}
+            </Text>
+          ) : null}
           {status.diagnosis !== null ? (
             <>
               <Text fontSize={12} color={theme.danger} numberOfLines={0}>
@@ -416,7 +402,7 @@ export function ConnectionEnvironmentRow(props: {
             <Text
               fontSize={12}
               color={failed ? theme.danger : theme.secondary}
-              {...(props.expanded ? { numberOfLines: 0 } : { numberOfLines: 2 })}
+              {...(props.expanded ? { numberOfLines: 0 } : { numberOfLines: 1 })}
             >
               {traceId === null ? statusLabel : `${statusLabel} ${m(msg("Trace ID:"))} ${traceId}`}
             </Text>
@@ -450,6 +436,7 @@ export function ConnectionEnvironmentRow(props: {
         <Switch
           value={status.enabled}
           disabled={status.unsupported && !status.canRetry}
+          accessibilityTitle={label}
           onChange={(next) => setEnvironmentEnabled(environmentId, next)}
         />
         {!props.opensDetails ? (
@@ -509,7 +496,7 @@ export function ConnectionEnvironmentRow(props: {
               >
                 <Icon name="checkmark" size={13} color={theme.primaryForeground} />
                 <Text fontSize={12} fontWeight="bold" color={theme.primaryForeground}>
-                  {m(msg("Save")).toLocaleUpperCase()}
+                  {m(msg("Save")).toUpperCase()}
                 </Text>
               </Pressable>
             )}
@@ -544,6 +531,8 @@ function CloudRowShell(props: {
   readonly traceId: string | null;
   readonly value: boolean;
   readonly disabled: boolean;
+  /** Ignores taps while the switch already shows the new value. */
+  readonly saving?: boolean;
   readonly onValueChange: (enabled: boolean) => void;
   readonly pinned?: boolean;
   readonly onTogglePinned?: () => void;
@@ -613,7 +602,13 @@ function CloudRowShell(props: {
           style={{ background: theme.iconMuted, opacity: 0.6 }}
         />
       ) : null}
-      <Switch value={props.value} disabled={props.disabled} onChange={props.onValueChange} />
+      <Switch
+        value={props.value}
+        disabled={props.disabled}
+        saving={props.saving === true}
+        accessibilityTitle={props.label}
+        onChange={props.onValueChange}
+      />
     </View>
   );
 }
@@ -716,6 +711,8 @@ function availablePresentation(
 function AvailableCloudRow(props: { readonly entry: AvailableRelay }) {
   const m = useMessages();
   const { entry } = props;
+  // Until the environment moves to the connected ones, or fails.
+  const [connecting, setConnecting] = useState(false);
   const presented = availablePresentation(entry, m);
   const status = Option.getOrNull(entry.status);
   return (
@@ -728,20 +725,22 @@ function AvailableCloudRow(props: { readonly entry: AvailableRelay }) {
       statusText={presented.statusText}
       failed={presented.error !== null && presented.phase !== "unsupported"}
       traceId={presented.traceId}
-      value={false}
+      value={connecting}
+      saving={connecting}
       disabled={presented.phase === "unsupported"}
       onValueChange={(enabled) => {
-        if (!enabled) return;
+        if (!enabled || connecting) return;
+        setConnecting(true);
         void connectRelayEnvironment(
           entry.environment.environmentId,
           entry.environment.label,
-        ).catch(
-          (error: unknown) =>
-            void showAlert(
-              mNow(msg("Could not connect")),
-              error instanceof Error ? error.message : String(error),
-            ),
-        );
+        ).catch((error: unknown) => {
+          setConnecting(false);
+          void showAlert(
+            mNow(msg("Could not connect")),
+            error instanceof Error ? error.message : String(error),
+          );
+        });
       }}
     />
   );
@@ -767,7 +766,6 @@ export function CloudEnvironmentRows(props: {
   readonly connected: ReadonlyArray<EnvironmentPresentation>;
   readonly onOpenEnvironment?: (environmentId: EnvironmentId) => void;
   readonly showHeader?: boolean;
-  readonly excludeSavedIds?: ReadonlyArray<EnvironmentId>;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -776,10 +774,9 @@ export function CloudEnvironmentRows(props: {
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const signedIn = account !== null;
   if (!signedIn && props.connected.length === 0) return null;
-  const shown = signedIn ? unsavedRelayMachines(available, props.excludeSavedIds) : [];
+  const shown = signedIn ? available : [];
   const discoveryError = signedIn ? Option.getOrNull(discovery.error) : null;
   const hasRows = props.connected.length > 0 || shown.length > 0;
-  if (props.excludeSavedIds && !hasRows && discoveryError === null) return null;
   const showHeader = props.showHeader ?? true;
   return (
     <View layout={{ gap: 12, paddingTop: showHeader ? 20 : 0 }}>

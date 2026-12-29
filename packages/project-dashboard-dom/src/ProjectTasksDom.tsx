@@ -1,4 +1,4 @@
-import { BEADS_ABANDON_REASON_MAX_LENGTH, type BeadsProjectTasks } from "@t3tools/contracts";
+import { BEADS_ABANDON_REASON_MAX_LENGTH, type BeadsProjectTasks } from "@t3tools/contracts/beads";
 import type { ProjectTaskLabels } from "@t3tools/shared/projectTasksCopy";
 import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
 

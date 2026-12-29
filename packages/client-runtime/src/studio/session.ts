@@ -3,7 +3,7 @@
  * app's own connections, and answers. It knows nothing about how messages travel, so an iframe and
  * a WebView use it as it is.
  */
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 

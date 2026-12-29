@@ -2,8 +2,8 @@ import type {
   ADAPTIVE_DEVELOPMENT_PUBLICATIONS,
   AdaptiveDevelopmentPipeline,
   AdaptiveDevelopmentPublication,
-  STUDIO_CANVAS_MAX_LENGTH,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/adaptiveDevelopment";
+import type { STUDIO_CANVAS_MAX_LENGTH } from "@t3tools/contracts/studioCanvases";
 import { equalJson } from "@t3tools/client-runtime/studio/changes";
 import { freshId } from "../board.ts";
 import { select } from "../fields.ts";

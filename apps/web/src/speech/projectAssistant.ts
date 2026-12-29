@@ -6,17 +6,19 @@ import {
   resolveProjectDevAssistant,
   type AssistantSourceThread,
 } from "@t3tools/client-runtime/voice-input";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   type EnvironmentId,
-  type ModelSelection,
   type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
   type ProviderInteractionMode,
   type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { getMessages, msg } from "gt-react";
 
@@ -70,7 +72,7 @@ export function resolveProjectDevAssistantModelSelection(input: {
   return provider && model ? { instanceId: provider.instanceId, model: model.slug } : null;
 }
 
-export function resolveProjectDevAssistantDraftRuntimeMode(input: {
+function resolveProjectDevAssistantDraftRuntimeMode(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly sourceThread?: AssistantSourceThread | undefined;

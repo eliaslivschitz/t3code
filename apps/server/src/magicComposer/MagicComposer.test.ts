@@ -1,22 +1,22 @@
 import { assert, describe, it } from "@effect/vitest";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DecisionEngineError,
-  EnvironmentId,
-  type MagicComposerAnswerEffect,
-  type MagicComposerFlow,
-  type MagicComposerAssessInput,
-  type MagicComposerQuestion,
-  type ServerProvider,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
-  type MagicComposerOverride,
-  type MagicComposerRotationEntry,
-  type ManagedPolicyDocument,
-  ProjectId,
-  ProviderInstanceId,
-  TextGenerationError,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/decisionEngine";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type {
+  MagicComposerAnswerEffect,
+  MagicComposerFlow,
+  MagicComposerAssessInput,
+  MagicComposerQuestion,
+  MagicComposerOverride,
+  MagicComposerRotationEntry,
+} from "@t3tools/contracts/magicComposer";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

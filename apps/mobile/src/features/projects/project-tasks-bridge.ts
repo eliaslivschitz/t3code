@@ -1,4 +1,4 @@
-import { BEADS_ABANDON_REASON_MAX_LENGTH, type BeadsProjectTasks } from "@t3tools/contracts";
+import { BEADS_ABANDON_REASON_MAX_LENGTH, type BeadsProjectTasks } from "@t3tools/contracts/beads";
 import type { BranchActionRequest, ProjectWorkView } from "@t3tools/project-dashboard-dom/tasks";
 import type { ProjectTaskLabels } from "@t3tools/shared/projectTasksCopy";
 

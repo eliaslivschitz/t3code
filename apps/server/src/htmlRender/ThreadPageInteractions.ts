@@ -1,13 +1,11 @@
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  MessageId,
   THREAD_PAGE_MESSAGE_ID_PREFIX,
   THREAD_PAGE_WHOLE_PAGE_ITEM_ID,
   ThreadPageInteractionError,
-  type ThreadId,
   type ThreadPageInteractInput,
   type ThreadPageState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPage";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   THREAD_PAGE_ACK_TOOL_NAME,

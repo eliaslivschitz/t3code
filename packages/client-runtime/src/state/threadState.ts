@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -43,9 +43,10 @@ export function resolveThreadSyncPhase(input: {
     case "empty":
     case "cached":
     case "synchronizing":
-      if (!input.detailExists) return input.warmRefresh ? null : "loading";
       if (input.hasError) return "failed";
+      if (!input.detailExists) return input.warmRefresh ? null : "loading";
       return input.outcomeMissing ? "loading" : null;
+
     case "deleted":
     case "live":
       return null;

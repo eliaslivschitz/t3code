@@ -8,7 +8,7 @@ import type {
   MagicComposerDecisionTrace,
   MagicComposerRouteSummary,
   MagicComposerRouteTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
 import {
   magicComposerSessionDisplay,
   type MagicComposerSessionSnapshot,

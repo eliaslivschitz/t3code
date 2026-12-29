@@ -1,15 +1,13 @@
 import { expect, it, vi } from "vite-plus/test";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as DateTime from "effect/DateTime";
-import {
-  NodeId,
-  MessageId,
-  RunId,
-  ThreadId,
-  ProviderInstanceId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
-} from "@t3tools/contracts";
+import { NodeId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { liveRunReceipt } from "./liveRunResult.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");

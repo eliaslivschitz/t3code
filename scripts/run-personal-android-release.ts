@@ -21,8 +21,9 @@ import * as MutableList from "effect/MutableList";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
-import type { ChildProcessSpawner } from "effect/process";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { acquireServiceSelectionLock } from "@t3tools/shared/serviceSelectionLock";
 
 import {

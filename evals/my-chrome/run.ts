@@ -9,17 +9,16 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
-import {
-  MY_CHROME_BROWSER_PROFILE,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  ThreadId,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MY_CHROME_BROWSER_PROFILE } from "@t3tools/contracts/browserProfile";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { RpcClient, RpcSerialization } from "effect/rpc";
-import { Socket } from "effect/socket";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as Socket from "effect/socket/Socket";
 
 import { findMyChromeExecutable } from "../../apps/server/src/preview/SharedChrome.ts";
 import { type Case, cases, grade } from "./cases.ts";

@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   recordingReplayUrl,
   RECORDING_PLAYER as labels,
@@ -116,6 +117,7 @@ export function RecordingPlayer(props: {
           <AudioFilePreview
             key={current}
             uri={current}
+            environmentId={EnvironmentId.make(environmentId)}
             onRetry={mode === "preview" ? original : props.onRetry}
           />
         </View>

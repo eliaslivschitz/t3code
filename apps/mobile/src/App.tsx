@@ -11,7 +11,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { getMessages, msg, useLocale } from "gt-react-native";
 import { Activity, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Platform, StatusBar } from "react-native";
+import { AppState, Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -24,7 +24,7 @@ import {
   type NavigationAction,
   type NavigationState,
 } from "@react-navigation/native";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { liteEnvironmentId, liteThreadId } from "./features/connection/lite";
 import { PlusFoldCoverObserver } from "./native/PlusFoldCoverObserver";
@@ -78,6 +78,7 @@ import {
 import { installThreadPageSync } from "./state/threadPageCache";
 import {
   environmentThreadShells,
+  appOpenedAtAtom,
   installIdleThreadPages,
   threadEnvironment,
 } from "./state/threads";
@@ -160,6 +161,7 @@ import { installHotThreadKeepAlive } from "./state/hot-thread-keep-alive";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { installPrivateUpdates } from "./features/updates/private-updates";
 import { takeRestartURL } from "./features/updates/restart-place";
+import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
 import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
@@ -177,7 +179,7 @@ const linkingConfig = {
 } as const;
 
 function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
-  return pipe(
+  return Function.pipe(
     getStateFromPath(path, options),
     (state) => restoreDraftLinkState(state, path),
     (state) => restoreSettingsLinkState(state, settingsLinkPage()),
@@ -328,7 +330,19 @@ function handleNavigationReady(cover: boolean): void {
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
+/** Keeps when the app was last opened; null while it is in the background. */
+function installAppOpenedAt(): () => void {
+  appAtomRegistry.set(appOpenedAtAtom, AppState.currentState === "background" ? null : 0);
+  const subscription = AppState.addEventListener("change", (state) => {
+    appAtomRegistry.update(appOpenedAtAtom, (openedAt) =>
+      state === "background" ? null : (openedAt ?? Date.now()),
+    );
+  });
+  return () => subscription.remove();
+}
+
 const appServiceDisposers = [
+  installAppOpenedAt(),
   installUiRuntimeMemoryWarningGc(),
   subscribeComposerDraftModelReconciliation({
     registry: appAtomRegistry,
@@ -367,6 +381,7 @@ const appServiceDisposers = [
   installAppUpdateChecks(),
   installPrivateUpdates(),
   ...(Constants.expoConfig?.extra?.appVariant === "plus" ? [installLitePairHost()] : []),
+  installStoreUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
@@ -450,10 +465,8 @@ function SplashScreenCoordinator({
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
     markLaunchSplashHidden();
-    if (Platform.OS === "android") {
-      // hide() lets Android draw. Give the first frame a chance to paint before starting speech.
-      requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
-    }
+    // hide() lets Android draw. Give the first frame a chance to paint before other startup work.
+    requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
   }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomeHeld, welcomePending]);
 
   return null;
@@ -486,7 +499,7 @@ export default function App() {
 }
 
 function AppContent() {
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeMode, isReady } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
   const [cover, setCover] = useState(false);
 
@@ -503,6 +516,14 @@ function AppContent() {
       flushRootNavigationQueue();
     }
   }, [cover]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Android draws the next launch splash before JS can restore the saved theme.
+  useEffect(() => {
+    if (Platform.OS !== "android" || !isReady) return;
+    void requireNativeModule<{ setApplicationNightMode(mode: string): Promise<void> }>(
+      "T3NativeControls",
+    ).setApplicationNightMode(themeMode);
+  }, [isReady, themeMode]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
@@ -521,6 +542,11 @@ function AppContent() {
       <ConnectDeviceApprovalCoordinator />
       <GestureHandlerRootView
         className="flex-1"
+        style={
+          Platform.OS === "android"
+            ? { flex: 1, backgroundColor: navigationTheme.colors.background }
+            : undefined
+        }
         onTouchStartCapture={perfProbe?.touchStart}
         onTouchEndCapture={perfProbe?.touchEnd}
         onTouchCancelCapture={perfProbe?.touchEnd}

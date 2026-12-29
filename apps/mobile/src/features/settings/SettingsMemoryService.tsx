@@ -5,12 +5,12 @@ import {
   resolveMcpServerSettingsLink,
 } from "@t3tools/client-runtime/mcp-servers";
 import {
-  AuthProvidersManageScope,
-  isManagedSettingPath,
   resolveMcpServerAvailability,
-  type EnvironmentId,
   type McpServerAvailabilityMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { useGT } from "gt-react-native";
 import { useState } from "react";

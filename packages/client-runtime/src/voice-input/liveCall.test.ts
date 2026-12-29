@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, LiveCallError, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { LiveCallError } from "@t3tools/contracts/speech";
 import { assistantInbox } from "@t3tools/shared/assistantInbox";
 import {
   assistantRequest,

@@ -1,5 +1,6 @@
-import { EnvironmentId, type WhatsAppSendInput } from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WhatsAppSendInput } from "@t3tools/contracts/whatsapp";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it } from "vite-plus/test";
 import { sendWhatsAppDraft, whatsappDraftAtom } from "./whatsappDraft.ts";
 

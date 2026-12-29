@@ -8,7 +8,7 @@ import {
   threadOverview,
   threadWorkTree,
 } from "@t3tools/client-runtime/thread-overview";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages, useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";

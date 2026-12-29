@@ -1,4 +1,6 @@
-import type { ProjectDashboard, ProjectScript, T3ProjectFileLink } from "@t3tools/contracts";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ProjectDashboard } from "@t3tools/contracts/projectDashboard";
+import type { T3ProjectFileLink } from "@t3tools/contracts/t3ProjectFile";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import {
   DEFAULT_PROJECT_DIRECTORY_DENSITY,

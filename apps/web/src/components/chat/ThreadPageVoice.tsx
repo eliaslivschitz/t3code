@@ -4,11 +4,11 @@ import {
   trackHeardWords,
   type HeardWord,
 } from "@t3tools/client-runtime/voice-input";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   THREAD_PAGE_PENDING_SPEECH_MAX_CHARS,
-  type ScopedThreadRef,
   type ThreadPageSpeech,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPage";
 import { useGT } from "gt-react";
 import { MicIcon, MicOffIcon } from "lucide-react";
 import {

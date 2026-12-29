@@ -1,8 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { partitionThreadList } from "@t3tools/client-runtime/state/thread-list";
-import type { EnvironmentId, ProjectAndroidRelease, ProjectScript } from "@t3tools/contracts";
+import {
+  buildThreadListRowItems,
+  partitionThreadList,
+  resolveThreadListWokeAt,
+  threadListRowsAreEqual,
+  type ThreadListItem,
+  type ThreadListThreadRow,
+} from "@t3tools/client-runtime/state/thread-list";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ProjectAndroidRelease } from "@t3tools/contracts/projectDashboard";
 import type { SidebarRowLayout, SidebarRowToken } from "@t3tools/client-runtime/thread-row-layout";
 import {
   compactNumber,
@@ -34,14 +43,7 @@ import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-wid
 import { ThreadListRow } from "../threads/thread-list-items";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useThreadRowLayout } from "../threads/thread-row-layout";
-import {
-  buildThreadListRowItems,
-  resolveThreadListWokeAt,
-  threadListRowsAreEqual,
-  threadListRecycleType,
-  type ThreadListItem,
-  type ThreadListThreadRow,
-} from "../threads/threadList";
+import { threadListRecycleType } from "../threads/threadList";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useThreadListSnoozePresets } from "../threads/useThreadList";
@@ -465,6 +467,7 @@ export function ProjectTopicThreadList(props: {
         showTrailingDivider={item.showTrailingDivider}
         project={null}
         projectIconFallbacks={undefined}
+        projectDisplayName={null}
         hideProjectIcon
         providerInstance={resolveProviderInstance(thread)}
         providers={listEnvironments.providersByEnvironmentId.get(thread.environmentId)}

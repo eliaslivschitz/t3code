@@ -6,7 +6,8 @@ import {
   peerLinkOverview,
   peerLinkRow,
 } from "@t3tools/client-runtime/peer-link-presentation";
-import type { EnvironmentId, PeerLinkSummary } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import { useGT, useMessages } from "gt-react-native";
 import { useCallback, useContext, useState } from "react";
 import { AppState, Pressable, View } from "react-native";

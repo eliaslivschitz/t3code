@@ -1,11 +1,11 @@
-import {
-  ModelSelection,
-  TextGenerationError,
-  type SpeechStepCard,
-  type SpeechStepFailure,
-  type SpeechStepActivity,
-  type SpeechSteps as SpeechStepsSettings,
-} from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  SpeechStepCard,
+  SpeechStepFailure,
+  SpeechStepActivity,
+  SpeechSteps as SpeechStepsSettings,
+} from "@t3tools/contracts/speechSteps";
 import { filesOf, PORTABLE, type ChainGraph, type ChainNode } from "@t3tools/sound-studio/chain";
 import {
   askOf,

@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { magicRotationNote } from "@t3tools/client-runtime/state/magic-composer";
-import type { EnvironmentId, ProviderInstanceId, ServerSettings } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { InfoIcon, WandIcon } from "lucide-react";

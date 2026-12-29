@@ -1,5 +1,5 @@
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
-import type { SpeechCustomWords } from "@t3tools/contracts";
+import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 
 export const WORDS = "speechProjectCustomWords";
 const wordsIn = (saved: Json) => (saved ?? []) as unknown as SpeechCustomWords;

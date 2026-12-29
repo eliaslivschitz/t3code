@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-mock-soup-in-tests -- the page view imports React Native and its WebView, which only load on a device; the view store behind it is real */
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { act, useImperativeHandle, type ReactNode, type Ref } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -45,6 +45,10 @@ vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicato
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: () => null }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
+vi.mock("../../components/ui/useBarInset", () => ({
+  useBarOverlap: () => 0,
+  useUnadjustedBottomInset: () => 0,
+}));
 vi.mock("../../lib/native/android-control", () => ({
   checkRecentAndroidUserInteraction: nativeTouch,
 }));
@@ -141,7 +145,7 @@ beforeEach(() => {
     loadCache: (_environmentId, kind, key) =>
       Effect.sync(() => Option.fromUndefinedOr(rows.get(`${kind}:${key}`))),
     saveCache: (_environmentId, kind, key, _version, payload) =>
-      Effect.sync(() => void rows.set(`${kind}:${key}`, payload)),
+      Effect.sync(() => void rows.set(`${kind}:${key}`, String(payload))),
     removeCache: (_environmentId, kind, key) =>
       Effect.sync(() => void rows.delete(`${kind}:${key}`)),
   });

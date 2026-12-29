@@ -1,4 +1,5 @@
-import { type LifecycleHookRule, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { LifecycleHookRule } from "@t3tools/contracts/lifecycleHooks";
 import { describe, expect, it } from "@effect/vitest";
 
 import { type HookCaller, type HookRequest, hookRefusal } from "./policy.ts";

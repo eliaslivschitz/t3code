@@ -1,5 +1,5 @@
 import type { StudioOps } from "@t3tools/client-runtime/studio/protocol";
-import type { SPEECH_STEPS_TRY_SECONDS, SpeechStepCard } from "@t3tools/contracts";
+import type { SPEECH_STEPS_TRY_SECONDS, SpeechStepCard } from "@t3tools/contracts/speechSteps";
 import { Monitor, openMic, type Mic } from "../audio.ts";
 import { freshId, wireKey, type Graph, type NodeDef, type Wire } from "../board.ts";
 import { button, clock, fill, h, toast } from "../dom.ts";

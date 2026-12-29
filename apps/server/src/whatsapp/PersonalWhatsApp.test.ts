@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as TestClock from "effect/testing/TestClock";

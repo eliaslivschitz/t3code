@@ -1,7 +1,7 @@
 import type { StudioVoice } from "@t3tools/client-runtime/studio/host";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { hasNativeHexPcmRecorder } from "../../native/hexPcmRecorder";
 import { appAtomRegistry } from "../../state/atom-registry";

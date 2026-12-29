@@ -1,5 +1,6 @@
 import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
-import type { PreviewAnnotationPayload, PreviewStreamHostSetup } from "@t3tools/contracts";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
 import type {
   PreviewStreamControl,
   PreviewStreamDownload,

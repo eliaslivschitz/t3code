@@ -1,4 +1,4 @@
-﻿import { WhatsAppSyncChatsResult } from "@t3tools/contracts";
+﻿import { WhatsAppSyncChatsResult } from "@t3tools/contracts/whatsapp";
 import * as Schema from "effect/Schema";
 
 export type ChatDelta = typeof WhatsAppSyncChatsResult.Type;

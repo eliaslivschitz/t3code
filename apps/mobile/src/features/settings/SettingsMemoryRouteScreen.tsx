@@ -1,14 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import {
-  AuthProvidersManageScope,
-  DEFAULT_SERVER_SETTINGS,
-  isManagedSettingPath,
-  isProviderTextGenerationCapable,
-  resolveMcpServerAvailability,
-  type EnvironmentId,
-  type ModelSelection,
-} from "@t3tools/contracts";
+import { resolveMcpServerAvailability } from "@t3tools/contracts/agentTools";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderTextGenerationCapable } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveContinuityMemoryExtractionModelSelection } from "@t3tools/shared/serverSettings";
 import { useGT } from "gt-react-native";

@@ -28,6 +28,7 @@ import {
   mobileForegroundWakeupsAtom,
   type MobileApplicationActiveWakeup,
 } from "./app-state-wakeups";
+import { appState } from "./background-activity";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import { createMobileNetworkState } from "./network-state";
 import * as ConnectionStorage from "./storage";
@@ -82,6 +83,7 @@ function subscribeMobileActiveWakeups(
 }
 
 const layerWakeups = Wakeups.layer({
+  appState,
   changes: Stream.mergeAll(
     [
       Stream.callback<MobileApplicationActiveWakeup>((queue) =>

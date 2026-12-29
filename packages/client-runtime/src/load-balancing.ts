@@ -1,8 +1,6 @@
-import type {
-  HostResourcesSnapshot,
-  MagicComposerCandidateResult,
-  ModelSelection,
-} from "@t3tools/contracts";
+import type { MagicComposerCandidateResult } from "@t3tools/contracts/magicComposer";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 
 const CANDIDATE_PROOF_FRESH_MS = 15_000;
 

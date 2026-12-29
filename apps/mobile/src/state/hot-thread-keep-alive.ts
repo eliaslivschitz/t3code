@@ -2,8 +2,8 @@ import {
   createHotThreadKeepAlive,
   type HotThreadKeepAliveMode,
 } from "@t3tools/client-runtime/state/threads";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 import { AppState } from "react-native";
 
 import { environmentCatalog } from "../connection/catalog";

@@ -2,7 +2,7 @@ import {
   magicComposerReason,
   magicRewriteNote,
 } from "@t3tools/client-runtime/state/magic-composer";
-import type { MagicComposerRouteTask } from "@t3tools/contracts";
+import type { MagicComposerRouteTask } from "@t3tools/contracts/magicComposer";
 import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";

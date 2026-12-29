@@ -1,13 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
   LIFECYCLE_HOOK_ACTIVE_RUNS_PER_THREAD,
   LIFECYCLE_HOOK_MAX_PROMPT_LENGTH,
   LIFECYCLE_HOOK_MAX_REVIEWERS,
   LIFECYCLE_HOOK_MAX_RULES,
   LIFECYCLE_HOOK_SCRIPT_TIMEOUT_SECONDS,
-  type EnvironmentId,
   LIFECYCLE_HOOK_MAX_GUIDANCE_LENGTH,
   type LifecycleHookActionType,
   type LifecycleHookAgentsAction,
@@ -22,11 +21,10 @@ import {
   type LifecycleHookRunReviewer,
   type LifecycleHookRunOutcome,
   type LifecycleHookScope,
-  type ModelSelection,
-  type ProviderInstanceId,
-  type RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/lifecycleHooks";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   HOOK_DECISION_CONFIDENCE_PERCENT,
@@ -1076,7 +1074,7 @@ function ReviewerRow(props: {
           isComposerOwned={false}
           triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
           {...(selection === undefined ? { triggerLabel: gt`Project default` } : {})}
-          triggerAriaLabel={gt`Model of reviewer ${{ number: index + 1 }}`}
+          settingLabel={gt`Model of reviewer ${{ number: index + 1 }}`}
           onInstanceModelChange={(instanceId, model) => {
             if (instanceId === selection?.instanceId && model === selection.model) return;
             setSelection(createModelSelection(instanceId, model));

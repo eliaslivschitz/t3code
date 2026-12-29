@@ -1,4 +1,5 @@
-import type { EnvironmentId, LifecycleHookNotice, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { LifecycleHookNotice } from "@t3tools/contracts/lifecycleHooks";
 import { useGT } from "gt-react";
 import { WebhookIcon } from "lucide-react";
 

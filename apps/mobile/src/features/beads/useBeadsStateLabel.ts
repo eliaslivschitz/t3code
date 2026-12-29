@@ -1,4 +1,4 @@
-import type { BeadsState } from "@t3tools/contracts";
+import type { BeadsState } from "@t3tools/contracts/beads";
 import { useGT } from "gt-react-native";
 
 export function useBeadsStateLabel() {

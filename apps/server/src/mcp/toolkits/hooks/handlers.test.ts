@@ -1,12 +1,8 @@
 /* oxlint-disable t3code/no-mock-soup-in-tests -- the handler reads only the origin check and a project lookup; a real hooks service needs the whole orchestration store */
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  type LifecycleHookRule,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { LifecycleHookRule } from "@t3tools/contracts/lifecycleHooks";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";

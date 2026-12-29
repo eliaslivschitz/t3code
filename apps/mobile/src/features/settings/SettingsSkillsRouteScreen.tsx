@@ -2,14 +2,12 @@ import { isTrashedSkill } from "@t3tools/client-runtime/skill-library";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
-import {
-  AuthFilesystemWriteScope,
-  AuthSettingsWriteScope,
-  isManagedSettingPath,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthFilesystemWriteScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { SkillSource } from "@t3tools/client-runtime/skill-library";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { T, useGT, useMessages } from "gt-react-native";
 import { use, useMemo, useState } from "react";
 import { Platform, View } from "react-native";

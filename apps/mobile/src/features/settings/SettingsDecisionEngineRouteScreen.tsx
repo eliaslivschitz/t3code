@@ -1,16 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { savedApiKey } from "@t3tools/contracts/apiKeys";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthSettingsWriteScope,
   DEFAULT_DECISION_ENGINE_SETTINGS,
   decisionEngineTestInput,
-  isSecretReference,
-  savedApiKey,
   type DecisionEngineName,
   type DecisionEngineSettingsPatch,
-  type EnvironmentId,
+} from "@t3tools/contracts/decisionEngine";
+import {
+  isSecretReference,
   type SettingsSecretValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsSecretValue";
 import * as Cause from "effect/Cause";
 import { useGT } from "gt-react-native";
 import { useState } from "react";

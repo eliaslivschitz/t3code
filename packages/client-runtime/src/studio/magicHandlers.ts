@@ -1,9 +1,6 @@
-import {
-  isSecretReference,
-  MagicComposerSettingsPatch,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MagicComposerSettingsPatch } from "@t3tools/contracts/magicComposer";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Schema from "effect/Schema";
 
 import { command, configOf, follow, valueOf } from "./coreHandlers.ts";

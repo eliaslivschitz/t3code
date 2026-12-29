@@ -1,18 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   beadsIsSetUp,
   type BeadsOwnerActionInput,
   type BeadsProjectStatus,
   type BeadsThreadIssue,
-  type EnvironmentId,
-  type MessageId,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/beads";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

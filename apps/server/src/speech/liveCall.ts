@@ -1,7 +1,7 @@
-import { CloudSpeechApiKey, LiveCallError } from "@t3tools/contracts";
+import { CloudSpeechApiKey, LiveCallError } from "@t3tools/contracts/speech";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { HttpClientResponse } from "effect/http";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 /** A saved key can be a leftover mask or a pasted URL; neither may reach a provider as a header. */
 export const isLiveCallKey = Schema.is(CloudSpeechApiKey);

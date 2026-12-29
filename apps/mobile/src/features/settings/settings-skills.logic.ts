@@ -5,7 +5,7 @@ import {
   groupSkillRows,
   type SkillRow,
 } from "@t3tools/client-runtime/skill-library";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 export type SkillListItem =
   | { readonly kind: "environment"; readonly key: string; readonly environmentId: EnvironmentId }

@@ -1,4 +1,4 @@
-import type { SpeechSteps } from "@t3tools/contracts";
+import type { SpeechSteps } from "@t3tools/contracts/speechSteps";
 import { Player } from "../audio.ts";
 import { freshId } from "../board.ts";
 import { button, clock, fill, h, toast } from "../dom.ts";

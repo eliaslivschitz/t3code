@@ -2,7 +2,7 @@ import type {
   MagicComposerAnswerEffect,
   MagicComposerAnsweredQuestion,
   MagicComposerStepRules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
 import type { BoardNode, Field, NodeDef, Params, Port } from "../board.ts";
 import type { Chosen, See } from "../see.ts";

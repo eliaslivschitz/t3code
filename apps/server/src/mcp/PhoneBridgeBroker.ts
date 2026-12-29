@@ -13,7 +13,7 @@ import {
   type PhoneBridgeRequestCaller,
   type PhoneBridgeResponseInput,
   type PhoneBridgeStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/phoneBridge";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

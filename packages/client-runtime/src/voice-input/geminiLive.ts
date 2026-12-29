@@ -1,15 +1,14 @@
 import { liveLanguageCode, liveReplyLanguage } from "./liveSpeechLanguage.ts";
 import { liveToolArgument, parseLiveToolFields } from "./liveToolArguments.ts";
 import type { LiveRunReceipt } from "./liveRunResult.ts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OPENAI_REALTIME_MODEL,
   GEMINI_LIVE_MODEL,
   geminiLiveThreadTools,
   LIVE_ACTION_MAX_ARGUMENT_CHARS,
   LIVE_ACTION_TIMEOUT_MS,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 
 import {
   encodePcm16Base64,

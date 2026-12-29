@@ -6,7 +6,7 @@ import type {
   TopGitHiddenLinkSuggestion,
   TopGitThreadEdge,
   TopGitThreadNode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/topGitGraph";
 import { DirectedGraph, UndirectedGraph } from "graphology";
 import louvainModule from "graphology-communities-louvain";
 import forceAtlas2Module from "graphology-layout-forceatlas2";

@@ -2,7 +2,7 @@ import type {
   PhoneBridgeMailboxEnrollResult,
   PhoneBridgePublicJwk,
   PhoneBridgeRequestCaller,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/phoneBridge";
 import { DeviceEventEmitter, NativeModules, Platform } from "react-native";
 
 import { nativeImageGen } from "../../features/image-gen/nativeImageGen";

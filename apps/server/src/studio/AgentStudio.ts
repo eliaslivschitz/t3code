@@ -1,4 +1,4 @@
-import { StudioCanvas } from "@t3tools/contracts";
+import { StudioCanvas } from "@t3tools/contracts/studioCanvases";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { canvasKey, type Canvases } from "@t3tools/shared/studioCanvases";
 import type { StudioAnswer, StudioEdit, StudioStep } from "@t3tools/sound-studio/agent";

@@ -1,5 +1,5 @@
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
-import type { MagicComposerFlow } from "@t3tools/contracts";
+import type { MagicComposerFlow } from "@t3tools/contracts/magicComposer";
 import { bind, optional, readFrom, shownOn } from "../bind.ts";
 import {
   COLUMN,

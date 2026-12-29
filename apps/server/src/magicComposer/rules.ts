@@ -7,7 +7,7 @@ import type {
   MagicComposerRouteTask,
   MagicComposerSettings,
   MagicComposerStepRules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 
 const DEPENDENT_RELATIONS = new Set(["sequence", "result", "condition"]);

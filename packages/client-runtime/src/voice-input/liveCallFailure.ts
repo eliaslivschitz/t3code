@@ -1,4 +1,5 @@
-import { EnvironmentInternalError, LiveCallError } from "@t3tools/contracts";
+import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
+import { LiveCallError } from "@t3tools/contracts/speech";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";

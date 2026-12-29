@@ -1,6 +1,6 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { threadStatisticsView } from "@t3tools/client-runtime/thread-statistics";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages } from "gt-react-native";
 
 import { useFormattingLocale } from "../../i18n/formattingLocale";

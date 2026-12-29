@@ -1,12 +1,12 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
-import { useTimelineVisibleTurnItems } from "../../state/entities";
+import { useThreadNodes, useTimelineVisibleTurnItems } from "../../state/entities";
 import { environmentShell } from "../../state/shell";
 import { environmentThreadStateAtom } from "../../state/threads";
 import {
@@ -17,6 +17,8 @@ import {
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
 } from "../ChatView.logic";
+import { FileLinkOpenerContext } from "../files/fileLinkOpener";
+import { openFileLinkFromChat } from "../files/FilePreviewDialog";
 import { MessagesTimeline } from "./MessagesTimeline";
 
 /**
@@ -37,7 +39,8 @@ export function ThreadTimeline({
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   threadDetailRef: ScopedThreadRef | null;
-  entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems">;
+  /** Without the nodes: every tool call replaces them, so the timeline reads them itself. */
+  entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems" | "nodes">;
   /** A local draft's optimistic rows; null for a server thread. */
   draftEntries: ReadonlyArray<TimelineEntry> | null;
   activeThreadKey: string | null;
@@ -46,6 +49,7 @@ export function ThreadTimeline({
   warmRefresh?: boolean;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+  const nodes = useThreadNodes(threadDetailRef);
   const shellFreshness: RememberedTimelineFreshness | undefined = (() => {
     if (threadDetailRef === null) return undefined;
     const shellState = appAtomRegistry.get(
@@ -69,6 +73,7 @@ export function ThreadTimeline({
     activeThreadKey,
     {
       ...entriesInput,
+      nodes,
       visibleTurnItems,
     },
     remembered,
@@ -124,6 +129,8 @@ export function ThreadTimeline({
     warmRefresh,
   ]);
   return (
-    <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
+    <FileLinkOpenerContext value={openFileLinkFromChat}>
+      <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
+    </FileLinkOpenerContext>
   );
 }

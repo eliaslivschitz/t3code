@@ -1,24 +1,26 @@
+import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProjectTopicRenameInput,
+  ProjectTopicRenameResult,
+  ProjectTopicsListResult,
+  ProjectTopicsOrganizeInput,
+  ProjectTopicsOrganizeResult,
+  ThreadTopicSetInput,
+  ThreadTopicSetResult,
+} from "@t3tools/contracts/projectTopics";
 import {
-  cleanThreadTopic,
-  CommandId,
   isRuntimeModeAbove,
-  ProjectId,
-  type ProjectTopicRenameInput,
-  type ProjectTopicRenameResult,
-  type ProjectTopicsListResult,
-  type ProjectTopicsOrganizeInput,
-  type ProjectTopicsOrganizeResult,
   ProviderInteractionMode,
   RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
+import {
+  cleanThreadTopic,
   THREAD_TOPIC_TAG_PREFIX,
-  ThreadId,
   ThreadTopic,
-  type ThreadTopicSetInput,
-  type ThreadTopicSetResult,
   threadTopicFromTags,
   threadTopicKey,
   threadTopicTag,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadTags";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   guessThreadTopics,

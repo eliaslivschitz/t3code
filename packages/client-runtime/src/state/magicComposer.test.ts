@@ -1,19 +1,17 @@
 import { assert, describe, it, vi } from "@effect/vitest";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
   MagicComposerSubmitSource,
   type MagicComposerAssessResult,
   type MagicComposerAssessInput,
   type MagicComposerDraftFill,
   type MagicComposerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magicComposer";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { AtomCommandResult } from "./runtime.ts";
 
 import {

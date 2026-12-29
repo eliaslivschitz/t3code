@@ -6,6 +6,7 @@ import {
   ChartNoAxesColumnIcon,
   CircleDotIcon,
   FoldersIcon,
+  GiftIcon,
   LayoutGridIcon,
   SettingsIcon,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import {
 } from "../../navigationHistory";
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import { useWrappedUnopened } from "../../state/wrappedNotice";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
@@ -229,7 +231,8 @@ function SidebarUtilityItem({
   onClick: () => void;
 }) {
   return (
-    <SidebarMenuItem className="shrink-0">
+    // Shrinks only when the footer row runs out of room.
+    <SidebarMenuItem className="min-w-0 *:max-w-full">
       <SharedTooltipTrigger
         render={
           <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
@@ -252,6 +255,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
+  const isWrappedUnopened = useWrappedUnopened();
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
@@ -281,6 +285,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       setOpenMobile(false);
     }
     void navigate({ to: "/usage" });
+  };
+
+  const handleWrappedClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/wrapped" });
   };
 
   const handleBackClick = () => {
@@ -338,6 +347,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 <T>Usage</T>
               </MenuItem>
             ) : null}
+            <MenuItem onClick={handleWrappedClick}>
+              <GiftIcon />
+              <T>Wrapped 2026</T>
+              {isWrappedUnopened ? (
+                <span aria-hidden className="ms-auto size-2 rounded-full bg-primary" />
+              ) : null}
+            </MenuItem>
             <MenuSeparator />
             <MenuItem onClick={handleSettingsClick}>
               <SettingsIcon />
@@ -397,8 +413,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </>
       )}
       <SidebarThreadUndoNotice />
-      <SidebarUpdatePill />
       <SidebarHostPressureWarning />
+      <SidebarUpdatePill />
     </SidebarMenu>
   );
 });

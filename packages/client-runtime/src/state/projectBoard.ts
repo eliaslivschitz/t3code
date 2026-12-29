@@ -1,9 +1,7 @@
-import {
-  isListedThreadLineage,
-  ThreadId,
-  threadTopicFromTags,
-  type ProjectDashboard,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectDashboard } from "@t3tools/contracts/projectDashboard";
+import { threadTopicFromTags } from "@t3tools/contracts/threadTags";
 import { projectThreadLane, type ProjectThreadMark } from "@t3tools/shared/projectThreadLane";
 
 import { isThreadWorking } from "./threadInbox.ts";

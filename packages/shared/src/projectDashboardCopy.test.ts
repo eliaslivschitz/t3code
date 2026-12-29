@@ -1,4 +1,4 @@
-import { ThreadTopic } from "@t3tools/contracts";
+import { ThreadTopic } from "@t3tools/contracts/threadTags";
 import * as Schema from "effect/Schema";
 import { mSource } from "gt-i18n";
 import { expect, it } from "vite-plus/test";

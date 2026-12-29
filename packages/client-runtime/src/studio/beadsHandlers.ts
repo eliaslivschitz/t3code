@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { StudioBeadsOps, StudioBeadsTopics } from "./beadsProtocol.ts";
 import { follow, valueOf } from "./coreHandlers.ts";

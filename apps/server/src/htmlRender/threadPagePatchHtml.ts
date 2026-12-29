@@ -1,4 +1,4 @@
-import type { ThreadPagePatch, ThreadPagePatchOp } from "@t3tools/contracts";
+import type { ThreadPagePatch, ThreadPagePatchOp } from "@t3tools/contracts/threadPage";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 
 const MAX_PATCH_HTML_CHARS = 8_000;

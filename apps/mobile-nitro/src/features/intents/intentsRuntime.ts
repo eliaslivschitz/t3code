@@ -1,7 +1,13 @@
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  EnvironmentId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
@@ -9,11 +15,12 @@ import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { newChatInProject, readNewChatCheckout, startNewChat } from "../../state/newChat.ts";
+import { startNewChat } from "../../state/newChat.ts";
 import { readThreadCanSteer } from "../../state/threadRun.ts";
 import { waitForProject } from "../../state/projects.ts";
-import { appAtomRegistry, waitForValue } from "../../state/registry.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -29,7 +36,8 @@ type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: Thr
 const catalogSourceAtom = Atom.make((get): IntentCatalogSource => {
   const labels = new Map<EnvironmentId, string>();
   const scheduledTasks: Array<IntentCatalogSource["scheduledTasks"][number]> = [];
-  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+  const presentations = get(environmentPresentations.presentationsAtom);
+  for (const [environmentId, presentation] of presentations) {
     labels.set(environmentId, presentation.entry.target.label);
     if (presentation.connection.phase !== "connected") continue;
     const tasks = get(serverEnvironment.scheduledTasksLive({ environmentId, input: {} }));
@@ -40,7 +48,15 @@ const catalogSourceAtom = Atom.make((get): IntentCatalogSource => {
   }
   return {
     labels,
-    threads: get(environmentThreadShells.threadShellsAtom),
+    // Rows keep a running thread's status while the opened app connects. Siri counts it only on a
+    // connected machine.
+    threads: get(environmentThreadShells.threadShellsAtom).map((thread) => {
+      const connectionPhase = presentations.get(thread.environmentId)?.connection.phase;
+      // Idle threads have no phase.
+      return thread.connectionPhase === undefined || thread.connectionPhase === connectionPhase
+        ? thread
+        : { ...thread, connectionPhase };
+    }),
     projects: get(environmentProjects.projectsAtom),
     scheduledTasks,
   };
@@ -86,6 +102,39 @@ interface Reply {
   readonly message?: string;
 }
 
+const VALUE_TIMEOUT_MS = 15_000;
+
+/** Resolves once `atom` holds a value; a cold launch has none until its environment loads. */
+function waitForValue<A>(
+  atom: Atom.Atom<A | null>,
+  timeoutMs = VALUE_TIMEOUT_MS,
+): Promise<A | null> {
+  const current = appAtomRegistry.get(atom);
+  if (current !== null) return Promise.resolve(current);
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      unsubscribe();
+      resolve(null);
+    }, timeoutMs);
+    const unsubscribe = appAtomRegistry.subscribe(atom, (value) => {
+      if (value === null) return;
+      clearTimeout(timeout);
+      unsubscribe();
+      resolve(value);
+    });
+  });
+}
+
+/** Waits while the environment connects. An action can open an app that is still reconnecting. */
+const waitForConnection = (environmentId: EnvironmentId) =>
+  waitForValue(
+    Atom.map(environmentPresentations.connectionPhaseAtom(environmentId), (phase) =>
+      phase === undefined || phase === "connecting" || phase === "reconnecting" ? null : phase,
+    ),
+    // Ends before the request expires, so the reply can name the real failure.
+    10_000,
+  );
+
 const threadTitle = (ref: ThreadRef) =>
   appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))?.title ?? "";
 
@@ -94,6 +143,11 @@ const threadTitle = (ref: ThreadRef) =>
 const expiredReply = (): Reply => ({
   ok: false,
   message: m(msg("That took too long, so T3 Code didn't do it. Try again.")),
+});
+
+const threadMissingReply = (): Reply => ({
+  ok: false,
+  message: m(msg("That thread didn't load. Check that its environment is connected.")),
 });
 
 async function perform(request: IntentRequest, expiresAt: number | undefined): Promise<Reply> {
@@ -105,12 +159,12 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
     }
     case "sendMessage": {
       const ref = { environmentId: request.environmentId, threadId: request.threadId };
+      const loadBy = Date.now() + VALUE_TIMEOUT_MS;
       openAppLink({ kind: "thread", ...ref });
-      if ((await waitForValue(environmentThreadDetails.threadAtom(ref))) === null) {
-        return {
-          ok: false,
-          message: m(msg("That thread didn't load. Check that its environment is connected.")),
-        };
+      await waitForConnection(request.environmentId);
+      const threadAtom = environmentThreadDetails.threadAtom(ref);
+      if ((await waitForValue(threadAtom, loadBy - Date.now())) === null) {
+        return threadMissingReply();
       }
       if (expired()) return expiredReply();
       const outcome = await sendMessage({
@@ -118,8 +172,9 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
         text: request.text,
         canSteer: readThreadCanSteer(ref),
       });
-      if (outcome?._tag === "Failure") {
-        return { ok: false, message: String(squashAtomCommandFailure(outcome)) };
+      if (outcome === null) return threadMissingReply();
+      if (outcome._tag === "Failure") {
+        return { ok: false, message: atomCommandFailureMessage(outcome, m) };
       }
       return { ok: true, message: m(msg`Sent to ${{ title: threadTitle(ref) }}.`) };
     }
@@ -134,9 +189,19 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
           message: m(msg("That project didn't load. Check that its environment is connected.")),
         };
       }
+      // The composer reads the project's refs first; without them a non-Git project could get
+      // its default worktree mode.
+      const refs = await waitForValue(
+        Atom.map(
+          vcsEnvironment.listRefs({
+            environmentId: request.environmentId,
+            input: { cwd: project.workspaceRoot, limit: 100 },
+          }),
+          (result) => (AsyncResult.isSuccess(result) ? result.value : null),
+        ),
+      );
       // Like the composer, don't guess the workspace mode without the branches.
-      const checkout = await readNewChatCheckout(project);
-      if (checkout === null) {
+      if (refs === null) {
         return {
           ok: false,
           message: m(msg("T3 Code couldn't read the project's branches. Try again.")),
@@ -145,10 +210,21 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
       if (expired()) return expiredReply();
       const threadId = ThreadId.make(randomUUID());
       const started = await startNewChat({
-        draft: newChatInProject({ ...request, threadId }),
+        draft: {
+          threadId,
+          environmentId: request.environmentId,
+          projectId: request.projectId,
+          workspaceMode: null,
+          baseBranch: null,
+          startFromOrigin: null,
+          repositories: null,
+        },
         text: request.text,
         attachments: [],
-        ...checkout,
+        currentBranch: refs.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null,
+        isGitRepo: refs.isRepo,
+        // As in the composer before it lists the folders: the server plans the worktree.
+        tracksGitRepositories: (project.trackedFolders?.length ?? 0) > 0,
       });
       if (started.failure !== null) return { ok: false, message: started.failure };
       if (!started.queued)
@@ -163,13 +239,14 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
       };
     }
     case "runScheduledTask": {
+      await waitForConnection(request.environmentId);
       if (expired()) return expiredReply();
       const outcome = await runAtomCommand(appAtomRegistry, serverEnvironment.runScheduledTaskNow, {
         environmentId: request.environmentId,
         input: { id: request.taskId },
       });
       if (outcome._tag === "Failure") {
-        return { ok: false, message: String(squashAtomCommandFailure(outcome)) };
+        return { ok: false, message: atomCommandFailureMessage(outcome, m) };
       }
       return { ok: true, message: m(msg`Started ${{ title: outcome.value.task.title }}.`) };
     }

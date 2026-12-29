@@ -6,7 +6,7 @@ import {
   startAdaptiveDevelopmentRun,
   type AdaptiveDevelopmentPublication,
   type AdaptiveDevelopmentPipeline,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/adaptiveDevelopment";
 import { expect, it } from "vite-plus/test";
 import { PipeEdit } from "../pipe-edit.ts";
 import type { Server } from "../server.ts";

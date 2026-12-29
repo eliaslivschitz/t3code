@@ -1,12 +1,12 @@
 import {
   AuthWhatsAppReadScope,
   type AuthSessionState,
-  type EnvironmentId,
-  type WhatsAppAccountInfo,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WhatsAppAccountInfo } from "@t3tools/contracts/whatsapp";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 export type WhatsAppCandidate = {
   readonly environmentId: EnvironmentId;

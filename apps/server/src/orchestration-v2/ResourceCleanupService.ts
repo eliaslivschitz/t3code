@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { THREAD_PAGE_STATE_SUFFIX } from "@t3tools/shared/threadPage";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -1,21 +1,20 @@
+import { sessionGrantsScope } from "@t3tools/contracts/auth";
+import { MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   ClientServerSettingsPatch,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  MessageId,
-  ProjectId,
   requiredScopesForServerSettingsPatch,
-  sessionGrantsScope,
-  ThreadId,
-  type ServerProvider,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { magicComposerProjectKey } from "@t3tools/shared/magicComposer";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import {
   EnvironmentRpcUnavailableError,

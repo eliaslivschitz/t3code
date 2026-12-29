@@ -3,7 +3,8 @@ import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { NonNegativeInt, type ProjectAndroidRelease } from "@t3tools/contracts";
+import { NonNegativeInt } from "@t3tools/contracts/baseSchemas";
+import type { ProjectAndroidRelease } from "@t3tools/contracts/projectDashboard";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 // Reads only manifest.json. Signing files (keystores, .properties, certs) are never opened.

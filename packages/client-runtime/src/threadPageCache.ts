@@ -1,11 +1,8 @@
 // oxlint-disable effecttsgo/global-timers -- Pure scheduler used outside an Effect runtime.
-import type {
-  EnvironmentId,
-  ProjectScript,
-  ScopedThreadRef,
-  ThreadId,
-  ThreadPageState,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ThreadPageState } from "@t3tools/contracts/threadPage";
 
 import { scopedThreadKey } from "./environment/scoped.ts";
 import { threadPageRetryDelayMs } from "./state/threadSnapshotHttp.ts";

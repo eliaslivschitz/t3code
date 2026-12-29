@@ -1,7 +1,7 @@
 import { useAtomValue, useAtomSet } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect } from "react";
 
 import { resetRootStack } from "../../lib/root-stack-reset";

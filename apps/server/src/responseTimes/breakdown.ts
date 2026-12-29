@@ -1,10 +1,6 @@
-import type {
-  MessageId,
-  OrchestrationV2RunStatus,
-  ResponseTimeActivity,
-  RunId,
-  ThreadResponse,
-} from "@t3tools/contracts";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import type { ResponseTimeActivity, ThreadResponse } from "@t3tools/contracts/responseTimes";
 
 /** A run that started, with times in epoch milliseconds. */
 export interface ResponseRun {

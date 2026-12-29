@@ -1,12 +1,7 @@
 import { it } from "@effect/vitest";
-import {
-  CommandId,
-  type ContinuityMemorySettingsPatch,
-  MessageId,
-  ProjectId,
-  ServerSettings,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ContinuityMemorySettingsPatch } from "@t3tools/contracts/continuityMemory";
+import { ServerSettings } from "@t3tools/contracts/settings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

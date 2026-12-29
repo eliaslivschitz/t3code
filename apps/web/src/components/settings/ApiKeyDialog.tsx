@@ -1,5 +1,5 @@
 import { apiKeyForm, type ApiKeyMachine, writeApiKey } from "@t3tools/client-runtime/api-keys";
-import type { ApiKeyTarget } from "@t3tools/contracts";
+import type { ApiKeyTarget } from "@t3tools/contracts/apiKeys";
 import { useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 

@@ -1,14 +1,16 @@
 import {
-  CAMERA_THREAD_PREFIX,
-  CameraNetworkStep,
   CommandId,
-  isCameraThread,
   MessageId,
   RuntimeRequestId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  CAMERA_THREAD_PREFIX,
+  CameraNetworkStep,
+  isCameraThread,
   type CameraTakePost,
   type CameraTakeRecord,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/cameraTakes";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

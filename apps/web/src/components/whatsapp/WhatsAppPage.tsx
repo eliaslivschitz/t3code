@@ -1,9 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthWhatsAppReadScope,
-  type EnvironmentId,
-  type WhatsAppAccount,
-} from "@t3tools/contracts";
+import { AuthWhatsAppReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WhatsAppAccount } from "@t3tools/contracts/whatsapp";
 import { executeOpenWaRequest, isOpenWaRequest } from "@t3tools/client-runtime/state/openwa-bridge";
 import {
   encodeComposerContextFragment,

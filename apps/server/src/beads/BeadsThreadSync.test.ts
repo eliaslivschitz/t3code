@@ -1,16 +1,12 @@
 import { expect, it } from "@effect/vitest";
-import {
-  BeadsError,
-  type BeadsSettingsPatch,
-  CommandId,
-  EventId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2ThreadShell,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BeadsError, type BeadsSettingsPatch } from "@t3tools/contracts/beads";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2StoredEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

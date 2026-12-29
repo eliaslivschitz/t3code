@@ -1,4 +1,4 @@
-import { cleanThreadTopic, threadTopicKey } from "@t3tools/contracts";
+import { cleanThreadTopic, threadTopicKey } from "@t3tools/contracts/threadTags";
 import {
   compareProjectThreads,
   projectThreadLane,

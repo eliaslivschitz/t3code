@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  AuthSettingsWriteScope,
-  DEFAULT_SERVER_SETTINGS,
   DEFAULT_STALL_WATCHDOG_SETTINGS,
-  isManagedSettingPath,
-  type EnvironmentId,
   type StallWatchdogCounts,
   type StallWatchdogHealth,
   type StallWatchdogHistoryCursor,
@@ -12,8 +12,7 @@ import {
   type StallWatchdogHistoryKind,
   type StallWatchdogSettingsPatch,
   type StallWatchdogTrigger,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/stallWatchdog";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, View } from "react-native";

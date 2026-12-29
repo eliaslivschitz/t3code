@@ -1,14 +1,11 @@
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   beadsIsSetUp,
   type BeadsOwnerActionInput,
   type BeadsProjectStatus,
   type BeadsThreadIssue,
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/beads";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

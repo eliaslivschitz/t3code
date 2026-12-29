@@ -17,12 +17,8 @@ import {
 } from "./adaptive-workspace-context";
 import { threadSelectionDeferral } from "./deferred-navigation";
 import { uuidv4 } from "../../lib/uuid";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { CommonActions, useNavigation } from "@react-navigation/native";
 import { use, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -42,7 +38,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
   constrainAuxiliaryPaneWidth,
@@ -1043,6 +1039,7 @@ function AdaptiveWorkspaceLayoutContent(
         <WorkspacePaneStateContext value={paneState}>
           <NativeWorkspaceInspectorContext
             value={{
+              routeKey: workspaceInspector?.routeKey,
               // Without a column the sheet shows it; the hidden native column must not mount it too.
               content: fileInspector.supported ? workspaceInspector?.content : undefined,
               visible: inspectorColumnTargetWidth > 0,

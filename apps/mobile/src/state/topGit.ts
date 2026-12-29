@@ -4,7 +4,7 @@ import {
   createTopGitEnvironmentAtoms,
   type TopGitTitleMode,
 } from "@t3tools/client-runtime/state/top-git";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { use } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";

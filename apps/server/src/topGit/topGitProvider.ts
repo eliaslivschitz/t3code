@@ -2,7 +2,7 @@ import {
   PullRequestProviderError,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 
 import { TOP_GIT_KIND } from "./records.ts";

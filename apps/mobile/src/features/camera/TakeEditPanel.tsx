@@ -1,4 +1,4 @@
-import type { CameraTakeEdit } from "@t3tools/contracts";
+import type { CameraTakeEdit } from "@t3tools/contracts/cameraTakes";
 import * as Clipboard from "expo-clipboard";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";

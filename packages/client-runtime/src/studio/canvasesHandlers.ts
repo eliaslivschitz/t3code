@@ -3,12 +3,13 @@ import {
   AdaptiveDevelopmentPipeline,
   AdaptiveDevelopmentPublication,
   DEFAULT_ADAPTIVE_DEVELOPMENT_PIPELINE,
-  type EnvironmentId,
-  type StudioCanvas,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/adaptiveDevelopment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { StudioCanvas } from "@t3tools/contracts/studioCanvases";
 import { magicComposerProjectKey } from "@t3tools/shared/magicComposer";
 import { canvasesBeyond, joinCanvases, type Canvases } from "@t3tools/shared/studioCanvases";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 import { pipelinesFromOutside } from "../camera/pipelines.ts";

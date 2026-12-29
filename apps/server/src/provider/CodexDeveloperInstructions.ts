@@ -1,5 +1,5 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts";
-import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
+import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   buildOwnerInstructions,
@@ -50,7 +50,7 @@ const OWNER_ENTRY_CHARS = 1_000;
 /** The owner's instructions as entries of their own, which reach Codex without T3's tools too. */
 export function buildCodexOwnerContext(
   owner: ProviderAdapterRuntimePolicy["ownerInstructions"],
-): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+): Record<string, V2AdditionalContextEntry> {
   const text = Array.from(buildOwnerInstructions(owner));
   return Object.fromEntries(
     Array.from({ length: Math.ceil(text.length / OWNER_ENTRY_CHARS) }, (_, index) => [
@@ -67,7 +67,7 @@ export function buildCodexOwnerContext(
 export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
   toolsAvailable: boolean | T3CodeToolAvailability = true,
-): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+): Record<string, V2AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.

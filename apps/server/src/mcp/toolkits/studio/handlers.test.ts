@@ -1,19 +1,16 @@
 /* oxlint-disable t3code/no-mock-soup-in-tests -- the studio reads a little of many services; only the settings, where a save arrives, matter here */
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  type LifecycleHookRule,
-  ProviderInstanceId,
-  type ServerSettingsPatch,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { LifecycleHookRule } from "@t3tools/contracts/lifecycleHooks";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 
 import * as ServerConfig from "../../../config.ts";
 import * as ContinuityMemory from "../../../continuityMemory/ContinuityMemoryService.ts";

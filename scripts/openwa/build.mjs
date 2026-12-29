@@ -88,7 +88,11 @@ const result = await build({
           return source;
         }
         if (id.endsWith("/components/chats/ChatSidebar.tsx"))
-          return replace(source, '<div className="chats-tabs" role="tablist"', '<div hidden={tabs.length < 2} className="chats-tabs" role="tablist"').replace(
+          return replace(
+            source,
+            '<div className="chats-tabs" role="tablist"',
+            '<div hidden={tabs.length < 2} className="chats-tabs" role="tablist"',
+          ).replace(
             /<SessionPicker\s[\s\S]*?\/>/,
             '<h1 className="personal-inbox-title" title={sessions.find(s => s.id === selectedSessionId)?.phone} aria-description={sessions.find(s => s.id === selectedSessionId)?.phone}>WhatsApp</h1>',
           );

@@ -1,7 +1,4 @@
-import {
-  NavigationContext,
-  NavigationRouteContext,
-} from "@react-navigation/native";
+import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { use, useEffect, useEffectEvent, useRef } from "react";
 
 import type { InspectorContent } from "./inspector-panes";

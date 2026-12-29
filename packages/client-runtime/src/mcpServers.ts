@@ -8,17 +8,18 @@ import {
   type McpServerProjectOverride,
   type McpServerProjectOverrides,
   type McpServerVariable,
-  type ProjectId,
-  type ProjectSettingsOverrides,
-  isManagedSettingPath,
-  type ManagedPolicySummary,
   resolveMcpServerAvailability,
-  type ServerConfig,
   type ThreadToolOverrides,
   type McpServerThreadOverride,
-  type ServerSettings,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import type {
+  ProjectSettingsOverrides,
+  ServerSettings,
+  ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";

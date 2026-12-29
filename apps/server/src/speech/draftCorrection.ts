@@ -1,11 +1,9 @@
-import {
-  type DecisionEngineDecideInput,
-  type EnvironmentDraftCorrectionRequest,
-  type ModelSelection,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerSettings as ServerSettingsData,
-} from "@t3tools/contracts";
+import type { DecisionEngineDecideInput } from "@t3tools/contracts/decisionEngine";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings as ServerSettingsData } from "@t3tools/contracts/settings";
+import type { EnvironmentDraftCorrectionRequest } from "@t3tools/contracts/speech";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

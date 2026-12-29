@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -6,13 +7,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  AuthFilesystemReadScope,
-  type OrchestrationMessageContext,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { truncate } from "@t3tools/shared/String";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -43,12 +43,16 @@ import {
   startNewChat,
   updateNewChat,
 } from "../../state/newChat.ts";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
+import {
+  type ComposerSettings,
+  composerSettingsAtom,
+  shownConnectionPhaseAtom,
+} from "../../state/threads.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -57,10 +61,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
-import { InlineNewChatProjectPicker } from "./InlineNewChatProjectPicker.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
@@ -68,6 +70,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
+const NO_CONNECTION_PHASE = Atom.make(undefined);
 // What RN's heading splits on to underline the project in the middle of its sentence.
 const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
@@ -144,7 +147,6 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
-  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
   // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
   const [focused, setFocused] = useState(false);
@@ -185,19 +187,19 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
+  const shownPhase = useAtomValue(
+    environmentId === null ? NO_CONNECTION_PHASE : shownConnectionPhaseAtom(environmentId),
+  );
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
   const screenFocused = useIsFocused();
   // The model chip and picker read the draft's project for its default model. A pushed picker may
   // be choosing No project, so the fallback waits until this screen is focused again.
   useEffect(() => {
     if (draft.projectId === null && fallbackProject !== null && screenFocused && !openingScratch) {
-      updateNewChat(
-        {
-          environmentId: fallbackProject.environmentId,
-          projectId: fallbackProject.id,
-        },
-        { projectExplicit: false },
-      );
+      updateNewChat({
+        environmentId: fallbackProject.environmentId,
+        projectId: fallbackProject.id,
+      });
     }
   }, [draft.projectId, fallbackProject, screenFocused, openingScratch]);
 
@@ -262,6 +264,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     baseBranch,
   };
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
+  const prepareWorktree = () => {
+    if (workspaceMode !== "worktree" || draft.pullRequestReference) return;
+    createWorktreeWhileTyping(
+      appAtomRegistry,
+      vcsEnvironment,
+      context.config,
+      project,
+      baseBranch,
+      context.startFromOrigin,
+    );
+  };
 
   const addProject = () => {
     dismissKeyboard();
@@ -304,29 +317,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     updateNewChat({
       environmentId: result.value.environmentId,
       projectId: result.value.id,
-      projectExplicit: true,
       workspaceMode: "local",
-      workspaceModeExplicit: true,
       baseBranch: null,
       repositories: null,
     });
-    setProjectPickerOpen(false);
-  };
-  const selectProject = (picked: EnvironmentProject) => {
-    if (pendingScratchRef.current !== null) {
-      pendingScratchRef.current.abort();
-      pendingScratchRef.current = null;
-      setOpeningScratch(false);
-    }
-    dismissKeyboard();
-    updateNewChat({
-      environmentId: picked.environmentId,
-      projectId: picked.id,
-      projectExplicit: true,
-      baseBranch: null,
-      repositories: null,
-    });
-    setProjectPickerOpen(false);
   };
   const openPicker = (
     screen: "NewChatBranch" | "NewChatEnvironment" | "NewChatProject" | "NewChatRepositories",
@@ -334,10 +328,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     dismissKeyboard();
     navigation.push(screen, undefined);
   };
-  const chooseProject = () => {
-    dismissKeyboard();
-    setProjectPickerOpen((open) => !open);
-  };
+  const chooseProject = () => openPicker("NewChatProject");
   const chooseEnvironment = () => openPicker("NewChatEnvironment");
   const openFiles = () => {
     if (environmentId === null) return;
@@ -400,11 +391,22 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
+  // A machine with Thread groups off starts the thread ungrouped, so the draft names no group.
+  const groupLabel =
+    draft.group !== undefined && context.config?.settings.threadGroupsEnabled === true
+      ? m(msg`In group ${{ name: draft.group.name }}`)
+      : null;
+  const groupNote =
+    groupLabel === null ? null : (
+      <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+        {groupLabel}
+      </Text>
+    );
   const contextProjectLabel = isScratchDraft ? m(msg("No project")) : (projectLabel ?? "");
   const environmentLabel = target?.label ?? m(msg("Environment"));
-  const machineIcon = ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
+  const machineIcon = MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
   const offlineDot =
-    target?.connected === false ? (
+    target !== null && shownPhase !== "connected" ? (
       <View
         layout={{ width: 6, height: 6 }}
         style={{ background: theme.danger, cornerRadius: 3 }}
@@ -566,27 +568,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           paddingBottom: 24,
         }}
       >
-        {projectPickerOpen ? (
-          <InlineNewChatProjectPicker
-            allProjects={context.allProjects}
-            environmentId={environmentId}
-            connectedEnvironmentIds={
-              new Set(
-                context.targets.flatMap((entry) => (entry.connected ? [entry.environmentId] : [])),
-              )
-            }
-            selectedProject={project}
-            isScratchDraft={isScratchDraft}
-            scratchOffered={scratchOffered}
-            scratchEnabled={scratchReady && !openingScratch}
-            onSelectProject={selectProject}
-            onSelectScratch={() => void selectScratch()}
-            onAddProject={context.targets.some((entry) => entry.connected) ? addProject : null}
-            onClose={() => setProjectPickerOpen(false)}
-          />
-        ) : null}
-        {projectPickerOpen ? null : <View layout={{ flexGrow: 1 }} />}
-        {projectPickerOpen ? null : target === null ? (
+        <View layout={{ flexGrow: 1 }} />
+        {target === null ? (
           <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
             {m(msg("Connect an environment in Settings to start a thread."))}
           </Text>
@@ -650,6 +633,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               />
               {environmentControl}
             </View>
+            {groupNote}
           </View>
         ) : (
           <View layout={{ alignItems: "center", gap: 24 }}>
@@ -665,11 +649,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
                 </Pressable>
                 <Text {...headingText}>{headingAfter}</Text>
               </View>
+              {groupNote}
             </View>
             {environmentControl}
           </View>
         )}
-        {projectPickerOpen ? null : <View layout={{ flexGrow: 2 }} />}
+        <View layout={{ flexGrow: 2 }} />
       </View>
       {cloning && project !== null ? (
         <View
@@ -688,10 +673,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           bottomInset={bottomInset}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
-          onFocusChange={(isFocused) => {
-            setFocused(isFocused);
-            if (isFocused) setProjectPickerOpen(false);
-          }}
+          onFocusChange={setFocused}
+          onEdit={prepareWorktree}
           onSend={send}
         />
       )}

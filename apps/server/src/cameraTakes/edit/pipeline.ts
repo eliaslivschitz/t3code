@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
-import type { CameraTakesSettings, CameraTakeStepRun } from "@t3tools/contracts";
+import type { CameraTakesSettings, CameraTakeStepRun } from "@t3tools/contracts/cameraTakes";
 
 import { readSidecar, writeSidecar, type EditSidecar, type JournalTake } from "./sidecar.ts";
 import { parseSrt } from "./srt.ts";
