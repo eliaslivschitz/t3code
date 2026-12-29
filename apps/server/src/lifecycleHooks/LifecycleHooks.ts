@@ -1013,6 +1013,11 @@ const make = Effect.gen(function* () {
     yield* setStatus(hook.id, { status: "completed", reason, result, quiet: true });
   });
 
+  const reviewerSection = (reviewer: LifecycleHookRunReviewer, index: number, reply: string) => {
+    const model = reviewer.model === undefined ? "" : ` (${reviewer.model})`;
+    return `## Reviewer ${index + 1}${model}: ${reviewer.status ?? "unknown"}\n\n${reply}`;
+  };
+
   const collect = Effect.fn("LifecycleHooks.collect")(function* (hookRunId: string) {
     const found = yield* readRow(hookRunId);
     if (Option.isNone(found)) return;
@@ -1073,8 +1078,6 @@ const make = Effect.gen(function* () {
         : { status: "failed", result, reason: "No reviewer finished" },
     );
     if (Option.isNone(won)) return;
-    const model = (reviewer: LifecycleHookRunReviewer) =>
-      reviewer.model === undefined ? "" : ` (${reviewer.model})`;
     // The row keeps a preview; the full replies are in the reviewer threads.
     const sections = yield* Effect.forEach(next, (reviewer, index) =>
       Effect.gen(function* () {
@@ -1084,7 +1087,7 @@ const make = Effect.gen(function* () {
           settled === undefined
             ? (reviewer.reply ?? "No reply.")
             : cap(yield* finalAnswerOf(reviewer.threadId, settled), REVIEWER_REPLY_MAX_CHARS);
-        return `## Reviewer ${index + 1}${model(reviewer)}: ${reviewer.status ?? "unknown"}\n\n${reply}`;
+        return reviewerSection(reviewer, index, reply);
       }),
     );
     yield* wakeIfAsked(won.value, sections.join("\n\n"));
@@ -1501,11 +1504,18 @@ const make = Effect.gen(function* () {
         const reviewers = yield* launchReviewers(hook, rule, thread, payload, settings);
         const result = { reviewers, pendingChildren };
         if (reviewers.every((reviewer) => reviewer.status === "failed")) {
-          yield* setStatus(hookRunId, {
+          const failed = yield* setStatus(hookRunId, {
             status: "failed",
             reason: "No reviewer could be started",
             result,
           });
+          // No reviewer run will ever settle, so `collect` cannot deliver this.
+          if (Option.isSome(failed)) {
+            const sections = reviewers.map((reviewer, index) =>
+              reviewerSection(reviewer, index, reviewer.reply ?? "No reply."),
+            );
+            yield* wakeIfAsked(failed.value, sections.join("\n\n"));
+          }
           return;
         }
         const running = yield* setStatus(hookRunId, { status: "running", result });

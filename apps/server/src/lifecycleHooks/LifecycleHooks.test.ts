@@ -170,6 +170,8 @@ function makeLayers(options: {
   readonly judgeYes?: number;
   /** What the engine says to a `decision` rule. */
   readonly route?: Effect.Effect<Route, DecisionEngineError>;
+  /** No reviewer thread can be started. */
+  readonly launchFails?: boolean;
   /** The owner's connected phone. Without it none is connected. */
   readonly phone?: { readonly enrolled: boolean; readonly fails?: boolean };
 }) {
@@ -197,40 +199,43 @@ function makeLayers(options: {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       return {
         launch: (input: ThreadLaunch.ThreadLaunchInput) =>
-          Effect.gen(function* () {
-            const threadId = input.threadId ?? ThreadId.make("thread:unreachable");
-            yield* orchestrator.dispatch({
-              type: "thread.create",
-              commandId: input.commandId,
-              threadId,
-              projectId: input.projectId,
-              title: input.title,
-              modelSelection: input.modelSelection,
-              runtimeMode: input.runtimeMode,
-              interactionMode: input.interactionMode,
-              branch: null,
-              worktreePath: null,
-              createdBy: input.createdBy,
-              creationSource: input.creationSource,
-              ...(input.hookRun === undefined ? {} : { hookRun: input.hookRun }),
-            });
-            yield* orchestrator.dispatch({
-              type: "message.dispatch",
-              commandId: CommandId.make(`${input.commandId}:message`),
-              threadId,
-              messageId: input.initialMessage?.messageId ?? MessageId.make("message:unreachable"),
-              text: input.initialMessage?.text ?? "",
-              attachments: [],
-              dispatchMode: { type: "start_immediately" },
-              createdBy: input.createdBy,
-              creationSource: input.creationSource,
-            });
-            return {
-              threadId,
-              projection: yield* projections.getThreadProjection(threadId),
-              resumed: false,
-            };
-          }).pipe(Effect.orDie),
+          options.launchFails === true
+            ? Effect.fail("no worktree")
+            : Effect.gen(function* () {
+                const threadId = input.threadId ?? ThreadId.make("thread:unreachable");
+                yield* orchestrator.dispatch({
+                  type: "thread.create",
+                  commandId: input.commandId,
+                  threadId,
+                  projectId: input.projectId,
+                  title: input.title,
+                  modelSelection: input.modelSelection,
+                  runtimeMode: input.runtimeMode,
+                  interactionMode: input.interactionMode,
+                  branch: null,
+                  worktreePath: null,
+                  createdBy: input.createdBy,
+                  creationSource: input.creationSource,
+                  ...(input.hookRun === undefined ? {} : { hookRun: input.hookRun }),
+                });
+                yield* orchestrator.dispatch({
+                  type: "message.dispatch",
+                  commandId: CommandId.make(`${input.commandId}:message`),
+                  threadId,
+                  messageId:
+                    input.initialMessage?.messageId ?? MessageId.make("message:unreachable"),
+                  text: input.initialMessage?.text ?? "",
+                  attachments: [],
+                  dispatchMode: { type: "start_immediately" },
+                  createdBy: input.createdBy,
+                  creationSource: input.creationSource,
+                });
+                return {
+                  threadId,
+                  projection: yield* projections.getThreadProjection(threadId),
+                  resumed: false,
+                };
+              }).pipe(Effect.orDie),
         checkWorktreeBase: () => Effect.void,
       } as unknown as ThreadLaunch.ThreadLaunchService["Service"];
     }),
@@ -672,6 +677,31 @@ it.effect("collects a reviewer thread's result without the reviewer firing rules
       messages.filter((message) => message.notification?.source.kind === "hook").length,
       1,
     );
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("wakes the source thread when no reviewer could be started", () => {
+  const { layer } = makeLayers({ rules: [agentsRule], launchFails: true });
+  return Effect.gen(function* () {
+    const hooks = yield* LifecycleHooks.LifecycleHooks;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:hooks-unstarted-reviewers");
+    const { run, settle } = yield* startThread(threadId, "completed");
+    yield* settle;
+    yield* hooks.dispatch(threadId, run.id);
+    const woken = yield* orchestrator.streamDomainEventsFrom(0).pipe(
+      Stream.filterMap((event) =>
+        event.type === "message.updated" && event.payload.notification?.source.kind === "hook"
+          ? Result.succeed(event.payload)
+          : Result.failVoid,
+      ),
+      Stream.runHead,
+    );
+    const message = Option.getOrThrow(woken);
+    assert.strictEqual(message.threadId, threadId);
+    assert.strictEqual(message.notification?.outcome, "failed");
+    assert.include(message.text, "The reviewer could not be started.");
+    assert.strictEqual((yield* rowsOf)[0]?.reason, "No reviewer could be started");
   }).pipe(Effect.provide(layer));
 });
 
