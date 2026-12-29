@@ -35,6 +35,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -1255,7 +1256,17 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
             eventType: event.type,
             threadId,
           }).pipe(Effect.andThen(enqueueThreadPublish(threadId)));
-        }),
+        }).pipe(
+          // The stream resumes at the newest event, so a catch-up publishes what it missed.
+          Effect.tapError((cause) =>
+            Effect.logWarning("agent activity event stream failed; reconnecting", { cause }).pipe(
+              Effect.andThen(Effect.sleep("5 seconds")),
+              Effect.andThen(Queue.offer(catchUpRequests, undefined)),
+            ),
+          ),
+          // oxlint-disable-next-line t3code/no-unbounded-retry -- alerts stay silent until a restart without this stream; five seconds apart until the service stops
+          Effect.retry(Schedule.forever),
+        ),
       );
     },
   );

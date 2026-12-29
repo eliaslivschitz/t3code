@@ -44,6 +44,7 @@ import {
 } from "../cloud/config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 
 const THREAD_ID = ThreadId.make("relay-thread");
 const SECOND_THREAD_ID = ThreadId.make("relay-thread-2");
@@ -169,7 +170,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly respond?: (attempt: number) => Response | Promise<Response>;
     readonly linked?: boolean;
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
-    readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
+    readonly domainEvents?: Stream.Stream<
+      OrchestrationV2DomainEvent,
+      Orchestrator.OrchestratorDomainEventStreamError
+    >;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
     readonly sharedSecrets?: ServerSecretStore.ServerSecretStore["Service"];
   } = {},
@@ -524,6 +528,31 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.length, 1);
       assert.isTrue(publications[0]?.url.includes(`/threads/${THREAD_ID}/`) ?? false);
       assert.equal(publications[0]?.state?.phase, "waiting_for_input");
+    }),
+  );
+
+  it.effect("reads thread events again after the event stream fails", () =>
+    Effect.gen(function* () {
+      const reconnected = yield* Deferred.make<void>();
+      let connections = 0;
+      const { relay } = yield* makeTestRelay({
+        domainEvents: Stream.suspend(() => {
+          connections += 1;
+          return connections === 1
+            ? Stream.fail(
+                new Orchestrator.OrchestratorDomainEventStreamError({
+                  cause: "database is locked",
+                }),
+              )
+            : Stream.fromEffect(Deferred.succeed(reconnected, undefined)).pipe(
+                Stream.flatMap(() => Stream.never),
+              );
+        }),
+      });
+      yield* relay.start();
+      yield* TestClock.adjust("5 seconds");
+      yield* Deferred.await(reconnected);
+      assert.equal(connections, 2);
     }),
   );
 
