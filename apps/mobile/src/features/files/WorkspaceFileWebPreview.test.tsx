@@ -76,7 +76,11 @@ it("hands top-frame links to other sites to the system browser", async () => {
   expect(openURL).not.toHaveBeenCalled();
 });
 
-it("reports a page that iOS cut while it loaded, but no page that finished", async () => {
+// The release build compiles Platform.OS in, so built for Android the iOS cut check is gone.
+const android = process.env.T3_MOBILE_TEST_PLATFORM === "android";
+
+it("reports a page that iOS cut while it loaded, but no page that finished", async (context) => {
+  context.skip(android);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
   platform.OS = "ios";
