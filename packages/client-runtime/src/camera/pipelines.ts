@@ -66,7 +66,7 @@ export const CAMERA_AI_DEFAULTS: CameraAiSettings = {
 };
 
 export type ComputeBackend = "npu" | "gpu" | "cpu";
-export type StreamKind = "video" | "filter" | "audio" | "mask" | "text" | "meta";
+export type StreamKind = "video" | "filter" | "audio" | "mask" | "still" | "text" | "meta";
 export type VisionModelId = "selfie" | "depth_v2" | "depth_v3" | "face";
 export type ShaderEffect = "night" | "film" | "edge" | "own";
 export type MaskEffect = Exclude<CameraAiEffect, ShaderEffect | "none">;
@@ -76,6 +76,7 @@ export type PipelineNodeType =
   | "mic_audio"
   | "shader_effect"
   | "vision_model"
+  | "ai_zoom"
   | "fastvlm"
   | "gemma4"
   | "preview_out"
@@ -153,6 +154,14 @@ export const NODE_SPECS: Record<PipelineNodeType, NodeSpec> = {
     outputs: ["mask", "meta"],
     backends: ["npu", "gpu", "cpu"],
   },
+  ai_zoom: {
+    label: "AI zoom",
+    column: 1,
+    inputs: ["video"],
+    // A picture of its own, made when it is asked for. The live picture stays as it is.
+    outputs: ["still"],
+    backends: ["npu", "gpu", "cpu"],
+  },
   fastvlm: {
     label: "FastVLM",
     column: 1,
@@ -170,7 +179,7 @@ export const NODE_SPECS: Record<PipelineNodeType, NodeSpec> = {
   preview_out: {
     label: "Picture",
     column: 2,
-    inputs: ["mask", "filter", "video"],
+    inputs: ["mask", "filter", "still", "video"],
     outputs: [],
     backends: ["gpu"],
   },
@@ -337,6 +346,12 @@ export const BUILT_IN_PIPELINES: ReadonlyArray<CameraAiPipeline> = [
       ["gemma4", "sidecar_out"],
     ),
   },
+  {
+    id: "builtin-zoom",
+    name: "AI zoom",
+    nodes: [node("camera_video"), node("ai_zoom"), node("preview_out")],
+    wires: wires(["camera_video", "ai_zoom"], ["ai_zoom", "preview_out"]),
+  },
 ];
 
 const BUILT_IN_BY_ID = new Map(BUILT_IN_PIPELINES.map((pipeline) => [pipeline.id, pipeline]));
@@ -353,6 +368,7 @@ const BUILT_IN_TITLES: Readonly<Record<string, string>> = {
   "builtin-creator": "פילם וספירת פנים",
   "builtin-scout": "מתאר מה רואים",
   "builtin-director": "במאי עם קול",
+  "builtin-zoom": "זום חכם ×4",
 };
 export const pipelineTitle = (pipeline: CameraAiPipeline): string =>
   BUILT_IN_TITLES[pipeline.id] ?? pipeline.name;
@@ -434,7 +450,7 @@ export function pipelinesToSave(
 }
 
 /** The phone runs one of each at a time; the pipeline that was started first keeps it. */
-type Slot = "picture" | VisionModelId | "fastvlm" | "gemma4";
+type Slot = "picture" | VisionModelId | "ai_zoom" | "fastvlm" | "gemma4";
 
 export type ModelProblem = "no-model" | "failed";
 export type SkipReason =
@@ -475,6 +491,8 @@ export interface PipelinePlan {
   readonly visionModels: ReadonlyArray<VisionRun>;
   /** The vision model whose mask the effect uses. */
   readonly maskModelId: VisionModelId | null;
+  /** Where the zoom that is asked for redraws the middle of the picture; null without one. */
+  readonly zoomBackend: ComputeBackend | null;
   readonly liveMode: CameraAiLiveMode;
   /** The pipeline that changes the picture. */
   readonly pictureId: string | null;
@@ -489,6 +507,7 @@ export interface PipelinePlan {
 export function requiredModel(item: PipelineNode): string | null {
   if (item.type === "vision_model") return item.config.visionModelId ?? "selfie";
   if (item.type === "fastvlm") return fastVlmModel(item.backend);
+  if (item.type === "ai_zoom") return "esrgan";
   return item.type === "gemma4" ? item.type : null;
 }
 
@@ -496,6 +515,7 @@ export function requiredModel(item: PipelineNode): string | null {
 const RUN_ORDER = [
   "shader_effect",
   "vision_model",
+  "ai_zoom",
   "gemma4",
   "fastvlm",
 ] as const satisfies ReadonlyArray<PipelineNodeType>;
@@ -518,6 +538,7 @@ export function compilePipelines(
   const visionModels: VisionRun[] = [];
   const visionIntervals: number[] = [];
   let maskModelId: VisionModelId | null = null;
+  let zoomBackend: ComputeBackend | null = null;
   let voice = false;
   let sidecarEnabled = false;
   const answers: Partial<Record<"fastvlm" | "gemma4", Partial<CameraAiSettings>>> = {};
@@ -556,7 +577,7 @@ export function compilePipelines(
       const hasEffect =
         type === "shader_effect"
           ? config.shaderEffect !== "own" || Boolean(config.effectCode?.trim())
-          : mask !== undefined;
+          : type === "ai_zoom" || mask !== undefined;
       const outputs = (["preview_out", "bubble_out", "tts_out", "sidecar_out"] as const).filter(
         (to) => wired(type, to) && (to !== "preview_out" || hasEffect),
       );
@@ -626,6 +647,7 @@ export function compilePipelines(
         if (mask) effect = mask;
         if (mask || toCode) maskModelId = id;
       }
+      if (type === "ai_zoom") zoomBackend = item.backend;
       if (type === "fastvlm" || type === "gemma4") {
         answers[type] = {
           customPrompt: prompt || CAMERA_AI_DEFAULTS.customPrompt,
@@ -678,6 +700,7 @@ export function compilePipelines(
     effectCode,
     visionModels,
     maskModelId,
+    zoomBackend,
     pictureId: taken.get("picture") ?? null,
     liveMode: fast && gemma ? "combo" : fast ? "fastvlm" : gemma ? "gemma4" : "off",
     bubbleSources,

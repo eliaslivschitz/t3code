@@ -234,6 +234,7 @@ export const camera: Pipe = {
         video: { name: "תמונה", color: "--speakers" },
         filter: { name: "תמונה עם פילטר", color: "--gate" },
         mask: { name: "אפקט", color: "--gate" },
+        still: { name: "תמונה מוגדלת", color: "--speakers" },
         audio: { name: "קול", color: "--events" },
         text: { name: "טקסט", color: "--text" },
         meta: { name: "מה שזוהה", color: "--events" },

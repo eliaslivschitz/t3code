@@ -134,6 +134,14 @@ describe("compilePipelines", () => {
     const deadEnd = run(removeNode(removeNode(scout, "bubble_out"), "sidecar_out"));
     expect(deadEnd).toMatchObject({ liveMode: "off", skipped: [{ reason: "no-output" }] });
 
+    const zoom = builtInPipeline("builtin-zoom")!;
+    const besideNight = compilePipelines(BUILT_IN_PIPELINES, ["builtin-night", zoom.id]);
+    expect(besideNight).toMatchObject({ effect: "night", zoomBackend: "npu", skipped: [] });
+    expect(run(removeWire(zoom, "ai_zoom", "preview_out"))).toMatchObject({
+      zoomBackend: null,
+      skipped: [{ type: "ai_zoom", reason: "no-output" }],
+    });
+
     const creator = builtInPipeline("builtin-creator")!;
     const unfiltered = run(removeWire(creator, "shader_effect", "preview_out"));
     expect(unfiltered).toMatchObject({ effect: "none", visionModels: [{ id: "face" }] });

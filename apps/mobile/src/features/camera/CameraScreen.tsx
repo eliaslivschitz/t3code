@@ -98,6 +98,8 @@ import {
 } from "./nativeCamera";
 import { useStoredValue } from "./storedValue";
 import { forgetThumbnail, useTakeThumbnail } from "./takeThumbnails";
+import { CameraZoomView } from "./CameraZoomView";
+import { AI_ZOOM, useCameraZoom } from "./useCameraZoom";
 
 // The last format survives closing the camera, so reopening it is one tap to record.
 let lastMode: CameraMode | undefined;
@@ -285,6 +287,7 @@ function CameraScreenInner({
     captureCameraError(source, cause);
     setError(cause instanceof Error ? cause.message : String(cause));
   });
+  const aiZoom = useCameraZoom((cause) => reportError("ai", cause));
   const dropModels = useStableCallback((modelIds: ReadonlyArray<string>) =>
     setFailedModels((failed) => [...failed, ...modelIds]),
   );
@@ -553,6 +556,14 @@ function CameraScreenInner({
     if (aiReady) nativeCamera?.setAiLiveMode(engine.liveMode);
   }, [aiReady, engine.liveMode]);
 
+  const canZoomIn = aiReady && engine.zoomBackend !== null && !recording && !busy && !aiZoom.shot;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- frames on the native picture what the AI zoom would take
+  useEffect(() => {
+    if (!canZoomIn) return;
+    nativeCamera?.setAiZoomFrame(AI_ZOOM);
+    return () => nativeCamera?.setAiZoomFrame(0);
+  }, [canZoomIn]);
+
   // Coming back from the gallery may have deleted the take the gallery button shows, or a clip.
   useFocusEffect(
     useStableCallback(() => {
@@ -606,6 +617,8 @@ function CameraScreenInner({
   };
   // A take is a video in the phone library. It is not filed under a project.
   const startRecording = async (groupId: string | null, clipIndex: number | null) => {
+    // A take starts with the live picture in view.
+    aiZoom.close();
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     // Notes only gather from a take's start, so a pipeline started during it needs them gathering.
     camera.setAiSidecarEnabled(true);
@@ -748,6 +761,7 @@ function CameraScreenInner({
   const runPipelines = (ids: ReadonlyArray<string>) => {
     lastPipelineIds = ids;
     setStartedPipelineIds(ids);
+    if (compilePipelines(pipelines, ids).zoomBackend === null) aiZoom.close();
   };
   /** A choice that the phone could not store jumps back on the screen, which needs a word. */
   const keepChoice = (saving: Promise<boolean>) =>
@@ -818,6 +832,7 @@ function CameraScreenInner({
   const dockedBelow = docked && dock.side === "bottom";
   const dockedLeft = docked ? dock.left : 0;
   const canAsk = engine.liveMode !== "off";
+  const { zoomBackend } = engine;
   const roomToAsk = !(dockedBelow && dock.expanded);
   const ask = (audioSeconds: number) => {
     // The answer shows on the picture, which a tall panel would leave no room for.
@@ -1025,6 +1040,21 @@ function CameraScreenInner({
           marginBottom: picture.bottom,
         }}
       />
+      {aiZoom.shot ? (
+        <CameraZoomView
+          zoom={aiZoom}
+          picture={picture}
+          buttons={
+            roomToAsk
+              ? {
+                  left: Math.max(insets.left, dockedLeft),
+                  right: wide ? rail : insets.right,
+                  bottom: aboveShutter,
+                }
+              : null
+          }
+        />
+      ) : null}
       {hasClips || liveClip ? (
         <View
           pointerEvents="none"
@@ -1129,21 +1159,23 @@ function CameraScreenInner({
             ) : null}
           </View>
         )}
-        <CameraAiStatus
-          engine={engine}
-          picture={
-            engine.effect === "none"
-              ? null
-              : {
-                  name: titleOf(engine.pictureId),
-                  ready: engine.effect !== "own" || triedEffect?.code === engine.effectCode,
-                }
-          }
-          vision={vision}
-          liveState={aiLiveState}
-          models={aiModels}
-          downloads={aiProgress}
-        />
+        {aiZoom.shot?.still ? null : (
+          <CameraAiStatus
+            engine={engine}
+            picture={
+              engine.effect === "none"
+                ? null
+                : {
+                    name: titleOf(engine.pictureId),
+                    ready: engine.effect !== "own" || triedEffect?.code === engine.effectCode,
+                  }
+            }
+            vision={vision}
+            liveState={aiLiveState}
+            models={aiModels}
+            downloads={aiProgress}
+          />
+        )}
         {notice ? (
           <Animated.View entering={NOTICE_ENTERING} exiting={NOTICE_EXITING}>
             <Pressable
@@ -1206,7 +1238,7 @@ function CameraScreenInner({
         </View>
       )}
 
-      {bubble || (canAsk && roomToAsk) ? (
+      {!aiZoom.shot && (bubble || ((canAsk || canZoomIn) && roomToAsk)) ? (
         <View
           pointerEvents="box-none"
           className="absolute items-center gap-2 px-5"
@@ -1250,12 +1282,28 @@ function CameraScreenInner({
               </AppText>
             </View>
           ) : null}
-          {canAsk && roomToAsk ? (
-            <View className="flex-row gap-2">
-              <CameraPill label={gt`Describe view`} onPress={() => ask(0)}>
-                <AppSymbol name="eye" size={15} tintColor="white" />
-                <AppText className="font-semibold text-white">{gt`Describe`}</AppText>
-              </CameraPill>
+          {(canAsk || canZoomIn) && roomToAsk ? (
+            <View className="flex-row flex-wrap justify-center gap-2">
+              {canZoomIn && zoomBackend ? (
+                <CameraPill
+                  label={gt`AI zoom. Redraws the middle of the picture ${{ zoom: AI_ZOOM }} times larger`}
+                  onPress={() => {
+                    // The button can outlive the tap that starts a take by a moment.
+                    if (!busyRef.current && !camera.isRecording()) void aiZoom.zoomIn(zoomBackend);
+                  }}
+                >
+                  <AppSymbol name="magnifyingglass" size={15} tintColor="white" />
+                  <AppText className="font-semibold text-white">
+                    {gt`AI zoom ×${{ zoom: AI_ZOOM }}`}
+                  </AppText>
+                </CameraPill>
+              ) : null}
+              {canAsk ? (
+                <CameraPill label={gt`Describe view`} onPress={() => ask(0)}>
+                  <AppSymbol name="eye" size={15} tintColor="white" />
+                  <AppText className="font-semibold text-white">{gt`Describe`}</AppText>
+                </CameraPill>
+              ) : null}
               {canHear ? (
                 <CameraPill
                   label={listening ? gt`Stop listening` : gt`Ask by voice`}

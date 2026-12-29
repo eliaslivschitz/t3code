@@ -41,7 +41,8 @@ export function saysView(graph: Graph, id: string, plan: PipelinePlan) {
 export function withViews(graph: Graph): Graph {
   const has = (id: string) => graph.nodes.some((n) => n.id === id),
     changed = graph.wires.find(
-      (w) => w.to === "preview_out" && isLive(w.from) && w.from !== "camera_video",
+      (w) =>
+        w.to === "preview_out" && w.in !== "still" && isLive(w.from) && w.from !== "camera_video",
     ),
     places = [
       ...(has("camera_video") ? [{ from: "camera_video", out: "video", x: -COLUMN }] : []),

@@ -29,7 +29,11 @@ export function useVisionModelLabel(): (modelId: VisionModelId) => string {
 }
 
 /** Names the processor that was asked for too when another one took the model. */
-function processorLabel(wanted: string, backend: string, gt: ReturnType<typeof useGT>): string {
+export function processorLabel(
+  wanted: string,
+  backend: string,
+  gt: ReturnType<typeof useGT>,
+): string {
   const processor = backend.toUpperCase();
   return backend === wanted
     ? processor

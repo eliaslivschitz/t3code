@@ -46,6 +46,7 @@ const STREAMS: Readonly<Record<StreamKind, string>> = {
     video: "תמונה",
     filter: "פילטר",
     mask: "אפקט",
+    still: "זום",
     audio: "קול",
     text: "טקסט",
     meta: "מה שזוהה",
@@ -300,6 +301,11 @@ export const LIVE: readonly NodeDef[] = [
         ...usual,
       },
     ],
+  }),
+  live("ai_zoom", {
+    title: "זום חכם ×4",
+    hint: "מוסיף למצלמה כפתור. לחיצה לוקחת את אמצע התמונה ומציירת אותו מחדש פי 4 יותר גדול, ואפשר לשמור את זה לגלריה. הסרטון לא משתנה, ובזמן הקלטה הכפתור מחכה.",
+    icon: "zoomin",
   }),
   live("fastvlm", {
     title: "תיאור מהיר",
@@ -646,6 +652,8 @@ export function saysLive({ type, params }: BoardNode, plan: PipelinePlan) {
       return params.model === "face"
         ? "סופר פנים"
         : `${model} · ${EFFECTS[params.effect as CameraAiEffect]}`;
+    case "ai_zoom":
+      return "מגדיל את האמצע בלחיצה";
     case "fastvlm":
       return `אומר מה רואים, כל ${seconds(params.every, CAMERA_AI_DEFAULTS.scoutIntervalMs / 1000)} שניות`;
     case "gemma4":
