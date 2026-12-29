@@ -82,6 +82,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts/server";
 import {
+  DEFAULT_SERVER_SETTINGS,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   ServerSettingsUpdateResult,
   applyServerSettingsWirePatch,
@@ -1666,7 +1667,16 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-const serveWebSocketRoute = (subject: string) =>
+const serveWebSocketRoute = (
+  subject: string,
+  {
+    scopes = [],
+    onConnection = () => Effect.void,
+  }: {
+    readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
+    readonly onConnection?: (connection: Ws.WsConnectionContext) => Effect.Effect<unknown>;
+  } = {},
+) =>
   Effect.gen(function* () {
     const services = Layer.mergeAll(
       overrideService(EnvironmentAuth.EnvironmentAuth, {
@@ -1675,7 +1685,7 @@ const serveWebSocketRoute = (subject: string) =>
             sessionId: AuthSessionId.make("compression-test"),
             subject,
             method: "bearer-access-token",
-            scopes: [],
+            scopes: [...scopes],
           }),
       }),
       overrideService(SessionStore.SessionStore, {
@@ -1685,7 +1695,12 @@ const serveWebSocketRoute = (subject: string) =>
       }),
       layerTestAnalytics,
     ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
-    const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
+    const route = Ws.makeWsRoute((connection) =>
+      Effect.andThen(
+        onConnection(connection),
+        RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS),
+      ),
+    );
     const context = yield* Layer.build(
       HttpRouter.serve(route, { disableListenLog: true }).pipe(
         Layer.provideMerge(
@@ -1703,24 +1718,61 @@ const serveWebSocketRoute = (subject: string) =>
     return `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
   });
 
+const openWebSocket = Effect.fnUntraced(function* (url: string) {
+  const socket = yield* Effect.acquireRelease(
+    Effect.sync(() => new WebSocket(url, { origin: "t3code://app" })),
+    (socket) => Effect.sync(() => socket.terminate()),
+  );
+  yield* Effect.promise(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        socket.once("open", resolve);
+        socket.once("error", reject);
+      }),
+  );
+  return socket;
+});
+
 it.live.each([
   { subject: "desktop-bootstrap", extensions: "" },
   { subject: "one-time-token", extensions: "permessage-deflate" },
 ])("negotiates compression for $subject sessions", ({ subject, extensions }) =>
   Effect.gen(function* () {
     const url = yield* serveWebSocketRoute(subject);
-    const socket = yield* Effect.acquireRelease(
-      Effect.sync(() => new WebSocket(url, { origin: "t3code://app" })),
-      (socket) => Effect.sync(() => socket.terminate()),
-    );
-    yield* Effect.promise(
-      () =>
-        new Promise<void>((resolve, reject) => {
-          socket.once("open", resolve);
-          socket.once("error", reject);
-        }),
-    );
+    const socket = yield* openWebSocket(url);
     assert.equal(socket.extensions, extensions);
+  }).pipe(Effect.scoped),
+);
+
+it.live("keeps saved prompts from a session that can neither use nor change them", () =>
+  Effect.gen(function* () {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      savedPrompts: [{ id: "one", title: "Title", category: "Group", body: "Text", order: 1 }],
+      userSettingsChangedAt: {
+        "savedPrompts.one": "2026-12-29T00:00:00.000Z",
+        workflowsEnabled: "2026-12-29T00:00:00.000Z",
+      },
+    };
+    const sentTo = Effect.fnUntraced(function* (scope: AuthEnvironmentScope) {
+      const connected = yield* Deferred.make<Ws.WsConnectionContext>();
+      const url = yield* serveWebSocketRoute("one-time-token", {
+        scopes: [AuthOrchestrationReadScope, scope],
+        onConnection: (connection) => Deferred.succeed(connected, connection),
+      });
+      yield* openWebSocket(url);
+      const { settingsClient } = yield* Deferred.await(connected);
+      return ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+    });
+    const limited = yield* sentTo(AuthOrchestrationReadScope);
+    assert.deepEqual(limited.savedPrompts, []);
+    // A time without its prompt would read as a deletion to a client that syncs.
+    assert.deepEqual(Object.keys(limited.userSettingsChangedAt ?? {}), ["workflowsEnabled"]);
+    for (const scope of [AuthOrchestrationOperateScope, AuthSettingsWriteScope]) {
+      const sent = yield* sentTo(scope);
+      assert.deepEqual(sent.savedPrompts, settings.savedPrompts);
+      assert.deepEqual(sent.userSettingsChangedAt, settings.userSettingsChangedAt);
+    }
   }).pipe(Effect.scoped),
 );
 

@@ -89,6 +89,7 @@ import { projectEnvironment } from "../../state/projects";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import { savedPromptInsertion, supportsSavedPrompts } from "@t3tools/client-runtime/saved-prompts";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import {
   detectPastedSecrets,
@@ -707,6 +708,10 @@ const LazyComposerAddProviderDialog = lazy(() =>
   })),
 );
 
+const LazySavedPromptsDialog = lazy(() =>
+  import("./SavedPromptsDialog").then((module) => ({ default: module.SavedPromptsDialog })),
+);
+
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 
@@ -1179,6 +1184,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ],
       insertAt: { prompt: promptRef.current, at },
     });
+  const offersSavedPrompts = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    supportsSavedPrompts,
+  );
+  const [pickingPrompt, setPickingPrompt] = useState<{
+    readonly targetKey: string;
+    readonly insertAt: { readonly prompt: string; readonly at: number };
+  } | null>(null);
+  // Not `attachmentTargetKey`: a question that arrives must not close a prompt being written.
+  if (pickingPrompt !== null && pickingPrompt.targetKey !== composerDraftTargetKey) {
+    setPickingPrompt(null);
+  }
   const savedNames = keys.length
     ? pastedSecretReferenceFiles(activePendingProgress?.customAnswer ?? prompt).map(
         (ref) => ref.name,
@@ -4383,6 +4400,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     secureKeys(getPendingKeys(attachmentTargetKey), insertAt);
   };
 
+  const canInsertSavedPrompt = canInsertComposerText && activePendingProgress === null;
+  const openSavedPrompts = () =>
+    setPickingPrompt({
+      targetKey: composerDraftTargetKey,
+      insertAt: { prompt: promptRef.current, at: readLiveComposerSelection().start },
+    });
+  const insertSavedPrompt = (text: string) => {
+    if (pickingPrompt === null) return;
+    const { prompt, at } = pickingPrompt.insertAt;
+    // The draft can change behind the dialog, for example from another device.
+    const unchanged = promptRef.current === prompt;
+    const inserted = savedPromptInsertion(text, unchanged ? prompt.slice(at) : "");
+    if (!insertComposerText(inserted, unchanged ? at : "end", { ensureLeadingBoundary: true })) {
+      return;
+    }
+    setPickingPrompt(null);
+    // The phone composer collapsed when the dialog took its focus.
+    if (isComposerCollapsedMobile) expandMobileComposer();
+  };
+
   /** Handles files and keys for focused and unfocused pastes; `handled` means nothing is left to insert as text. */
   const routeComposerPaste = (
     clipboardData: DataTransfer,
@@ -5169,6 +5206,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onAddSecret={
           canStorePastedSecrets && !requiresSelections ? () => openAddSecret() : undefined
         }
+        onOpenPrompts={offersSavedPrompts && canInsertSavedPrompt ? openSavedPrompts : undefined}
       />
     ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
@@ -5843,6 +5881,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onAdd={addSecret}
           close={() => setAddingSecret(null)}
         />
+      ) : null}
+      {pickingPrompt ? (
+        <Suspense fallback={null}>
+          <LazySavedPromptsDialog
+            environmentId={environmentId}
+            canInsert={canInsertSavedPrompt}
+            onInsert={insertSavedPrompt}
+            onClose={() => setPickingPrompt(null)}
+          />
+        </Suspense>
       ) : null}
       {addProviderRequest ? (
         <Suspense fallback={null}>

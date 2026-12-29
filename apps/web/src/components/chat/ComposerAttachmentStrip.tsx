@@ -15,6 +15,7 @@ import {
   FolderIcon,
   ImageIcon,
   KeyRoundIcon,
+  LibraryIcon,
   PaperclipIcon,
   PlayIcon,
   XIcon,
@@ -861,17 +862,20 @@ export function ComposerAttachButton({
   onOpenPicker,
   onPickFolder,
   onAddSecret,
+  onOpenPrompts,
 }: {
   readonly onOpenPicker: () => void;
   /** Present when a folder can be attached; the button then opens a menu. */
   readonly onPickFolder?: (() => void) | undefined;
   /** Present when the environment can keep a key out of chat; the button then opens a menu. */
   readonly onAddSecret?: (() => void) | undefined;
+  /** Present when a saved prompt can go into the message; the button then opens a menu. */
+  readonly onOpenPrompts?: (() => void) | undefined;
 }) {
   const gt = useGT();
   // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
   const icon = <PaperclipIcon className="translate-y-px" />;
-  if (onPickFolder === undefined && onAddSecret === undefined) {
+  if (onPickFolder === undefined && onAddSecret === undefined && onOpenPrompts === undefined) {
     return (
       <SharedTooltipTrigger
         render={
@@ -894,8 +898,9 @@ export function ComposerAttachButton({
       </SharedTooltipTrigger>
     );
   }
-  const label =
-    onAddSecret === undefined
+  const label = onOpenPrompts
+    ? gt`Attach or insert a prompt`
+    : onAddSecret === undefined
       ? gt`Attach files or a folder`
       : onPickFolder === undefined
         ? gt`Attach files or a secret`
@@ -929,6 +934,12 @@ export function ComposerAttachButton({
             <T context="attach menu item, opens a dialog to add an API key or password to the message">
               Secret…
             </T>
+          </MenuItem>
+        ) : null}
+        {onOpenPrompts ? (
+          <MenuItem onClick={onOpenPrompts}>
+            <LibraryIcon />
+            <T context="attach menu item, opens the user's saved prompts">Prompts…</T>
           </MenuItem>
         ) : null}
       </MenuPopup>

@@ -451,6 +451,27 @@ it("keeps a model back until the other computer has it", () => {
   assert.deepEqual(on(vps).cameraTakes.agent, agent);
 });
 
+it("keeps both computers' changes to saved prompts, and one that was deleted stays away", () => {
+  const { edit, on, turn } = twoComputers();
+  const prompt = (id: string, body = "Text") => ({ id, title: id, category: "Group", body });
+  const library = (environmentId: EnvironmentId) =>
+    Object.fromEntries(on(environmentId).savedPrompts.map(({ id, body }) => [id, body]));
+  edit(pc, { updateSavedPrompts: { upsert: ["a", "b", "c"].map((id) => prompt(id)) } }, 1_000);
+  assert.deepEqual(library(vps), { a: "Text", b: "Text", c: "Text" });
+
+  turn(vps, "off");
+  edit(
+    pc,
+    { updateSavedPrompts: { remove: ["a"], upsert: [prompt("b", "PC"), prompt("d")] } },
+    2_000,
+  );
+  edit(vps, { updateSavedPrompts: { upsert: [prompt("c", "VPS"), prompt("e")] } }, 3_000);
+  turn(vps, "on");
+  for (const environmentId of [pc, vps]) {
+    assert.deepEqual(library(environmentId), { b: "PC", c: "VPS", d: "Text", e: "Text" });
+  }
+});
+
 it("ignores what it does not know or cannot read", () => {
   const changedAt = "2026-12-23T00:00:00.000Z";
   const take = (key: string, value: unknown) =>

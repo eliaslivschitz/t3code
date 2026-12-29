@@ -133,7 +133,9 @@ import { rootNavigationRef } from "../../lib/rootNavigation";
 import { openThreadAction } from "./thread-inspector-navigation";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
+import { ComposerPromptsSheet } from "./ComposerPromptsSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
+import { savedPromptInsertion, supportsSavedPrompts } from "@t3tools/client-runtime/saved-prompts";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import {
   ComposerAttachmentStrip,
@@ -962,6 +964,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (!target) return;
     const prefix = leadingBoundary(target.text, target.start);
     insertComposerDraftText(composerDraftKey, `${prefix}${reference} `, target);
+  };
+  const [pickingPrompt, setPickingPrompt] = useState<{
+    readonly draftKey: string;
+    readonly target: ComposerDraftInsertion;
+  } | null>(null);
+  if (pickingPrompt !== null && pickingPrompt.draftKey !== composerDraftKey) {
+    setPickingPrompt(null);
+  }
+  const openPrompts = () => {
+    const target = captureComposerDraftInsertion(composerDraftKey);
+    // A caret, never a selection: a prompt must not replace text.
+    setPickingPrompt({ draftKey: composerDraftKey, target: { ...target, end: target.start } });
+  };
+  const insertPrompt = (body: string) => {
+    if (pickingPrompt === null) return;
+    const { target } = pickingPrompt;
+    const prefix = leadingBoundary(target.text, target.start);
+    const text = savedPromptInsertion(body, target.text.slice(target.start));
+    insertComposerDraftText(composerDraftKey, `${prefix}${text}`, target);
   };
   const composerMenu = useComposerCommandMenu({
     projects,
@@ -2278,7 +2299,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         openAddSecret(captureComposerDraftInsertion(composerDraftKey)),
                     }
                   : {})}
+                {...(supportsSavedPrompts(props.serverConfig)
+                  ? { onOpenPrompts: openPrompts }
+                  : {})}
               />
+              {pickingPrompt ? (
+                <ComposerPromptsSheet
+                  environmentId={props.environmentId}
+                  onInsert={insertPrompt}
+                  onClose={() => setPickingPrompt(null)}
+                />
+              ) : null}
               {addingSecret ? (
                 <ComposerAddSecretSheet
                   environmentId={props.environmentId}

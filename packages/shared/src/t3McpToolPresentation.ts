@@ -459,6 +459,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
+  t3_saved_prompts_update: tool(
+    ["Update", "Updating", "Updated", "saved prompts"],
+    "environment-update",
+  ),
   t3_mcp_servers_list: tool(
     ["List", "Listing", "Listed", "available MCP servers"],
     "environment-read",

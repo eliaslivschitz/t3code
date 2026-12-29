@@ -18,6 +18,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
+import { updateSavedPrompts } from "@t3tools/contracts/savedPrompts";
 import {
   isProviderAvailable,
   isProviderCheckoutInvestigationCapable,
@@ -497,6 +498,7 @@ export function applyServerSettingsPatch(
     revokeCodexMcpToolApprovals,
     setAgentMcpServerOff,
     setMcpServerEager,
+    updateSavedPrompts: savedPromptsUpdate,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -619,6 +621,9 @@ export function applyServerSettingsPatch(
     eagerMcpServers: setMcpServerEager
       ? setMembership(next.eagerMcpServers, setMcpServerEager.name, setMcpServerEager.eager)
       : next.eagerMcpServers,
+    savedPrompts: savedPromptsUpdate
+      ? updateSavedPrompts(current.savedPrompts, savedPromptsUpdate)
+      : current.savedPrompts,
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined

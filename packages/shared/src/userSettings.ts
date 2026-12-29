@@ -23,6 +23,7 @@ import { MagicComposerSettingsPatch } from "@t3tools/contracts/magicComposer";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProjectScript } from "@t3tools/contracts/project";
+import { SavedPrompts } from "@t3tools/contracts/savedPrompts";
 import {
   AgentInstructionsSettingsPatch,
   DEFAULT_SERVER_SETTINGS,
@@ -216,6 +217,16 @@ const LIST_SETTINGS: ReadonlyMap<string, ListSetting> = new Map([
       (settings) => settings.speechProjectCustomWords,
       (settings, words) => ({ ...settings, speechProjectCustomWords: words }),
       ["speechProjectCustomWords"],
+    ),
+  ],
+  [
+    "savedPrompts",
+    listSetting(
+      Schema.decodeUnknownOption(SavedPrompts),
+      ({ id }) => id,
+      (settings) => settings.savedPrompts,
+      (settings, savedPrompts) => ({ ...settings, savedPrompts }),
+      ["savedPrompts"],
     ),
   ],
   [

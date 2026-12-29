@@ -46,6 +46,11 @@ The optional personal release worker acts under explicit host configuration. Eac
   the method's scope. Clients hide the secret provider picker from sessions without it. Answering a
   secret request with a key from Settings → API keys needs it too, because the answer hands a key
   the session cannot read to an agent.
+- **Saved prompts are personal text.** Settings reach every session, but a session gets the saved
+  prompts only when it holds `orchestration:operate`, to put one into a message, or
+  `settings:write`, to change them. The sync times of the prompts are withheld with them: a client
+  that syncs settings between environments reads a time without its prompt as a deletion and would
+  delete it everywhere.
 - **One key per service per environment.** A new feature that calls a hosted service on the user's
   account reads that service's key with `savedApiKey` from
   [`apiKeys.ts`](../../packages/contracts/src/apiKeys.ts). A feature with a key setting of its own

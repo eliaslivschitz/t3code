@@ -35,6 +35,12 @@ in place.
 
 See [images and videos](#images-and-videos-in-messages) for previewing and saving media.
 
+## Saved prompts
+
+Keep the prompts you use often in a library, grouped by category. Choose **Prompts** from the attach button, then pick one: its text goes in at your cursor, and nothing is sent until you send it.
+
+Add, edit, and delete prompts in the same place, or ask an agent to. The library is yours, so it is the same on every environment. An environment that was offline catches up when an app of yours connects to it. An app paired without permission to change settings, such as T3 Lite, can use the prompts but not change them.
+
 ## Send while the agent is working
 
 Choose your default follow-up behavior in **Settings → Chat → Follow-up behavior** (per client):

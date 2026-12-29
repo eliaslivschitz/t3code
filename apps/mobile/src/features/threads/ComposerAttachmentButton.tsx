@@ -16,6 +16,11 @@ const MEDIA_MENU_ACTIONS: MenuAction[] = [
 ];
 const FILES_MENU_ACTION: MenuAction = { id: "files", title: msg("Choose Files"), image: "folder" };
 const SECRET_MENU_ACTION: MenuAction = { id: "secret", title: msg("Add Secret"), image: "lock" };
+const PROMPTS_MENU_ACTION: MenuAction = {
+  id: "prompts",
+  title: msg("Prompts"),
+  image: "text.alignleft",
+};
 
 export function ComposerAttachmentButton(props: {
   readonly disabled?: boolean;
@@ -27,6 +32,8 @@ export function ComposerAttachmentButton(props: {
   readonly onPickFiles?: () => Promise<void>;
   /** Present when the environment can keep a key out of chat. */
   readonly onAddSecret?: () => void;
+  /** Present when the message can take a saved prompt. */
+  readonly onOpenPrompts?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -55,6 +62,7 @@ export function ComposerAttachmentButton(props: {
     ...MEDIA_MENU_ACTIONS,
     ...(props.supportsFiles && props.onPickFiles ? [FILES_MENU_ACTION] : []),
     ...(props.onAddSecret ? [SECRET_MENU_ACTION] : []),
+    ...(props.onOpenPrompts ? [PROMPTS_MENU_ACTION] : []),
   ];
 
   const choose = (id: string) => {
@@ -62,6 +70,7 @@ export function ComposerAttachmentButton(props: {
     else if (id === "photos") void props.onPickMedia("library");
     else if (id === "files") void props.onPickFiles?.();
     else if (id === "secret") props.onAddSecret?.();
+    else if (id === "prompts") props.onOpenPrompts?.();
   };
   useLiveItemControls(() =>
     props.disabled || !props.liveComposer

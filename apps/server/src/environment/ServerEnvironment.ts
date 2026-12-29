@@ -365,6 +365,7 @@ export const make = Effect.gen(function* () {
       telemetryTiers: true,
       magicComposerSync: true,
       userSettingsSync: true,
+      savedPrompts: true,
       skillLibrarySync: true,
       studioSettings: [
         "beads",

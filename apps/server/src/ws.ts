@@ -5743,6 +5743,10 @@ export const makeWsRoute = <E, R>(
         settingsClient: {
           ...readSettingsClient(url.value),
           hostPaths: session.scopes.includes(AuthFilesystemReadScope),
+          // A session that can neither send a message nor change settings has no use for them.
+          savedPrompts:
+            session.scopes.includes(AuthOrchestrationOperateScope) ||
+            session.scopes.includes(AuthSettingsWriteScope),
         },
         directFileAttachments: isDirectRouteRequest(request)
           ? {

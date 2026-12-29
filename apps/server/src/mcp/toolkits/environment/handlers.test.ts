@@ -369,6 +369,43 @@ it.effect("t3_mcp_server_update sets how a command server starts, in its own sco
   }).pipe(Effect.provide(layerEnvironment())),
 );
 
+it.effect("t3_saved_prompts_update can run again, and leaves the rest of the library alone", () => {
+  const prompt = (id: string, title: string) => ({ id, title, category: "Group", body: "Text" });
+  const kept = { ...prompt("kept", "Kept"), order: 1 };
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const settings = yield* Settings.ServerSettingsService;
+    const update = Effect.fnUntraced(function* (
+      input: Parameters<typeof toolkit.handle<"t3_saved_prompts_update">>[1],
+    ) {
+      const result = yield* toolkit
+        .handle("t3_saved_prompts_update", input)
+        .pipe(Stream.unwrap, Stream.runCollect);
+      return result.at(-1)?.result;
+    });
+    const batch = { upsert: [prompt("one", "One"), prompt("two", "Two")] };
+    yield* update(batch);
+    const { savedPrompts } = yield* settings.getSettings;
+    expect(savedPrompts).toEqual([
+      kept,
+      { ...prompt("one", "One"), order: 2 },
+      { ...prompt("two", "Two"), order: 3 },
+    ]);
+    // An import that runs again changes nothing, and no text comes back to the agent.
+    expect(yield* update(batch)).toEqual({
+      prompts: savedPrompts.map(({ id, title, category }) => ({ id, title, category })),
+    });
+    expect((yield* settings.getSettings).savedPrompts).toEqual(savedPrompts);
+
+    const tooMany = Array.from({ length: 500 }, (_, index) => prompt(`new-${index}`, "New"));
+    expect(yield* update({ upsert: tooMany })).toMatchObject({
+      message: expect.stringContaining("Nothing was saved"),
+    });
+    yield* update({ remove: ["one"] });
+    expect((yield* settings.getSettings).savedPrompts.map(({ id }) => id)).toEqual(["kept", "two"]);
+  }).pipe(Effect.provide(layerEnvironment({ settings: { savedPrompts: [kept] } })));
+});
+
 it("preferences cuts writing-style instructions at a whole grapheme", () => {
   const view = (customInstructions: string) =>
     EnvironmentHandlers.preferences({

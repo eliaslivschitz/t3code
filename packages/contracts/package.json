@@ -71,6 +71,7 @@
     "./resourceTelemetry": "./src/resourceTelemetry.ts",
     "./review": "./src/review.ts",
     "./rpc": "./src/rpc.ts",
+    "./savedPrompts": "./src/savedPrompts.ts",
     "./scheduledTask": "./src/scheduledTask.ts",
     "./secretReference": "./src/secretReference.ts",
     "./secretRequest": "./src/secretRequest.ts",

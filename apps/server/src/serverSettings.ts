@@ -189,6 +189,24 @@ export interface SettingsClient {
   readonly secretReferences: boolean;
   readonly httpUsageLimitSources?: boolean;
   readonly hostPaths?: boolean;
+  /** Whether the session may read the user's saved prompts. Left out, it gets none of them. */
+  readonly savedPrompts?: boolean;
+}
+
+/**
+ * Without the times too: one with no prompt beside it reads as a deletion to a client that syncs.
+ */
+function withoutSavedPrompts(settings: ServerSettings): ServerSettings {
+  const { userSettingsChangedAt: times, ...rest } = settings;
+  return {
+    ...rest,
+    savedPrompts: [],
+    ...(times && {
+      userSettingsChangedAt: Object.fromEntries(
+        Object.entries(times).filter(([key]) => !key.startsWith("savedPrompts.")),
+      ),
+    }),
+  };
 }
 
 export function redactServerSettingsForClient(
@@ -207,7 +225,7 @@ export function redactServerSettingsForClient(
         isSecretReference(value) ? SECRET_REDACTED : value,
       );
   return redactMcpServerSecrets({
-    ...shaped,
+    ...(client.savedPrompts === true ? shaped : withoutSavedPrompts(shaped)),
     // The folder that keeps the thread graph's links is this machine's own business.
     topGit: { path: "" },
     hexPath: client.hostPaths === false ? "" : shaped.hexPath,

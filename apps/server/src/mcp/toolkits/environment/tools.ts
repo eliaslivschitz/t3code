@@ -7,6 +7,7 @@ import {
   OrchestratorMcpFailure,
 } from "@t3tools/contracts/orchestratorMcp";
 import { HostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
+import { SavedPrompt, SavedPromptInput, SavedPromptsUpdate } from "@t3tools/contracts/savedPrompts";
 import {
   BackgroundActivityProfile,
   BackgroundActivityProfileSelection,
@@ -106,6 +107,27 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
   }),
   success: Schema.Struct(PreferenceFields),
 }).annotate(Tool.Destructive, true);
+const SavedPromptsUpdateTool = Tool.make("t3_saved_prompts_update", {
+  ...shared,
+  description:
+    "Save, change or remove the user's own prompts in the composer's `+` menu, only when they ask. Live full-access or default caller only. `upsert`: an `id` replaces that prompt whole, none adds one. Others stay. Returns every prompt's id, title and category; call with neither to list them.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    upsert: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          ...SavedPromptInput.fields,
+          id: Schema.optionalKey(SavedPromptInput.fields.id),
+        }),
+      ),
+    ),
+    remove: SavedPromptsUpdate.fields.remove,
+  }),
+  success: Schema.Struct({
+    // Not the texts: a library is far longer than a tool result should be.
+    prompts: Schema.Array(SavedPrompt.mapFields(Struct.pick(["id", "title", "category"]))),
+  }),
+}).annotate(Tool.Destructive, true);
 // A secret is never a plain value: settings.json holds plain values as written.
 const McpValueRead = Schema.Union([Schema.String, Schema.Struct({ stored: Schema.Boolean })]);
 const McpValueWrite = Schema.Union([
@@ -165,6 +187,7 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
+  SavedPromptsUpdateTool,
   McpServersReadTool,
   McpServerUpdateTool,
 );

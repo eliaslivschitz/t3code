@@ -48,6 +48,7 @@ const DENIED_ACTIONS: ReadonlySet<string> = new Set([
   "t3_environment_link",
   "t3_environment_unlink",
   "t3_environment_preferences_update",
+  "t3_saved_prompts_update",
   "t3_attachment_prepare_upload",
   "t3_attachment_discard",
   "t3_transcribe_upload",

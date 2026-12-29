@@ -8,10 +8,17 @@ import type {
 import type { ProjectId, SecretRef } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
+  SAVED_PROMPTS_MAX_COUNT,
+  SAVED_PROMPTS_MAX_TOTAL_LENGTH,
+  savedPromptsOverLimit,
+  updateSavedPrompts,
+} from "@t3tools/contracts/savedPrompts";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -347,6 +354,39 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         return preferences(
           yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
         );
+      });
+      return yield* scope.thread === undefined
+        ? update
+        : executor.withLock(scope.thread.threadId, update);
+    }),
+  ),
+  t3_saved_prompts_update: McpToolAccess.writesEnvironment(({ remove = [], upsert = [] }, check) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const update = Effect.gen(function* () {
+        yield* check;
+        const { settings } = yield* access;
+        const { savedPrompts } = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+        const change = {
+          remove,
+          upsert: upsert.map((prompt) => ({
+            ...prompt,
+            id: prompt.id ?? SecureRandom.uuidV4Unsafe(),
+          })),
+        };
+        if (savedPromptsOverLimit(updateSavedPrompts(savedPrompts, change)) !== null) {
+          return yield* invalid(
+            `Nothing was saved: the library holds ${SAVED_PROMPTS_MAX_COUNT} prompts of ${SAVED_PROMPTS_MAX_TOTAL_LENGTH} characters together at most.`,
+          );
+        }
+        const saved =
+          remove.length === 0 && upsert.length === 0
+            ? savedPrompts
+            : (yield* settings
+                .updateSettings({ updateSavedPrompts: change })
+                .pipe(Effect.mapError(unavailable))).savedPrompts;
+        return { prompts: saved.map(({ id, title, category }) => ({ id, title, category })) };
       });
       return yield* scope.thread === undefined
         ? update

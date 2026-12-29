@@ -104,6 +104,7 @@ import {
   ProviderDriverKind,
 } from "./providerInstance.ts";
 import { PullRequestMergeMethod } from "./pullRequest.ts";
+import { SavedPrompts, SavedPromptsUpdate } from "./savedPrompts.ts";
 import {
   CloudSpeechModelId,
   DEFAULT_HEX_MODEL,
@@ -1947,6 +1948,8 @@ export const ServerSettings = Schema.Struct({
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /** Global T3 gate, applied before any project or thread skill preferences. */
   skillsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** The user's own prompts to put into a draft. Personal, so limited sessions never receive them. */
+  savedPrompts: SavedPrompts.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /** Per-machine role in unified skill library sync. Primaries sync two-way; secondaries pull only. */
   skillLibrarySyncRole: Schema.Literals(["primary", "secondary"]).pipe(
     Schema.withDecodingDefault(Effect.succeed("secondary")),
@@ -2719,6 +2722,7 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({ projectId: ProjectId, name: McpServerName, server: McpServerProjectOverride }),
   ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  updateSavedPrompts: Schema.optionalKey(SavedPromptsUpdate),
   skillsEnabled: Schema.optionalKey(Schema.Boolean),
   skillLibrarySyncRole: Schema.optionalKey(Schema.Literals(["primary", "secondary"])),
   magicComposer: Schema.optionalKey(MagicComposerSettingsPatch),
