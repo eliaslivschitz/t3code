@@ -251,13 +251,19 @@ export function AssistantButton(props: {
       delayLongPress={QUICK_DICTATION_HOLD_MS}
       onLongPress={() => dictate(dictateIntent)}
       onPress={open}
-      className="absolute items-center justify-center rounded-full border border-border bg-card shadow-md active:opacity-70"
-      style={{ width: props.size, height: props.size, ...props.style }}
+      className="absolute items-center justify-center border border-primary/20 bg-update shadow-md shadow-black/10 active:scale-95 active:opacity-80"
+      style={{
+        width: props.size,
+        height: props.size,
+        borderRadius: Math.round(props.size * 0.3),
+        borderCurve: "continuous",
+        ...props.style,
+      }}
     >
       <SymbolView
         name="robot"
-        size={Math.round(props.size * 0.5)}
-        tintColorClassName="accent-primary"
+        size={Math.round(props.size * 0.56)}
+        tintColorClassName="accent-update-foreground"
         type="monochrome"
       />
     </Pressable>

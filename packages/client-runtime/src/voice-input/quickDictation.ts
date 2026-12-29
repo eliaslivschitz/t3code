@@ -68,7 +68,7 @@ export type QuickDictationSnapshot = {
   /** Send was pressed and waits for the last words. */
   readonly sendRequested: boolean;
   readonly error: QuickDictationError | null;
-  /** The last assistant message sent, until its note is dismissed. */
+  /** The last message sent, until its note is dismissed. */
   readonly sent: QuickDictationDelivery | null;
 };
 
@@ -87,6 +87,8 @@ export type QuickDictationDependencies = {
   /** Hands the draft to the client's send path. Repeating it with the same ids must be safe. */
   readonly deliver: (delivery: QuickDictationDelivery) => Promise<void>;
   readonly delivered: (delivery: QuickDictationDelivery) => void;
+  /** Set when deliver submits a new thread itself instead of opening its composer. */
+  readonly announcesNewThread?: boolean | undefined;
   readonly capture: {
     /** True while a call or any recording uses audio. */
     readonly isBusy: () => boolean;
@@ -271,7 +273,11 @@ export function createQuickDictation(dependencies: QuickDictationDependencies) {
     }
     if (run !== active) return;
     release();
-    publish(active.delivery.kind === "assistant" ? { ...IDLE, sent: active.delivery } : IDLE);
+    publish(
+      active.delivery.kind === "assistant" || dependencies.announcesNewThread
+        ? { ...IDLE, sent: active.delivery }
+        : IDLE,
+    );
     dependencies.delivered(active.delivery);
   };
 
@@ -406,9 +412,11 @@ export function quickDictationStatusText(snapshot: QuickDictationSnapshot, m: M)
   switch (snapshot.phase) {
     case "idle":
       return snapshot.sent
-        ? snapshot.sent.projectAssistant
-          ? m(msg`Sent to ${{ project: snapshot.sent.projectTitle }}`)
-          : m(msg("Sent to Assistant"))
+        ? snapshot.sent.kind === "new-thread"
+          ? m(msg`Started in ${{ project: snapshot.sent.projectTitle }}`)
+          : snapshot.sent.projectAssistant
+            ? m(msg`Sent to ${{ project: snapshot.sent.projectTitle }}`)
+            : m(msg("Sent to Assistant"))
         : null;
     case "preparing":
       return m(msg("Starting…"));

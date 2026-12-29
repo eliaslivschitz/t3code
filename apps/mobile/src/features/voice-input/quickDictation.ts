@@ -8,10 +8,12 @@ import {
   type QuickDictation,
   type QuickDictationDelivery,
 } from "@t3tools/client-runtime/voice-input";
+import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { CommandId, MessageId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import Constants from "expo-constants";
@@ -83,6 +85,138 @@ type NewTaskFlow = ReturnType<typeof useNewTaskFlow>;
 
 let flow: { readonly draftKey: string; readonly value: NewTaskFlow } | null = null;
 const flowListeners = new Set<() => void>();
+
+const MODEL_SKIP_WORDS = new Set([
+  "claude",
+  "gpt",
+  "gemini",
+  "muse",
+  "grok",
+  "anthropic",
+  "openai",
+  "google",
+  "augment",
+  "codex",
+]);
+const MODEL_VARIANT_WORDS = new Set([
+  "pro",
+  "flash",
+  "mini",
+  "max",
+  "lite",
+  "nano",
+  "ultra",
+  "plus",
+  "fast",
+  "turbo",
+  "preview",
+  "latest",
+  "thinking",
+  "reasoning",
+  "medium",
+  "high",
+  "low",
+]);
+const MODEL_VERSION_WORD = /^v?\d+(?:\.\d+)*[a-z]?$/i;
+
+/** Reduces a model label or slug to one scannable word (e.g. "Astra", "Fable", "Opus"), or the cleaned name when no word uniquely identifies it. */
+export function singleWordModelName(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .replace(/^[A-Z][\w.&\- ]{0,24}: (?=\S)/, "")
+    .replace(/^.*\//, "")
+    .replace(/\(.*?\)/g, " ")
+    .trim();
+  if (!cleaned) return null;
+  const words = cleaned.split(/[\s\-_/]+/).filter((word) => word.length > 0);
+  if (words.length === 0) return null;
+  const hasFamilyOrVersion = words.some(
+    (word) => MODEL_VERSION_WORD.test(word) || MODEL_SKIP_WORDS.has(word.toLowerCase()),
+  );
+  if (!hasFamilyOrVersion && words.length > 1) return cleaned;
+  const meaningful = words.find(
+    (word) =>
+      !MODEL_VERSION_WORD.test(word) &&
+      !MODEL_SKIP_WORDS.has(word.toLowerCase()) &&
+      !MODEL_VARIANT_WORDS.has(word.toLowerCase()),
+  );
+  if (!meaningful) return cleaned;
+  return meaningful === meaningful.toLowerCase()
+    ? meaningful.charAt(0).toUpperCase() + meaningful.slice(1)
+    : meaningful;
+}
+
+function modelWordForSelection(
+  config: ServerConfig | null,
+  selection: ModelSelection | null,
+): string | null {
+  if (!selection) return null;
+  const provider = config?.providers.find((entry) => entry.instanceId === selection.instanceId);
+  const model = findSelectedModel(provider, selection.model);
+  const shortName =
+    model && provider
+      ? resolveModelShortName(model, isProviderDriverKind(provider.driver) ? provider.driver : null)
+      : undefined;
+  return singleWordModelName(shortName ?? model?.name ?? selection.model);
+}
+
+export function readQuickDictationModelLabel(
+  delivery: QuickDictationDelivery | null,
+): string | null {
+  if (!delivery) return null;
+  if (delivery.kind === "new-thread") {
+    if (flow?.draftKey !== delivery.ownerKey) return null;
+    const selection = flow.value.selectedModel;
+    const config = serverConfigForCwd(
+      appAtomRegistry.get(environmentServerConfigsAtom).get(delivery.environmentId) ?? null,
+      flow.value.workspaceCwd,
+    );
+    return modelWordForSelection(config, selection);
+  }
+  const project = findProject(delivery);
+  if (delivery.projectAssistant) {
+    const thread = appAtomRegistry
+      .get(environmentThreadShells.allThreadShellsAtom)
+      .find(
+        (candidate) =>
+          candidate.environmentId === delivery.environmentId &&
+          candidate.id === delivery.threadId &&
+          !candidate.archivedAt,
+      );
+    const config = serverConfigForCwd(
+      appAtomRegistry.get(environmentServerConfigsAtom).get(delivery.environmentId) ?? null,
+      thread?.worktreePath ?? project?.workspaceRoot ?? null,
+    );
+    const selection = thread
+      ? resolveThreadModelSelection(config, thread)
+      : resolveMobileProjectDevAssistantModelSelection({
+          environmentId: delivery.environmentId,
+          projectId: delivery.projectId,
+          sourceThread: delivery.sourceThread,
+        });
+    return modelWordForSelection(config, selection);
+  }
+  const thread = readAssistantThread();
+  if (!thread || thread.id !== delivery.threadId) return null;
+  const config = serverConfigForCwd(
+    appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId) ?? null,
+    thread.worktreePath ?? project?.workspaceRoot ?? null,
+  );
+  return modelWordForSelection(config, resolveThreadModelSelection(config, thread));
+}
+
+export function subscribeQuickDictationModelLabel(listener: () => void): () => void {
+  flowListeners.add(listener);
+  const stops = [
+    appAtomRegistry.subscribe(environmentServerConfigsAtom, listener),
+    appAtomRegistry.subscribe(environmentThreadShells.allThreadShellsAtom, listener),
+    appAtomRegistry.subscribe(environmentProjects.projectsAtom, listener),
+  ];
+  return () => {
+    flowListeners.delete(listener);
+    for (const stop of stops) stop();
+  };
+}
 
 /** The headless new-thread flow reports here, so a send resolves exactly what the composer would. */
 export function publishQuickDictationFlow(draftKey: string, value: NewTaskFlow | null) {
@@ -432,6 +566,7 @@ async function deliver(delivery: QuickDictationDelivery) {
 }
 
 export const quickDictation: QuickDictation = createQuickDictation({
+  announcesNewThread: true,
   resolve(intent) {
     if (
       appAtomRegistry.get(rawAudioChoiceAtom) !== true &&
@@ -595,9 +730,7 @@ export const quickDictation: QuickDictation = createQuickDictation({
     );
   },
   deliver,
-  delivered: (delivery) => {
-    if (delivery.kind === "new-thread") openQuickDictationThread(delivery);
-  },
+  delivered: () => undefined,
   capture: {
     isBusy() {
       const { session, hexLiveSession } = sessions();

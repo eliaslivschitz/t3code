@@ -19,7 +19,7 @@ const flush = async () => {
 
 afterEach(() => vi.restoreAllMocks());
 
-function setup() {
+function setup(options?: { readonly announcesNewThread?: boolean }) {
   const drafts = new Map<string, string>();
   const listeners = new Set<() => void>();
   let recorder: { ownerKey: string | null; state: VoiceInputState } = {
@@ -57,6 +57,7 @@ function setup() {
     for (const listener of listeners) listener();
   }
   const quick = createQuickDictation({
+    announcesNewThread: options?.announcesNewThread,
     resolve: (intent) =>
       refusal ?? {
         kind: intent.kind,
@@ -125,8 +126,8 @@ function setup() {
   };
 }
 
-async function recording(intent = NEW_THREAD) {
-  const t = setup();
+async function recording(intent = NEW_THREAD, options?: { readonly announcesNewThread?: boolean }) {
+  const t = setup(options);
   expect(t.quick.start(intent)).toBeNull();
   await flush();
   t.report("recording");
@@ -135,7 +136,7 @@ async function recording(intent = NEW_THREAD) {
 
 describe("quick dictation", () => {
   it("records, keeps the words after Stop and sends them only on Send", async () => {
-    const t = await recording();
+    const t = await recording(NEW_THREAD, { announcesNewThread: true });
     t.quick.stop();
     expect(t.phase()).toBe("processing");
     t.finish("Add a dark mode");
@@ -148,6 +149,21 @@ describe("quick dictation", () => {
     expect(t.calls.deliver).toHaveBeenCalledTimes(1);
     expect(t.calls.delivered).toHaveBeenCalledTimes(1);
     expect(t.phase()).toBe("idle");
+    expect(t.quick.getSnapshot().sent?.kind).toBe("new-thread");
+    t.quick.dismissSent();
+    expect(t.quick.getSnapshot().sent).toBeNull();
+  });
+
+  it("leaves sent empty for new threads unless the client opts in", async () => {
+    const t = await recording(NEW_THREAD);
+    t.quick.stop();
+    t.finish("Add a dark mode");
+    t.quick.send();
+    await flush();
+    expect(t.calls.deliver).toHaveBeenCalledTimes(1);
+    expect(t.calls.delivered).toHaveBeenCalledTimes(1);
+    expect(t.phase()).toBe("idle");
+    expect(t.quick.getSnapshot().sent).toBeNull();
   });
 
   it("sends once when Send is pressed twice while it records", async () => {

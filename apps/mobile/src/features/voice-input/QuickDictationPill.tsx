@@ -2,6 +2,7 @@ import {
   quickDictationDestinationText,
   quickDictationStatusText,
   quickDictationTime,
+  type QuickDictationDelivery,
   type QuickDictationSnapshot,
 } from "@t3tools/client-runtime/voice-input";
 import { useGT, useMessages } from "gt-react-native";
@@ -22,7 +23,9 @@ import {
   openQuickDictationThread,
   publishQuickDictationFlow,
   quickDictation,
+  readQuickDictationModelLabel,
   recoverQuickDictations,
+  subscribeQuickDictationModelLabel,
 } from "./quickDictation";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 
@@ -58,6 +61,35 @@ export function QuickDictationFlow() {
   );
 }
 
+function PillDestination({ delivery }: { readonly delivery: QuickDictationDelivery }) {
+  const m = useMessages();
+  const model = useSyncExternalStore(subscribeQuickDictationModelLabel, () =>
+    readQuickDictationModelLabel(delivery),
+  );
+  return (
+    <View className="min-h-5 flex-row items-center gap-2 px-2.5">
+      <Text
+        className="min-w-0 flex-1 text-xs font-t3-medium text-foreground-muted"
+        numberOfLines={1}
+        style={{ writingDirection: "auto" }}
+      >
+        {quickDictationDestinationText(delivery, m)}
+      </Text>
+      {model ? (
+        <View className="max-w-[50%] shrink-0 rounded-full bg-update px-2 py-0.5">
+          <Text
+            className="text-2xs font-t3-semibold text-update-foreground"
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {model}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 function PillButton(props: {
   readonly icon?: AppSymbolName;
   readonly text?: string;
@@ -73,22 +105,37 @@ function PillButton(props: {
       accessibilityState={{ busy: props.busy === true, disabled: props.busy === true }}
       disabled={props.busy}
       className={cn(
-        "items-center justify-center rounded-full active:opacity-70",
+        "shrink-0 items-center justify-center rounded-full active:scale-95 active:opacity-70",
         props.primary && "bg-primary",
-        props.text !== undefined && "px-3",
+        props.text !== undefined && "max-w-[45%] px-2.5",
       )}
-      style={{ height: TARGET, minWidth: TARGET }}
+      style={{ minHeight: TARGET, minWidth: TARGET }}
       onPress={props.onPress}
     >
       {props.busy ? (
         <AppActivityIndicator size="small" colorClassName="accent-primary-foreground" />
       ) : props.text !== undefined ? (
-        <Text className="text-sm font-t3-bold text-primary">{props.text}</Text>
+        <Text className="text-center text-sm font-t3-semibold text-primary-text">{props.text}</Text>
+      ) : props.icon === "stop.fill" ? (
+        <View className="size-10 items-center justify-center rounded-full bg-danger">
+          <SymbolView
+            name={props.icon}
+            size={18}
+            tintColorClassName="accent-danger-foreground"
+            type="monochrome"
+          />
+        </View>
       ) : props.icon ? (
         <SymbolView
           name={props.icon}
-          size={20}
-          tintColorClassName={props.primary ? "accent-primary-foreground" : "accent-icon"}
+          size={props.primary ? 23 : props.icon === "xmark" ? 17 : 20}
+          tintColorClassName={
+            props.primary
+              ? "accent-primary-foreground"
+              : props.icon === "xmark"
+                ? "accent-icon-muted"
+                : "accent-icon"
+          }
           type="monochrome"
         />
       ) : null}
@@ -117,23 +164,23 @@ function PillText(props: { readonly snapshot: QuickDictationSnapshot }) {
         : text.trim() || status
       : status;
   return (
-    <View className="min-w-0 flex-1 justify-center py-1.5">
-      {delivery ? (
-        <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-          {quickDictationDestinationText(delivery, m)}
-        </Text>
-      ) : null}
+    <View className={cn("min-w-0 flex-1 justify-center py-1", phase === "sending" && "px-2.5")}>
       {recording ? (
-        <View className="flex-row items-center gap-2">
-          <CompactVoiceWaveform audioLevels={voice.audioLevels} />
+        <View className="flex-row flex-wrap items-center gap-x-2">
           <Text
             accessibilityElementsHidden
             importantForAccessibility="no"
-            className="text-sm tabular-nums text-foreground"
+            className="max-w-full text-base font-t3-semibold tabular-nums text-foreground"
+            numberOfLines={1}
+            adjustsFontSizeToFit
           >
             {quickDictationTime(voice.elapsedSeconds)}
           </Text>
-          <Text accessibilityLiveRegion="polite" className="text-xs text-foreground-muted">
+          <CompactVoiceWaveform audioLevels={voice.audioLevels} />
+          <Text
+            accessibilityLiveRegion="polite"
+            className="max-w-full text-2xs text-foreground-muted"
+          >
             {status}
           </Text>
         </View>
@@ -142,9 +189,10 @@ function PillText(props: { readonly snapshot: QuickDictationSnapshot }) {
           accessibilityLiveRegion="polite"
           accessibilityRole={phase === "error" ? "alert" : undefined}
           className={cn(
-            "text-sm",
+            "text-sm font-t3-medium",
             phase === "error" ? "text-danger-foreground" : "text-foreground",
           )}
+          style={{ writingDirection: "auto" }}
           numberOfLines={phase === "error" ? 3 : 2}
         >
           {detail}
@@ -187,24 +235,33 @@ export function QuickDictationPill() {
     >
       <Animated.View
         entering={ENTERING}
-        className="w-full max-w-[440px] flex-row items-center gap-1 rounded-[28px] border border-border bg-card px-1.5 shadow-md shadow-black/10"
-        style={{ minHeight: TARGET + 8 }}
+        className={cn(
+          "w-full max-w-[440px] gap-1 rounded-[26px] border bg-card p-1.5 shadow-md shadow-black/10",
+          delivery && "pt-2.5",
+          phase === "error" ? "border-danger-border" : "border-border",
+        )}
       >
+        {delivery ? <PillDestination delivery={delivery} /> : null}
         {sent && !delivery ? (
-          <>
+          <View className="flex-row items-center gap-1">
             <PillButton icon="xmark" label={gt`Dismiss`} onPress={quickDictation.dismissSent} />
+            <SymbolView
+              name="checkmark.circle.fill"
+              size={18}
+              tintColorClassName="accent-primary-text"
+            />
             <PillText snapshot={snapshot} />
             <PillButton
-              label={gt`Open Assistant`}
-              text={gt({ context: "verb, shows the assistant's thread" })`Open`}
+              label={sent.kind === "new-thread" ? gt`Open thread` : gt`Open Assistant`}
+              text={gt({ context: "verb, shows the thread" })`Open`}
               onPress={() => {
                 quickDictation.dismissSent();
                 openQuickDictationThread(sent);
               }}
             />
-          </>
+          </View>
         ) : (
-          <>
+          <View className="flex-row items-center gap-1">
             {phase === "sending" ? null : (
               <PillButton
                 icon="xmark"
@@ -271,7 +328,7 @@ export function QuickDictationPill() {
                 <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
               </View>
             ) : null}
-          </>
+          </View>
         )}
       </Animated.View>
     </View>
