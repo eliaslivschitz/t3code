@@ -69,6 +69,9 @@ const status = (cwd: string) =>
     Effect.orDie,
   );
 
+// For paths written into a git config file by hand, where a Windows backslash starts an escape.
+const configPath = (value: string) => value.replaceAll("\\", "/");
+
 /** An origin with one commit on main, and the laptop's and the box's clones of it. */
 const repos = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1082,11 +1085,11 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           yield* fileSystem.makeDirectory(templateDir, { recursive: true });
           yield* fileSystem.writeFileString(
             path.join(templateDir, "config"),
-            `[hook "t3template"]\n\tevent = reference-transaction\n\tcommand = touch "${hookMarker}"\n`,
+            `[hook "t3template"]\n\tevent = reference-transaction\n\tcommand = touch "${configPath(hookMarker)}"\n`,
           );
           yield* fileSystem.writeFileString(
             scopedHookConfig,
-            `[hook "t3scoped"]\n\tevent = post-checkout\n\tcommand = touch "${hookMarker}"\n`,
+            `[hook "t3scoped"]\n\tevent = post-checkout\n\tcommand = touch "${configPath(hookMarker)}"\n`,
           );
           yield* sh(relBox, ["config", "hook.t3test.event", "post-checkout"]);
           yield* sh(relBox, ["config", "hook.t3test.command", `touch "${hookMarker}"`]);
@@ -1931,7 +1934,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* fileSystem.makeDirectory(globalHooks);
         yield* fileSystem.writeFileString(
           path.join(home, "gitconfig"),
-          `[core]\n\thooksPath = ${globalHooks}\n`,
+          `[core]\n\thooksPath = ${configPath(globalHooks)}\n`,
         );
         const env = process.env;
         const previousGlobal = env.GIT_CONFIG_GLOBAL;
@@ -2079,7 +2082,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* workOnLaptop(laptop);
         const packed = yield* handoff.pack({ cwd: laptop, handoffId: "h4", outDir });
         assert.isFalse(
-          (yield* sh(packed.bundlePath.replace(/\/[^/]+$/, ""), [
+          (yield* sh(path.dirname(packed.bundlePath), [
             "bundle",
             "list-heads",
             packed.bundlePath,
