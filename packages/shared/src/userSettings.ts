@@ -19,6 +19,7 @@ import {
   lifecycleHookFlowsPatch,
   LifecycleHookSettingsPatch,
 } from "@t3tools/contracts/lifecycleHooks";
+import { MagicComposerSettingsPatch } from "@t3tools/contracts/magicComposer";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProjectScript } from "@t3tools/contracts/project";
@@ -42,6 +43,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
+import { preferMagicComposerRule } from "./magicComposer.ts";
+import { MAGIC_COMPOSER_WAY_RULE_KEYS } from "./magicComposerFlow.ts";
 import { settleProjectScript, setupProjectScript } from "./projectScripts.ts";
 
 /** Patch fields, because those refuse a value they cannot read, where saved settings replace it. */
@@ -246,7 +249,11 @@ function parseListKey(key: string): { setting: ListSetting; name: string | null 
     : null;
 }
 
-const PROJECT_SETTINGS: ReadonlySet<string> = new Set(["defaultProjectScripts", "disabledSkills"]);
+const PROJECT_SETTINGS: ReadonlySet<string> = new Set([
+  "defaultProjectScripts",
+  "disabledSkills",
+  "magicComposer",
+]);
 /**
  * Whether this whole setting is the user's; of an object setting only its fields can be. What a
  * project overrides mostly belongs to the computer that has the project.
@@ -267,15 +274,18 @@ const FIELD_SETTINGS: ReadonlyMap<
 
 const decodeAvailability = Schema.decodeUnknownOption(McpServerAvailabilityMode);
 const decodeSwitch = Schema.decodeUnknownOption(Schema.Boolean);
+const decodeMagicRules = Schema.decodeUnknownOption(MagicComposerSettingsPatch);
 const isProjectId = Schema.is(ProjectId);
 const isMcpServerName = Schema.is(McpServerName);
 const isSkillName = Schema.is(TrimmedNonEmptyString);
 
 const MCP_SERVER_KEY = /^mcpServers\.(.+)$/;
-const PROJECT_KEY = /^project\.(.+?)\.(mcpServers|disabledSkills|projectScripts)(?:\.(.+))?$/;
+const PROJECT_KEY =
+  /^project\.(.+?)\.(mcpServers|disabledSkills|projectScripts|magicComposer)(?:\.(.+))?$/;
 
 type ProjectUserSetting = { readonly project: string } & (
   | { readonly kind: "mcpServers" | "disabledSkills"; readonly name: string }
+  | { readonly kind: "magicComposer"; readonly name: keyof MagicComposerSettingsPatch }
   /** Without a name it is the order of the project's own actions. */
   | { readonly kind: "projectScripts"; readonly name: string | null }
 );
@@ -285,6 +295,11 @@ export function parseProjectUserSettingKey(key: string): ProjectUserSetting | nu
   const [, project, kind, name = null] = PROJECT_KEY.exec(key) ?? [];
   if (project === undefined) return null;
   if (kind === "projectScripts") return { project, kind, name };
+  if (kind === "magicComposer") {
+    return name !== null && Object.hasOwn(MagicComposerSettingsPatch.fields, name)
+      ? { project, kind, name: name as keyof MagicComposerSettingsPatch }
+      : null;
+  }
   return name === null ? null : { project, kind: kind as "mcpServers" | "disabledSkills", name };
 }
 
@@ -297,6 +312,14 @@ export function isLockedUserSetting(
   key: string,
 ): boolean {
   const project = parseProjectUserSettingKey(key);
+  if (
+    project?.kind === "magicComposer" &&
+    project.name === "flow" &&
+    MAGIC_COMPOSER_WAY_RULE_KEYS.some((rule) =>
+      isManagedSettingPath(policy, `magicComposer.${rule}`),
+    )
+  )
+    return true;
   const paths = parseListKey(key)?.setting.paths ?? [
     project === null ? key : `${project.kind}.${project.name}`,
   ];
@@ -328,6 +351,14 @@ function userSettingValues(settings: ServerSettings): ReadonlyMap<string, unknow
     values.set(`mcpServers.${name}`, resolveMcpServerAvailability(server));
   }
   for (const [project, overrides] of Object.entries(settings.projectSettingsOverrides)) {
+    for (const name of Object.keys(overrides.magicComposer ?? {}) as Array<
+      keyof MagicComposerSettingsPatch
+    >) {
+      values.set(
+        projectUserSettingKey({ project, kind: "magicComposer", name }),
+        overrides.magicComposer?.[name],
+      );
+    }
     for (const [name, server] of Object.entries(overrides.mcpServers ?? {})) {
       if (server.transport !== undefined) continue;
       values.set(
@@ -357,6 +388,7 @@ function hasUserSetting(settings: ServerSettings, key: string): boolean {
   const project = parseProjectUserSettingKey(key);
   if (project !== null) {
     if (!isProjectId(project.project) || project.kind === "projectScripts") return false;
+    if (project.kind === "magicComposer") return true;
     if (project.kind === "disabledSkills") return isSkillName(project.name);
     const overrides = entryOf(settings.projectSettingsOverrides, project.project);
     return (
@@ -382,6 +414,9 @@ function decodeUserSetting(key: string, value: unknown): Option.Option<unknown> 
     return listed.name === null ? decodeNames(value) : listed.setting.decode(listed.name, value);
   }
   const project = parseProjectUserSettingKey(key);
+  if (project?.kind === "magicComposer") {
+    return Option.map(decodeMagicRules({ [project.name]: value }), (rules) => rules[project.name]);
+  }
   return project?.kind === "disabledSkills" ? decodeSwitch(value) : decodeAvailability(value);
 }
 
@@ -420,15 +455,21 @@ function changeTime(entry: UserSettingEntry | undefined): number {
   return Equal.equals(entry.value, defaultOf(entry.key)) ? -Infinity : UNTIMED;
 }
 
-/**
- * Whether `entry` is a newer change of its setting than `current`. Of two values from before
- * changes were timed none is: either could be the one the user wants, so each computer keeps its
- * own until one changes.
- */
+/** Untimed settings wait for an edit to break ties, except for Magic Composer's shared rules. */
 export const isNewerUserSetting = (
   entry: UserSettingEntry,
   current: UserSettingEntry | undefined,
-): boolean => changeTime(entry) > changeTime(current);
+): boolean => {
+  const time = changeTime(entry);
+  const previous = changeTime(current);
+  if (time !== previous) return time > previous;
+  return (
+    current !== undefined &&
+    parseProjectUserSettingKey(entry.key)?.kind === "magicComposer" &&
+    !Equal.equals(entry.value, current.value) &&
+    preferMagicComposerRule(entry.value, current.value)
+  );
+};
 
 /** Whether a list only lost entries or got some at its end, which says nothing about its order. */
 function keepsOrder(key: string, before: unknown, after: unknown): boolean {
@@ -605,6 +646,16 @@ function withUserSetting(
     project.project,
   );
   const { [project.kind]: _replaced, ...others } = overrides ?? {};
+  if (project.kind === "magicComposer") {
+    const magicComposer = withEntry<unknown>(overrides?.magicComposer, project.name, value);
+    return withProjectOverrides(
+      settings,
+      project.project,
+      Object.keys(magicComposer).length === 0
+        ? others
+        : { ...others, magicComposer: magicComposer as MagicComposerSettingsPatch },
+    );
+  }
   const switches =
     project.kind === "disabledSkills"
       ? withEntry(overrides?.disabledSkills, project.name, value as boolean | undefined)

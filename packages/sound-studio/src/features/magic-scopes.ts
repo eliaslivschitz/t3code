@@ -38,31 +38,35 @@ export const sourcesOf = (
 const some = (n: number) => (n === 1 ? "כלל אחד משלו" : `${count(n)} כללים משלו`),
   someOfChat = (n: number) => (n === 1 ? "כלל אחד משלה" : `${count(n)} כללים משלה`);
 
-/** Every project that can have rules of its own, the usual computer first and once for each other. */
+/** Show a synced project once. Keep an open link on its exact target so its draft stays put. */
 function projectsOf(see: See): readonly Doc[] {
   const told = new Map((see.each("magic.scopes") ?? []).map(({ env, data }) => [env, data])),
     found = (see.get("projects.all") ?? []).flatMap(({ title, on }) => {
       const here = on.flatMap(({ env, id }) => {
-          const own = told.get(env)?.projects.find((p) => p.id === id)?.own;
-          return own === undefined ? [] : [{ env, id, own }];
-        }),
-        usual = see.usual(here);
-      return here
-        .filter((place) => place === usual || place.own > 0)
-        .map(({ env, id, own }) => ({ env, id, own, title, elsewhere: env !== usual?.env }));
+        const project = told.get(env)?.projects.find((p) => p.id === id);
+        return project ? [{ ...project, env, id: PROJECT + id + AT + env }] : [];
+      });
+      const groups = new Map<string, typeof here>();
+      for (const place of here) {
+        const key = place.key ?? (place.title === undefined ? "" : place.id);
+        const group = groups.get(key) ?? [];
+        group.push(place);
+        groups.set(key, group);
+      }
+      return [...groups.values()].flatMap((copies) => {
+        const selected = copies.find((place) => place.id === see.doc) ?? see.usual(copies);
+        return selected
+          ? [{ ...selected, title: groups.size > 1 ? (selected.title ?? title) : title }]
+          : [];
+      });
     });
   return found
     .toSorted((a, b) => Number(b.own > 0) - Number(a.own > 0) || a.title.localeCompare(b.title))
-    .map(({ env, id, own, title, elsewhere }) => ({
-      id: PROJECT + id + AT + env,
+    .map(({ env, id, own, title }) => ({
+      id,
       env,
       title,
-      note: [
-        `פרויקט · ${own ? some(own) : "כמו בכל המקומות"}`,
-        elsewhere ? see.nameOf(env) : undefined,
-      ]
-        .filter(Boolean)
-        .join(" · "),
+      note: `פרויקט · ${own ? some(own) : "כמו בכל המקומות"}`,
       bare: own === 0,
     }));
 }
@@ -72,11 +76,7 @@ const chatsOf = (see: See): readonly Doc[] =>
       id: THREAD + id + AT + env,
       env,
       title,
-      note: [
-        `שיחה ב־${see.project(projectId)}`,
-        see.nameOf(env),
-        own ? someOfChat(own) : "כמו בפרויקט",
-      ]
+      note: [`שיחה ב־${see.project(projectId)}`, own ? someOfChat(own) : "כמו בפרויקט"]
         .filter(Boolean)
         .join(" · "),
       bare: own === 0,
@@ -109,9 +109,7 @@ export const DOCS: Docs = {
             id: see.doc,
             ...(see.env ? { env: see.env } : {}),
             title: name,
-            note: [projectIn(see.doc) === undefined ? "שיחה" : "פרויקט", see.nameOf(see.env)]
-              .filter(Boolean)
-              .join(" · "),
+            note: projectIn(see.doc) === undefined ? "שיחה" : "פרויקט",
           },
         ];
   },

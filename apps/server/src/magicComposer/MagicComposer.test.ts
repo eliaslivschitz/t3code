@@ -785,6 +785,7 @@ describe("MagicComposer.assess", () => {
         revision: 2,
         environmentId: ENV,
         source: "user",
+        creationSource: "mobile",
       },
     };
     const caller = {
@@ -798,6 +799,7 @@ describe("MagicComposer.assess", () => {
       const composer = yield* MagicComposer.MagicComposer;
       const result = yield* composer.assess(input, caller);
       assert.strictEqual(requests.length, 3);
+      assert.include(requests[2]?.state ?? "", "Message source: mobile.");
       assert.strictEqual(result.outcome, "propose");
       assert.strictEqual(result.autoApply, true);
       assert.deepStrictEqual(

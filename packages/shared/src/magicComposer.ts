@@ -33,6 +33,15 @@ export function magicComposerProjectKey(project: NamedProject): string {
 export const namesMagicComposerProject = (names: ReadonlyArray<string>, project: NamedProject) =>
   names.includes(project.id) || names.includes(magicComposerProjectKey(project));
 
+/** Concurrent edits and legacy copies need the same winner in either sync direction. */
+export function preferMagicComposerRule(candidate: unknown, current: unknown): boolean {
+  if (candidate === undefined || current === undefined)
+    return candidate === undefined && current !== undefined;
+  const text = JSON.stringify(candidate);
+  const other = JSON.stringify(current);
+  return text.length === other.length ? text > other : text.length > other.length;
+}
+
 /**
  * 0ms fast-path guard shared by clients and server.
  * Only a blank draft or a native slash/bang command skips assessment.

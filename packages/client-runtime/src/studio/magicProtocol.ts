@@ -64,7 +64,12 @@ export interface StudioMagicTopics {
   readonly "magic.scopes": {
     readonly input: null;
     readonly data: {
-      readonly projects: readonly { readonly id: string; readonly own: number }[];
+      readonly projects: readonly {
+        readonly id: string;
+        readonly own: number;
+        readonly key?: string;
+        readonly title?: string;
+      }[];
       /** The chats with rules of their own, and then the newest ones. */
       readonly threads: readonly {
         readonly id: string;

@@ -69,7 +69,9 @@ A step knows only what you connect to it. A message is also sent when the model 
 
 Configure routing rules in **Settings → Magic Composer**, change its steps on a canvas in the [studio](./studio.md), or ask an agent to change them. These general rules are yours, so they are the same on every environment; one that was offline catches up when an app of yours connects to it.
 
-One project or one chat can work differently. Long-press the wand, or open its details, and choose **Rules for this chat** (or **Rules for this project** in a new chat), or tap the place written at the top of the Magic Composer canvas and pick another. Whatever you change there applies only there. Everything else keeps following the wider place: a chat follows its project, and a project follows the general rules. A rule that you set back to what it would follow anyway stops being special, and the list can clear all the special rules of a place at once. These rules stay on the environment that has the project or the chat.
+One project or one chat can work differently. Long-press the wand, or open its details, and choose **Rules for this chat** (or **Rules for this project** in a new chat), or tap the place written at the top of the Magic Composer canvas and pick another. A chat follows its project, and a project follows the general rules. Set a rule back to its inherited value to clear it, or clear all the custom rules together.
+
+The same rules apply on your phone and computer. Project rules sync when each connected server has one matching project in the same folder of the same repository. Chat rules follow the chat. You can ask Magic Composer to consider where a message came from when that information is available.
 
 You can combine the Decision Engine with a fast agent, and set confirmation, undo, hold, and dependency behavior. Use **Try it** to preview a prompt without sending. Opening Magic Composer details previews how the current draft would be routed while you type, before you press Send. Open a plan’s details to inspect the decision, and load recent routing history in Settings.
 

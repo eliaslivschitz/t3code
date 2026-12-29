@@ -316,6 +316,53 @@ it("names a project by its repository, and never sends the definition of a serve
   assert.notInclude(JSON.stringify(syncs), "example");
 });
 
+it("merges Magic Composer rules per project on reconnect and syncs a return to inheritance", () => {
+  const { edit, had, on, turn } = twoComputers();
+  turn(vps, "off");
+  had(pc, { projectSettingsOverrides: { [onPc]: { magicComposer: { instructions: "old" } } } });
+  had(vps, {
+    projectSettingsOverrides: { [onVps]: { magicComposer: { instructions: "existing" } } },
+  });
+  edit(
+    pc,
+    {
+      projectSettingsOverrides: {
+        [onPc]: {
+          defaultAutoPull: false,
+          magicComposer: { instructions: "old", enabled: true, agentModelSelection: claude },
+        },
+      },
+    },
+    1000,
+  );
+  edit(
+    vps,
+    {
+      projectSettingsOverrides: {
+        [onVps]: {
+          magicComposer: { instructions: "existing", undoMs: 2000, flow: null },
+        },
+      },
+    },
+    2000,
+  );
+  turn(vps, "on");
+  const rules = {
+    instructions: "existing",
+    enabled: true,
+    agentModelSelection: claude,
+    undoMs: 2000,
+    flow: null,
+  };
+  assert.deepEqual(on(pc).projectSettingsOverrides, {
+    [onPc]: { defaultAutoPull: false, magicComposer: rules },
+  });
+  assert.deepEqual(on(vps).projectSettingsOverrides, { [onVps]: { magicComposer: rules } });
+  edit(vps, { projectSettingsOverrides: { [onVps]: null } }, 3000);
+  assert.deepEqual(on(pc).projectSettingsOverrides, { [onPc]: { defaultAutoPull: false } });
+  assert.deepEqual(on(pc).magicComposer, DEFAULT_SERVER_SETTINGS.magicComposer);
+});
+
 it("keeps a model back until the other computer has it", () => {
   const { edit, on, providersValueAtom, registry } = twoComputers();
   const agent = { prompt: "Summarize", modelSelection: claude };
@@ -345,6 +392,8 @@ it("ignores what it does not know or cannot read", () => {
     ["mcpServers.github", "always"],
     ["project. .disabledSkills.deploy", true],
     ["project.app.mcpServers.Not A Name", "off"],
+    ["project.app.magicComposer.enabled", "no"],
+    ["project.app.magicComposer.future", true],
   ] as const) {
     assert.isNull(take(key, value), key);
   }

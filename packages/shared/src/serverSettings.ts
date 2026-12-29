@@ -44,6 +44,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
+import { preferMagicComposerRule } from "./magicComposer.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
 import {
@@ -1001,11 +1002,10 @@ function hasNewerMagicComposerRule(
 ): boolean {
   const time = magicComposerRuleTime(copy, rule);
   const currentTime = magicComposerRuleTime(current, rule);
-  if (time !== UNTIMED_RULE || currentTime !== UNTIMED_RULE) return time > currentTime;
+  if (time !== currentTime) return time > currentTime;
+  if (time === -Infinity) return false;
   if (Equal.equals(copy.magicComposer[rule], current.magicComposer[rule])) return false;
-  const text = JSON.stringify(copy.magicComposer[rule]);
-  const currentText = JSON.stringify(current.magicComposer[rule]);
-  return text.length === currentText.length ? text > currentText : text.length > currentText.length;
+  return preferMagicComposerRule(copy.magicComposer[rule], current.magicComposer[rule]);
 }
 
 /** `current` with each rule that changed later in `copy`, or null when none did. */

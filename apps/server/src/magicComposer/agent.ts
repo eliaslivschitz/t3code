@@ -36,6 +36,7 @@ export interface MagicComposerAgentDestinationChoice {
 
 export interface MagicComposerAgentStageInput {
   readonly originalText: string;
+  readonly messageSource?: string;
   readonly entryPoint?: MagicComposerEntryPoint;
   readonly tasks: ReadonlyArray<DraftTask>;
   /** Without it the tasks stay as they are, and the agent only says where each one goes. */
@@ -270,6 +271,7 @@ const interpretTasks = (
 const buildPrompt = (input: MagicComposerAgentStageInput): string => {
   const lines = [
     `${input.splits ? "Split and route" : "Route"} the original message. Return JSON only.`,
+    ...(input.messageSource ? [input.messageSource] : []),
     ...(input.entryPoint !== undefined ? [`Entry point: ${input.entryPoint}.`] : []),
     `Original message (${input.originalText.length} UTF-16 code units):`,
     input.originalText,

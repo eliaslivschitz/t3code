@@ -45,14 +45,19 @@ interface Machine {
  * The machine's settings under keys that mean the same on every machine: its projects go by their
  * repository. Two projects with one repository each keep their own switches, so those stay here.
  */
-function sharedEntries(machine: Machine) {
+export function projectSyncKeys(projects: ReadonlyArray<EnvironmentProject>) {
   const names = new Map<string, string>();
   const ids = new Map<string, ProjectId | null>();
-  for (const project of machine.projects) {
+  for (const project of projects) {
     const name = magicComposerProjectKey(project);
     names.set(project.id, name);
     ids.set(name, ids.has(name) ? null : project.id);
   }
+  return { names, ids };
+}
+
+function sharedEntries(machine: Machine) {
+  const { names, ids } = projectSyncKeys(machine.projects);
   const entries = new Map<string, UserSettingEntry>();
   for (const entry of userSettingEntries(machine.settings).values()) {
     if (isLockedUserSetting(machine.managedPolicy, entry.key)) continue;
@@ -60,6 +65,8 @@ function sharedEntries(machine: Machine) {
     if (project !== null) {
       const name = names.get(project.project);
       if (name === undefined || ids.get(name) == null) continue;
+      // An id alone can also name an unrelated project on another server.
+      if (project.kind === "magicComposer" && name === project.project) continue;
       const key = projectUserSettingKey({ ...project, project: name });
       entries.set(key, { ...entry, key });
     } else if (entry.key.startsWith(`${USER_HOOK_RULE_KEY}.`) && entry.value !== undefined) {
@@ -114,13 +121,14 @@ function entryFor(
   if (server !== undefined && !Object.hasOwn(machine.settings.mcpServers, server)) return null;
   const id = project === null ? null : ids.get(project.project);
   if (project !== null && id == null) return null;
+  if (project?.kind === "magicComposer" && id === project.project) return null;
   const entry =
     project === null || id == null
       ? shared
       : { ...shared, key: projectUserSettingKey({ ...project, project: id }) };
   if (
     isLockedUserSetting(machine.managedPolicy, entry.key) ||
-    !hasChosenModel(machine, entry.value)
+    (project?.kind !== "magicComposer" && !hasChosenModel(machine, entry.value))
   ) {
     return null;
   }

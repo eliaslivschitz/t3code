@@ -787,6 +787,13 @@ describe("Magic Composer rules of one user on several machines", () => {
     expect(take(edited, ahead).magicComposer.enabled).toBe(false);
   });
 
+  it("converges when one copy clears a rule at the same time another edits it", () => {
+    const edited = edit(DEFAULT_SERVER_SETTINGS, { onNoDecision: "hold" }, 1_000);
+    const cleared = edit(DEFAULT_SERVER_SETTINGS, { onNoDecision: null }, 1_000);
+    expect(take(edited, cleared).magicComposer).toEqual(cleared.magicComposer);
+    expect(take(cleared, edited).magicComposer).toEqual(cleared.magicComposer);
+  });
+
   it("ends up with one set of the rules saved before edits were timed", () => {
     const customized = edit(DEFAULT_SERVER_SETTINGS, { instructions: "mine" });
     const longer = edit(DEFAULT_SERVER_SETTINGS, { instructions: "all of mine" });

@@ -11,6 +11,7 @@ import {
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 
+import { projectSyncKeys } from "../state/userSettingsSync.ts";
 import { applyChanges, nestPaths } from "./changes.ts";
 import {
   Changes,
@@ -216,7 +217,11 @@ export const magicScopeTopics: TopicHandlers<
             computer = computerIn(call, get);
           if (!settings || !computer) return null;
           if (!keepsScopes(computer)) return { projects: [], threads: [] };
-          const threads = host.threads.commands
+          const projects = get(host.projects.projectsAtom).filter(
+              (project) => project.environmentId === environmentId,
+            ),
+            { names, ids } = projectSyncKeys(projects),
+            threads = host.threads.commands
               ? get(host.threads.threadShellsAtom).filter(
                   (item) => item.environmentId === environmentId && item.archivedAt === null,
                 )
@@ -227,16 +232,15 @@ export const magicScopeTopics: TopicHandlers<
               .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
               .slice(0, RECENT);
           return {
-            projects: get(host.projects.projectsAtom).flatMap((project) =>
-              project.environmentId === environmentId
-                ? [
-                    {
-                      id: project.id,
-                      own: sizeOf(settings.projectSettingsOverrides[project.id]?.magicComposer),
-                    },
-                  ]
-                : [],
-            ),
+            projects: projects.map((project) => {
+              const key = names.get(project.id);
+              return {
+                id: project.id,
+                title: project.title,
+                ...(key && key !== project.id && ids.get(key) === project.id ? { key } : {}),
+                own: sizeOf(settings.projectSettingsOverrides[project.id]?.magicComposer),
+              };
+            }),
             threads: [...has, ...newest].map(({ id, title, projectId, magicComposerOverride }) => ({
               id,
               title,

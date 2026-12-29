@@ -677,6 +677,8 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     const excludeThreadId = options.excludeThreadId ?? null;
     const allowUserOverride = options.allowUserOverride === true;
     const target = input.target;
+    const origin = input.intent?.source === "agent" ? "agent" : input.intent?.creationSource;
+    const messageSource = origin ? `Message source: ${origin}.` : "";
     const versioned = input.intent !== undefined || input.dryRun === true;
     const identity =
       input.intent === undefined
@@ -851,6 +853,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       const allowedDestinations = limitsOf(steering);
       const routeBaseContext = {
         ...context,
+        messageSource,
         projects: context.projects.filter((project) =>
           explicitProject
             ? project.id === currentProjectId
@@ -1281,7 +1284,9 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       const asked = yield* askQuestions({
         text,
         place: questions.some(({ _tag }) => _tag === "choice")
-          ? yield* placeOf(currentShell, currentProjectId, previews)
+          ? [messageSource, yield* placeOf(currentShell, currentProjectId, previews)]
+              .filter(Boolean)
+              .join(" ")
           : "",
         questions,
         decide: (request) =>
@@ -1303,7 +1308,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       if (parts === undefined) return false;
       const written = yield* Effect.forEach(
         parts,
-        (part) => rewrite({ text: part.text, ask, selection }),
+        (part) => rewrite({ text: part.text, ask, selection, messageSource }),
         { concurrency: 4 },
       );
       if (written.includes(undefined)) return false;
@@ -1373,6 +1378,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           agentRunner
             .runStage({
               originalText: text,
+              messageSource,
               ...(input.intent?.entryPoint !== undefined
                 ? { entryPoint: input.intent.entryPoint }
                 : {}),

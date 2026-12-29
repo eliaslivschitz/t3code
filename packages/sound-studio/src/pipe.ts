@@ -925,10 +925,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     const { docs } = this.pipe;
     if (!docs?.clears) return undefined;
     if (this.gone) return "לא נמצא";
-    const title = this.docTitle,
-      computer = this.see.nameOf(docs.on?.(this.doc));
-    // A name that several computers use for a project says which one already.
-    return title && computer && !title.includes(computer) ? `${title} · ${computer}` : title;
+    return this.docTitle;
   }
   async openDoc({ id, env }: { id: string; env?: string | undefined } = { id: "" }, start?: Start) {
     this.doc = id;

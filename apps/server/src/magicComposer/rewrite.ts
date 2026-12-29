@@ -12,14 +12,16 @@ const MAX_CHARS = 100_000;
 
 interface RewriteInput {
   readonly text: string;
+  readonly messageSource?: string;
   /** What the owner wants changed. */
   readonly ask: string;
   readonly selection: ModelSelection;
 }
 
-const buildPrompt = ({ text, ask }: RewriteInput) =>
+const buildPrompt = ({ text, ask, messageSource }: RewriteInput) =>
   [
     "Rewrite the message between the markers. It will be sent to someone else in place of the original.",
+    ...(messageSource ? [messageSource] : []),
     "What to change:",
     ask.trim(),
     "",

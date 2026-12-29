@@ -91,6 +91,7 @@ export interface RouteContext {
   readonly includeWorkspaceChoice?: boolean;
   readonly requestKind?: "new" | "continuation" | "known-target" | "parent-report";
   readonly entryPoint?: MagicComposerEntryPoint;
+  readonly messageSource?: string;
   readonly hasAttachments?: boolean;
 }
 
@@ -409,6 +410,7 @@ function buildState(text: string, tasks: ReadonlyArray<DraftTask>, ctx: RouteCon
   for (const [title, body] of sections) {
     if (body.trim() !== "") lines.push(`${title}:`, body.trim(), "");
   }
+  if (ctx.messageSource) lines.push(ctx.messageSource, "");
   if (ctx.entryPoint !== undefined) lines.push(`Entry point: ${ctx.entryPoint}.`, "");
   if (ctx.requestKind !== undefined) lines.push(`Request kind: ${ctx.requestKind}.`, "");
   if (ctx.hasAttachments === true) lines.push("The draft includes attachments.", "");
