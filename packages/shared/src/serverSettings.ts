@@ -937,6 +937,8 @@ export function modelFavoriteChanges(
 }
 
 const CLEARABLE_MAGIC_COMPOSER_RULES: ReadonlySet<string> = new Set([
+  "shadowMode",
+  "skipShortFollowUpWords",
   "pipeline",
   "flow",
   "questions",

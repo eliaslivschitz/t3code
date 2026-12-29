@@ -307,6 +307,27 @@ export function MagicComposerHowItDecidesSection({
     new: gt`New thread`,
   };
   const isDrawn = mc.flow !== undefined;
+  const skipShortPresets = [3, 6, 10] as const;
+  const skipShortValue =
+    mc.skipShortFollowUpWords === undefined ? UNSET : String(mc.skipShortFollowUpWords);
+  const skipShortChoices = [
+    { value: UNSET, label: gt`Always check`, patch: { skipShortFollowUpWords: null } },
+    ...skipShortPresets.map((words) => ({
+      value: String(words),
+      label: gt`Up to ${{ count: words }} words`,
+      patch: { skipShortFollowUpWords: words },
+    })),
+    ...(mc.skipShortFollowUpWords !== undefined &&
+    !skipShortPresets.includes(mc.skipShortFollowUpWords as 3 | 6 | 10)
+      ? [
+          {
+            value: String(mc.skipShortFollowUpWords),
+            label: gt`Up to ${{ count: mc.skipShortFollowUpWords }} words`,
+            patch: { skipShortFollowUpWords: mc.skipShortFollowUpWords },
+          },
+        ]
+      : []),
+  ];
   const choiceRows: ReadonlyArray<{
     /** A drawn way says this itself. */
     readonly replaced?: true;
@@ -320,6 +341,14 @@ export function MagicComposerHowItDecidesSection({
       readonly patch: MagicComposerSettingsPatch;
     }>;
   }> = [
+    {
+      replaced: true,
+      search: "magic-composer-skip-short-follow-up",
+      label: gt`Skip short replies`,
+      description: gt`Send short replies in open threads straight here without checking.`,
+      value: skipShortValue,
+      choices: skipShortChoices,
+    },
     {
       replaced: true,
       search: "magic-composer-require-confirmation",

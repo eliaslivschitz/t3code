@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DecisionEngineError,
   type DecisionEngineDecideInput,
@@ -2839,6 +2839,117 @@ describe("scoped overrides (project and thread)", () => {
           })).magicComposer,
           false,
         );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+});
+
+describe("shadow mode and short follow-up skip", () => {
+  it.effect(
+    "evaluates Shadow Mode without blocking active off sends, records agreement and divergence, and skips when active is on",
+    () => {
+      const requests: DecisionEngineDecideInput[] = [];
+      let pickedDestination = "here";
+      const layer = makeTestLayer({
+        requests,
+        enabled: false,
+        newThreadEnabled: false,
+        answer: (input) => {
+          const answers: Record<string, DecisionEngineDecideResult["answers"][string]> = {};
+          for (const [key, question] of Object.entries(input.questions)) {
+            if (question.type !== "choice") continue;
+            const choice = key.startsWith("destination_")
+              ? pickedDestination in question.criteria
+                ? pickedDestination
+                : Object.keys(question.criteria)[0]!
+              : Object.keys(question.criteria)[0]!;
+            answers[key] = {
+              type: "choice",
+              choice,
+              probabilities: { [choice]: 0.9 },
+              confidence: 0.9,
+            };
+          }
+          return { engine: "jev", model: "jev-test", ms: 8, answers };
+        },
+      });
+      return Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const composer = yield* MagicComposer.MagicComposer;
+
+        // Shadow mode off records nothing.
+        yield* composer.evaluateShadow({
+          text: BUG_PROMPT,
+          target: { kind: "existing", threadId: CLINIC_THREAD, messageId: MessageId.make("m-off") },
+        });
+        assert.strictEqual((yield* composer.history({})).entries.length, 0);
+
+        yield* settings.updateSettings({ magicComposer: { shadowMode: true } });
+
+        // Existing thread agreement.
+        pickedDestination = "here";
+        yield* composer.evaluateShadow({
+          text: "Continue checking the patient booking API response.",
+          target: { kind: "existing", threadId: CLINIC_THREAD, messageId: MessageId.make("m-1") },
+        });
+        // Existing thread divergence.
+        pickedDestination = `new:${T3}`;
+        yield* composer.evaluateShadow({
+          text: BUG_PROMPT,
+          target: { kind: "existing", threadId: CLINIC_THREAD, messageId: MessageId.make("m-2") },
+        });
+        // New thread agreement (excludes newly launched thread from open candidates).
+        pickedDestination = `new:${CLINIC}`;
+        yield* composer.evaluateShadow({
+          text: "Add patient intake form validation in Clinic.",
+          target: { kind: "new", projectId: CLINIC, threadId: CLINIC_THREAD },
+        });
+
+        // Turning active existing-thread routing on suppresses duplicate shadow observations for existing threads.
+        yield* settings.updateSettings({ magicComposer: { enabled: true } });
+        const requestsBeforeActive = requests.length;
+        yield* composer.evaluateShadow({
+          text: BUG_PROMPT,
+          target: { kind: "existing", threadId: CLINIC_THREAD, messageId: MessageId.make("m-3") },
+        });
+        assert.strictEqual(requests.length, requestsBeforeActive);
+
+        const { entries } = yield* composer.history({});
+        assert.strictEqual(entries.length, 3);
+        assert.deepStrictEqual(
+          entries.map((entry) => [entry.targetKind, entry.shadow?.agreement]),
+          [
+            ["new", "agree"],
+            ["existing", "diverge"],
+            ["existing", "agree"],
+          ],
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "skips short replies on existing threads when skipShortFollowUpWords is set while still assessing new drafts",
+    () => {
+      const requests: DecisionEngineDecideInput[] = [];
+      const layer = makeTestLayer({
+        requests,
+        answer: choose({ destination_0: `new:${T3}`, model_0: "m1" }, 0.9),
+      });
+      return Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const composer = yield* MagicComposer.MagicComposer;
+
+        yield* settings.updateSettings({ magicComposer: { skipShortFollowUpWords: 6 } });
+        const shortReply = yield* composer.assess(existing("שלח גם הודעה קולית"));
+        assert.deepStrictEqual([shortReply.reason, requests.length], ["straight", 0]);
+
+        const shortDraft = yield* composer.assess({
+          text: "Fix sidebar bug",
+          target: { kind: "new", projectId: CLINIC },
+        });
+        assert.notStrictEqual(shortDraft.reason, "straight");
+        assert.isAbove(requests.length, 0);
       }).pipe(Effect.provide(layer));
     },
   );

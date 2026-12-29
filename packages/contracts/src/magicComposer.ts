@@ -83,6 +83,7 @@ const SavedDestinations = ForwardCompatibleArray(MagicComposerDestinationKind);
 const UndoMs = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: MAGIC_COMPOSER_MAX_UNDO_MS }),
 );
+const SkipShortFollowUpWords = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30 }));
 const RulesRevision = TrimmedNonEmptyString.check(
   Schema.isMaxLength(MAGIC_COMPOSER_RULES_REVISION_MAX_CHARS),
 );
@@ -338,6 +339,10 @@ export const DEFAULT_MAGIC_COMPOSER_SETTINGS = {
 const MagicComposerSettingsFields = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   newThreadEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Run dry-run routing in the background on real user sends without blocking or rerouting them. */
+  shadowMode: Schema.optionalKey(Schema.Boolean),
+  /** Skip Magic Composer on existing-thread replies with at most this many words. */
+  skipShortFollowUpWords: Schema.optionalKey(SkipShortFollowUpWords),
   detailLevel: DetailLevel.pipe(Schema.withDecodingDefault(Effect.succeed("compact"))),
   /** At or above this, a routing plan runs on its own behind an undo chip; below it, you confirm. */
   autoConfidence: Confidence.pipe(Schema.withDecodingDefault(Effect.succeed(0.85))),
@@ -374,6 +379,8 @@ const MagicComposerSettingsFields = Schema.Struct({
 const MagicComposerSettingsInput = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
   newThreadEnabled: Schema.optional(Schema.Boolean),
+  shadowMode: Schema.optionalKey(Schema.Boolean),
+  skipShortFollowUpWords: Schema.optionalKey(SkipShortFollowUpWords),
   detailLevel: Schema.optional(DetailLevel),
   splitMode: Schema.optional(Schema.String),
   /** Retired: one threshold now decides between confirming and routing on its own. */
@@ -417,6 +424,8 @@ export type MagicComposerSettings = typeof MagicComposerSettings.Type;
 export const MagicComposerSettingsPatch = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
   newThreadEnabled: Schema.optionalKey(Schema.Boolean),
+  shadowMode: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  skipShortFollowUpWords: Schema.optionalKey(Schema.NullOr(SkipShortFollowUpWords)),
   detailLevel: Schema.optionalKey(DetailLevel),
   autoConfidence: Schema.optionalKey(Confidence),
   instructions: Schema.optionalKey(Instructions),
@@ -1010,6 +1019,14 @@ export const MagicComposerHistoryTask = Schema.Struct({
 });
 export type MagicComposerHistoryTask = typeof MagicComposerHistoryTask.Type;
 
+/** Comparison between where the user actually sent a message and what Shadow Mode chose. */
+export const MagicComposerShadowComparison = Schema.Struct({
+  actualProjectId: ProjectId,
+  actualThreadId: Schema.optionalKey(ThreadId),
+  agreement: Schema.Literals(["agree", "diverge", "error"]),
+});
+export type MagicComposerShadowComparison = typeof MagicComposerShadowComparison.Type;
+
 /** Redacted assessment trace for settings inspection; never carries prompt text or secrets. */
 export const MagicComposerHistoryEntry = Schema.Struct({
   id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
@@ -1029,6 +1046,7 @@ export const MagicComposerHistoryEntry = Schema.Struct({
   decisions: Schema.optionalKey(Schema.Array(MagicComposerStageTrace)),
   questions: Schema.optionalKey(AnsweredQuestions),
   path: Schema.optionalKey(TakenPath),
+  shadow: Schema.optionalKey(MagicComposerShadowComparison),
 });
 export type MagicComposerHistoryEntry = typeof MagicComposerHistoryEntry.Type;
 

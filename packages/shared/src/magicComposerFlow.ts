@@ -69,6 +69,7 @@ export const MAGIC_COMPOSER_WAY_RULE_KEYS = [
   "onDependency",
   "autoConfidence",
   "requireConfirmation",
+  "skipShortFollowUpWords",
 ] as const;
 /** The rules that also say which way a message goes. */
 export type MagicComposerWayRules = Pick<
@@ -172,18 +173,33 @@ export function magicComposerFlow(
       : rules.onNoDecision === "continue" && rules.requireConfirmation !== true
         ? "straight"
         : "stay";
+  const skipShort =
+    rules.skipShortFollowUpWords !== undefined && rules.skipShortFollowUpWords > 0
+      ? step("check", { what: "short", words: rules.skipShortFollowUpWords })
+      : undefined;
   const fixed = (id: string): MagicComposerStep => ({ id, type: id, params: {} });
+  const extraEnds = [
+    ...(skipShort !== undefined || undecided === "straight" ? [fixed("straight")] : []),
+    ...(undecided === "stay" ? [fixed("stay")] : []),
+  ];
   return {
     nodes: [
       fixed("from-thread"),
       fixed("from-draft"),
       ...informing,
+      ...(skipShort === undefined ? [] : [skipShort]),
       ...way,
       fixed("send"),
-      ...(undecided === undefined ? [] : [fixed(undecided)]),
+      ...extraEnds,
     ],
     wires: [
-      { from: "from-thread", out: "out", to: "context", in: "in" },
+      ...(skipShort === undefined
+        ? [{ from: "from-thread", out: "out", to: "context", in: "in" }]
+        : [
+            { from: "from-thread", out: "out", to: skipShort.id, in: "in" },
+            { from: skipShort.id, out: "yes", to: "straight", in: "in" },
+            { from: skipShort.id, out: "no", to: "context", in: "in" },
+          ]),
       { from: "from-draft", out: "out", to: "context", in: "in" },
       ...informing.map(({ id }): Wire => ({ from: id, out: "know", to: "context", in: "know" })),
       ...way.map(({ id }, place): Wire => ({
@@ -250,7 +266,22 @@ export function magicComposerRules(
       ...(found?.type === type ? (found.params as Partial<MagicComposerStepRules[Type]>) : {}),
     };
   };
-  const context = way.after("from-thread");
+  const firstThread = way.after("from-thread");
+  let skipShortFollowUpWords: number | undefined;
+  let context = firstThread;
+  if (firstThread?.type === "check") {
+    const check = read(firstThread, "check");
+    if (
+      check.what !== "short" ||
+      check.words < 1 ||
+      check.words > 30 ||
+      way.after(firstThread.id, "yes")?.type !== "straight"
+    ) {
+      return undefined;
+    }
+    skipShortFollowUpWords = check.words;
+    context = way.after(firstThread.id, "no");
+  }
   if (context?.type !== "context") return undefined;
   read(context, "context");
   const informing = way.informing(context.id);
@@ -322,6 +353,7 @@ export function magicComposerRules(
     agentModelSelection: agents[0]?.model ?? null,
     autoConfidence: gate.sure,
     requireConfirmation: gate.always,
+    ...(skipShortFollowUpWords === undefined ? {} : { skipShortFollowUpWords }),
     ...(linked.onDependency === null ? {} : { onDependency: linked.onDependency }),
     ...(undecided === "stay"
       ? { onNoDecision: "hold" as const }

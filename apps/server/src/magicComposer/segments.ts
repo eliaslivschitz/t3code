@@ -51,7 +51,7 @@ const withRule = (instructions: string, rule: string) =>
 export const taskCountQuestion = (rule: string): DecisionChoiceQuestion => ({
   type: "choice",
   instructions: withRule(
-    "How many separate tasks does this message ask for? Separate tasks could be done by different people at the same time, because none of them needs the result of another. Investigating, fixing, testing and reporting on the same thing is one task, and so are steps that build on each other and a list of what one thing should have. Different goals are different tasks, even without punctuation.",
+    "How many separate tasks does this message ask for? Separate tasks could be done by different people at the same time, because none of them needs the result of another. Investigating, fixing, testing and reporting on the same thing is one task, and so are steps that build on each other, a list of what one thing should have, and short follow-ups or applying one action to multiple items or models on the same topic. Different goals are different tasks, even without punctuation.",
     rule,
   ),
   criteria: COUNTS,

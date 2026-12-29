@@ -913,6 +913,59 @@ export const HISTORY: Tab = {
         );
         void desk.shell.close();
       },
+      shadowTag = (e: Entry) =>
+        e.shadow === undefined
+          ? ""
+          : e.shadow.agreement === "agree"
+            ? "צל · התאים"
+            : e.shadow.agreement === "diverge"
+              ? "צל · היה מנתב אחרת"
+              : "צל · ללא החלטה",
+      actualPlace = (e: Entry) => {
+        if (e.shadow === undefined) return "";
+        const project = see.project(e.shadow.actualProjectId);
+        return e.targetKind === "existing" ? `נשלח לשיחה ב־${project}` : `שיחה חדשה ב־${project}`;
+      },
+      summaryOf = (entries: readonly Entry[]) => {
+        const shadow = entries.filter((e) => e.shadow !== undefined);
+        if (shadow.length === 0) return undefined;
+        const agreed = shadow.filter((e) => e.shadow!.agreement === "agree").length,
+          diverged = shadow.filter((e) => e.shadow!.agreement === "diverge").length,
+          errors = shadow.filter((e) => e.shadow!.agreement === "error").length,
+          answered = agreed + diverged,
+          latencies = shadow.map((e) => e.latencyMs).toSorted((a, b) => a - b),
+          mid = Math.floor(latencies.length / 2),
+          median =
+            latencies.length % 2 === 1
+              ? latencies[mid]!
+              : (latencies[mid - 1]! + latencies[mid]!) / 2;
+        return h(
+          "div",
+          { class: "story" },
+          h(
+            "p",
+            {},
+            h(
+              "strong",
+              {},
+              answered
+                ? `מצב צל · התאמה ${percent(agreed / answered)} (${agreed}/${answered})`
+                : `מצב צל · ${shadow.length} בדיקות`,
+            ),
+            h(
+              "small",
+              {},
+              [
+                diverged ? `${diverged} היו מנותבים אחרת` : "",
+                errors ? `${errors} ללא החלטה` : "",
+                `חציון ${seconds(median)}`,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            ),
+          ),
+        );
+      },
       row = (e: Entry) =>
         h(
           "button",
@@ -920,12 +973,19 @@ export const HISTORY: Tab = {
           h(
             "span",
             { class: "grow" },
-            h("strong", {}, verdict({ result: e, landings: landingsOf(e.tasks, see) })),
+            h(
+              "strong",
+              {},
+              [shadowTag(e), verdict({ result: e, landings: landingsOf(e.tasks, see) })]
+                .filter(Boolean)
+                .join(" · "),
+            ),
             h(
               "small",
               {},
               [
                 WHEN.format(new Date(e.recordedAt)),
+                actualPlace(e),
                 e.source === "agent" ? "סוכן שלח" : "",
                 seconds(e.latencyMs),
                 see.nameOf(e.env),
@@ -942,10 +1002,11 @@ export const HISTORY: Tab = {
               .flatMap(({ env, data }) => data.map((entry) => ({ ...entry, env })))
               .toSorted((a, b) => b.recordedAt.localeCompare(a.recordedAt))
               .slice(0, 50);
+            const summary = summaryOf(entries);
             fill(
               list,
               entries.length
-                ? entries.map(row)
+                ? [...(summary ? [summary] : []), ...entries.map(row)]
                 : h("p", { class: "empty" }, "עוד לא נבדקה כאן אף הודעה"),
             );
           },

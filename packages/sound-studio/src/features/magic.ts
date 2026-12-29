@@ -96,7 +96,15 @@ const edgeDefs = (): readonly NodeDef[] => {
       inputs: [sample],
       outputs: [on()],
       power: "on",
-      fields: [{ id: "on", type: "toggle", label: "לבדוק לאן לשלוח", value: false }],
+      fields: [
+        { id: "on", type: "toggle", label: "לבדוק לאן לשלוח", value: false },
+        {
+          id: "shadow",
+          type: "toggle",
+          label: "מצב צל (בדיקה ברקע בלי לעצור שליחה)",
+          value: false,
+        },
+      ],
     }),
     card({
       type: "from-draft",
@@ -207,6 +215,7 @@ const edgeDefs = (): readonly NodeDef[] => {
 /** The settings that hold for every message, whichever way it takes. */
 const BINDS = [
   bind("from-thread", "on", at("enabled")),
+  optional("from-thread", "shadow", at("shadowMode"), false),
   bind("from-draft", "on", at("newThreadEnabled")),
   bind(
     "send",
@@ -444,7 +453,8 @@ function warningsOf(values: Values, graph: Graph, flow: MagicComposerFlow, see: 
     starts = STARTS.filter((_, i) => get(i ? "newThreadEnabled" : "enabled") === true),
     here = reached(flow, STARTS),
     next = (id: string, port = "out") => flow.wires.some((w) => w.from === id && w.out === port);
-  if (!starts.length) warn("from-thread", "הודעות נשלחות כרגיל, בלי בדיקה");
+  if (!starts.length && get("shadowMode") !== true)
+    warn("from-thread", "הודעות נשלחות כרגיל, בלי בדיקה");
   for (const id of starts) if (!next(id)) warn(id, "הדרך לא ממשיכה מכאן, אז ההודעות נשלחות כרגיל");
   const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type])),
     informed = reached(
@@ -621,8 +631,17 @@ export const magic: Pipe = {
       case TRIAL:
         return "טקסט · שיחה · פרויקט";
       case "from-thread":
+        return params.on === true
+          ? "עוברת את הדרך הזאת"
+          : params.shadow === true
+            ? "מצב צל (בדיקה ברקע)"
+            : "נשלחת כרגיל";
       case "from-draft":
-        return params.on === true ? "עוברת את הדרך הזאת" : "נשלחת כרגיל";
+        return params.on === true
+          ? "עוברת את הדרך הזאת"
+          : desk.board.node("from-thread")?.params.shadow === true
+            ? "מצב צל (בדיקה ברקע)"
+            : "נשלחת כרגיל";
       case "projects":
         return (params.list as readonly string[]).length
           ? undefined
@@ -643,7 +662,9 @@ export const magic: Pipe = {
   },
   headline: (values) => {
     const on = [values[at("enabled")], values[at("newThreadEnabled")]].filter((v) => v === true);
-    return on.length === 2 ? "פועל" : on.length ? "פועל חלקית" : "כבוי";
+    if (on.length === 2) return "פועל";
+    if (on.length === 1) return values[at("shadowMode")] === true ? "חלקי + צל" : "פועל חלקית";
+    return values[at("shadowMode")] === true ? "מצב צל" : "כבוי";
   },
   presets(desk) {
     const { steps } = desk.see.get("magic.engine") ?? {},

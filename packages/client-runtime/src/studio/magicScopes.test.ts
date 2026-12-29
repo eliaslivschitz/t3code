@@ -17,7 +17,7 @@ const ON = "magicComposer.enabled",
   UNDO = "magicComposer.undoMs",
   decodeSettings = Schema.decodeSync(ServerSettings);
 
-function setup(able = true) {
+function setup(able = true, projectSync = true) {
   const environmentId = EnvironmentId.make("computer"),
     registry = AtomRegistry.make(),
     settings = Atom.make(
@@ -47,14 +47,39 @@ function setup(able = true) {
               environmentId,
               {
                 serverConfig: {
-                  environment: { capabilities: able ? { magicComposerScopes: true } : {} },
+                  environment: {
+                    capabilities: able
+                      ? {
+                          magicComposerScopes: true,
+                          ...(projectSync ? { magicComposerProjectSync: true } : {}),
+                        }
+                      : {},
+                  },
                 },
               },
             ],
           ]),
         ),
       },
-      projects: { projectsAtom: Atom.make([{ environmentId, id: "app", title: "App" }]) },
+      projects: {
+        projectsAtom: Atom.make([
+          {
+            environmentId,
+            id: "app",
+            title: "App",
+            workspaceRoot: "/pc/app",
+            repositoryIdentity: {
+              canonicalKey: "github.com/me/app",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "https://github.com/me/app.git",
+              },
+              rootPath: "/pc/app",
+            },
+          },
+        ]),
+      },
       threads: {
         threadShellsAtom: threads,
         commands: {
@@ -161,5 +186,13 @@ describe("Magic Composer rules of one project or chat", () => {
     expect(setup().hear("magic.rules", { about: "thread:gone", paths: ["own", "name"] })).toEqual([
       { own: null, name: null },
     ]);
+    const syncedScopes = setup(true, true).hear("magic.scopes", null).at(-1) as {
+      projects: Array<{ id: string; key?: string }>;
+    };
+    expect(syncedScopes.projects[0]?.key).toBe("repository:github.com/me/app");
+    const legacyScopes = setup(true, false).hear("magic.scopes", null).at(-1) as {
+      projects: Array<{ id: string; key?: string }>;
+    };
+    expect(legacyScopes.projects[0]?.key).toBeUndefined();
   });
 });

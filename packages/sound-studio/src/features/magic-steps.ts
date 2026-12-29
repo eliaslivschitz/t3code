@@ -543,6 +543,7 @@ const RULES = [
   "onDependency",
   "autoConfidence",
   "requireConfirmation",
+  "skipShortFollowUpWords",
 ] as const satisfies readonly (keyof MagicComposerWayRules)[];
 export const WAY_PATHS = [...RULES, "flow"].map((key) => PREFIX + key);
 /** The saved rules, without those that are not set. */

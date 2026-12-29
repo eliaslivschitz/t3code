@@ -330,7 +330,10 @@ function describeDestination(
 ): string {
   switch (destination._tag) {
     case "here":
-      return `Current thread "${ctx.currentThread?.title ?? ""}".`;
+      return clip(
+        `Keep in current thread "${ctx.currentThread?.title ?? ""}" (DEFAULT unless the prompt explicitly switches to an unrelated topic or project).`,
+        CRITERION_CHARS,
+      );
     case "fork":
       return `Fork of the current thread in ${projectTitle(destination.projectId)}.`;
     case "sideChat":
@@ -382,7 +385,7 @@ function buildState(text: string, tasks: ReadonlyArray<DraftTask>, ctx: RouteCon
   }
   if (ctx.currentThread !== null) {
     lines.push(
-      `It is being sent from the thread "${ctx.currentThread.title}" in project ${current?.title ?? ""}.`,
+      `It is a reply inside the open thread "${ctx.currentThread.title}" in project ${current?.title ?? ""}. Messages sent inside an open thread belong in "here" by default unless clearly switching to an unrelated topic, another open thread, or another project.`,
       ctx.currentThread.preview ? `That thread's latest message: ${ctx.currentThread.preview}` : "",
       "",
     );
@@ -446,7 +449,10 @@ export function buildRoutePlan(
     if (picks !== "model" && destinations.size >= 2) {
       questions[`destination_${index}`] = {
         type: "choice",
-        instructions: `Where should ${about} go?`,
+        instructions:
+          ctx.currentThread !== null
+            ? `Where should ${about} go? Keep in "here" unless it clearly asks for an unrelated thread or project.`
+            : `Where should ${about} go?`,
         criteria: destinationCriteria,
       };
     }

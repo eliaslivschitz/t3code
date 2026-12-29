@@ -80,7 +80,29 @@ export function MagicComposerDecisionSections(props: {
       ],
     );
 
+  const skipShortPresets = [3, 6, 10] as const;
   const rows: readonly ChoiceRow[] = [
+    {
+      replaced: true,
+      title: gt`Skip short replies`,
+      detail:
+        mc.skipShortFollowUpWords === undefined
+          ? gt`Always check`
+          : gt`Up to ${{ count: mc.skipShortFollowUpWords }} words`,
+      description: gt`Send short replies in open threads straight here without checking.`,
+      choices: [
+        {
+          label: gt`Always check`,
+          selected: mc.skipShortFollowUpWords === undefined,
+          patch: { skipShortFollowUpWords: null },
+        },
+        ...skipShortPresets.map((words) => ({
+          label: gt`Up to ${{ count: words }} words`,
+          selected: mc.skipShortFollowUpWords === words,
+          patch: { skipShortFollowUpWords: words },
+        })),
+      ],
+    },
     {
       replaced: true,
       title: gt`Fast agent model`,

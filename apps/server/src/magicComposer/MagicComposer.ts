@@ -16,6 +16,7 @@ import {
   type MagicComposerCandidateResult,
   type MagicComposerAssessInput,
   type MagicComposerAssessResult,
+  type MagicComposerCreationSource,
   type MagicComposerDeliverInput,
   type MagicComposerDeliverResult,
   type MagicComposerDraftFill,
@@ -32,6 +33,7 @@ import {
   type MagicComposerRun,
   type MagicComposerSegment,
   type MagicComposerSettings,
+  type MagicComposerShadowComparison,
   type MagicComposerStepRules,
 } from "@t3tools/contracts/magicComposer";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -76,6 +78,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -232,6 +235,62 @@ function draftFillFor(
   return Object.keys(fill).length > 0 ? fill : undefined;
 }
 
+export interface MagicComposerShadowObservation {
+  readonly text: string;
+  readonly target:
+    | {
+        readonly kind: "existing";
+        readonly threadId: ThreadId;
+        readonly messageId: MessageId;
+      }
+    | {
+        readonly kind: "new";
+        readonly projectId: ProjectId;
+        readonly threadId: ThreadId;
+      };
+  readonly creationSource?: MagicComposerCreationSource;
+  readonly hasAttachments?: boolean;
+}
+
+const SHADOW_QUEUE_CAPACITY = 8;
+const SHADOW_ERROR_REASONS: ReadonlySet<string> = new Set([
+  "not_configured",
+  "timeout_or_error",
+  "invalid_answer",
+  "no_viable_destination",
+  "no_project",
+  "rule_violation",
+  "dead_end",
+  "kept",
+]);
+
+function classifyShadowAgreement(
+  target: MagicComposerShadowObservation["target"],
+  result: MagicComposerAssessResult,
+): MagicComposerShadowComparison["agreement"] {
+  if (
+    result.disposition === "hold" ||
+    (result.reason !== undefined && SHADOW_ERROR_REASONS.has(result.reason))
+  ) {
+    return "error";
+  }
+  const tasks = result.tasks ?? [];
+  if (target.kind === "existing") {
+    if (tasks.length === 0) return "agree";
+    return tasks.length === 1 && tasks[0]?.destination._tag === "here" ? "agree" : "diverge";
+  }
+  if (tasks.length === 0) {
+    return result.fill?.projectId !== undefined && result.fill.projectId !== target.projectId
+      ? "diverge"
+      : "agree";
+  }
+  if (tasks.length !== 1) return "diverge";
+  const destination = tasks[0]!.destination;
+  return destination._tag === "new" && destination.projectId === target.projectId
+    ? "agree"
+    : "diverge";
+}
+
 export class MagicComposer extends Context.Service<
   MagicComposer,
   {
@@ -262,6 +321,10 @@ export class MagicComposer extends Context.Service<
       readonly providerInstanceId?: ProviderInstanceId;
       readonly driverKind?: ProviderDriverKind;
     }) => Effect.Effect<ModelSelection | undefined>;
+    /** Enqueues a non-blocking background Shadow Mode evaluation of a real user send. */
+    readonly observeShadow: (observation: MagicComposerShadowObservation) => Effect.Effect<void>;
+    /** Runs one Shadow Mode observation to completion; used by the background queue and tests. */
+    readonly evaluateShadow: (observation: MagicComposerShadowObservation) => Effect.Effect<void>;
     /**
      * Replays the opening message of recent user-started threads in `projectId` and its system
      * projects as a draft written in `projectId`, and checks each lands in its real project.
@@ -356,10 +419,10 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     input: MagicComposerAssessInput,
     result: MagicComposerAssessResult,
     settings: ServerSettingsValue | null,
+    shadow?: MagicComposerShadowComparison,
   ): Effect.Effect<void> => {
     if (
-      input.intent === undefined ||
-      input.dryRun === true ||
+      (shadow === undefined && (input.intent === undefined || input.dryRun === true)) ||
       result.reason === "disabled" ||
       result.reason === "short_text"
     ) {
@@ -368,11 +431,12 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     return Clock.currentTimeMillis.pipe(
       Effect.flatMap((nowMs) => {
         historySequence += 1;
+        const source = input.intent?.source ?? (shadow === undefined ? undefined : "user");
         const entry: MagicComposerHistoryEntry = {
           id: `${nowMs}-${historySequence}`,
           recordedAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
           targetKind: input.target.kind,
-          ...(input.intent?.source !== undefined ? { source: input.intent.source } : {}),
+          ...(source !== undefined ? { source } : {}),
           outcome: result.outcome,
           ...(result.disposition !== undefined ? { disposition: result.disposition } : {}),
           ...(result.reason !== undefined ? { reason: result.reason } : {}),
@@ -385,6 +449,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           ...(result.path !== undefined ? { path: result.path } : {}),
           taskCount: result.tasks?.length ?? result.segments.length,
           ...(result.questions !== undefined ? { questions: result.questions } : {}),
+          ...(shadow !== undefined ? { shadow } : {}),
           tasks: (result.tasks ?? []).map((task) => ({
             id: task.id,
             destination: task.destination,
@@ -500,6 +565,31 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       }),
     );
 
+  const previewBefore = Effect.fnUntraced(function* (
+    shell: OrchestrationV2ThreadShell,
+    previews: boolean,
+    excludeMessageId: MessageId | null,
+  ) {
+    if (!previews) return "";
+    if (excludeMessageId === null || shell.latestVisibleMessage?.id !== excludeMessageId) {
+      return previewOf(shell.latestVisibleMessage?.text);
+    }
+    const records = yield* threadManagement
+      .getThreadRecords(shell.id, ["messages"])
+      .pipe(Effect.orElseSucceed(() => null));
+    if (records === null) return "";
+    const prior = records.messages
+      .filter(
+        (message) =>
+          message.id !== excludeMessageId &&
+          (message.role === "user" || message.role === "assistant") &&
+          message.text.trim() !== "",
+      )
+      .toSorted((a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt))
+      .at(0);
+    return previewOf(prior?.text);
+  });
+
   const gatherContext = Effect.fn("MagicComposer.gatherContext")(function* (input: {
     readonly text: string;
     readonly currentProjectId: ProjectId;
@@ -513,6 +603,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     /** The switch for memory as a whole. Off, a recall answers with nothing. */
     readonly memoryEnabled: boolean;
     readonly excludeThreadId: ThreadId | null;
+    readonly excludeMessageId: MessageId | null;
   }) {
     const { known } = input;
     const systemProjectIds = yield* systemProjectsHere(known.projects, input.allowedDestinations);
@@ -581,8 +672,16 @@ const make = Effect.fn("MagicComposer.make")(function* () {
             },
           ];
     });
+    const currentThread: RouteThread | null =
+      currentShell === null
+        ? null
+        : {
+            id: currentShell.id,
+            title: currentShell.title,
+            preview: yield* previewBefore(currentShell, known.previews, input.excludeMessageId),
+          };
     const context: RouteContext = {
-      currentThread: currentShell === null ? null : toRouteThread(known.previews)(currentShell),
+      currentThread,
       allowSideChat:
         currentShell !== null &&
         !currentShell.lineage.sideChat &&
@@ -610,13 +709,14 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     thread: OrchestrationV2ThreadShell | null,
     projectId: ProjectId,
     previews: boolean,
+    excludeMessageId: MessageId | null = null,
   ) {
     const project = yield* projectService
       .getShell(projectId)
       .pipe(Effect.orElseSucceed(() => Option.none()));
     const inside = Option.isSome(project) ? ` in the project "${project.value.title}"` : "";
     if (thread === null) return `It opens a new conversation${inside}.`;
-    const latest = previews ? previewOf(thread.latestVisibleMessage?.text) : "";
+    const latest = yield* previewBefore(thread, previews, excludeMessageId);
     return `It is written in the conversation "${thread.title}"${inside}.${latest === "" ? "" : ` The latest message there: ${latest}`}`;
   });
 
@@ -665,6 +765,9 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       readonly run: RunRecorder;
       readonly startedAt: number;
       readonly excludeThreadId?: ThreadId;
+      readonly excludeMessageId?: MessageId;
+      readonly creationSource?: MagicComposerCreationSource;
+      readonly hasAttachments?: boolean;
       readonly allowUserOverride?: boolean;
       readonly agentCallerThreadId?: ThreadId;
       readonly modelFilter?: {
@@ -675,9 +778,13 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   ) {
     const { settings, run, startedAt, agentCallerThreadId, modelFilter } = options;
     const excludeThreadId = options.excludeThreadId ?? null;
+    const excludeMessageId = options.excludeMessageId ?? null;
     const allowUserOverride = options.allowUserOverride === true;
     const target = input.target;
-    const origin = input.intent?.source === "agent" ? "agent" : input.intent?.creationSource;
+    const origin =
+      input.intent?.source === "agent"
+        ? "agent"
+        : (input.intent?.creationSource ?? options.creationSource);
     const messageSource = origin ? `Message source: ${origin}.` : "";
     const versioned = input.intent !== undefined || input.dryRun === true;
     const identity =
@@ -875,7 +982,9 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           ? { requestKind: input.intent.requestKind }
           : {}),
         ...(input.intent?.entryPoint !== undefined ? { entryPoint: input.intent.entryPoint } : {}),
-        ...(input.intent?.hasAttachments === true ? { hasAttachments: true as const } : {}),
+        ...(input.intent?.hasAttachments === true || options.hasAttachments === true
+          ? { hasAttachments: true as const }
+          : {}),
       };
       if (explicitProject && routeBaseContext.projects.length === 0) {
         return { _tag: "no_project" as const };
@@ -1136,6 +1245,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         alsoProjectIds: way.projects,
         memoryEnabled: settings?.enableContinuityMemory === true,
         excludeThreadId,
+        excludeMessageId,
       }).pipe(Effect.forkScoped({ startImmediately: true }));
     let gathering: Effect.Success<ReturnType<typeof gather>> | undefined;
     let context: GatheredContext | undefined;
@@ -1284,7 +1394,10 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       const asked = yield* askQuestions({
         text,
         place: questions.some(({ _tag }) => _tag === "choice")
-          ? [messageSource, yield* placeOf(currentShell, currentProjectId, previews)]
+          ? [
+              messageSource,
+              yield* placeOf(currentShell, currentProjectId, previews, excludeMessageId),
+            ]
               .filter(Boolean)
               .join(" ")
           : "",
@@ -1676,6 +1789,78 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     return yield* undecided("dead_end", "hold");
   }, Effect.scoped);
 
+  const evaluateShadow = Effect.fn("MagicComposer.evaluateShadow")(function* (
+    observation: MagicComposerShadowObservation,
+  ) {
+    if (shouldSkipMagicAssess(observation.text, observation.target.kind)) return;
+    const saved = yield* readSettings;
+    const assessTarget: MagicComposerAssessInput["target"] =
+      observation.target.kind === "existing"
+        ? { kind: "existing", threadId: observation.target.threadId }
+        : { kind: "new", projectId: observation.target.projectId };
+    const settings = yield* resolveSettingsForScope(saved, {
+      target: assessTarget,
+      ...(observation.target.kind === "new" ? { projectId: observation.target.projectId } : {}),
+    });
+    if (
+      settings === null ||
+      settings.magicComposer.shadowMode !== true ||
+      isMagicComposerOn(settings.magicComposer, observation.target.kind)
+    ) {
+      return;
+    }
+    let actualProjectId: ProjectId;
+    if (observation.target.kind === "existing") {
+      const shell = yield* threadManagement
+        .getThreadShell(observation.target.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (shell === null || !isRoutableThread(shell)) return;
+      actualProjectId = shell.projectId;
+    } else {
+      actualProjectId = observation.target.projectId;
+    }
+    const assessInput: MagicComposerAssessInput = {
+      text: observation.text,
+      target: assessTarget,
+      dryRun: true,
+    };
+    const result = yield* route(assessInput, {
+      settings,
+      run: unwatchedRun,
+      startedAt: yield* Clock.currentTimeMillis,
+      ...(observation.target.kind === "new"
+        ? { excludeThreadId: observation.target.threadId }
+        : { excludeMessageId: observation.target.messageId }),
+      ...(observation.creationSource === undefined
+        ? {}
+        : { creationSource: observation.creationSource }),
+      ...(observation.hasAttachments === true ? { hasAttachments: true as const } : {}),
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    if (result === undefined) return;
+    const agreement = classifyShadowAgreement(observation.target, result);
+    yield* recordHistory(assessInput, result, settings, {
+      actualProjectId,
+      actualThreadId: observation.target.threadId,
+      agreement,
+    });
+  });
+
+  const shadowQueue = yield* Effect.acquireRelease(
+    Queue.dropping<MagicComposerShadowObservation>(SHADOW_QUEUE_CAPACITY),
+    (queue) => Queue.shutdown(queue),
+  );
+  yield* Effect.forever(
+    Queue.take(shadowQueue).pipe(
+      Effect.flatMap((observation) =>
+        evaluateShadow(observation).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("MagicComposer: shadow observation failed", cause),
+          ),
+        ),
+      ),
+    ),
+  ).pipe(Effect.forkScoped);
+
   return MagicComposer.of({
     assess: Effect.fn("MagicComposer.assess")(function* (input, caller) {
       const intent = input.intent;
@@ -1920,6 +2105,10 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         result.modelRanking?.[0]?.modelSelection
       );
     }),
+    observeShadow: Effect.fn("MagicComposer.observeShadow")((observation) =>
+      Queue.offer(shadowQueue, observation).pipe(Effect.asVoid),
+    ),
+    evaluateShadow,
     backtest: Effect.fn("MagicComposer.backtest")(function* (input) {
       const saved = yield* settingsService.getSettings.pipe(
         Effect.tapError((cause) => Effect.logWarning("MagicComposer: replaced a failure", cause)),

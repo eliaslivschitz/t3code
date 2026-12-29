@@ -3323,6 +3323,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const magicComposer = yield* Effect.serviceOption(MagicComposer.MagicComposer);
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
         return Effect.all(
@@ -3385,9 +3386,33 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   ),
                 )
                 .pipe(
-                  Effect.tap((result) =>
-                    result.replayed ? Effect.void : recordClientCommandAnalytics(command),
-                  ),
+                  Effect.tap((result) => {
+                    if (result.replayed) return Effect.void;
+                    const observe =
+                      command.type === "message.dispatch" &&
+                      Option.isSome(magicComposer) &&
+                      command.text.trim().length > 0
+                        ? Effect.suspend(() =>
+                            magicComposer.value.observeShadow({
+                              text: command.text,
+                              target: {
+                                kind: "existing",
+                                threadId: command.threadId,
+                                messageId: command.messageId,
+                              },
+                              creationSource:
+                                command.creationSource === "mobile" ? "mobile" : "web",
+                              ...(command.attachments !== undefined &&
+                              command.attachments.length > 0
+                                ? { hasAttachments: true as const }
+                                : {}),
+                            }),
+                          ).pipe(Effect.ignoreCause)
+                        : Effect.void;
+                    return Effect.all([recordClientCommandAnalytics(command), observe], {
+                      discard: true,
+                    });
+                  }),
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;
@@ -3581,6 +3606,7 @@ const layerWsRpc = (
         const currentSessionId = currentSession.sessionId;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const magicComposer = yield* Effect.serviceOption(MagicComposer.MagicComposer);
         const intakeContext = yield* Effect.context<
           | ThreadManagementService.ThreadManagementService
           | ThreadLaunchService.ThreadLaunchService
@@ -4096,23 +4122,43 @@ const layerWsRpc = (
                   )
                   .pipe(
                     // A resumed launch is a retry of one already counted.
-                    Effect.tap((result) =>
-                      result.resumed
-                        ? Effect.void
-                        : analytics
-                            .record("client.thread.started", {
-                              ...originProps,
-                              workspaceStrategy: input.workspaceStrategy.type,
-                            })
-                            .pipe(
-                              Effect.andThen(
-                                input.initialMessage === undefined
-                                  ? Effect.void
-                                  : analytics.record("client.turn.requested", originProps),
-                              ),
-                              Effect.ignore,
-                            ),
-                    ),
+                    Effect.tap((result) => {
+                      if (result.resumed) return Effect.void;
+                      const observe =
+                        input.initialMessage !== undefined &&
+                        Option.isSome(magicComposer) &&
+                        input.initialMessage.text.trim().length > 0
+                          ? Effect.suspend(() =>
+                              magicComposer.value.observeShadow({
+                                text: input.initialMessage!.text,
+                                target: {
+                                  kind: "new",
+                                  projectId: input.projectId,
+                                  threadId: result.projection.thread.id,
+                                },
+                                creationSource:
+                                  input.creationSource === "mobile" ? "mobile" : "web",
+                                ...(input.initialMessage!.attachments.length > 0
+                                  ? { hasAttachments: true as const }
+                                  : {}),
+                              }),
+                            ).pipe(Effect.ignoreCause)
+                          : Effect.void;
+                      return analytics
+                        .record("client.thread.started", {
+                          ...originProps,
+                          workspaceStrategy: input.workspaceStrategy.type,
+                        })
+                        .pipe(
+                          Effect.andThen(
+                            input.initialMessage === undefined
+                              ? Effect.void
+                              : analytics.record("client.turn.requested", originProps),
+                          ),
+                          Effect.ignore,
+                          Effect.andThen(observe),
+                        );
+                    }),
                     Effect.map((result) => ({
                       ...result,
                       projection: projectThreadProjectionForWire(result.projection),

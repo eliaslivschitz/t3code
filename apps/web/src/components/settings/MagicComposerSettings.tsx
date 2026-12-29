@@ -15,6 +15,7 @@ import {
   hasDecisionEngineKey,
   loadMagicComposerHistory,
   magicComposerTestProjects,
+  summarizeMagicComposerShadow,
 } from "@t3tools/client-runtime/state/magic-composer-sync";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import { Link } from "@tanstack/react-router";
@@ -551,7 +552,13 @@ function TryItSection({
   );
 }
 
-function HistoryTaskLine({ task }: { readonly task: MagicComposerHistoryEntry["tasks"][number] }) {
+function HistoryTaskLine({
+  task,
+  projectName,
+}: {
+  readonly task: MagicComposerHistoryEntry["tasks"][number];
+  readonly projectName: (projectId: string) => string;
+}) {
   const gt = useGT();
   const destination = task.destination;
   const where =
@@ -563,7 +570,7 @@ function HistoryTaskLine({ task }: { readonly task: MagicComposerHistoryEntry["t
           ? gt`Side chat`
           : destination._tag === "fork"
             ? gt`Fork current thread`
-            : gt`New thread`;
+            : gt`New thread in ${{ project: projectName(destination.projectId) }}`;
   return (
     <li className="break-words">
       <span className="font-medium text-foreground">{where}</span>
@@ -583,8 +590,11 @@ function HistorySection({ machineIds }: { readonly machineIds: ReadonlyArray<Env
   const m = useMessages();
   const searchableSetting = useSearchableSetting();
   const machineLabel = useMachineLabel();
+  const projects = useProjects();
+  const shells = useVisibleThreadShells();
   const runHistory = useAtomCommand(magicComposerEnvironment.history, { reportFailure: false });
   const [loading, setLoading] = useState(false);
+  const [filter, setFilter] = useState<"all" | "shadow" | "active">("all");
   const [history, setHistory] = useState<Awaited<
     ReturnType<typeof loadMagicComposerHistory>
   > | null>(null);
@@ -597,13 +607,30 @@ function HistorySection({ machineIds }: { readonly machineIds: ReadonlyArray<Env
       .finally(() => setLoading(false));
   };
 
+  const projectName = (environmentId: EnvironmentId, projectId: string) =>
+    projects.find((project) => project.environmentId === environmentId && project.id === projectId)
+      ?.title ?? projectId;
+  const threadName = (environmentId: EnvironmentId, threadId: string) =>
+    shells.find((shell) => shell.environmentId === environmentId && shell.id === threadId)?.title;
+
+  const allDecisions = history?.decisions ?? [];
+  const shadowSummary = summarizeMagicComposerShadow(allDecisions.map(({ entry }) => entry));
+  const hasActive = allDecisions.some(({ entry }) => entry.shadow === undefined);
+  const filteredDecisions = allDecisions.filter(({ entry }) =>
+    filter === "shadow"
+      ? entry.shadow !== undefined
+      : filter === "active"
+        ? entry.shadow === undefined
+        : true,
+  );
+
   return (
     <SettingsSection id="magic-composer-history" title={gt`Routing history`}>
       <SettingsRow
         serverScoped
         settingKeys={["magicComposer"]}
         {...searchableSetting("magic-composer-history")}
-        description={gt`Recent Magic Composer decisions, without prompt text. Load them when you want to inspect a route.`}
+        description={gt`Recent Magic Composer and Shadow Mode decisions, without prompt text. Load them to compare routes.`}
         control={
           <Button size="xs" disabled={machineIds.length === 0 || loading} onClick={handleLoad}>
             {loading ? <T>Loading…</T> : history ? <T>Refresh</T> : <T>Load</T>}
@@ -611,47 +638,129 @@ function HistorySection({ machineIds }: { readonly machineIds: ReadonlyArray<Env
         }
       />
       {history ? (
-        <div className="space-y-2 px-4 py-3">
+        <div className="space-y-2.5 px-4 py-3">
           {history.failures.map(({ environmentId, cause }) => (
             <p key={environmentId} className="text-xs text-destructive">
               {`${machineLabel(environmentId)}: ${formatErrorMessage(cause)}`}
             </p>
           ))}
-          {history.decisions.length === 0 ? (
+          {shadowSummary.total > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs">
+              <div className="space-y-0.5">
+                <p className="font-medium text-foreground">
+                  {shadowSummary.agreementRate === null
+                    ? gt`Shadow mode · ${{ count: shadowSummary.total }} checks`
+                    : gt`Shadow agreement: ${{ percent: Math.round(shadowSummary.agreementRate * 100) }}% (${{ agreed: shadowSummary.agreed }}/${{ answered: shadowSummary.agreed + shadowSummary.diverged }})`}
+                </p>
+                <p className="text-2xs text-muted-foreground tabular-nums">
+                  {gt`${{ diverged: shadowSummary.diverged }} would reroute`}
+                  {shadowSummary.errors > 0
+                    ? ` · ${gt`${{ errors: shadowSummary.errors }} no decision`}`
+                    : ""}
+                  {shadowSummary.multiTaskCount > 0
+                    ? ` · ${gt`${{ count: shadowSummary.multiTaskCount }} split`}`
+                    : ""}
+                  {shadowSummary.medianLatencyMs !== null
+                    ? ` · ${gt`Median ${{ ms: shadowSummary.medianLatencyMs }} ms`}`
+                    : ""}
+                </p>
+              </div>
+              {hasActive ? (
+                <ToggleGroup
+                  aria-label={gt`Filter history entries`}
+                  value={[filter]}
+                  onValueChange={(next) => {
+                    const value = next[0];
+                    if (value === "all" || value === "shadow" || value === "active") {
+                      setFilter(value);
+                    }
+                  }}
+                >
+                  <Toggle value="all">
+                    <T>All</T>
+                  </Toggle>
+                  <Toggle value="shadow">
+                    <T>Shadow</T>
+                  </Toggle>
+                  <Toggle value="active">
+                    <T>Active</T>
+                  </Toggle>
+                </ToggleGroup>
+              ) : null}
+            </div>
+          ) : null}
+          {filteredDecisions.length === 0 ? (
             <p className="text-xs text-muted-foreground">{gt`No recent routing decisions.`}</p>
           ) : (
             <ul className="space-y-2">
-              {history.decisions.map(({ environmentId, entry }) => (
-                <li
-                  key={`${environmentId}:${entry.id}`}
-                  className="space-y-1 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs"
-                >
-                  <p className="font-medium text-foreground">
-                    {new Date(entry.recordedAt).toLocaleString()} · {entry.targetKind}
-                    {entry.source ? ` · ${entry.source}` : ""}
-                    {` · ${entry.disposition ?? entry.outcome}`}
-                    {machineIds.length > 1 ? ` · ${machineLabel(environmentId)}` : ""}
-                  </p>
-                  <p className="text-muted-foreground tabular-nums">
-                    {entry.reason === undefined ? "" : magicComposerReason(entry.reason, m)}
-                    {formatLatencyMs(entry.latencyMs)}
-                    {shortRevision(entry.rulesRevision)
-                      ? ` · ${shortRevision(entry.rulesRevision)}`
-                      : ""}
-                    {entry.confidence !== undefined
-                      ? ` · ${Math.round(entry.confidence * 100)}%`
-                      : ""}
-                  </p>
-                  <DecisionTraceList decisions={entry.decisions} />
-                  {entry.tasks.length > 0 ? (
-                    <ul className="space-y-0.5">
-                      {entry.tasks.map((task) => (
-                        <HistoryTaskLine key={task.id} task={task} />
-                      ))}
-                    </ul>
-                  ) : null}
-                </li>
-              ))}
+              {filteredDecisions.map(({ environmentId, entry }) => {
+                const shadow = entry.shadow;
+                const actualLabel =
+                  shadow === undefined
+                    ? null
+                    : entry.targetKind === "existing"
+                      ? gt`${{ thread: (shadow.actualThreadId ? threadName(environmentId, shadow.actualThreadId) : undefined) ?? gt`This thread` }} (${{ project: projectName(environmentId, shadow.actualProjectId) }})`
+                      : gt`New thread in ${{ project: projectName(environmentId, shadow.actualProjectId) }}`;
+                return (
+                  <li
+                    key={`${environmentId}:${entry.id}`}
+                    className="space-y-1 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-medium text-foreground">
+                        {new Date(entry.recordedAt).toLocaleString()} · {entry.targetKind}
+                        {entry.source ? ` · ${entry.source}` : ""}
+                        {shadow === undefined ? ` · ${entry.disposition ?? entry.outcome}` : ""}
+                        {machineIds.length > 1 ? ` · ${machineLabel(environmentId)}` : ""}
+                      </p>
+                      {shadow !== undefined ? (
+                        <span
+                          className={
+                            shadow.agreement === "agree"
+                              ? "rounded-sm bg-success/12 px-1.5 py-0.5 text-2xs font-medium text-success-foreground"
+                              : shadow.agreement === "diverge"
+                                ? "rounded-sm bg-warning/16 px-1.5 py-0.5 text-2xs font-medium text-warning-foreground"
+                                : "rounded-sm bg-destructive/12 px-1.5 py-0.5 text-2xs font-medium text-destructive"
+                          }
+                        >
+                          {shadow.agreement === "agree"
+                            ? gt`Shadow · Matched`
+                            : shadow.agreement === "diverge"
+                              ? gt`Shadow · Would reroute`
+                              : gt`Shadow · No decision`}
+                        </span>
+                      ) : null}
+                    </div>
+                    {actualLabel !== null ? (
+                      <p className="text-muted-foreground">
+                        {gt`Sent to: ${{ destination: actualLabel }}`}
+                      </p>
+                    ) : null}
+                    <p className="text-muted-foreground tabular-nums">
+                      {entry.reason === undefined ? "" : magicComposerReason(entry.reason, m)}
+                      {formatLatencyMs(entry.latencyMs)}
+                      {shortRevision(entry.rulesRevision)
+                        ? ` · ${shortRevision(entry.rulesRevision)}`
+                        : ""}
+                      {entry.confidence !== undefined
+                        ? ` · ${Math.round(entry.confidence * 100)}%`
+                        : ""}
+                    </p>
+                    <DecisionTraceList decisions={entry.decisions} />
+                    {entry.tasks.length > 0 ? (
+                      <ul className="space-y-0.5">
+                        {entry.tasks.map((task) => (
+                          <HistoryTaskLine
+                            key={task.id}
+                            task={task}
+                            projectName={(projectId) => projectName(environmentId, projectId)}
+                          />
+                        ))}
+                      </ul>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -733,6 +842,20 @@ export function MagicComposerSettings() {
               aria-label={gt`New-thread live fill`}
               checked={mc.newThreadEnabled}
               onCheckedChange={(checked) => updateMc({ newThreadEnabled: Boolean(checked) })}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["magicComposer"]}
+          {...searchableSetting("magic-composer-shadow-mode")}
+          description={gt`Evaluate your messages in the background without blocking or routing them, and compare results in Routing history.`}
+          control={
+            <ScopedSwitch
+              settingKeys={["magicComposer"]}
+              aria-label={gt`Shadow mode`}
+              checked={mc.shadowMode === true}
+              onCheckedChange={(checked) => updateMc({ shadowMode: Boolean(checked) })}
             />
           }
         />

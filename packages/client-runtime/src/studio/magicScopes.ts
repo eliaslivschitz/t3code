@@ -231,9 +231,11 @@ export const magicScopeTopics: TopicHandlers<
               .filter((item) => !has.includes(item))
               .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
               .slice(0, RECENT);
+          const syncsProjectRules =
+            computer.environment.capabilities.magicComposerProjectSync === true;
           return {
             projects: projects.map((project) => {
-              const key = names.get(project.id);
+              const key = syncsProjectRules ? names.get(project.id) : undefined;
               return {
                 id: project.id,
                 title: project.title,

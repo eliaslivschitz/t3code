@@ -226,6 +226,8 @@ const WAY_RULE_KEY_SET: ReadonlySet<string> = new Set(MAGIC_COMPOSER_WAY_RULE_KE
 const ALL_MAGIC_COMPOSER_KEYS = [
   "enabled",
   "newThreadEnabled",
+  "shadowMode",
+  "skipShortFollowUpWords",
   "detailLevel",
   "autoConfidence",
   "instructions",

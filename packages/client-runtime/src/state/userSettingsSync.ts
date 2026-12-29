@@ -39,6 +39,8 @@ interface Machine {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly session: AsyncResult.AsyncResult<AuthSessionState, unknown>;
+  /** True only on servers that read and time `project.*.magicComposer.*` in `syncUserSettings`. */
+  readonly magicComposerProjectSync: boolean;
 }
 
 /**
@@ -63,6 +65,7 @@ function sharedEntries(machine: Machine) {
     if (isLockedUserSetting(machine.managedPolicy, entry.key)) continue;
     const project = parseProjectUserSettingKey(entry.key);
     if (project !== null) {
+      if (project.kind === "magicComposer" && !machine.magicComposerProjectSync) continue;
       const name = names.get(project.project);
       if (name === undefined || ids.get(name) == null) continue;
       // An id alone can also name an unrelated project on another server.
@@ -121,7 +124,12 @@ function entryFor(
   if (server !== undefined && !Object.hasOwn(machine.settings.mcpServers, server)) return null;
   const id = project === null ? null : ids.get(project.project);
   if (project !== null && id == null) return null;
-  if (project?.kind === "magicComposer" && id === project.project) return null;
+  if (
+    project?.kind === "magicComposer" &&
+    (!machine.magicComposerProjectSync || id === project.project)
+  ) {
+    return null;
+  }
   const entry =
     project === null || id == null
       ? shared
@@ -200,6 +208,8 @@ export function createUserSettingsSync(input: {
             providers: get(input.providersValueAtom(environmentId)) ?? [],
             projects: projects.filter((project) => project.environmentId === environmentId),
             session,
+            magicComposerProjectSync:
+              serverConfig.environment.capabilities.magicComposerProjectSync === true,
           },
         ];
       }),

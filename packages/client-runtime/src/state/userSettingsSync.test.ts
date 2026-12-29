@@ -15,7 +15,11 @@ import {
 } from "@t3tools/contracts/settings";
 import { setupProjectScript } from "@t3tools/shared/projectScripts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
-import { takeNewerUserSettings, timeUserSettings } from "@t3tools/shared/userSettings";
+import {
+  parseProjectUserSettingKey,
+  takeNewerUserSettings,
+  timeUserSettings,
+} from "@t3tools/shared/userSettings";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -60,7 +64,12 @@ const mcpServer = (url: string, enabled: boolean) => ({
 });
 
 /** Two computers whose servers time an edit and take in a sync, as the real ones do. */
-function twoComputers() {
+function twoComputers(
+  capabilitiesFor: (environmentId: EnvironmentId) => Record<string, unknown> = () => ({
+    userSettingsSync: true,
+    magicComposerProjectSync: true,
+  }),
+) {
   const presentationsAtom = Atom.make<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>(
     new Map(),
   );
@@ -85,7 +94,7 @@ function twoComputers() {
           {
             connection: { phase: off.has(environmentId) ? "offline" : "connected" },
             serverConfig: {
-              environment: { capabilities: { userSettingsSync: true } },
+              environment: { capabilities: capabilitiesFor(environmentId) },
               settings: current,
             },
           } as unknown as EnvironmentPresentation,
@@ -347,8 +356,50 @@ it("merges Magic Composer rules per project on reconnect and syncs a return to i
     2000,
   );
   turn(vps, "on");
+  // Pre-existing untimed conflicting instructions wait for an explicit edit rather than overwriting.
+  assert.deepEqual(on(pc).projectSettingsOverrides, {
+    [onPc]: {
+      defaultAutoPull: false,
+      magicComposer: {
+        instructions: "old",
+        enabled: true,
+        agentModelSelection: claude,
+        undoMs: 2000,
+        flow: null,
+      },
+    },
+  });
+  assert.deepEqual(on(vps).projectSettingsOverrides, {
+    [onVps]: {
+      magicComposer: {
+        instructions: "existing",
+        enabled: true,
+        agentModelSelection: claude,
+        undoMs: 2000,
+        flow: null,
+      },
+    },
+  });
+  // An explicit timed edit breaks the tie and syncs to both machines.
+  edit(
+    vps,
+    {
+      projectSettingsOverrides: {
+        [onVps]: {
+          magicComposer: {
+            instructions: "chosen",
+            enabled: true,
+            agentModelSelection: claude,
+            undoMs: 2000,
+            flow: null,
+          },
+        },
+      },
+    },
+    2500,
+  );
   const rules = {
-    instructions: "existing",
+    instructions: "chosen",
     enabled: true,
     agentModelSelection: claude,
     undoMs: 2000,
@@ -361,6 +412,30 @@ it("merges Magic Composer rules per project on reconnect and syncs a return to i
   edit(vps, { projectSettingsOverrides: { [onVps]: null } }, 3000);
   assert.deepEqual(on(pc).projectSettingsOverrides, { [onPc]: { defaultAutoPull: false } });
   assert.deepEqual(on(pc).magicComposer, DEFAULT_SERVER_SETTINGS.magicComposer);
+});
+
+it("skips project Magic Composer sync for older servers without magicComposerProjectSync", () => {
+  const { edit, on, syncs } = twoComputers((environmentId) => ({
+    userSettingsSync: true,
+    ...(environmentId === pc ? { magicComposerProjectSync: true } : {}),
+  }));
+  edit(
+    pc,
+    { projectSettingsOverrides: { [onPc]: { magicComposer: { instructions: "new" } } } },
+    1000,
+  );
+  assert.deepEqual(on(vps).projectSettingsOverrides, {});
+  assert.lengthOf(syncs, 0);
+  assert.deepEqual(
+    parseProjectUserSettingKey(
+      "project.repository:github.com/me/app.magicComposer.fork.magicComposer.instructions",
+    ),
+    {
+      project: "repository:github.com/me/app.magicComposer.fork",
+      kind: "magicComposer",
+      name: "instructions",
+    },
+  );
 });
 
 it("keeps a model back until the other computer has it", () => {

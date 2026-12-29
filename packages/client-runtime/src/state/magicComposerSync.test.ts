@@ -14,7 +14,11 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { createMagicComposerSync, toggleMagicComposerSystemProject } from "./magicComposerSync.ts";
+import {
+  createMagicComposerSync,
+  summarizeMagicComposerShadow,
+  toggleMagicComposerSystemProject,
+} from "./magicComposerSync.ts";
 
 const laptop = EnvironmentId.make("laptop");
 const server = EnvironmentId.make("server");
@@ -145,4 +149,24 @@ it("names a system project once for all of its machines", () => {
       true,
     ),
   );
+});
+
+it("summarizes Shadow Mode history entries without counting active entries", () => {
+  const project = ProjectId.make("p1");
+  const summary = summarizeMagicComposerShadow([
+    { latencyMs: 120, taskCount: 1 },
+    { latencyMs: 200, taskCount: 1, shadow: { actualProjectId: project, agreement: "agree" } },
+    { latencyMs: 400, taskCount: 2, shadow: { actualProjectId: project, agreement: "diverge" } },
+    { latencyMs: 600, taskCount: 1, shadow: { actualProjectId: project, agreement: "agree" } },
+    { latencyMs: 900, taskCount: 0, shadow: { actualProjectId: project, agreement: "error" } },
+  ]);
+  assert.deepEqual(summary, {
+    total: 4,
+    agreed: 2,
+    diverged: 1,
+    errors: 1,
+    agreementRate: 2 / 3,
+    medianLatencyMs: 500,
+    multiTaskCount: 1,
+  });
 });

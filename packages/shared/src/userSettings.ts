@@ -43,7 +43,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
-import { preferMagicComposerRule } from "./magicComposer.ts";
 import { MAGIC_COMPOSER_WAY_RULE_KEYS } from "./magicComposerFlow.ts";
 import { settleProjectScript, setupProjectScript } from "./projectScripts.ts";
 
@@ -280,6 +279,7 @@ const isMcpServerName = Schema.is(McpServerName);
 const isSkillName = Schema.is(TrimmedNonEmptyString);
 
 const MCP_SERVER_KEY = /^mcpServers\.(.+)$/;
+const MAGIC_COMPOSER_PROJECT_KEY = /^project\.(.+)\.magicComposer\.([^.]+)$/;
 const PROJECT_KEY =
   /^project\.(.+?)\.(mcpServers|disabledSkills|projectScripts|magicComposer)(?:\.(.+))?$/;
 
@@ -292,14 +292,19 @@ type ProjectUserSetting = { readonly project: string } & (
 
 /** The project, the kind of setting and the name in the key of a project's own setting. */
 export function parseProjectUserSettingKey(key: string): ProjectUserSetting | null {
+  const magic = MAGIC_COMPOSER_PROJECT_KEY.exec(key);
+  if (magic !== null) {
+    const [, project, name] = magic;
+    return project !== undefined &&
+      name !== undefined &&
+      Object.hasOwn(MagicComposerSettingsPatch.fields, name)
+      ? { project, kind: "magicComposer", name: name as keyof MagicComposerSettingsPatch }
+      : null;
+  }
   const [, project, kind, name = null] = PROJECT_KEY.exec(key) ?? [];
   if (project === undefined) return null;
   if (kind === "projectScripts") return { project, kind, name };
-  if (kind === "magicComposer") {
-    return name !== null && Object.hasOwn(MagicComposerSettingsPatch.fields, name)
-      ? { project, kind, name: name as keyof MagicComposerSettingsPatch }
-      : null;
-  }
+  if (kind === "magicComposer") return null;
   return name === null ? null : { project, kind: kind as "mcpServers" | "disabledSkills", name };
 }
 
@@ -455,21 +460,11 @@ function changeTime(entry: UserSettingEntry | undefined): number {
   return Equal.equals(entry.value, defaultOf(entry.key)) ? -Infinity : UNTIMED;
 }
 
-/** Untimed settings wait for an edit to break ties, except for Magic Composer's shared rules. */
+/** Untimed settings wait for an edit to break ties. */
 export const isNewerUserSetting = (
   entry: UserSettingEntry,
   current: UserSettingEntry | undefined,
-): boolean => {
-  const time = changeTime(entry);
-  const previous = changeTime(current);
-  if (time !== previous) return time > previous;
-  return (
-    current !== undefined &&
-    parseProjectUserSettingKey(entry.key)?.kind === "magicComposer" &&
-    !Equal.equals(entry.value, current.value) &&
-    preferMagicComposerRule(entry.value, current.value)
-  );
-};
+): boolean => changeTime(entry) > changeTime(current);
 
 /** Whether a list only lost entries or got some at its end, which says nothing about its order. */
 function keepsOrder(key: string, before: unknown, after: unknown): boolean {

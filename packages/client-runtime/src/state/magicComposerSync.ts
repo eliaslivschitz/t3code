@@ -7,6 +7,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS,
   type MagicComposerCopy,
+  type MagicComposerHistoryEntry,
   type MagicComposerHistoryResult,
 } from "@t3tools/contracts/magicComposer";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -283,7 +284,60 @@ export function magicComposerTestProjects(input: {
   };
 }
 
-const HISTORY_LIMIT = 20;
+export interface MagicComposerShadowSummary {
+  readonly total: number;
+  readonly agreed: number;
+  readonly diverged: number;
+  readonly errors: number;
+  readonly agreementRate: number | null;
+  readonly medianLatencyMs: number | null;
+  readonly multiTaskCount: number;
+}
+
+/** Summarizes Shadow Mode history entries so Web and Mobile display the exact same numbers. */
+export function summarizeMagicComposerShadow(
+  entries: ReadonlyArray<Pick<MagicComposerHistoryEntry, "shadow" | "latencyMs" | "taskCount">>,
+): MagicComposerShadowSummary {
+  const shadow = entries.filter((entry) => entry.shadow !== undefined);
+  let agreed = 0;
+  let diverged = 0;
+  let errors = 0;
+  let multiTaskCount = 0;
+  for (const entry of shadow) {
+    if (entry.taskCount > 1) multiTaskCount += 1;
+    switch (entry.shadow!.agreement) {
+      case "agree":
+        agreed += 1;
+        break;
+      case "diverge":
+        diverged += 1;
+        break;
+      case "error":
+        errors += 1;
+        break;
+    }
+  }
+  const answered = agreed + diverged;
+  const latencies = shadow.map((entry) => entry.latencyMs).sort((a, b) => a - b);
+  const middle = Math.floor(latencies.length / 2);
+  const medianLatencyMs =
+    latencies.length === 0
+      ? null
+      : latencies.length % 2 === 1
+        ? latencies[middle]!
+        : Math.round((latencies[middle - 1]! + latencies[middle]!) / 2);
+  return {
+    total: shadow.length,
+    agreed,
+    diverged,
+    errors,
+    agreementRate: answered === 0 ? null : agreed / answered,
+    medianLatencyMs,
+    multiTaskCount,
+  };
+}
+
+const HISTORY_LIMIT = 50;
 
 /** The newest decisions of all machines, each with the machine that made it. */
 export async function loadMagicComposerHistory<E>(

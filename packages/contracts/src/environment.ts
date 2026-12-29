@@ -304,6 +304,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   magicComposerSteps: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Keeps Magic Composer rules per project and per thread; older servers drop them. */
   magicComposerScopes: Schema.optionalKey(Schema.Boolean),
+  /** Syncs per-project Magic Composer overrides via `syncUserSettings`; older servers drop them. */
+  magicComposerProjectSync: Schema.optionalKey(Schema.Boolean),
+  /** Observes real user sends in background Shadow Mode and records comparisons in history. */
+  magicComposerShadow: Schema.optionalKey(Schema.Boolean),
   /** Times each change of a user setting and takes `syncUserSettings`; older servers keep their own. */
   userSettingsSync: Schema.optionalKey(Schema.Boolean),
   /**

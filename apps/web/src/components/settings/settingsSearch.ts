@@ -824,6 +824,22 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("magic composer live fill project model draft pause")],
   },
   {
+    id: "magic-composer-shadow-mode",
+    title: msg("Shadow mode"),
+    to: "/settings/magic-composer",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("magic composer shadow mode dry run background observe test compare")],
+  },
+  {
+    id: "magic-composer-skip-short-follow-up",
+    title: msg("Skip short replies"),
+    to: "/settings/magic-composer",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("magic composer skip short follow up words reply existing thread")],
+  },
+  {
     id: "magic-composer-instructions",
     title: msg("Routing instructions"),
     to: "/settings/magic-composer",

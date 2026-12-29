@@ -16,6 +16,7 @@ import {
   hasDecisionEngineKey,
   loadMagicComposerHistory,
   magicComposerTestProjects,
+  summarizeMagicComposerShadow,
 } from "@t3tools/client-runtime/state/magic-composer-sync";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import * as Cause from "effect/Cause";
@@ -278,6 +279,7 @@ function MagicComposerEditor() {
   const [backtestResult, setBacktestResult] = useState<MagicComposerBacktestResult | null>(null);
   const [backtestError, setBacktestError] = useState<string | null>(null);
   const [historyBusy, setHistoryBusy] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<"all" | "shadow" | "active">("all");
   const [history, setHistory] = useState<Awaited<
     ReturnType<typeof loadMagicComposerHistory>
   > | null>(null);
@@ -424,7 +426,7 @@ function MagicComposerEditor() {
 
       <SettingsSection
         title={gt`When it runs`}
-        footer={gt`Checks a message for separate topics before it goes to an existing thread. On a new draft it can suggest a project and a model.`}
+        footer={gt`Checks a message for separate topics before it goes to an existing thread. Shadow mode evaluates sends in the background without blocking or routing them.`}
       >
         <SettingsSwitchRow
           label={gt`Pre-send split check`}
@@ -437,6 +439,12 @@ function MagicComposerEditor() {
           value={mc.newThreadEnabled}
           disabled={!canWriteSettings || saving}
           onValueChange={(newThreadEnabled) => void saveMcPatch({ newThreadEnabled })}
+        />
+        <SettingsSwitchRow
+          label={gt`Shadow mode`}
+          value={mc.shadowMode === true}
+          disabled={!canWriteSettings || saving}
+          onValueChange={(shadowMode) => void saveMcPatch({ shadowMode })}
         />
       </SettingsSection>
 
@@ -578,7 +586,7 @@ function MagicComposerEditor() {
         <View className="gap-2.5 px-4 py-3">
           <View className="flex-row items-center justify-between gap-2">
             <Text className="flex-1 text-2xs text-foreground-muted">
-              {gt`Redacted routing traces from your environments.`}
+              {gt`Redacted routing and Shadow Mode traces from your environments.`}
             </Text>
             <Button
               size="compact"
@@ -593,40 +601,145 @@ function MagicComposerEditor() {
               {`${machineName(machineId)}: ${formatErrorMessage(cause)}`}
             </Text>
           ))}
-          {history?.decisions.length === 0 ? (
-            <Text className="text-2xs text-foreground-muted">{gt`No routing history yet.`}</Text>
-          ) : null}
-          {history?.decisions.map(({ environmentId: machineId, entry }) => (
-            <View
-              key={`${machineId}:${entry.id}`}
-              className="gap-1 rounded-xl border border-border-subtle bg-screen px-3 py-2.5"
-            >
-              <Text className="text-xs font-t3-medium text-foreground">
-                {`${entry.recordedAt} · ${entry.targetKind}`}
-                {entry.source ? ` · ${entry.source}` : ""}
-                {machineIds.length > 1 ? ` · ${machineName(machineId)}` : ""}
-              </Text>
-              <Text className="text-2xs text-foreground-muted">
-                {entry.disposition ?? entry.outcome}
-                {entry.reason ? ` · ${magicComposerReason(entry.reason, m)}` : ""}
-                {formatLatencyMs(entry.latencyMs)}
-                {shortRulesRevision(entry.rulesRevision)
-                  ? ` · ${shortRulesRevision(entry.rulesRevision)}`
-                  : ""}
-              </Text>
-              <DecisionTraceLines decisions={entry.decisions} />
-              {entry.tasks.map((task) => (
-                <Text key={task.id} className="text-xs text-foreground-muted">
-                  {`• ${destinationLabel(task.destination)}`}
-                  {task.modelSelection ? ` · ${task.modelSelection.model}` : ""}
-                  {task.dependsOn !== undefined && task.dependsOn.length > 0
-                    ? ` · ${gt`Depends on ${{ ids: task.dependsOn.join(", ") }}`}`
-                    : ""}
-                  {task.workspaceStrategy !== undefined ? ` · ${task.workspaceStrategy.type}` : ""}
-                </Text>
-              ))}
-            </View>
-          ))}
+          {(() => {
+            if (!history) return null;
+            const summary = summarizeMagicComposerShadow(
+              history.decisions.map(({ entry }) => entry),
+            );
+            const hasActive = history.decisions.some(({ entry }) => entry.shadow === undefined);
+            const visibleDecisions = history.decisions.filter(({ entry }) =>
+              historyFilter === "shadow"
+                ? entry.shadow !== undefined
+                : historyFilter === "active"
+                  ? entry.shadow === undefined
+                  : true,
+            );
+            const projectTitle = (machineId: EnvironmentId, projectId: string) =>
+              projects.find(
+                (candidate) => candidate.environmentId === machineId && candidate.id === projectId,
+              )?.title ?? projectId;
+            const threadTitle = (machineId: EnvironmentId, threadId: string) =>
+              threadShells.find(
+                (candidate) => candidate.environmentId === machineId && candidate.id === threadId,
+              )?.title;
+            return (
+              <>
+                {summary.total > 0 ? (
+                  <View className="gap-2 rounded-xl border border-border-subtle bg-screen px-3 py-2.5">
+                    <Text className="text-xs font-t3-medium text-foreground">
+                      {summary.agreementRate === null
+                        ? gt`Shadow mode · ${{ count: summary.total }} checks`
+                        : gt`Shadow agreement: ${{ percent: Math.round(summary.agreementRate * 100) }}% (${{ agreed: summary.agreed }}/${{ answered: summary.agreed + summary.diverged }})`}
+                    </Text>
+                    <Text className="text-2xs text-foreground-muted">
+                      {gt`${{ diverged: summary.diverged }} would reroute`}
+                      {summary.errors > 0
+                        ? ` · ${gt`${{ errors: summary.errors }} no decision`}`
+                        : ""}
+                      {summary.multiTaskCount > 0
+                        ? ` · ${gt`${{ count: summary.multiTaskCount }} split`}`
+                        : ""}
+                      {summary.medianLatencyMs !== null
+                        ? ` · ${gt`Median ${{ ms: summary.medianLatencyMs }} ms`}`
+                        : ""}
+                    </Text>
+                    {hasActive ? (
+                      <View className="flex-row flex-wrap gap-1.5">
+                        {(["all", "shadow", "active"] as const).map((mode) => (
+                          <Button
+                            key={mode}
+                            size="compact"
+                            tone={historyFilter === mode ? "primary" : "secondary"}
+                            label={
+                              mode === "all" ? gt`All` : mode === "shadow" ? gt`Shadow` : gt`Active`
+                            }
+                            onPress={() => setHistoryFilter(mode)}
+                          />
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
+                {visibleDecisions.length === 0 ? (
+                  <Text className="text-2xs text-foreground-muted">
+                    {gt`No routing history yet.`}
+                  </Text>
+                ) : null}
+                {visibleDecisions.map(({ environmentId: machineId, entry }) => {
+                  const shadow = entry.shadow;
+                  const actualLabel =
+                    shadow === undefined
+                      ? null
+                      : entry.targetKind === "existing"
+                        ? gt`${{ thread: (shadow.actualThreadId ? threadTitle(machineId, shadow.actualThreadId) : undefined) ?? gt`This thread` }} (${{ project: projectTitle(machineId, shadow.actualProjectId) }})`
+                        : gt`New thread in ${{ project: projectTitle(machineId, shadow.actualProjectId) }}`;
+                  return (
+                    <View
+                      key={`${machineId}:${entry.id}`}
+                      className="gap-1 rounded-xl border border-border-subtle bg-screen px-3 py-2.5"
+                    >
+                      <View className="flex-row flex-wrap items-center justify-between gap-1">
+                        <Text className="text-xs font-t3-medium text-foreground">
+                          {`${entry.recordedAt} · ${entry.targetKind}`}
+                          {entry.source ? ` · ${entry.source}` : ""}
+                          {machineIds.length > 1 ? ` · ${machineName(machineId)}` : ""}
+                        </Text>
+                        {shadow !== undefined ? (
+                          <Text
+                            className={
+                              shadow.agreement === "agree"
+                                ? "text-2xs font-t3-medium text-success-foreground"
+                                : shadow.agreement === "diverge"
+                                  ? "text-2xs font-t3-medium text-warning-foreground"
+                                  : "text-2xs font-t3-medium text-destructive"
+                            }
+                          >
+                            {shadow.agreement === "agree"
+                              ? gt`Shadow · Matched`
+                              : shadow.agreement === "diverge"
+                                ? gt`Shadow · Would reroute`
+                                : gt`Shadow · No decision`}
+                          </Text>
+                        ) : null}
+                      </View>
+                      {actualLabel !== null ? (
+                        <Text className="text-2xs text-foreground-muted">
+                          {gt`Sent to: ${{ destination: actualLabel }}`}
+                        </Text>
+                      ) : null}
+                      <Text className="text-2xs text-foreground-muted">
+                        {entry.disposition ?? entry.outcome}
+                        {entry.reason ? ` · ${magicComposerReason(entry.reason, m)}` : ""}
+                        {formatLatencyMs(entry.latencyMs)}
+                        {shortRulesRevision(entry.rulesRevision)
+                          ? ` · ${shortRulesRevision(entry.rulesRevision)}`
+                          : ""}
+                      </Text>
+                      <DecisionTraceLines decisions={entry.decisions} />
+                      {entry.tasks.map((task) => {
+                        const dest =
+                          task.destination._tag === "new"
+                            ? gt`New thread in ${{ project: projectTitle(machineId, task.destination.projectId) }}`
+                            : destinationLabel(task.destination);
+                        return (
+                          <Text key={task.id} className="text-xs text-foreground-muted">
+                            {`• ${dest}`}
+                            {task.modelSelection ? ` · ${task.modelSelection.model}` : ""}
+                            {task.dependsOn !== undefined && task.dependsOn.length > 0
+                              ? ` · ${gt`Depends on ${{ ids: task.dependsOn.join(", ") }}`}`
+                              : ""}
+                            {task.workspaceStrategy !== undefined
+                              ? ` · ${task.workspaceStrategy.type}`
+                              : ""}
+                          </Text>
+                        );
+                      })}
+                    </View>
+                  );
+                })}
+              </>
+            );
+          })()}
         </View>
       </SettingsSection>
 

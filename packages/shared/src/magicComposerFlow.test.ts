@@ -16,6 +16,8 @@ const settings: ReadonlyArray<Partial<MagicComposerWayRules>> = [
   { pipeline: ["engine", "agent", "engine"], agentModelSelection: HAIKU, onNoDecision: "hold" },
   { onNoDecision: "continue", onDependency: "together", autoConfidence: 0.5 },
   { onNoDecision: "hold", requireConfirmation: true, systemProjectIds: ["a"] },
+  { skipShortFollowUpWords: 6 },
+  { skipShortFollowUpWords: 6, onNoDecision: "hold", requireConfirmation: true },
   {
     pipeline: ["engine", "agent"],
     questions: [

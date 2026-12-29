@@ -56,17 +56,25 @@ function projectsOf(see: See): readonly Doc[] {
       return [...groups.values()].flatMap((copies) => {
         const selected = copies.find((place) => place.id === see.doc) ?? see.usual(copies);
         return selected
-          ? [{ ...selected, title: groups.size > 1 ? (selected.title ?? title) : title }]
+          ? [
+              {
+                ...selected,
+                title: groups.size > 1 ? (selected.title ?? title) : title,
+                separate: groups.size > 1,
+              },
+            ]
           : [];
       });
     });
   return found
     .toSorted((a, b) => Number(b.own > 0) - Number(a.own > 0) || a.title.localeCompare(b.title))
-    .map(({ env, id, own, title }) => ({
+    .map(({ env, id, own, title, separate }) => ({
       id,
       env,
       title,
-      note: `פרויקט · ${own ? some(own) : "כמו בכל המקומות"}`,
+      note: [`פרויקט · ${own ? some(own) : "כמו בכל המקומות"}`, separate ? see.nameOf(env) : ""]
+        .filter(Boolean)
+        .join(" · "),
       bare: own === 0,
     }));
 }
