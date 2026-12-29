@@ -86,6 +86,9 @@ const ensureNodePtySpawnHelperExecutable = Effect.fn(function* () {
 
 // node-pty has no public readiness event; ready_datapipe sets pid before our listener.
 // Deferred pipe creation: https://github.com/microsoft/node-pty/pull/885
+// Terminal startup holds the terminal's lock, so a console host that never answers has to give up.
+const WINDOWS_PID_TIMEOUT = "30 seconds";
+
 const waitForWindowsPid = (
   process: import("node-pty").IPty,
   trackedProcess: NodePtyProcess,
@@ -374,6 +377,17 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
       });
       if (platform === "win32") {
         yield* waitForWindowsPid(ptyProcess.nativeProcess, ptyProcess.process, input.shell).pipe(
+          Effect.timeoutOrElse({
+            duration: WINDOWS_PID_TIMEOUT,
+            orElse: () =>
+              Effect.fail(
+                new PtyAdapter.PtySpawnError({
+                  adapter: "node-pty",
+                  shell: input.shell,
+                  cause: new Error("Windows did not start the terminal in time."),
+                }),
+              ),
+          }),
           Effect.onError(() =>
             Effect.sync(() => ptyProcess.process.disposeExitSubscription()).pipe(
               Effect.andThen(killStartingWindowsPty(ptyProcess.nativeProcess)),

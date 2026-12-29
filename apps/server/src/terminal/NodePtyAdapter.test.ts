@@ -126,6 +126,22 @@ it.effect("fails Windows startup on exit and cleans up", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("gives up on a Windows terminal that never reports its PID", () =>
+  Effect.gen(function* () {
+    const { nativeProcess, subscribed } = preparePendingProcess();
+    const adapter = yield* PtyAdapter.PtyAdapter;
+    // The terminal manager starts terminals uninterruptibly.
+    const fiber = yield* adapter
+      .spawn(spawnInput)
+      .pipe(Effect.uninterruptible, Effect.flip, Effect.forkChild);
+    yield* subscribed;
+    yield* TestClock.adjust("30 seconds");
+    assert.instanceOf(yield* Fiber.join(fiber), PtyAdapter.PtySpawnError);
+    assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
+    assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("replays an exit to late subscribers and respects unsubscription", () =>
   Effect.gen(function* () {
     const adapter = yield* PtyAdapter.PtyAdapter;
