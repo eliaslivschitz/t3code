@@ -290,7 +290,6 @@ const buildMemoryExtractionPrompt = (
     input.activeItems.length === 0
       ? "(none)"
       : input.activeItems
-          .slice(0, 40)
           .map((item) => `- id=${item.id} kind=${item.kind}: ${item.text}`)
           .join("\n");
 

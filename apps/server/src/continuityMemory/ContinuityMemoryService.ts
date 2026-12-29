@@ -25,6 +25,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   formatMemoryContextBlock,
   fuseMemoryCandidates,
+  memoriesNearMessage,
   normalizeMemoryTextKey,
   selectLocalRecallCandidates,
   tokenizeForMatch,
@@ -1167,7 +1168,7 @@ export const makeLayer = (
           const cleaned = sanitizeOwnerMessageText(message.text);
           if (cleaned.length === 0) return;
 
-          const activeItems = yield* listActive();
+          const activeItems = memoriesNearMessage(yield* listActive(), cleaned);
           const extractStartedAt = yield* Clock.currentTimeMillis;
           const extractOutcome = yield* extractorOpt.value
             .extract({

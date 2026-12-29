@@ -155,6 +155,30 @@ export const selectLocalRecallCandidates = (input: {
   return [...candidates(standingByBoth, true), ...candidates(others, false).slice(0, 8)];
 };
 
+const EXTRACTION_NEWEST = 40;
+const EXTRACTION_MATCHING = 20;
+
+/**
+ * The memories a message may correct or cancel: the newest ones, and the older ones it names by
+ * the id a reply shows or shares words with. `activeLocal` is newest first.
+ */
+export const memoriesNearMessage = (
+  activeLocal: ReadonlyArray<LocalMemoryItem>,
+  messageText: string,
+): ReadonlyArray<LocalMemoryItem> => {
+  const scoreOf = relevanceScorer(activeLocal, tokenizeForMatch(messageText), null);
+  const matching = activeLocal
+    .slice(EXTRACTION_NEWEST)
+    .map((item) => ({
+      item,
+      score: messageText.includes(item.id.slice(0, 8)) ? Infinity : scoreOf(item),
+    }))
+    .filter(({ score }) => score > 0)
+    .toSorted((a, b) => (a.score === b.score ? 0 : b.score - a.score))
+    .slice(0, EXTRACTION_MATCHING);
+  return [...activeLocal.slice(0, EXTRACTION_NEWEST), ...matching.map(({ item }) => item)];
+};
+
 /**
  * Fuse local, Honcho, and Lobu hits with RRF + authoritative local-head filtering.
  * - Drops stale versions and forgotten tombstones (by sourceRef or normalized textKey).

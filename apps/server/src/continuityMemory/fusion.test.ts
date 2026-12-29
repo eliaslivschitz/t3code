@@ -3,6 +3,7 @@ import {
   estimateMemoryTokens,
   formatMemoryContextBlock,
   fuseMemoryCandidates,
+  memoriesNearMessage,
   MEMORY_CONTEXT_MAX_BYTES,
   MEMORY_CONTEXT_MAX_TOKENS,
   normalizeMemoryTextKey,
@@ -44,6 +45,19 @@ describe("fusion", () => {
     status: "forgotten",
     createdAt: "2026-12-04T09:00:00Z",
   };
+
+  it("offers an old memory for correction when the message is about it", () => {
+    const old = { ...localActiveV2, id: "old_abcd1234", text: "הדוח השבועי נשלח ביום ראשון" };
+    const recent = Array.from({ length: 300 }, (_, index) => ({
+      ...localActiveV2,
+      id: `mem_${index}`,
+      text: `הערה מספר ${index}`,
+    }));
+    for (const message of ["תשכח ממה שאמרתי על הדוח השבועי", "forget #old_abcd"]) {
+      expect(memoriesNearMessage([...recent, old], message)).toContain(old);
+    }
+    expect(memoriesNearMessage([...recent, old], "הערה מספר").length).toBeLessThanOrEqual(60);
+  });
 
   it("strips Hebrew niqqud and normalizes whitespace", () => {
     expect(normalizeMemoryTextKey("שָׁלוֹם   עוֹלָם")).toBe("שלום עולם");
