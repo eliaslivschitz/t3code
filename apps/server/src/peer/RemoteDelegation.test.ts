@@ -34,6 +34,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -2022,6 +2023,33 @@ it.effect("stopping the parent stops its task there", () =>
       // The follower sees it ended here and stops it there.
       yield* Deferred.await(thread.interruptedOnce);
       expect(yield* Ref.get(thread.interrupted)).toBe(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a parent stopped while its task launches there stops the thread there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation();
+      const launching = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<void>();
+      yield* Ref.set(
+        thread.afterLaunch,
+        Deferred.succeed(launching, undefined).pipe(Effect.andThen(Deferred.await(answer))),
+      );
+
+      const delegating = yield* Effect.forkChild(delegateToBox(a));
+      yield* Deferred.await(launching);
+      yield* Fiber.interrupt(delegating);
+      yield* a.orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("command:thread-stop:mid-launch"),
+        threadId: parentThreadId,
+        reason: "User stopped",
+      });
+      yield* Deferred.succeed(answer, undefined);
+
+      yield* Deferred.await(thread.interruptedOnce);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
