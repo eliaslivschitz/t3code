@@ -746,3 +746,36 @@ it("offers continuous matching as an opt-in wind preset, without changing strict
     menu.close();
   }
 });
+
+it("knows a wind route from before its cleaner could wait for noise, and goes back to it", async () => {
+  const cleaner = (menu: ReturnType<typeof open>) =>
+    menu.settings().speechSteps!.nodes.find((n) => n.type === "gtcrn")!;
+  const menu = open({ speechSteps: between("zipformer") });
+  try {
+    await menu.first();
+    expect(await menu.choose("made:עברית חיה · ניקוי רק כשיש רעש")).toBe(true);
+    await menu.next();
+    expect(menu.now().map((w) => w.title)).toEqual(["עברית חיה · ניקוי רק כשיש רעש"]);
+    expect(cleaner(menu).params).toMatchObject({ when: "noisy", strength: 0.5 });
+    expect(await menu.choose("made:רוח · עברית חיה")).toBe(true);
+    await menu.next();
+    expect(cleaner(menu).params).toMatchObject({ when: "always", strength: 1, adaptive: false });
+    const steps = menu.settings().speechSteps!;
+    const older = open({
+      speechSteps: {
+        ...steps,
+        nodes: steps.nodes.map((n) =>
+          n.type === "gtcrn" ? { ...n, params: { strength: 1, adaptive: false } } : n,
+        ),
+      },
+    });
+    try {
+      await older.first();
+      expect(older.now().map((w) => w.title)).toEqual(["רוח · עברית חיה"]);
+    } finally {
+      older.close();
+    }
+  } finally {
+    menu.close();
+  }
+});

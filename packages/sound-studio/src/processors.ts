@@ -13,6 +13,7 @@ import {
   type Word,
 } from "./types.ts";
 import { audio, AudioOut, BLOCK, embedding, Held, num, Speech, str, voiceVector } from "./kit.ts";
+import { WhenNoisy } from "./denoise-when.ts";
 import { dpdfnet, noise, pitch, zipenhancer } from "./sound.ts";
 import { clear, uhm, who } from "./ant.ts";
 import { ear, keyword, language, sounds, turn } from "./hear.ts";
@@ -31,20 +32,11 @@ const gtcrn: CreateProcessor = (c) => {
     out = new AudioOut(c, HOP),
     re = new Float64Array(N),
     im = new Float64Array(N),
-    strength = num(c, "strength", 1);
+    strength = num(c, "strength", 1),
+    when = c.params.when === "noisy" ? new WhenNoisy(c, HOP, SR / N) : undefined;
   let first = true,
     mix = strength;
-  const step = async (frame: Float32Array) => {
-    for (let i = 0; i < N; i++) {
-      re[i] = frame[i]! * win[i]!;
-      im[i] = 0;
-    }
-    fft.run(re, im);
-    const spec = new Float32Array(514);
-    for (let k = 0; k < 257; k++) {
-      spec[2 * k] = re[k]!;
-      spec[2 * k + 1] = im[k]!;
-    }
+  const enhance = async (spec: Float32Array) => {
     const r = await c.run(
       "gtcrn",
       { mix: f32(spec, [1, 257, 1, 2]) },
@@ -58,8 +50,23 @@ const gtcrn: CreateProcessor = (c) => {
       },
     );
     first = false;
-    const e = r.enh!.data as Float32Array;
-    if (c.params.adaptive === true) {
+    return r.enh!.data as Float32Array;
+  };
+  const step = async (frame: Float32Array) => {
+    for (let i = 0; i < N; i++) {
+      re[i] = frame[i]! * win[i]!;
+      im[i] = 0;
+    }
+    fft.run(re, im);
+    const spec = new Float32Array(514);
+    for (let k = 0; k < 257; k++) {
+      spec[2 * k] = re[k]!;
+      spec[2 * k + 1] = im[k]!;
+    }
+    const heard = when?.push(spec) ?? [spec];
+    let e: Float32Array = spec;
+    for (const s of heard) e = await enhance(s);
+    if (c.params.adaptive === true && heard.length) {
       // Estimate the noise from what GTCRN removed. Attack faster than release.
       let removed = 0,
         total = 0;
@@ -70,10 +77,11 @@ const gtcrn: CreateProcessor = (c) => {
       const target = strength * Math.min(1, 0.25 + (3 * removed) / Math.max(1e-8, total));
       mix += (target - mix) * (target > mix ? 0.4 : 0.04);
     }
+    const part = mix * (when?.wet ?? 1);
     for (let k = 0; k < N; k++) {
       const m = k <= 256 ? k : N - k;
-      re[k] = e[2 * m]! * mix + spec[2 * m]! * (1 - mix);
-      im[k] = (e[2 * m + 1]! * mix + spec[2 * m + 1]! * (1 - mix)) * (k <= 256 ? 1 : -1);
+      re[k] = e[2 * m]! * part + spec[2 * m]! * (1 - part);
+      im[k] = (e[2 * m + 1]! * part + spec[2 * m + 1]! * (1 - part)) * (k <= 256 ? 1 : -1);
     }
     fft.run(re, im, true);
     out.push(ola.push(re.map((v, i) => (v / N) * win[i]!)));
@@ -81,11 +89,13 @@ const gtcrn: CreateProcessor = (c) => {
   return {
     async push(_, item) {
       out.input(audio(item));
+      when?.input(audio(item).t);
       for (const f of frames.push(audio(item).x)) await step(f);
     },
     async flush() {
       for (const f of frames.push(new Float32Array(N))) await step(f);
       out.end();
+      when?.end();
     },
   };
 };

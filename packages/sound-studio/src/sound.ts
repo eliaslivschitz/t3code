@@ -1,5 +1,6 @@
 import { FFT, Framer, OverlapAdd, rms } from "./dsp.ts";
 import { audio, AudioOut, num, str } from "./kit.ts";
+import { WhenNoisy } from "./denoise-when.ts";
 import { f32, SR, type CreateProcessor } from "./types.ts";
 
 /** DPDFNet2: stronger than GTCRN, still live. Its state must start from the levels it was trained on. */
@@ -20,10 +21,23 @@ export const dpdfnet: CreateProcessor = (c) => {
     mix = num(c, "strength", 1),
     /** The frames that came in while the model still looked ahead. */
     late: Float32Array[] = [],
-    state = new Float32Array(45_424);
+    state = new Float32Array(45_424),
+    when = c.params.when === "noisy" ? new WhenNoisy(c, HOP, SR / N) : undefined;
   for (let i = 0; i < 32; i++) state[i] = -60 - (30 * i) / 31;
   for (let i = 0; i < 96; i++) state[32 + i] = 1e-3 - (9e-4 * i) / 95;
   let first = true;
+  const enhance = async (spec: Float32Array) => {
+    const r = await c.run(
+      "dpdfnet",
+      {
+        spec: f32(spec, [1, 1, 161, 2]),
+        ...(first ? { state_in: f32(state, [state.length]) } : {}),
+      },
+      { carry: { state_out: "state_in" }, reset: first },
+    );
+    first = false;
+    return r.spec_e!.data as Float32Array;
+  };
   const step = async (frame: Float32Array) => {
     for (let i = 0; i < N; i++) {
       re[i] = frame[i]! * win[i]!;
@@ -35,22 +49,16 @@ export const dpdfnet: CreateProcessor = (c) => {
       spec[2 * k] = re[k]!;
       spec[2 * k + 1] = im[k]!;
     }
-    const r = await c.run(
-      "dpdfnet",
-      {
-        spec: f32(spec, [1, 1, 161, 2]),
-        ...(first ? { state_in: f32(state, [state.length]) } : {}),
-      },
-      { carry: { state_out: "state_in" }, reset: first },
-    );
-    first = false;
+    const heard = when?.push(spec) ?? [spec];
+    let e: Float32Array = spec;
+    for (const s of heard) e = await enhance(s);
     late.push(spec);
-    const e = r.spec_e!.data as Float32Array,
-      was = late.length > AHEAD / HOP ? late.shift() : undefined;
+    const was = late.length > AHEAD / HOP ? late.shift() : undefined,
+      part = mix * (when?.wet ?? 1);
     for (let k = 0; k < N; k++) {
       const m = k <= 160 ? k : N - k;
-      re[k] = e[2 * m]! * mix + (was?.[2 * m] ?? 0) * (1 - mix);
-      im[k] = (e[2 * m + 1]! * mix + (was?.[2 * m + 1] ?? 0) * (1 - mix)) * (k <= 160 ? 1 : -1);
+      re[k] = e[2 * m]! * part + (was?.[2 * m] ?? 0) * (1 - part);
+      im[k] = (e[2 * m + 1]! * part + (was?.[2 * m + 1] ?? 0) * (1 - part)) * (k <= 160 ? 1 : -1);
     }
     fft.run(re, im, true);
     out.push(ola.push(re.map((v, i) => (v / N) * win[i]!)));
@@ -58,11 +66,13 @@ export const dpdfnet: CreateProcessor = (c) => {
   return {
     async push(_, item) {
       out.input(audio(item));
+      when?.input(audio(item).t);
       for (const f of frames.push(audio(item).x)) await step(f);
     },
     async flush() {
       for (const f of frames.push(new Float32Array(N + AHEAD))) await step(f);
       out.end();
+      when?.end();
     },
   };
 };

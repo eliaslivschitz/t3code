@@ -8,9 +8,9 @@ import type { StudioChange, ToStudio } from "@t3tools/client-runtime/studio/prot
 import type { SpeechSteps } from "@t3tools/contracts/speechSteps";
 import type * as Ways from "../ways.d.ts";
 import type { Voice } from "./app.ts";
-import type { Graph } from "./board.ts";
+import { defaults, type Graph } from "./board.ts";
 import { dictation, ENGINE_PATHS } from "./features/dictation.ts";
-import { DRAFT, needsVoice, voiceKind } from "./features/dictation-cards.ts";
+import { cardsOn, DRAFT, needsVoice, voiceKind } from "./features/dictation-cards.ts";
 import { COMPUTER_STEPS, effectiveSteps, onTheWay } from "./features/dictation-steps.ts";
 import { savedSteps, STEPS, voicesOf } from "./features/dictation-voices.ts";
 import {
@@ -66,6 +66,7 @@ const nameOfNow = (now = new Date()) =>
 /** The same cards on the same way say the same, whatever ids they were drawn with. */
 function meaning(values: Values, see: See) {
   const steps = effectiveSteps(values, see);
+  const usual = new Map(cardsOn(see).map((def) => [def.type, defaults(def)] as const));
   const names = new Map<string, string>(),
     count = new Map<string, number>();
   for (const { id, type } of steps.nodes) {
@@ -77,10 +78,10 @@ function meaning(values: Values, see: See) {
     lines = [
       ...steps.nodes.map((n) => {
         // The phone app runs this too, and Hermes has no `toSorted`.
-        // Older voice checks predate the opt-in switch.
-        const params = Object.entries(
-          n.type === "voiceprint" ? { continuous: false, ...n.params } : n.params,
-        ).sort(([a], [b]) => (a < b ? -1 : 1));
+        // A canvas saved before its card got a new setting means the usual by it.
+        const params = Object.entries({ ...usual.get(n.type), ...n.params }).sort(([a], [b]) =>
+          a < b ? -1 : 1,
+        );
         return JSON.stringify([name(n.id), params]);
       }),
       ...steps.wires.map((w) => JSON.stringify([name(w.from), w.out, name(w.to), w.in])),

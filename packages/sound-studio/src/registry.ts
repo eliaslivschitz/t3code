@@ -108,6 +108,33 @@ const STRENGTH = range(
   "פחות מזה משאיר חלק מהרעש, והקול נשמע טבעי יותר.",
 );
 
+const WHEN: readonly Field[] = [
+  {
+    id: "when",
+    label: "מתי לנקות",
+    type: "select",
+    value: "always",
+    options: [
+      ["always", "כל הזמן"],
+      ["noisy", "רק כשיש רעש"],
+    ],
+    hint: "רק כשיש רעש: בשקט המודל לא רץ והקול עובר כמו שהוא. ההחלטה מתחלפת בהפסקות בדיבור.",
+  },
+  {
+    ...range(
+      "below",
+      "לנקות כשהדיבור חזק מהרעש בפחות מ",
+      8,
+      0,
+      20,
+      1,
+      "דציבל",
+      "גבוה יותר מנקה גם ברעש חלש. ניקוי מלא יכול לפגוע במילים, ולכן כדאי להשוות בניסיון.",
+    ),
+    when: (p) => p.when === "noisy",
+  },
+];
+
 const LANGUAGE_FIELDS: readonly Field[] = [
   {
     id: "want",
@@ -193,6 +220,7 @@ export const NODES: readonly NodeDef[] = [
     fields: [
       STRENGTH,
       { id: "adaptive", type: "toggle", label: "להחליש את הניקוי בסביבה שקטה", value: false },
+      ...WHEN,
     ],
     models: () => ["gtcrn"],
     cost: 0.2,
@@ -205,7 +233,7 @@ export const NODES: readonly NodeDef[] = [
     icon: "funnel",
     inputs: [AUDIO_IN],
     outputs: [AUDIO_OUT],
-    fields: [STRENGTH],
+    fields: [STRENGTH, ...WHEN],
     models: () => ["dpdfnet"],
     cost: 0.5,
   },

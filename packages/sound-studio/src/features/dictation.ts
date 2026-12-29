@@ -365,6 +365,17 @@ const USUAL = ["mic > engine > draft"],
       cards: { engine: { speechEngine: "builtin" } },
       way: USUAL,
     },
+    {
+      title: "עברית חיה · ניקוי רק כשיש רעש",
+      quickPick: true,
+      local: true,
+      note: "כשהדיבור ברור הקול עובר כמו שהוא. כשיש רעש קבוע ליד הדיבור, מנקים חלק ממנו.",
+      cards: {
+        highpass: { low: 150, high: 7800 },
+        gtcrn: { strength: 0.5, adaptive: false, when: "noisy", below: 8 },
+      },
+      way: ["mic > highpass > gtcrn > zipformer > draft"],
+    },
   ];
 /** A ready-made canvas. What a person wrote and chose on the cards they have stays. */
 function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see }: PipeEdit) {
@@ -393,6 +404,7 @@ function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see
             ...(type === "draft" ? { enter: "live" } : {}),
             // A preset must not inherit the continuous detector from an earlier choice.
             ...(type === "voiceprint" ? { continuous: false } : {}),
+            ...(type === "gtcrn" || type === "dpdfnet" ? { when: "always" } : {}),
             ...cards[id],
             ...(needsVoice(type) && (verified || (!like?.params.who && who))
               ? { who: who ?? "" }

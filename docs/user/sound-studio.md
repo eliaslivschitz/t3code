@@ -21,6 +21,8 @@ Some nodes answer a question, such as **זה הקול?** (is it this voice?). To
 
 Each node can run on the CPU, GPU, or NPU where its model supports it. The NPU is available only in T3Code+ on a phone that has one.
 
+Cleaning can cost words even when it sounds better. On **ניקוי רעש קל** and **ניקוי רעש חזק**, set **מתי לנקות** to **רק כשיש רעש** to leave clear speech untouched and clean only while there is steady noise behind it. Start with **כמה לנקות** at about half. A trial shows how much of the time the node cleaned, so you can compare the words with and without it. In dictation, the ready-made canvas **עברית חיה · ניקוי רק כשיש רעש** is set up this way. Wind that comes in gusts mostly passes through as it is.
+
 ## Try Hebrew dictation in a crowd
 
 Under **קולות**, record about ten seconds of your voice alone and save it as **אני**. In **קנבסים**, try **אירוע · בידוד ואימות כפול**. The studio shows speakers on a separate timeline. It cleans the sound, isolates the saved voice and checks it against two speaker models before transcribing. Try **אירוע · סינון מהיר** if the phone falls behind. It uses one speaker check and skips isolation. Download the models before leaving Wi-Fi.

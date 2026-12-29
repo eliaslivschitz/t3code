@@ -125,6 +125,10 @@ function trialSummary({ heard, local, seconds, live, late }: Result) {
 function did({ text, share, labels }: SpeechStepCard, { type, outputs }: NodeDef) {
   const gives = (kind: string) => outputs.some((p) => p.kind === kind);
   if (text !== undefined || gives("text")) return text || NO_TEXT;
+  if (share !== undefined && gives("audio"))
+    return share
+      ? `ניקה ${Math.round(share * 100)}% מהזמן: ${labels?.join(", ")}`
+      : "לא ניקה: לא נמצא רעש קבוע ליד הדיבור";
   if (share !== undefined) {
     const said = `כן ב־${Math.round(share * 100)}% מהזמן`;
     // A saved voice that sounds unlike this microphone almost never matches, and nothing else says so.
