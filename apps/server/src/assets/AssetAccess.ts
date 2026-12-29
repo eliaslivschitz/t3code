@@ -33,6 +33,9 @@ import {
 } from "@t3tools/shared/projectFavicon";
 import { isNetworkPath } from "@t3tools/shared/path";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t3tools/shared/toolOutput";
+import { chatOutputImagePaths } from "@t3tools/shared/markdownLinks";
+import { assistantInbox } from "@t3tools/shared/assistantInbox";
+import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -64,6 +67,8 @@ import {
   mediaFileRevision,
   openMediaFile,
   readImageDimensionsFromHeader,
+  readMediaFileHeader,
+  statMediaFile,
   readImageDimensionsFromOpenFile,
   readFileRevision,
   realPathWithoutNativeResolver,
@@ -272,6 +277,59 @@ export const readMcpAppHtml = Effect.fn("AssetAccess.readMcpAppHtml")(function* 
   return bytes;
 });
 
+// A chat-only client identifies a finished reply and a slot, never a host path.
+// Both mint and redemption validate the same descriptor and the run that wrote it.
+const readReplyImage = Effect.fn("AssetAccess.readReplyImage")(
+  function* (source: string, assistantProject: boolean, started: number, finished: number) {
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const home = yield* HostProcess.HomeDirectory;
+    const filePath = path.normalize(source);
+    if (
+      !path.isAbsolute(filePath) ||
+      isNetworkPath(source) ||
+      source.split("/").includes("..") ||
+      filePath.slice(path.parse(filePath).root.length).includes(":")
+    )
+      return null;
+    const output = path.join(config.baseDir, "projects", "assistant", "assets");
+    const generated = path.join(home, ".codex", "generated_images");
+    if (
+      !(assistantProject && isWithinRoot(path, filePath, output)) &&
+      !isWithinRoot(path, filePath, generated)
+    )
+      return null;
+    const file = yield* openMediaFile(filePath);
+    if (
+      !file ||
+      file.info.nlink !== 1n ||
+      file.info.size <= 0n ||
+      file.info.size > 16n * 1024n * 1024n ||
+      Number(file.info.mtimeMs) < started ||
+      Number(file.info.mtimeMs) > finished
+    )
+      return null;
+    const bytes = yield* readMediaFileHeader(filePath, file, Number(file.info.size));
+    if (
+      bytes.length !== Number(file.info.size) ||
+      !readImageDimensions(bytes) ||
+      mediaFileRevision(yield* statMediaFile(filePath, file)) !== mediaFileRevision(file.info)
+    )
+      return null;
+    const mimeType =
+      bytes[0] === 0x89
+        ? "image/png"
+        : bytes[0] === 0xff
+          ? "image/jpeg"
+          : bytes[0] === 0x47
+            ? "image/gif"
+            : "image/webp";
+    return { mimeType, bytes };
+  },
+  Effect.scoped,
+  Effect.orElseSucceed(() => null),
+);
+
 const readToolOutputImage = Effect.fn("AssetAccess.readToolOutputImage")(function* (input: {
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
@@ -279,6 +337,26 @@ const readToolOutputImage = Effect.fn("AssetAccess.readToolOutputImage")(functio
 }) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const item = yield* orchestrator.getTurnItem(input);
+  if (
+    item?.type === "assistant_message" &&
+    !item.streaming &&
+    item.runId &&
+    item.threadId === input.threadId
+  ) {
+    const source = chatOutputImagePaths(item.text)[input.index];
+    if (!source) return null;
+    const {
+      thread,
+      runs: [run],
+    } = yield* orchestrator.getThreadRecords(input.threadId, ["runs"], { runIds: [item.runId] });
+    if (!run || run.id !== item.runId) return null;
+    return yield* readReplyImage(
+      source,
+      thread.projectId === assistantInbox.projectId,
+      DateTime.toEpochMillis(run.requestedAt),
+      DateTime.toEpochMillis(item.updatedAt),
+    );
+  }
   const image =
     item?.type === "dynamic_tool" ? toolOutputImages(item.output)[input.index] : undefined;
   return image?.data === undefined || image.data.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH

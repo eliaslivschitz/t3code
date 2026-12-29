@@ -26,6 +26,7 @@ import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
+import { clearChatImages } from "../lib/privateChatImage";
 import { clearEnvironmentThreadPageFiles, deleteThreadPageFile } from "../lib/threadPageFiles";
 import {
   attachThreadPageViewDatabase,
@@ -403,6 +404,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
       forgetThreadPageViews(environmentId);
       return Effect.promise(() =>
         Promise.all([
+          clearChatImages(environmentId),
           clearEnvironmentThreadPageFiles(environmentId),
           projectFaviconDatabaseCache.clearEnvironment(environmentId),
         ]),

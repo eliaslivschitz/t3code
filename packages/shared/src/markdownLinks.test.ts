@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
+  chatOutputImagePaths,
   extractMarkdownLinkHrefs,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
@@ -199,6 +200,20 @@ describe("extractInlineCodeSpans", () => {
   ])("skips code spans inside link and image labels in %j", (markdown, spans) => {
     expect(extractInlineCodeSpans(markdown)).toEqual(spans);
   });
+});
+
+it("numbers generated chat images consistently across file links and embeds", () => {
+  const output = "C:/Users/owner/.t3/projects/assistant/assets/hello%20world.png";
+  const reply =
+    "[file](" +
+    output +
+    ") ![image](<" +
+    output +
+    ">) [web](https://example.org/photo.png) [other](/tmp/a.png) ![generated](/home/u/.codex/generated_images/run/new.webp)";
+  expect(chatOutputImagePaths(reply)).toEqual([
+    decodeURIComponent(output),
+    "/home/u/.codex/generated_images/run/new.webp",
+  ]);
 });
 
 describe("extractMarkdownLinkHrefs", () => {

@@ -1308,6 +1308,22 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
   return hrefs.map(({ href }) => href);
 }
 
+/** Stable image slots in a reply. A link and an embed of the same output share a slot. */
+export function chatOutputImagePaths(text: string): string[] {
+  if (!/\.(?:png|jpe?g|gif|webp)\b/i.test(text)) return [];
+  const paths = new Set<string>();
+  for (const href of extractMarkdownLinkHrefs(text)) {
+    const source = classifyMarkdownImageSource(href);
+    if (source._tag !== "WorkspaceFile" || !/\.(?:png|jpe?g|gif|webp)$/i.test(source.path))
+      continue;
+    const path = source.path.replaceAll("\\", "/");
+    if (!/\/(?:projects\/assistant\/assets|\.codex\/generated_images)\//i.test(path)) continue;
+    paths.add(path);
+    if (paths.size === 32) break;
+  }
+  return [...paths];
+}
+
 export function resolveMarkdownFileLinkTarget(
   href: string | undefined,
   cwd?: string,

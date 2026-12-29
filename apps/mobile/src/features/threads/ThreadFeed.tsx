@@ -9,6 +9,7 @@ import { AssistantChoicesCard } from "./AssistantChoicesCard";
 import { AssistantExplainBubble } from "./AssistantExplainBubble";
 import { useStartSideChat } from "./useStartSideChat";
 import { uuidv4 } from "../../lib/uuid";
+import { useChatImages } from "./useChatImages";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import {
   liveMessageAuthor,
@@ -4468,6 +4469,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     };
     return lookup().catch(() => relativePath);
   };
+  const chatImage = useChatImages(props.environmentId, props.feed);
   const openMarkdownLink = (
     href: string,
     imageEmbed = false,
@@ -4508,6 +4510,26 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const workflowRun = parseWorkflowRunHref(href);
     if (workflowRun) {
       navigation.navigate("WorkflowRun", workflowRun);
+      return;
+    }
+    const saved = chatImage(href);
+    if (saved?.uri) {
+      const { uri, name, mimeType } = saved;
+      const file = { kind: "image", uri, name, actionsSource: { uri, name, mimeType } } as const;
+      openPreview(markdownLinkScope, { file: withGallery ? withGallery(file) : file });
+      return;
+    }
+    if (saved && !readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)) {
+      const { resource, name, mimeType } = saved;
+      const environmentId = props.environmentId;
+      const file = {
+        kind: "image",
+        name,
+        environmentId,
+        resource,
+        actionsSource: { environmentId, resource, name, mimeType },
+      } as const;
+      openPreview(markdownLinkScope, { file: withGallery ? withGallery(file) : file });
       return;
     }
     const media = resolveMarkdownMediaPreview(href, {
@@ -4642,7 +4664,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readAloudSettings,
     windowsDrivePaths,
   ]);
-  const resolveImageSource = useMarkdownImageSource({
+  const resolveHostImage = useMarkdownImageSource({
     environmentId: props.environmentId,
     threadId: props.threadId,
     workspaceRoot: props.workspaceRoot ?? null,
@@ -4662,7 +4684,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onLinkPress: (href, reply) => onMarkdownLinkPress(href, false, reply),
     linkCustomization: enrichedThreadLinkCustomization,
     onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, undefined, withGallery),
-    resolveImageSource,
+    resolveImageSource: (image) => {
+      const local = chatImage(image.href);
+      return local?.uri ? Promise.resolve({ uri: local.uri }) : resolveHostImage(image);
+    },
     windowsDrivePaths,
     ...(detailRef
       ? {
@@ -4826,6 +4851,34 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     return sizes;
   }, [props.feed]);
   const renderMarkdownImage: MarkdownImageRenderer = (image) => {
+    const saved = chatImage(image.href);
+    if (saved?.uri) {
+      const { uri, name, mimeType } = saved;
+      return (
+        <ThreadMarkdownImageView
+          uri={uri}
+          sourceKey={uri}
+          alt={image.alt}
+          unavailable={false}
+          knownSize={storedMediaSizes[markdownImageSizeKey(image.href)]}
+          actionsSource={{ uri, name, mimeType }}
+          onPressPreview={onPressPreview}
+        />
+      );
+    }
+    if (saved && !readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)) {
+      const { resource, name, mimeType } = saved;
+      return (
+        <ThreadMarkdownImage
+          environmentId={props.environmentId}
+          resource={resource}
+          alt={image.alt}
+          storedSize={storedMediaSizes[markdownImageSizeKey(image.href)]}
+          actionsSource={{ environmentId: props.environmentId, resource, name, mimeType }}
+          onPressPreview={onPressPreview}
+        />
+      );
+    }
     const media = resolveMarkdownMediaPreview(image.href, {
       environmentId: props.environmentId,
       threadId: props.threadId,
@@ -5000,7 +5053,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     screenColor,
     previewTunnelOff,
     windowsDrivePaths,
-    resolveImageSource,
+    resolveImageSource: markdownLinkHandlers.resolveImageSource,
     workspaceRoot: props.workspaceRoot,
     threadTitle: props.threadTitle,
     iconSubtleColor,
