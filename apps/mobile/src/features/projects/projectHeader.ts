@@ -196,7 +196,8 @@ export function useProjectThreadFilter(
         setSelectedProjectKey(null);
         return;
       }
-      if (!listsMachine) setSelectedEnvironmentId(null);
+      // A machine filter left on would hide the project's threads on other machines.
+      setSelectedEnvironmentId(null);
       setSelectedProjectKey(scope.key);
       if (layout.usesSplitView) revealPrimarySidebar();
       else selectTab("threads");

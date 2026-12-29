@@ -59,9 +59,9 @@ export function useProjectDirectoryThreadFilter(): ProjectDirectoryThreadFilter 
       const scope = filterScopeForRow(scopes, row);
       if (scope === null) return;
       setCleared(null);
-      if (selectedEnvironmentId !== null && !row.environmentIds.includes(selectedEnvironmentId)) {
-        setSelectedEnvironmentId(null);
-      }
+      // A machine filter left on would hide the project's threads on other machines.
+      // Unconditional: a saved filter for a disabled machine reads as null here.
+      setSelectedEnvironmentId(null);
       setSelectedProjectKey(scope.key);
     },
     clear: () => {

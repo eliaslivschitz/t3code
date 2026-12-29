@@ -111,10 +111,8 @@ export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspace
             environmentId: machine.environmentId,
           })),
       setFilter: (row) => {
-        const current = listFilters.options.selectedEnvironmentId;
-        if (row && current !== null && !row.environmentIds.includes(current)) {
-          listFilters.setSelectedEnvironmentId(null);
-        }
+        // A machine filter left on would hide the project's threads on other machines.
+        if (row) listFilters.setSelectedEnvironmentId(null);
         listFilters.setSelectedProjectKey(row?.key ?? null);
       },
       openProject: (project) =>
