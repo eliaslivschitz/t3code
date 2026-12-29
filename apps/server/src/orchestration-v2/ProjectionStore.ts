@@ -1422,7 +1422,10 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
-  /** Context handoffs come without `history` and `delivery`; no window reader uses them. */
+  /**
+   * Turn items come as clients receive them (`projectTurnItemForWire`), without tool output.
+   * Context handoffs come without `history` and `delivery`; no window reader uses them.
+   */
   readonly getThreadSnapshotWindow: (
     threadId: ThreadId,
     options: {
@@ -2026,6 +2029,8 @@ const shellIndexLineage = (row: {
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+/** A window reads payloads up to this size with its rows, so an ordinary thread needs no second query. */
+const WINDOW_INLINE_PAYLOAD_BYTES = 16_384;
 const encodeRowIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.Number)));
 // Bucket sizes must match the `>> 10` / `>> 26` trigger shifts in 161_TimelineHistoryReadIndexes.ts.
 const ORDINAL_FINE_BUCKET_SIZE = 1024;
@@ -6011,7 +6016,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? sql``
             : sql`INDEXED BY ${sql.literal(`orchestration_v2_projection_${index}`)}`;
 
-        type WindowPayloadRow = PayloadRow & {
+        type WindowPayloadRow = {
+          /** Null in a window when the payload is large enough to be read in pages. */
+          readonly payload_json: string | null;
+          readonly rowid?: number;
+          readonly bytes?: number;
           readonly work_last_id?: string | null;
           readonly work_last_ordinal?: number | null;
           readonly work_item_count?: number | null;
@@ -6067,12 +6076,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 }
                 ORDER BY ordinal ASC, turn_item_id ASC
               `
-              : yield* sql<PayloadRow>`
+              : yield* sql<WindowPayloadRow>`
                 ${windowPlan!.query}
                 -- CROSS JOIN keeps the sorted IDs as the outer loop, so SQLite
                 -- skips sorting again once the payloads are attached. Carry the
                 -- rowid through selection to avoid a second string-key index lookup.
-                SELECT item.payload_json, tail.turn_item_id AS work_last_id,
+                -- octet_length reads only the record header, so large payloads stay on disk.
+                SELECT item.rowid AS rowid, octet_length(item.payload_json) AS bytes,
+                  CASE WHEN octet_length(item.payload_json) <= ${WINDOW_INLINE_PAYLOAD_BYTES}
+                    THEN item.payload_json END AS payload_json,
+                  tail.turn_item_id AS work_last_id,
                   deferred.last_ordinal AS work_last_ordinal, deferred.item_count AS work_item_count
                 FROM retained
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
@@ -6088,10 +6101,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY retained.ordinal ASC, retained.turn_item_id ASC
               `;
         // Decode items once for cohort ids and projection; repeated parsing duplicates retained tool output.
-        const decodedTurnItems = yield* decodeRows(
-          decodeTurnItemPayload,
-          threadId,
-        )(boundedTurnItemRows);
+        const decodedTurnItems: OrchestrationV2TurnItem[] = [];
+        const pagedRows: Array<{ index: number; rowid: number; bytes: number }> = [];
+        for (const [index, row] of boundedTurnItemRows.entries()) {
+          if (row.payload_json === null) {
+            pagedRows.push({ index, rowid: row.rowid!, bytes: row.bytes! });
+            continue;
+          }
+          const item = yield* decodeTurnItemPayload(row.payload_json);
+          decodedTurnItems[index] = window === undefined ? item : projectTurnItemForWire(item);
+        }
+        // A window can hold hundreds of megabytes of tool output that no client receives. Trimming
+        // each item as it is read keeps only one page of it in memory.
+        yield* visitPayloadPages(pagedRows, ({ index }, payload) =>
+          Effect.map(decodeTurnItemPayload(payload), (item) => {
+            decodedTurnItems[index] = projectTurnItemForWire(item);
+          }),
+        );
         const storedTurnItems: ReadonlyArray<OrchestrationV2TurnItem> = decodedTurnItems.map(
           (item, index) => {
             const turnDeferredWork = windowPlan?.turnDeferredWorkByAnchorId.get(String(item.id));

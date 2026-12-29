@@ -4037,7 +4037,7 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing the wire", () =>
+it.effect("SQL snapshot windows trim handoffs and tool output without changing the wire", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const now = yield* DateTime.now;
@@ -4116,6 +4116,22 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
       ),
     );
 
+    // Two results too large to share a page, around one small enough to come with its row.
+    const outputs = ["a".repeat(3_000_000), "exit code 1", "b".repeat(3_000_000)];
+    for (const [index, output] of outputs.entries()) {
+      yield* store.apply(
+        turnItemUpdatedEvent(
+          `event:handoff-window:tool:${index}`,
+          makeTurnItem(threadId, TurnItemId.make(`item:handoff-window:tool:${index}`), now, {
+            ordinal: 10 + index,
+            type: "command_execution",
+            input: `step ${index}`,
+            output,
+          }),
+        ),
+      );
+    }
+
     const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
     const window = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 10 }).pipe(
       Effect.provideService(Statement.CurrentTransformer, (statement) => {
@@ -4145,13 +4161,24 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
       assert.isUndefined(row.history);
       assert.deepEqual(row.delivery, { nativeThreadId: "native", status: "injected", itemIds: [] });
     }
+    // Reading every result at once held the whole turn's output in the server's heap.
+    assert.lengthOf(
+      statements.filter(([text]) => text.trim().startsWith("SELECT rowid, payload_json")),
+      2,
+    );
+    assert.notInclude(encodeUnknownJsonString(window.projection), "aaaa");
     const full = yield* store.getThreadSnapshot(threadId);
     assert.deepEqual(full.projection.contextHandoffs, handoffs);
     assert.deepEqual(
       buildBoundedThreadStreamSnapshot(window),
       buildBoundedThreadStreamSnapshot({
         ...window,
-        projection: { ...window.projection, contextHandoffs: handoffs.slice(0, 2) },
+        projection: {
+          ...window.projection,
+          contextHandoffs: handoffs.slice(0, 2),
+          turnItems: full.projection.turnItems,
+          visibleTurnItems: full.projection.visibleTurnItems,
+        },
       }),
     );
   }).pipe(Effect.provide(layerTest)),
