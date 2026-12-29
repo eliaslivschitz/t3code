@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { limitTitleMessage, VOICE_MESSAGE } from "./threadTitleContext.ts";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { BranchNamingOptions } from "@t3tools/contracts/settings";
 
@@ -323,8 +324,10 @@ interface PromptFromMessageInput {
 }
 
 function buildPromptFromMessage(input: PromptFromMessageInput): string {
-  const attachmentLines = (input.attachments ?? []).map(
-    (attachment) => `- ${attachment.name} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`,
+  const attachmentLines = (input.attachments ?? []).map((attachment) =>
+    voiceMessageDuration(attachment) === null
+      ? `- ${attachment.name} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`
+      : `- ${VOICE_MESSAGE}`,
   );
 
   const promptSections = [
@@ -518,8 +521,10 @@ function threadTitlePromptSuffix(input: ThreadTitlePromptInput): string {
     input.instructions,
     "Title instructions from the user:",
   );
-  const attachmentLines = (input.attachments ?? []).map(
-    (attachment) => `- ${attachment.name} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`,
+  const attachmentLines = (input.attachments ?? []).map((attachment) =>
+    voiceMessageDuration(attachment) === null
+      ? `- ${attachment.name} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`
+      : `- ${VOICE_MESSAGE}`,
   );
 
   let suffix = input.linkedContext
