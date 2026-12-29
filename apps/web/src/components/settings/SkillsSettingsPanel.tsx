@@ -7,11 +7,17 @@ import {
 } from "@t3tools/client-runtime/skill-library";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { settingsThreadForSkill } from "@t3tools/client-runtime/state/settings-threads";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { environmentThreadShells } from "../../state/threads";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
@@ -79,6 +85,9 @@ function SkillsSections({ environmentId }: { readonly environmentId: Environment
   const [viewing, setViewing] = useState<SkillRow | null>(null);
   const [deleting, setDeleting] = useState<{ row: SkillRow; busy: boolean } | null>(null);
 
+  const settingsThreads = useAtomValue(environmentThreadShells.settingsThreadsAtom);
+  const settingsThreadOf = (skill: SkillRow) =>
+    settingsThreadForSkill(settingsThreads, environmentId, skill.name);
   const enabled = settings?.skillsEnabled ?? false;
   const searching = query.trim() !== "";
   const rows = collectSkillRows(list.data?.providers ?? []);
@@ -211,6 +220,7 @@ function SkillsSections({ environmentId }: { readonly environmentId: Environment
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
+                        <OpenSettingsThreadButton thread={settingsThreadOf(skill)} />
                         <Button
                           size="sm"
                           variant="outline"
@@ -255,6 +265,7 @@ function SkillsSections({ environmentId }: { readonly environmentId: Environment
               key={viewing.path}
               environmentId={environmentId}
               row={viewing}
+              settingsThread={settingsThreadOf(viewing)}
               canDelete={viewing.deletable && canDelete}
               onDelete={() => {
                 setViewing(null);
@@ -318,14 +329,35 @@ function SkillsSections({ environmentId }: { readonly environmentId: Environment
   );
 }
 
+function OpenSettingsThreadButton({ thread }: { readonly thread: EnvironmentThreadShell | null }) {
+  const navigate = useNavigate();
+  if (thread === null) return null;
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={() =>
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+        })
+      }
+    >
+      <T>Open settings thread</T>
+    </Button>
+  );
+}
+
 function SkillViewer({
   environmentId,
   row,
+  settingsThread,
   canDelete,
   onDelete,
 }: {
   readonly environmentId: EnvironmentId;
   readonly row: SkillRow;
+  readonly settingsThread: EnvironmentThreadShell | null;
   readonly canDelete: boolean;
   readonly onDelete: () => void;
 }) {
@@ -418,6 +450,7 @@ function SkillViewer({
         </div>
       </DialogPanel>
       <DialogFooter variant="bare">
+        <OpenSettingsThreadButton thread={settingsThread} />
         {canDelete ? (
           <Button variant="outline" onClick={onDelete}>
             {isTrashedSkill(row.path) ? <T>Restore</T> : <T>Delete…</T>}

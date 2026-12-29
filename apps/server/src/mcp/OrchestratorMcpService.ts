@@ -16,6 +16,7 @@ import {
   isMovedThreadId,
   sideChatContextThreadId,
   idleCompactionOf,
+  isMainThread,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   liveQuestionRequestIds,
@@ -1219,6 +1220,7 @@ function listItemFromShell(
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
+    ...(shell.settingsThread ? { settingsThread: shell.settingsThread } : {}),
     ...threadBackgroundWork(shell),
     waitingForInput: shell.pendingRuntimeRequest !== null,
     parentThreadId: shell.lineage.parentThreadId,
@@ -1432,6 +1434,7 @@ function threadDetail(
     ...threadSnooze(shell, nowMs),
     ...(shell.pinnedAt != null ? { pinned: true } : {}),
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
+    ...(shell.settingsThread ? { settingsThread: shell.settingsThread } : {}),
     ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
     ...(pendingBackgroundTasks.length === 0 ? {} : { pendingBackgroundTasks }),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
@@ -4362,9 +4365,12 @@ const make = Effect.gen(function* () {
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       const excludeLocalSubagents = input.excludeLocalSubagents === true;
+      // Retry checks name one launch, so they find it wherever it is listed.
+      const visibility = threadId === undefined ? (input.visibility ?? "all") : "all";
       const canPageFromIndex =
         threadId === undefined &&
         input.includeSubagents !== false &&
+        visibility === "all" &&
         input.titleContains === undefined &&
         input.settled === undefined &&
         statuses === null &&
@@ -4418,6 +4424,11 @@ const make = Effect.gen(function* () {
         const maySnooze = ({ snoozedUntil }: ActiveThreadListEntry) =>
           snoozedUntil != null && DateTime.toEpochMillis(snoozedUntil) > nowMs;
         const candidates = listing
+          .filter(
+            (thread) =>
+              visibility === "all" ||
+              (visibility === "settings" ? thread.settingsThread !== null : isMainThread(thread)),
+          )
           .filter(
             (thread) =>
               input.settled === undefined || threadSettlement(thread).settled === input.settled,

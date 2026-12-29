@@ -95,6 +95,7 @@ describe("buildSidebarThreadMenuItems", () => {
       canShareWithGuest: true,
       canContinueElsewhere: true,
       canMoveWorkspace: true,
+      settingsPlacement: "list",
       confirmsDelete: true,
     });
     const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
@@ -109,9 +110,20 @@ describe("buildSidebarThreadMenuItems", () => {
       "organize",
       "group",
       "move-workspace",
+      "move-to-settings",
       "continue-elsewhere",
       "archive",
       "delete",
     ]);
+  });
+
+  it("offers the one direction a thread can move between the lists and Settings", () => {
+    const directions = (settingsPlacement: "list" | "settings" | null) =>
+      buildThreadActionMenuItems({ ...baseState, settingsPlacement })
+        .map((item) => item.id)
+        .filter((id) => id === "move-to-settings" || id === "return-to-list");
+    expect(directions("list")).toEqual(["move-to-settings"]);
+    expect(directions("settings")).toEqual(["return-to-list"]);
+    expect(directions(null)).toEqual([]);
   });
 });

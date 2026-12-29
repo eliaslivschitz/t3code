@@ -107,7 +107,7 @@ const hotThreadKeepAlive = createHotThreadKeepAlive({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
-  threadsAtom: environmentThreadShells.environmentThreadsAtom,
+  threadsAtom: environmentThreadShells.allThreadsAtom,
   inFlightSendThreadsAtom,
   excludedThreadsAtom,
   stateAtom: environmentThreads.stateAtom,

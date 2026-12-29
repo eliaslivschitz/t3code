@@ -33,7 +33,7 @@ import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-searc
 import type { ThreadSelectionState } from "@t3tools/client-runtime/state/thread-selection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { SettingsThread, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -205,6 +205,10 @@ interface HomeScreenProps {
   readonly onSetThreadAutoSettle: (
     thread: EnvironmentThreadShell,
     enabled: boolean,
+  ) => Promise<boolean>;
+  readonly onSetThreadSettings: (
+    thread: EnvironmentThreadShell,
+    settingsThread: SettingsThread | null,
   ) => Promise<boolean>;
   readonly onOpenThreadMcp: (thread: EnvironmentThreadShell) => void;
   readonly onOpenThreadSkills: (thread: EnvironmentThreadShell) => void;
@@ -491,6 +495,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleMoveThread = props.onMoveThread;
   const handleUnpinThread = props.onUnpinThread;
   const handleSetThreadAutoSettle = props.onSetThreadAutoSettle;
+  const handleSetThreadSettings = props.onSetThreadSettings;
   const handleOpenThreadMcp = props.onOpenThreadMcp;
   const handleOpenThreadSkills = props.onOpenThreadSkills;
   const handleRegenerateThreadTitle = props.onRegenerateThreadTitle;
@@ -943,6 +948,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onPinThread={handlePinThread}
         onUnpinThread={handleUnpinThread}
         onSetThreadAutoSettle={handleSetThreadAutoSettle}
+        onSetThreadSettings={handleSetThreadSettings}
         onOpenThreadMcp={handleOpenThreadMcp}
         onOpenThreadSkills={handleOpenThreadSkills}
         onMoveThread={handleMoveThread}

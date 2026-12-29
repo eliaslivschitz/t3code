@@ -456,6 +456,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsSkills"),
       },
       {
+        key: "settingsThreads",
+        kind: "action",
+        title: gt`Settings threads`,
+        searchTerms: ["threads", "chats", "hidden", "skills"],
+        run: () => openSettings(navigation, "SettingsThreadHub"),
+      },
+      {
         key: "tools",
         kind: "action",
         title: gt`Agent MCP servers`,

@@ -32,6 +32,8 @@ export type ThreadActionMenuId =
   | `snooze:${string}`
   | "unsnooze"
   | GroupMenuId
+  | "move-to-settings"
+  | "return-to-list"
   | "rename"
   | "regenerate-title"
   | "mark-unread"
@@ -131,6 +133,8 @@ export interface ThreadActionMenuState {
   readonly autoSettleEnabled: boolean;
   /** Opening the thread shows its page before the chat. */
   readonly opensOnPage?: boolean;
+  /** Where the thread is listed. Null when it cannot move between the lists and Settings. */
+  readonly settingsPlacement?: "list" | "settings" | null;
   readonly mcpMenu?: ContextMenuItem<ThreadActionMenuId> | undefined;
   readonly skillsMenu?: ContextMenuItem<ThreadActionMenuId> | undefined;
   readonly isSnoozed: boolean;
@@ -333,6 +337,22 @@ function copyChildren(
   ];
 }
 
+function settingsPlacementItems(
+  placement: ThreadActionMenuState["settingsPlacement"],
+  resolve: MessageResolver,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  if (placement == null) return [];
+  return [
+    placement === "settings"
+      ? { id: "return-to-list", label: resolve(msg("Return to thread list")), icon: "list-tree" }
+      : {
+          id: "move-to-settings",
+          label: resolve(msg("Move to Settings threads")),
+          icon: "settings",
+        },
+  ];
+}
+
 /** Joins groups of items with a separator before each group after the first non-empty one. */
 export function joinMenuGroups<T extends string>(
   groups: ReadonlyArray<ReadonlyArray<ContextMenuItem<T>>>,
@@ -462,6 +482,9 @@ export function buildSidebarThreadMenuItems(
           },
         ]
       : []),
+    ...settingsPlacementItems(state.settingsPlacement, resolve).map(
+      ({ icon: _icon, ...item }) => item,
+    ),
   ];
   const handOff: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canContinueElsewhere
@@ -621,6 +644,7 @@ export function buildThreadActionMenuItems(
     ...(state.grouped !== undefined
       ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
       : []),
+    ...settingsPlacementItems(state.settingsPlacement, resolve),
     {
       id: "rename",
       label: resolve(msg("Rename thread")),

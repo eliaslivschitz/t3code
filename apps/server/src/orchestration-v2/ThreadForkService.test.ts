@@ -160,6 +160,7 @@ it.effect(
         activeOrderKey: "a1",
         autoSettleDisabledAt: snoozedAt,
         opensOnPage: true,
+        settingsThread: { skillName: "adaptive-development" },
         delegatedFrom: {
           environmentId: EnvironmentId.make("linked-environment"),
           threadId: ThreadId.make("linked-parent"),
@@ -214,6 +215,7 @@ it.effect(
       assert.isUndefined(result.targetThread.pullRequests?.[0]?.watch);
       assert.isUndefined(result.targetThread.pullRequests?.[0]?.endedWatch);
       assert.isUndefined(result.targetThread.opensOnPage);
+      assert.isUndefined(result.targetThread.settingsThread);
       assert.isUndefined(result.targetThread.delegatedFrom);
       assert.isUndefined(result.targetThread.launchedFrom);
       assert.isUndefined(result.targetThread.handoff);

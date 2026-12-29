@@ -14,6 +14,7 @@ import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import type { AgentToolsSkill } from "@t3tools/contracts/agentTools";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { SettingsThread } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
@@ -148,7 +149,7 @@ function deduplicateLiveThreads(
 function liveThread(thread: EnvironmentThreadShell): EnvironmentThreadShell {
   return (
     appAtomRegistry
-      .get(environmentThreadShells.threadShellsAtom)
+      .get(environmentThreadShells.allThreadShellsAtom)
       .find((row) => row.id === thread.id && row.environmentId === thread.environmentId) ?? thread
   );
 }
@@ -241,7 +242,8 @@ function useThreadActionExecutor(
       }
       onSucceeded?.(result.value);
       if (action === "archive" || action === "delete") {
-        for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+        for (const kind of ["settle", "snooze", "pin", "settings"])
+          ThreadUndo.invalidate(kind, key);
       }
       if (action === "archive" || action === "unarchive" || action === "delete") {
         refreshArchivedThreadsForEnvironment(thread.environmentId);
@@ -292,6 +294,11 @@ export function useThreadListActions(): {
     thread: EnvironmentThreadShell,
     enabled: boolean,
   ) => Promise<boolean>;
+  /** Moves a thread under Settings, or back to the thread lists with null. */
+  readonly setThreadSettings: (
+    thread: EnvironmentThreadShell,
+    settingsThread: SettingsThread | null,
+  ) => Promise<boolean>;
   readonly openThreadMcp: (thread: EnvironmentThreadShell) => void;
   readonly openThreadSkills: (thread: EnvironmentThreadShell) => void;
   readonly moveThread: (
@@ -335,6 +342,9 @@ export function useThreadListActions(): {
   const setAutoSettleMutation = useAtomCommand(threadEnvironment.setAutoSettle, {
     reportFailure: false,
   });
+  const setSettingsThreadMutation = useAtomCommand(threadEnvironment.setSettingsThread, {
+    reportFailure: false,
+  });
   const setOverrides = useAtomCommand(threadEnvironment.setToolOverrides, { reportFailure: false });
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
@@ -361,7 +371,7 @@ export function useThreadListActions(): {
           !ThreadUndo.restoresAfterDeviceCancel(
             step,
             appAtomRegistry
-              .get(environmentThreadShells.threadShellsAtom)
+              .get(environmentThreadShells.allThreadShellsAtom)
               .find(
                 (shell) => shell.environmentId === thread.environmentId && shell.id === thread.id,
               ),
@@ -643,7 +653,7 @@ export function useThreadListActions(): {
       return false;
     }
     selectionHaptic();
-    const shells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+    const shells = appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom);
     let firstKey: string | null = null;
     for (const shell of shells) {
       if (shell.pinnedAt == null || shell.pinOrderKey == null) continue;
@@ -745,6 +755,40 @@ export function useThreadListActions(): {
       );
       return false;
     }
+    return true;
+  };
+  const setThreadSettings = async (
+    thread: EnvironmentThreadShell,
+    settingsThread: SettingsThread | null,
+  ) => {
+    const title = m(msg("Could not move thread"));
+    const before = thread.settingsThread ?? null;
+    const send = async (next: SettingsThread | null) => {
+      if (!checkThreadOperationPermission(m, thread, title)) return false;
+      const result = await setSettingsThreadMutation({
+        environmentId: thread.environmentId,
+        input: { threadId: thread.id, settingsThread: next },
+      });
+      if (result._tag !== "Failure") return true;
+      Dialog.alert(title, causeErrorText(result.cause, m(msg("Try again.")), m));
+      return false;
+    };
+    selectionHaptic();
+    const sequence = ThreadUndo.nextSequence();
+    const claim = ThreadUndo.begin("settings", scopedThreadKey(thread.environmentId, thread.id));
+    const saved = await send(settingsThread);
+    if (!saved || (before === null) === (settingsThread === null)) {
+      claim.finish();
+      return saved;
+    }
+    showThreadUndoNotice({
+      action: settingsThread === null ? "ReturnedToList" : "MovedToSettings",
+      sequence,
+      claim,
+      undo: async () => {
+        await send(before);
+      },
+    });
     return true;
   };
   const openThreadMcp = (input: EnvironmentThreadShell) => {
@@ -1453,7 +1497,7 @@ export function useThreadListActions(): {
       eligible.push(thread);
     }
     if (eligible.length > 0) selectionHaptic();
-    const shells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+    const shells = appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom);
     let firstKey: string | null = null;
     for (const shell of shells) {
       if (shell.pinnedAt == null || shell.pinOrderKey == null) continue;
@@ -1739,7 +1783,8 @@ export function useThreadListActions(): {
           failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.archive), m));
           return;
         }
-        for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+        for (const kind of ["settle", "snooze", "pin", "settings"])
+          ThreadUndo.invalidate(kind, key);
         refreshedEnvironments.add(thread.environmentId);
         succeededCount += 1;
       }),
@@ -1856,7 +1901,8 @@ export function useThreadListActions(): {
                   failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.delete), m));
                   return;
                 }
-                for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+                for (const kind of ["settle", "snooze", "pin", "settings"])
+                  ThreadUndo.invalidate(kind, key);
                 clearComposerDraft(key);
                 refreshedEnvironments.add(thread.environmentId);
                 deletedKeys.add(key);
@@ -1920,6 +1966,10 @@ export function useThreadListActions(): {
     ),
     setThreadAutoSettle: useStableCallback((thread: EnvironmentThreadShell, enabled: boolean) =>
       setThreadAutoSettle(liveThread(thread), enabled),
+    ),
+    setThreadSettings: useStableCallback(
+      (thread: EnvironmentThreadShell, settingsThread: SettingsThread | null) =>
+        setThreadSettings(liveThread(thread), settingsThread),
     ),
     openThreadMcp: useStableCallback(openThreadMcp),
     openThreadSkills: useStableCallback(openThreadSkills),

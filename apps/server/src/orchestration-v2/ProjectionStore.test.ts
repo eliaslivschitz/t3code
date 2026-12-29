@@ -3691,6 +3691,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
       readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
       readonly archived?: boolean;
       readonly snoozedUntilDay?: number;
+      readonly inSettings?: boolean;
     }) =>
       store.apply(
         threadCreatedEvent(
@@ -3698,6 +3699,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
           makeThread(id(input.name), now, {
             projectId: ProjectId.make(input.project ?? "project:a"),
             title: input.name,
+            ...(input.inSettings === true ? { settingsThread: {} } : {}),
             lineage: {
               parentThreadId: input.subagent === true ? id("b") : null,
               relationshipToParent: input.subagent === true ? "subagent" : null,
@@ -3720,6 +3722,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
     yield* createThread({ name: "recent", settledDay: 20 });
     yield* createThread({ name: "unsettled", settledDay: null });
     yield* createThread({ name: "child", settledDay: 1, subagent: true });
+    yield* createThread({ name: "settings", settledDay: 1, inSettings: true });
     yield* createThread({
       name: "remote",
       project: "project:b",

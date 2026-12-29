@@ -60,7 +60,7 @@ export function createStudioHost(app: {
     assistantPipelines: mobileAssistantPipelines,
     projects: environmentProjects,
     threads: {
-      threadShellsAtom: environmentThreadShells.threadShellsAtom,
+      threadShellsAtom: environmentThreadShells.allThreadShellsAtom,
       threadShellAtom: environmentThreadShells.threadShellAtom,
       commands: threadEnvironment,
       start: { source: "mobile", newId: uuidv4, turn: threadEnvironment.startTurn },

@@ -12,7 +12,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isCameraThread } from "@t3tools/contracts/cameraTakes";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { isMainThread, type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -139,7 +139,7 @@ export function startThreadNotifications(
     const threads: Array<EnvironmentThreadShell> = [];
     for (const [environmentId, entry] of watched) {
       for (const { thread } of entry.previous.values()) {
-        if (thread.deletedAt !== null || isCameraThread(thread.id)) continue;
+        if (thread.deletedAt !== null) continue;
         if (hidden.has(threadKey({ environmentId, threadId: thread.id }))) continue;
         threads.push(thread);
       }
@@ -147,7 +147,7 @@ export function startThreadNotifications(
     const movedCopies = movedThreadCopyKeys(threads);
     const badgeThreads = threads.flatMap((thread) => {
       const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
-      if (movedCopies.has(key)) return [];
+      if (movedCopies.has(key) || !isMainThread(thread)) return [];
       const lastVisitedAt = resolveThreadLastVisitedAt(
         thread.lastVisitedAt,
         localLastVisitedAtById[

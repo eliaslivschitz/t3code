@@ -54,6 +54,22 @@ const SHORT_SUMMARY = {
         other: part`Discarded ${{ count }},`,
       },
     )}`,
+  MovedToSettings: ({ count }: { count: number }) =>
+    msg`${plural(
+      { count },
+      {
+        "=1": "Moved,",
+        other: part`Moved ${{ count }},`,
+      },
+    )}`,
+  ReturnedToList: ({ count }: { count: number }) =>
+    msg`${plural(
+      { count },
+      {
+        "=1": "Returned,",
+        other: part`Returned ${{ count }},`,
+      },
+    )}`,
 };
 
 /** Fills the free space in the sidebar footer's utility row, so it never moves or covers the list. */

@@ -24,6 +24,7 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsHooks",
   "SettingsMcpServers",
   "SettingsSkills",
+  "SettingsThreadHub",
   "SettingsKeyboard",
   "SettingsVoice",
   "SettingsGeminiLive",

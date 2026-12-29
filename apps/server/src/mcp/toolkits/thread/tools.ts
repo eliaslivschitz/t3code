@@ -46,7 +46,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. This thread settles or archives at turn end; a failed turn or queued message cancels it. `open_on_page`: opening the thread shows its thread page before the chat; `open_on_chat` undoes it.",
+    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. This thread settles or archives at turn end; a failed turn or queued message cancels it. `open_on_page`: opening the thread shows its thread page before the chat; `open_on_chat` undoes it. `mark_settings` moves it from the thread list to Settings, linked to `skillName` if given; `unmark_settings` returns it.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -62,7 +62,10 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "mark_unread",
       "open_on_page",
       "open_on_chat",
+      "mark_settings",
+      "unmark_settings",
     ]),
+    skillName: Schema.optional(TrimmedNonEmptyString),
     snoozedUntil: Schema.optional(IsoDateTime),
   }),
   success: Schema.Union([

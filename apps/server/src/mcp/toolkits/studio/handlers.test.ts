@@ -94,7 +94,10 @@ const environment = (
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadShell: (threadId) =>
             Effect.succeed(McpToolAccessTestkit.liveThreadShell(threadId)),
-          listProjectThreads: () => Effect.succeed([McpToolAccessTestkit.liveThreadShell(own)]),
+          listProjectThreads: () =>
+            Effect.succeed([
+              { ...McpToolAccessTestkit.liveThreadShell(own), settingsThread: null },
+            ]),
         }),
         Layer.mock(ProjectService.ProjectService)({ listShells: () => Effect.succeed([]) }),
         Layer.mock(ScheduledTasks.ScheduledTaskService)({

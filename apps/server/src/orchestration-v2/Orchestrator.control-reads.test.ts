@@ -793,6 +793,26 @@ it.effect(
         // What the thread opens on is not activity, so the thread keeps its place in lists.
         assert.deepEqual(shell.updatedAt, beforeOpensOnPage.updatedAt);
       }
+      for (const [index, settingsThread] of [
+        { skillName: "adaptive-development" },
+        {},
+        null,
+      ].entries()) {
+        yield* orchestrator.dispatch({
+          type: "thread.settings.set",
+          commandId: CommandId.make(`settings-${index}`),
+          threadId,
+          settingsThread,
+        });
+        assert.deepEqual(
+          (yield* projections.getThread(threadId)).settingsThread ?? null,
+          settingsThread,
+        );
+        const shell = yield* projections.getThreadShell(threadId);
+        assert.ok(shell);
+        assert.deepEqual(shell.settingsThread ?? null, settingsThread);
+        assert.deepEqual(shell.updatedAt, beforeOpensOnPage.updatedAt);
+      }
       yield* orchestrator.dispatch({
         type: "thread.magic-composer.set",
         commandId: CommandId.make("magic-override-set"),

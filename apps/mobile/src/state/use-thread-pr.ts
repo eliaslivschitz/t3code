@@ -78,7 +78,7 @@ export function withKnownPullRequestSummary<
       ? undefined
       : knownPullRequestSummary(
           { host: params.host, repository: params.repository, number: params.number },
-          appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+          appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom),
           appAtomRegistry.get(pullRequestSnapshotsAtom).values(),
         );
   return initialSummary === undefined ? params : { ...params, initialSummary };

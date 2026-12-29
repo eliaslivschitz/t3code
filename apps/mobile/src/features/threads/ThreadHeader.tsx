@@ -6,6 +6,7 @@ import type { ThreadStudioControls } from "@t3tools/client-runtime/studio/sessio
 import { AppText } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { isStudioThread } from "@t3tools/contracts/studioCanvases";
 import {
   threadTitleSnoozes,
   threadTitleActions,
@@ -143,6 +144,16 @@ export function ThreadBar(props: {
     else studio?.choose();
   };
   if (!studio && studioSheetOpen) setStudioSheetOpen(false);
+  const archiveStudio = (chat: EnvironmentThreadShell) =>
+    void Dialog.confirm({
+      title: gt`Archive Studio chat?`,
+      message: gt`Studio starts a new chat the next time you open it. You can restore this one from Archive.`,
+      confirmText: gt({ context: "verb, thread action" })`Archive`,
+      destructive: true,
+      onConfirm: async () => {
+        if (await triage.archiveThread(chat)) goBack();
+      },
+    });
   const chatActions: ReadonlyArray<AppBarAction> | undefined =
     !studio && props.showStudioToggle && props.onOpenStudio
       ? [
@@ -275,6 +286,7 @@ export function ThreadBar(props: {
         onSwitchToChat={props.studio?.close}
         onOpenThreadPage={props.studio?.onOpenThreadPage}
         onOpenThreadActions={props.studio?.onOpenThreadActions}
+        onArchive={thread && isStudioThread(thread.id) ? () => archiveStudio(thread) : undefined}
       />
     ) : null;
   if (!thread || !customFor || customFor !== snoozeKey) {

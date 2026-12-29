@@ -177,6 +177,7 @@ import {
   readThreadShells,
   readVisibleThreadShells,
   readProjects,
+  readThreadSettingsPlacement,
   readThreadShell,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
@@ -1080,6 +1081,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     requestThreadGroupUnpinConfirmation,
     requestThreadsUnpinConfirmation,
     turnThreadIntoProject,
+    setThreadSettings,
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,
@@ -3572,6 +3574,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.contextMenu.show(
             buildSidebarThreadMenuItems(
               {
+                settingsPlacement: readThreadSettingsPlacement(thread),
                 mcpMenu: mcp?.item,
                 skillsMenu: skills?.item,
                 canOperate: readEnvironmentScope(
@@ -3683,6 +3686,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 stackedThreadToast({
                   type: "error",
                   title: gt`Could not turn thread into a project`,
+                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+                }),
+              );
+            }
+            return;
+          }
+          case "move-to-settings":
+          case "return-to-list": {
+            const result = await setThreadSettings(
+              threadRef,
+              clicked.value === "move-to-settings" ? {} : null,
+            );
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: gt`Failed to move thread`,
                   description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
                 }),
               );

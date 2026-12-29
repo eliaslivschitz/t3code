@@ -127,6 +127,7 @@ import {
 } from "./features/settings/SettingsMcpServersRouteScreen";
 import { SettingsSkillDetailRouteScreen } from "./features/settings/SettingsSkillDetailRouteScreen";
 import { SettingsSkillsRouteScreen } from "./features/settings/SettingsSkillsRouteScreen";
+import { SettingsThreadHubRouteScreen } from "./features/settings/SettingsThreadHubRouteScreen";
 import { SettingsMemoryRouteScreen } from "./features/settings/SettingsMemoryRouteScreen";
 import { SettingsBeadsRouteScreen } from "./features/settings/SettingsBeadsRouteScreen";
 import { SettingsOpenWaRouteScreen } from "./features/settings/SettingsOpenWaRouteScreen";
@@ -250,6 +251,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsMcpServerDetail: msg("MCP server"),
   SettingsSkills: msg("Skills"),
   SettingsSkillDetail: msg("Skill"),
+  SettingsThreadHub: msg("Settings threads"),
   SettingsProviderEnvironments: msg("Account"),
   SettingsUsageSource: msg("Usage source"),
   SettingsTextGenerator: msg("Text generator"),
@@ -452,6 +454,11 @@ const SETTINGS_SCREENS = {
   }),
   SettingsSkillDetail: createNativeStackScreen({
     screen: SettingsSkillDetailRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsThreadHub: createNativeStackScreen({
+    screen: SettingsThreadHubRouteScreen,
+    linking: "settings/settings-threads",
     options: settingsPage(),
   }),
   SettingsProviderEnvironments: createNativeStackScreen({

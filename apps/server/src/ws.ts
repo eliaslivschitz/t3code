@@ -4072,6 +4072,9 @@ const layerWsRpc = (
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
+                        ...(input.settingsThread === undefined
+                          ? {}
+                          : { settingsThread: input.settingsThread }),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {

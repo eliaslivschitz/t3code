@@ -11,6 +11,7 @@ import type {
   SetThreadGroupInput,
   SetThreadMagicComposerOverrideInput,
   SetThreadOpensOnPageInput,
+  SetThreadSettingsInput,
   SnoozeThreadInput,
   UnsettleThreadInput,
   UpdateThreadMetadataInput,
@@ -102,6 +103,10 @@ export const setAutoSettle =
 export const setOpensOnPage =
   (input: Pick<SetThreadOpensOnPageInput, "enabled">): ThreadShellUpdate =>
   (thread) => ({ ...thread, opensOnPage: input.enabled });
+
+export const setSettingsThread =
+  (input: Pick<SetThreadSettingsInput, "settingsThread">): ThreadShellUpdate =>
+  (thread) => ({ ...thread, settingsThread: input.settingsThread });
 
 export const setMagicComposerOverride =
   (input: Pick<SetThreadMagicComposerOverrideInput, "override">): ThreadShellUpdate =>

@@ -16,6 +16,7 @@ import {
   NodeId,
   ProjectId,
 } from "@t3tools/contracts/baseSchemas";
+import { STUDIO_THREAD_PREFIX } from "@t3tools/contracts/studioCanvases";
 import { type GuestShareListResult, pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
 import {
   isIntermediateCheckpointBaseline,
@@ -846,6 +847,11 @@ export interface ShellSnapshotOptions {
   readonly groupId?: string;
 }
 
+/** The index stores only whether a thread lives under Settings, so a marked row reads as `{}`. */
+type IndexedSettingsThread = object | null;
+const indexedSettingsThread = (type: string | null): IndexedSettingsThread =>
+  type === "object" ? {} : null;
+
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
 export interface ActiveShellIndexEntry extends Pick<
   OrchestrationV2ThreadShell,
@@ -859,6 +865,7 @@ export interface ActiveShellIndexEntry extends Pick<
   | "pinOrderKey"
   | "snoozedUntil"
 > {
+  readonly settingsThread: IndexedSettingsThread;
   /** False only when no run, request, work item, or watch can make the shell live. */
   readonly mayBeLive: boolean;
   /** Whether it delegated a task to a linked environment, whose clients nest that task under it. */
@@ -878,6 +885,7 @@ export type ActiveThreadListEntry = Pick<
   | "snoozedUntil"
   | "updatedAt"
 > & {
+  readonly settingsThread: IndexedSettingsThread;
   /** The shell's status when no live work can change it. Absent when only the shell can tell. */
   readonly knownStatus?: OrchestrationV2ShellThreadStatus;
 };
@@ -1703,6 +1711,7 @@ export function applyToProjection(
     case "thread.tool-overrides-updated":
     case "thread.magic-composer-set":
     case "thread.opens-on-page-set":
+    case "thread.settings-set":
     case "thread.gortex-set":
     case "thread.pull-request-synced":
     case "thread.issue-synced":
@@ -2817,6 +2826,9 @@ export function threadShellFromProjection(
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     ...(projection.thread.opensOnPage ? { opensOnPage: true } : {}),
+    ...(projection.thread.settingsThread
+      ? { settingsThread: projection.thread.settingsThread }
+      : {}),
     ...(projection.thread.gortexEnabled ? { gortexEnabled: true } : {}),
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
@@ -3115,6 +3127,9 @@ function shellFromState(input: {
 
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     ...(input.state.thread.opensOnPage ? { opensOnPage: true } : {}),
+    ...(input.state.thread.settingsThread
+      ? { settingsThread: input.state.thread.settingsThread }
+      : {}),
     ...(input.state.thread.gortexEnabled ? { gortexEnabled: true } : {}),
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
@@ -3613,6 +3628,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.tool-overrides-updated":
             case "thread.magic-composer-set":
             case "thread.opens-on-page-set":
+            case "thread.settings-set":
             case "thread.gortex-set":
             case "thread.visited":
             case "thread.marked-unread":
@@ -4660,6 +4676,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.tool-overrides-updated" &&
             event.type !== "thread.magic-composer-set" &&
             event.type !== "thread.opens-on-page-set" &&
+            event.type !== "thread.settings-set" &&
             event.type !== "thread.gortex-set" &&
             event.type !== "thread.visited" &&
             event.type !== "thread.visit-recorded" &&
@@ -15033,6 +15050,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly pinned_at: string | null;
         readonly pin_order_key: string | null;
         readonly snoozed_until: string | null;
+        readonly settings_thread: string | null;
         readonly may_be_live: number;
         readonly has_remote_tasks: number;
       }>`
@@ -15052,6 +15070,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.pinnedAt")} AS pinned_at,
           ${indexedField("$.pinOrderKey")} AS pin_order_key,
           ${indexedField("$.snoozedUntil")} AS snoozed_until,
+          ${indexedField("$.settingsThread", "json_type")} AS settings_thread,
           -- A superset of isLiveSubagentShell: the sources of its run status, pending request,
           -- and pending background work. Each source is one list for the whole read, found
           -- through its partial index, so finished threads cost no lookups.
@@ -15091,6 +15110,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         pinnedAt: row.pinned_at === null ? null : DateTime.makeUnsafe(row.pinned_at),
         pinOrderKey: row.pin_order_key,
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
+        settingsThread: indexedSettingsThread(row.settings_thread),
         mayBeLive: row.may_be_live === 1,
         hasRemoteTasks: row.has_remote_tasks === 1,
       }));
@@ -15218,6 +15238,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly settled_override: string | null;
         readonly settled_at: string | null;
         readonly snoozed_until: string | null;
+        readonly settings_thread: string | null;
         readonly may_be_live?: number;
         readonly presented_status?: string | null;
         readonly last_executed_status?: string | null;
@@ -15237,7 +15258,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.delegatedFrom.title")} AS delegated_from_title,
           ${indexedField("$.settledOverride")} AS settled_override,
           ${indexedField("$.settledAt")} AS settled_at,
-          ${indexedField("$.snoozedUntil")} AS snoozed_until
+          ${indexedField("$.snoozedUntil")} AS snoozed_until,
+          ${indexedField("$.settingsThread", "json_type")} AS settings_thread
           ${statuses === undefined ? sql`` : knownStatusColumns(archived === true)}
         FROM orchestration_v2_projection_threads t ${index}
         WHERE t.deleted_at IS NULL
@@ -15275,6 +15297,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : null,
         settledAt: row.settled_at === null ? null : DateTime.makeUnsafe(row.settled_at),
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
+        settingsThread: indexedSettingsThread(row.settings_thread),
         updatedAt: DateTime.makeUnsafe(row.updated_at),
         // A usage-limited run can present as failed over a newer one, which only the shell decides.
         ...(row.may_be_live !== 0 ||
@@ -15382,6 +15405,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND ${field("$.lineage.sideChat")} IS NOT 1
           AND ${field("$.lineage.workflowStep")} IS NOT 1
           AND ${field("$.settledOverride")} = 'settled'
+          AND t.thread_id NOT GLOB ${`${STUDIO_THREAD_PREFIX}*`}
+          AND ${indexedField("$.settingsThread", "json_type")} IS NOT 'object'
           ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
       `;
       const belowCursor =

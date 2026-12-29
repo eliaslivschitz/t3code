@@ -1,11 +1,11 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { isCameraThread } from "@t3tools/contracts/cameraTakes";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
   isListedThreadLineage,
+  isMainThread,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
 import { mSource, msg, select, part } from "gt-i18n";
@@ -28,6 +28,7 @@ import {
   threadRuntimeIsActive,
 } from "./models.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
+import { newestSettingsThreadFirst } from "./settingsThreads.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -624,14 +625,13 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
   );
 
-  // Keep direct lookups for the gallery while omitting its conversations from discovery.
+  // Discovery only: camera, Studio and Settings threads have screens of their own. Code that acts on
+  // threads, or asks whether one exists, reads allThreadsAtom.
   const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const all = get(allThreadsAtom(environmentId));
-      return all.some((thread) => isCameraThread(thread.id))
-        ? all.filter((thread) => !isCameraThread(thread.id))
-        : all;
-    }),
+      return all.every(isMainThread) ? all : all.filter(isMainThread);
+    }).pipe(Atom.withEquality(arrayElementsEqual<OrchestrationV2ThreadShell>)),
   );
 
   const shellLiveAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -645,7 +645,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const phase = get(input.connectionPhaseAtom(environmentId));
       const live = phase === "connected" && get(shellLiveAtom(environmentId));
-      for (const thread of get(environmentThreadsAtom(environmentId))) {
+      for (const thread of get(allThreadsAtom(environmentId))) {
         const parent = thread.delegatedFrom;
         if (!parent || parent.environmentId === environmentId || thread.archivedAt !== null)
           continue;
@@ -708,7 +708,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       ReadonlyArray<OrchestrationV2ThreadShell>
     > = EMPTY_SIDE_CHATS_BY_PARENT;
     return Atom.make((get) => {
-      const threads = get(environmentThreadsAtom(environmentId));
+      const threads = get(allThreadsAtom(environmentId));
       if (previousThreads !== undefined) {
         const replacedIndex = getShellArrayReplacementIndex(previousThreads, threads);
         if (
@@ -764,7 +764,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   const localSubagentRequestsAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: ReadonlyMap<ThreadId, RolledUpRequest> = EMPTY_SUBAGENT_REQUESTS;
     return Atom.make((get) => {
-      const next = pendingSubagentRequestsByThread(get(environmentThreadsAtom(environmentId)));
+      const next = pendingSubagentRequestsByThread(get(allThreadsAtom(environmentId)));
       if (sameRequests(previous, next)) return previous;
       previous = next;
       return next;
@@ -789,7 +789,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       }>
     >();
     for (const runsIn of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      for (const thread of get(environmentThreadsAtom(runsIn))) {
+      for (const thread of get(allThreadsAtom(runsIn))) {
         const from = thread.delegatedFrom;
         if (from === undefined || from.environmentId === runsIn) continue;
         const task = { runsIn, thread, parentThreadId: from.threadId };
@@ -818,7 +818,7 @@ export function createEnvironmentThreadShellAtoms(input: {
         });
         if (delegated.length === 0) continue;
         const requests = pendingSubagentRequestsByThread(
-          get(environmentThreadsAtom(environmentId)),
+          get(allThreadsAtom(environmentId)),
           delegated,
         );
         if (sameRequests(requestsOf(environmentId), requests)) continue;
@@ -870,7 +870,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     let previousThreads: ReadonlyArray<OrchestrationV2ThreadShell> | undefined;
     let previous: ReadonlyArray<ScopedThreadRef> = [];
     return Atom.make((get) => {
-      const threads = get(environmentThreadsAtom(environmentId));
+      const threads = get(allThreadsAtom(environmentId));
       if (previousThreads !== undefined) {
         const replacedIndex = getShellArrayReplacementIndex(previousThreads, threads);
         if (
@@ -1012,7 +1012,7 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   const hasChildThreadInputsAtom = Atom.make((get) => {
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      if (get(environmentThreadsAtom(environmentId)).some(asksParent)) return true;
+      if (get(allThreadsAtom(environmentId)).some(asksParent)) return true;
     }
     return false;
   }).pipe(Atom.withLabel("environment-has-child-thread-inputs"));
@@ -1033,7 +1033,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       else children.set(parentKey, [{ environmentId, thread }]);
     };
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      for (const thread of get(environmentThreadsAtom(environmentId))) {
+      for (const thread of get(allThreadsAtom(environmentId))) {
         const parent = thread.lineage.parentThreadId;
         if (
           parent !== null &&
@@ -1189,24 +1189,33 @@ export function createEnvironmentThreadShellAtoms(input: {
     return refs;
   }).pipe(Atom.withLabel("environment-thread-refs"));
 
-  const threadShellsAtom = Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
+  const allThreadShellsAtom = Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
     const next: EnvironmentThreadShell[] = [];
     const remote = get(remoteWorkAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const subagentRequests = get(pendingSubagentRequestsAtom(environmentId));
       const connectionPhase = get(input.connectionPhaseAtom(environmentId));
-      for (const thread of get(environmentThreadsAtom(environmentId))) {
+      for (const thread of get(allThreadsAtom(environmentId))) {
         next.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase, remote));
       }
     }
     return next;
   }).pipe(
     Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
+    Atom.withLabel("environment-all-thread-shell-list"),
+  );
+
+  /** The threads main lists may show; allThreadShellsAtom holds every thread. */
+  const threadShellsAtom = Atom.make((get) => {
+    const all = get(allThreadShellsAtom);
+    return all.every(isMainThread) ? all : all.filter(isMainThread);
+  }).pipe(
+    Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
     Atom.withLabel("environment-thread-shell-list"),
   );
 
-  // Point reads and threadShellsAtom stay complete, so code that asks whether a thread
-  // exists (outboxes, drafts, removals) never mistakes a hidden thread for a missing one.
+  // Point reads and the shell lists above ignore the tag filter, so code that asks whether a
+  // thread exists (outboxes, drafts, removals) never mistakes a hidden thread for a missing one.
   let previousHiddenThreadKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
   const hiddenThreadKeysAtom = Atom.make((get) => {
     const environments = Array.from(
@@ -1224,7 +1233,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     const next = hiddenThreadKeys(
       environments.map((environment) => ({
         ...environment,
-        threads: get(environmentThreadsAtom(environment.environmentId)),
+        threads: get(allThreadsAtom(environment.environmentId)),
       })),
     );
     if (
@@ -1260,17 +1269,25 @@ export function createEnvironmentThreadShellAtoms(input: {
     const next = new Set<string>();
     const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
     for (const environmentId of enabled) {
-      for (const thread of get(environmentThreadsAtom(environmentId))) {
+      for (const thread of get(allThreadsAtom(environmentId))) {
         const handoff = thread.handoff;
+        if (handoff?.state !== "departed" || !enabled.has(handoff.environmentId)) continue;
+        const continuation = get(environmentThreadIndexAtom(handoff.environmentId)).get(
+          handoff.threadId,
+        );
+        // Lists compare copies only with their own rows, so they miss a continuation under Settings.
+        const listedElsewhere =
+          continuation !== undefined &&
+          continuation.archivedAt === null &&
+          !isMainThread(continuation);
         if (
-          handoff?.state === "departed" &&
-          enabled.has(handoff.environmentId) &&
-          !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
-          get(
-            continuationGoneAtom(
-              threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
-            ),
-          )
+          listedElsewhere ||
+          (continuation === undefined &&
+            get(
+              continuationGoneAtom(
+                threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
+              ),
+            ))
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
         }
@@ -1310,6 +1327,26 @@ export function createEnvironmentThreadShellAtoms(input: {
     Atom.withLabel("environment-visible-thread-shell-list"),
   );
 
+  /** Active Settings threads, most recently updated first, wherever they run. */
+  const settingsThreadsAtom = quietRows(
+    Atom.make((get) => {
+      const active = get(allThreadShellsAtom).filter((thread) => thread.archivedAt === null);
+      const marked = active.filter((thread) => thread.settingsThread != null);
+      if (marked.length === 0) return EMPTY_THREAD_SHELLS;
+      const hidden = get(hiddenThreadKeysAtom);
+      const goneCopies = get(movedCopyKeysAtom);
+      const listedCopies = movedThreadCopyKeys(active);
+      return marked
+        .filter((thread) => {
+          const key = shellKey(thread);
+          return !hidden.has(key) && !goneCopies.has(key) && !listedCopies.has(key);
+        })
+        .sort(newestSettingsThreadFirst);
+    }).pipe(Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>)),
+    shellKey,
+    sameQuietThreadShell,
+  ).pipe(Atom.withLabel("environment-settings-threads"));
+
   const quietThreadShellsAtom = quietRows(
     visibleThreadShellsAtom,
     shellKey,
@@ -1321,7 +1358,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     const environmentIds = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
     const next = new Set<string>();
     for (const environmentId of environmentIds) {
-      for (const thread of get(environmentThreadsAtom(environmentId))) {
+      for (const thread of get(allThreadsAtom(environmentId))) {
         const parent = thread.delegatedFrom;
         if (
           parent !== undefined &&
@@ -1398,7 +1435,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   // Quiet subagent children grouped by parent thread; suppresses streaming ticks on running subagents.
   const subagentChildrenByParentAtomFamily = Atom.family((environmentId: EnvironmentId) => {
     const quietThreads = quietRows(
-      environmentThreadsAtom(environmentId),
+      allThreadsAtom(environmentId),
       (thread) => thread.id,
       (before, after) => sameQuietThread(before, after, threadRuntimeIsActive(shellRuntime(after))),
     );
@@ -1450,6 +1487,9 @@ export function createEnvironmentThreadShellAtoms(input: {
   });
 
   return {
+    allThreadsAtom,
+    allThreadShellsAtom,
+    settingsThreadsAtom,
     environmentThreadsAtom,
     environmentThreadIndexAtom,
     environmentThreadRefsAtom,

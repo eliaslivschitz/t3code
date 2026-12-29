@@ -72,6 +72,7 @@ import {
   setThreadAutoSettle,
   setThreadMagicComposerOverride,
   setThreadOpensOnPage,
+  setThreadSettings,
   setThreadGortex,
   settleThread,
   snoozeThread,
@@ -350,6 +351,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       setThreadMagicComposerOverride,
     ),
     setOpensOnPage: threadCommand("set-opens-on-page", setThreadOpensOnPage),
+    setSettingsThread: threadCommand("set-settings-thread", setThreadSettings),
     setGortex: threadCommand("set-gortex", setThreadGortex),
     reorderActive: threadCommand("reorder-active", reorderActiveThread),
     visit: threadCommand("visit", visitThread),
@@ -567,6 +569,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     ),
     setAutoSettle: optimistic.wrap(commands.setAutoSettle, ThreadShellUpdates.setAutoSettle),
     setOpensOnPage: optimistic.wrap(commands.setOpensOnPage, ThreadShellUpdates.setOpensOnPage),
+    setSettingsThread: optimistic.wrap(
+      commands.setSettingsThread,
+      ThreadShellUpdates.setSettingsThread,
+    ),
     setMagicComposerOverride: optimistic.wrap(
       commands.setMagicComposerOverride,
       ThreadShellUpdates.setMagicComposerOverride,

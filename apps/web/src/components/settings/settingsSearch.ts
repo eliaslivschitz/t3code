@@ -41,6 +41,7 @@ export type SettingsPath =
   | "/settings/tools"
   | "/settings/skills"
   | "/settings/threads"
+  | "/settings/settings-threads"
   | "/settings/browser"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
@@ -132,6 +133,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/openwa": "OpenWA",
   "/settings/mcp": msg("MCP servers"),
   "/settings/threads": msg("Threads"),
+  "/settings/settings-threads": msg("Settings threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
@@ -204,6 +206,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/hooks",
       "/settings/mcp",
       "/settings/skills",
+      "/settings/settings-threads",
       "/settings/openwa",
     ],
   },
@@ -1686,6 +1689,12 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("skills library installed view delete remove skill.md claude codex agent")],
   },
   {
+    id: "settings-threads",
+    title: msg("Settings threads"),
+    to: "/settings/settings-threads",
+    searchTerms: [msg("chats conversations hidden from the thread list linked skill configure")],
+  },
+  {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "/settings/browser",
@@ -2532,6 +2541,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/openwa": "environment",
   "/settings/mcp": null,
   "/settings/threads": null,
+  "/settings/settings-threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
   "/settings/source-control": "environment-defaults",

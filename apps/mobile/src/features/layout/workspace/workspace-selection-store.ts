@@ -93,6 +93,16 @@ export function currentWorkspaceSelections() {
   return selections;
 }
 
+function isSettingsThread(thread: { readonly environmentId: string; readonly threadId: string }) {
+  const shell = appAtomRegistry.get(
+    environmentThreadShells.threadShellAtom({
+      environmentId: thread.environmentId as EnvironmentId,
+      threadId: thread.threadId as ThreadId,
+    }),
+  );
+  return shell?.settingsThread != null;
+}
+
 /**
  * The navigation container's `onReady` and `onStateChange`: remembers the page each tab is
  * showing. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
@@ -100,7 +110,7 @@ export function currentWorkspaceSelections() {
 export function recordWorkspaceSelections(state: NavigationState | undefined) {
   if (!REMEMBERS || !state) return;
   const routes = state.routes.slice(0, state.index + 1);
-  selections = workspaceSelectionsIn(routes, selections);
+  selections = workspaceSelectionsIn(routes, selections, isSettingsThread);
   // Opening another chat, or anything from the reopened one, makes what is on screen the user's.
   if (
     reopened &&

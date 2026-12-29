@@ -34,10 +34,18 @@ const names = (state: { routes: readonly { name: string }[] }) =>
   state.routes.map((route) => route.name);
 
 describe("workspace tab selections", () => {
-  it("keeps the previous chat when a video opens its own gallery thread", () => {
+  it("keeps the previous chat when a thread outside the thread list opens", () => {
     const previous = workspaceSelectionsIn([home, thread], {});
-    const take = { ...thread, params: { ...thread.params, threadId: cameraThreadId("take-0001") } };
-    expect(workspaceSelectionsIn([home, take], previous)).toBe(previous);
+    const opened = (threadId: string) =>
+      workspaceSelectionsIn(
+        [home, { ...thread, params: { ...thread.params, threadId } }],
+        previous,
+        (ref) => ref.threadId === "configures-a-skill",
+      );
+    expect(opened(cameraThreadId("take-0001"))).toBe(previous);
+    expect(opened("studio:alpha")).toBe(previous);
+    expect(opened("configures-a-skill")).toBe(previous);
+    expect(opened("thread-b").threads?.threadId).toBe("thread-b");
   });
 
   it("remembers the chat, pull request and Settings page each tab showed", () => {

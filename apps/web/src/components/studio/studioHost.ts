@@ -40,7 +40,7 @@ export const createStudioHost = (router: AnyRouter): StudioHost => ({
     : {}),
   projects: environmentProjects,
   threads: {
-    threadShellsAtom: environmentThreadShells.threadShellsAtom,
+    threadShellsAtom: environmentThreadShells.allThreadShellsAtom,
     threadShellAtom: environmentThreadShells.threadShellAtom,
     commands: threadEnvironment,
     start: { source: "web", newId: randomUUID, turn: threadEnvironment.startTurn },

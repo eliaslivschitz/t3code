@@ -186,6 +186,7 @@ const make = Effect.gen(function* () {
         projectId: input.projectId,
         title: input.title,
         ...(input.group ? { group: input.group } : {}),
+        ...(input.settingsThread ? { settingsThread: input.settingsThread } : {}),
         ...(input.magicComposerOverride === undefined
           ? {}
           : { magicComposerOverride: input.magicComposerOverride }),

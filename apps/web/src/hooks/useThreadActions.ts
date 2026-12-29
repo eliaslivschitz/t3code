@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { SettingsThread } from "@t3tools/contracts/orchestrationV2";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -318,7 +319,7 @@ export function useMarkThreadVisited() {
 }
 
 // These Undos restore a thread's place in the list, which archiving or deleting it ends.
-const LIST_PLACEMENT_UNDO_KINDS = ["settle", "snooze", "pin"];
+const LIST_PLACEMENT_UNDO_KINDS = ["settle", "snooze", "pin", "settings"];
 
 function expireThreadUndos(target: ScopedThreadRef, kinds: readonly string[]) {
   for (const kind of kinds) ThreadUndo.invalidate(kind, scopedThreadKey(target));
@@ -410,6 +411,9 @@ export function useThreadActions() {
     { reportFailure: false },
     threadTriagePermitted,
   );
+  const setSettingsThreadMutation = useOrchestrationCommand(threadEnvironment.setSettingsThread, {
+    reportFailure: false,
+  });
   const markThreadUnread = useMarkThreadUnread();
   const createProjectFromThread = useAtomCommand(projectEnvironment.createFromThread, {
     reportFailure: false,
@@ -966,6 +970,33 @@ export function useThreadActions() {
     });
   };
 
+  /** Moves a thread under Settings, or back to the thread lists with null. */
+  const setThreadSettings = async (
+    target: ScopedThreadRef,
+    settingsThread: SettingsThread | null,
+  ) => {
+    const before = readThreadShell(target)?.settingsThread ?? null;
+    const action = ThreadUndo.begin("settings", scopedThreadKey(target));
+    const send = (next: SettingsThread | null) =>
+      setSettingsThreadMutation({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, settingsThread: next },
+      });
+    const result = await send(settingsThread);
+    const moved = (before === null) !== (settingsThread === null);
+    if (result._tag !== "Success" || !moved) {
+      action.finish();
+      return result;
+    }
+    showThreadUndoNotice({
+      action: settingsThread === null ? "ReturnedToList" : "MovedToSettings",
+      claim: action,
+      undo: () => send(before),
+      failureTitle: msg("Failed to move the thread back"),
+    });
+    return result;
+  };
+
   const sendPin = async (target: ScopedThreadRef, opts: { orderKey?: string | null } = {}) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
@@ -1312,6 +1343,7 @@ export function useThreadActions() {
     reorderActiveThread,
     markThreadUnread,
     setThreadAutoSettle,
+    setThreadSettings,
     turnThreadIntoProject: (target: ScopedThreadRef) =>
       createProjectFromThread({
         environmentId: target.environmentId,

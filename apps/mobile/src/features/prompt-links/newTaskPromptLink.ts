@@ -300,7 +300,7 @@ async function openScratchDraft(request: LinkedDraftRequest) {
   const m = await getMessages();
   const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
   const environmentId = promptLinkScratchEnvironmentId(
-    latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
+    latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom)),
     appAtomRegistry
       .get(workspaceConnections.environmentsAtom)
       .filter(
@@ -389,7 +389,7 @@ async function resolveLink(linkSearch: string) {
     !findStackRoute(rootNavigationRef.getRootState(), NEW_TASK_ROUTE)?.focused
   )
     return;
-  const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+  const threads = appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom);
   const parsed = parseNewThreadLink(linkSearch, m);
   if (!parsed.ok) {
     Dialog.alert(m(msg("Could not open link")), parsed.error);

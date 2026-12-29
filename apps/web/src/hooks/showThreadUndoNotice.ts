@@ -20,7 +20,14 @@ type UndoResult =
   | { readonly _tag: "Refused"; readonly message: string };
 
 type UndoOptions = {
-  action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded";
+  action:
+    | "Settled"
+    | "Snoozed"
+    | "Unpinned"
+    | "Archived"
+    | "Discarded"
+    | "MovedToSettings"
+    | "ReturnedToList";
   undo: () => Promise<UndoResult>;
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
@@ -68,6 +75,22 @@ const SUMMARY = {
         other: part`${{ count }} threads`,
       },
     )}`,
+  MovedToSettings: ({ count }: { count: number }) =>
+    msg`Moved ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )} to Settings threads`,
+  ReturnedToList: ({ count }: { count: number }) =>
+    msg`Returned ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )} to the thread list`,
   Discarded: ({ count }: { count: number }) =>
     msg`Discarded ${plural(
       { count },
@@ -111,6 +134,22 @@ const UNDONE = {
         other: part`${{ count }} threads`,
       },
     )}`,
+  MovedToSettings: ({ count }: { count: number }) =>
+    msg`Returned ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )} to the thread list`,
+  ReturnedToList: ({ count }: { count: number }) =>
+    msg`Moved ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )} to Settings threads`,
   Discarded: ({ count }: { count: number }) =>
     msg`Undid discard of ${plural(
       { count },

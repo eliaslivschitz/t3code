@@ -59,6 +59,7 @@ import {
   readEnvironmentSupportsOpensOnPage,
   readProjects,
   readThreadMcpConfig,
+  readThreadSettingsPlacement,
   readThreadShell,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -111,6 +112,7 @@ export function useThreadActionMenu(input: {
     pinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadSettings,
     archiveThread,
     deleteThread,
     markThreadUnread,
@@ -182,6 +184,7 @@ export function useThreadActionMenu(input: {
         isSettled: supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         opensOnPage: thread.opensOnPage === true,
+        settingsPlacement: readThreadSettingsPlacement(thread),
         mcpMenu: mcp?.item,
         skillsMenu: skills?.item,
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
@@ -343,6 +346,12 @@ export function useThreadActionMenu(input: {
               environmentId: threadRef.environmentId,
               input: { threadId: threadRef.threadId, enabled: action === "opens-on:page" },
             }),
+          );
+          return;
+        case "move-to-settings":
+        case "return-to-list":
+          await reportFailure(m(msg("Failed to move thread")), () =>
+            setThreadSettings(threadRef, action === "move-to-settings" ? {} : null),
           );
           return;
         case "rename":

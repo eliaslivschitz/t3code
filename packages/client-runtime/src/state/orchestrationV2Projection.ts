@@ -470,6 +470,7 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.tool-overrides-updated":
     case "thread.magic-composer-set":
     case "thread.opens-on-page-set":
+    case "thread.settings-set":
     case "thread.gortex-set":
     case "thread.marked-unread":
       return { ...projection, thread: event.payload };

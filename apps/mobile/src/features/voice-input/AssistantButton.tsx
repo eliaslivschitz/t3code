@@ -200,7 +200,7 @@ export function useOpenAssistant(
       return;
     }
     const thread = resolveAssistantThread(
-      appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+      appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom),
       appAtomRegistry.get(environmentProjects.projectsAtom),
     );
     if (!thread) {

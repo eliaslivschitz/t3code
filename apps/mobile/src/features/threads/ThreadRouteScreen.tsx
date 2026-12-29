@@ -1,5 +1,5 @@
 import { assistantInbox, isAssistantInbox } from "@t3tools/shared/assistantInbox";
-import { previousLiteThreadId } from "../connection/lite";
+import { liteThreadId, previousLiteThreadId } from "../connection/lite";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import { AssistantButton } from "../voice-input/AssistantButton";
 import { LiteAssistantCall } from "../voice-input/LiteAssistantCall";
@@ -971,6 +971,9 @@ function ThreadRouteContent(
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const lite = use(LiteAssistantContext);
+  // Opened from Lite's Settings, over the Assistant.
+  const liteSettingsThread =
+    lite && selectedThread?.settingsThread != null && selectedThread.id !== liteThreadId;
   const liveTools = useLiveThreadTools();
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
@@ -1162,8 +1165,8 @@ function ThreadRouteContent(
   const handleOpenThreadPage =
     selectedThread &&
     threadPageId !== null &&
-    // Lite uses this route only for files. The cover screen has no attachment route.
-    !lite &&
+    // Lite shows its Assistant as a chat only. The cover screen has no attachment route.
+    (!lite || liteSettingsThread) &&
     navigation.getState()?.routeNames.includes("ThreadAttachment")
       ? () => {
           const ref = {
@@ -1245,6 +1248,7 @@ function ThreadRouteContent(
       <ThreadActionsInspectorWhileVisible
         active={inspectorMode === "actions"}
         environmentId={selectedThread.environmentId}
+        threadId={selectedThread.id}
         gitControls={threadGitControlProps}
         cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
         worktreePath={selectedThreadWorktreePath}
@@ -1754,6 +1758,7 @@ function ThreadRouteContent(
     selectedThread.environmentId === assistantInbox.environmentId &&
     selectedThread.projectId === assistantInbox.projectId;
   const previousLite = personalLite && selectedThread.id === previousLiteThreadId;
+  const liteDetail = previousLite || liteSettingsThread;
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   const live = liveTools(selectedThread, selectedThreadCreation !== null, !!missingWorkspace);
   return (
@@ -1784,18 +1789,16 @@ function ThreadRouteContent(
           props.inspectorPresentation ? null : lite ? (
             <AppBar
               title={
-                selectedThread.lineage.sideChat || previousLite
+                selectedThread.lineage.sideChat || liteDetail
                   ? selectedThread.title
                   : gt`T3 Assistant`
               }
-              onBack={
-                previousLite && navigation.canGoBack() ? () => navigation.goBack() : undefined
-              }
-              actions={
-                personalLite && isAssistantInbox(selectedThread)
+              onBack={liteDetail && navigation.canGoBack() ? () => navigation.goBack() : undefined}
+              actions={[
+                ...(personalLite && isAssistantInbox(selectedThread)
                   ? [
                       {
-                        icon: "clock",
+                        icon: "clock" as const,
                         accessibilityLabel: gt`History`,
                         onPress: () =>
                           navigation.dispatch(
@@ -1806,8 +1809,26 @@ function ThreadRouteContent(
                           ),
                       },
                     ]
-                  : undefined
-              }
+                  : []),
+                ...(handleOpenThreadPage
+                  ? [
+                      {
+                        icon: "doc.text" as const,
+                        accessibilityLabel: gt`Thread page`,
+                        onPress: handleOpenThreadPage,
+                      },
+                    ]
+                  : []),
+                ...(!liteDetail && !selectedThread.lineage.sideChat
+                  ? [
+                      {
+                        icon: "gearshape" as const,
+                        accessibilityLabel: gt`Settings`,
+                        onPress: () => navigation.navigate("Settings"),
+                      },
+                    ]
+                  : []),
+              ]}
               subtitle={delayedConnectionLabel}
               trailing={
                 selectedThread.lineage.sideChat ? (
@@ -1863,7 +1884,7 @@ function ThreadRouteContent(
         selectedThreadDetailRef={selectedThreadDetailRef}
         floatingCall={
           lite &&
-          !(previousLite && navigation.canGoBack()) &&
+          !(liteDetail && navigation.canGoBack()) &&
           canOperateThread &&
           !missingWorkspace &&
           selectedThreadCreation === null ? (

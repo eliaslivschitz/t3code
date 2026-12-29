@@ -54,8 +54,10 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
+import { isCameraThread } from "./cameraTakes.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
+import { isStudioThread } from "./studioCanvases.ts";
 import { StoredThreadTags, ThreadTag, ThreadTopic } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -628,6 +630,13 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+/** Marks a thread as listed under Settings instead of the main thread lists. */
+export const SettingsThread = Schema.Struct({
+  /** The skill whose settings page opens this thread, by its exact name. */
+  skillName: Schema.optional(TrimmedNonEmptyString),
+});
+export type SettingsThread = typeof SettingsThread.Type;
+
 export const OrchestrationV2OwnerNotice = Schema.Struct({
   id: TrimmedNonEmptyString,
   at: Schema.DateTimeUtc,
@@ -694,6 +703,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Opening the thread shows its page before the chat. Absent reads false. */
   opensOnPage: Schema.optional(Schema.Boolean),
+  /** Set while the thread lives under Settings. Null or absent: an ordinary thread. */
+  settingsThread: Schema.optional(Schema.NullOr(SettingsThread)),
   /** Attaches the Gortex code-map MCP server to this thread's sessions. Absent reads false. */
   gortexEnabled: Schema.optional(Schema.Boolean),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -2645,6 +2656,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.pinned",
       "thread.auto-settle-set",
       "thread.opens-on-page-set",
+      "thread.settings-set",
       "thread.gortex-set",
       "thread.unpinned",
       "thread.pin-reordered",
@@ -2933,6 +2945,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Opening the thread shows its page before the chat. Absent reads false. */
   opensOnPage: Schema.optional(Schema.Boolean),
+  /** Set while the thread lives under Settings. Null or absent: an ordinary thread. */
+  settingsThread: Schema.optional(Schema.NullOr(SettingsThread)),
   /** Attaches the Gortex code-map MCP server to this thread's sessions. Absent reads false. */
   gortexEnabled: Schema.optional(Schema.Boolean),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -3046,6 +3060,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   pinnedAt: OrchestrationV2ThreadShell.fields.pinnedAt,
   autoSettleDisabledAt: OrchestrationV2ThreadShell.fields.autoSettleDisabledAt,
   opensOnPage: OrchestrationV2ThreadShell.fields.opensOnPage,
+  settingsThread: OrchestrationV2ThreadShell.fields.settingsThread,
   gortexEnabled: OrchestrationV2ThreadShell.fields.gortexEnabled,
   pinOrderKey: OrchestrationV2ThreadShell.fields.pinOrderKey,
   activeOrderKey: OrchestrationV2ThreadShell.fields.activeOrderKey,
@@ -3091,20 +3106,31 @@ export function isLiveSubagentShell(
   );
 }
 
+/** Whether main thread lists and search show this thread. Studio, camera and Settings list their own. */
+export function isMainThread(thread: {
+  readonly id: string;
+  readonly settingsThread?: SettingsThread | null | undefined;
+}): boolean {
+  return thread.settingsThread == null && !isStudioThread(thread.id) && !isCameraThread(thread.id);
+}
+
 /**
  * A settled top-level thread settled before `beforeMs`. Shells that omit older settled threads
  * count every such thread, so the server and clients share this one rule. A task delegated from a
- * linked environment never is: only the client knows whether it lists it under its parent.
+ * linked environment never is: only the client knows whether it lists it under its parent. Nor are
+ * Studio and Settings threads: their own screens list them from shell rows, also after they settle.
  */
 export function isOlderSettledThreadShell(
   thread: Pick<
     OrchestrationV2ThreadShell,
-    "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
+    "id" | "lineage" | "delegatedFrom" | "settledOverride" | "settledAt" | "settingsThread"
   >,
   beforeMs: number,
 ): boolean {
   return (
     isListedThreadLineage(thread.lineage) &&
+    !isStudioThread(thread.id) &&
+    thread.settingsThread == null &&
     thread.delegatedFrom == null &&
     thread.settledOverride === "settled" &&
     thread.settledAt !== null &&
@@ -3588,6 +3614,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.pinned",
       "thread.auto-settle-set",
       "thread.opens-on-page-set",
+      "thread.settings-set",
       "thread.gortex-set",
       "thread.unpinned",
       "thread.pin-reordered",
@@ -3767,6 +3794,7 @@ export const OrchestrationV2Command = Schema.Union([
     ),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
+    settingsThread: Schema.optional(SettingsThread),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -3882,6 +3910,12 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     enabled: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.settings.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    settingsThread: Schema.NullOr(SettingsThread),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.gortex.set"),
@@ -4806,6 +4840,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  /** Starts a new thread under Settings. Ignored for an existing thread. */
+  settingsThread: Schema.optional(SettingsThread),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),

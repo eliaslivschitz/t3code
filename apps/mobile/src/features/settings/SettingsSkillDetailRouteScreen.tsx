@@ -1,6 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
 import { isTrashedSkill } from "@t3tools/client-runtime/skill-library";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { collectSkillRows } from "@t3tools/client-runtime/skill-library";
+import { settingsThreadForSkill } from "@t3tools/client-runtime/state/settings-threads";
 import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react-native";
@@ -17,6 +19,8 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { environmentThreadShells } from "../../state/threads";
+import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { skillFolder } from "./settings-skills.logic";
@@ -46,6 +50,12 @@ export function SettingsSkillDetailRouteScreen({
   const canDelete = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const skillList = useEnvironmentQuery(serverEnvironment.skillList({ environmentId, input: {} }));
   const skill = collectSkillRows(skillList.data?.providers ?? []).find((row) => row.path === path);
+  const settingsThread = settingsThreadForSkill(
+    useAtomValue(environmentThreadShells.settingsThreadsAtom),
+    environmentId,
+    name,
+  );
+  const openThread = useOpenThread();
   const [file, setFile] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
 
@@ -85,6 +95,17 @@ export function SettingsSkillDetailRouteScreen({
             {skillFolder(path)}
           </Text>
         </View>
+
+        {settingsThread ? (
+          <SettingsSection>
+            <ListRow
+              icon="quote.bubble"
+              label={gt`Open settings thread`}
+              description={settingsThread.title}
+              onPress={() => openThread({ environmentId, threadId: settingsThread.id })}
+            />
+          </SettingsSection>
+        ) : null}
 
         <SettingsSection
           title={data?.file ?? file ?? ROOT_FILE}

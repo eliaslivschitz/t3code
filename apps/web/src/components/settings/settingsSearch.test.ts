@@ -74,6 +74,7 @@ describe("searchSettings", () => {
       "/settings/hooks",
       "/settings/mcp",
       "/settings/skills",
+      "/settings/settings-threads",
       "/settings/openwa",
     ]);
   });

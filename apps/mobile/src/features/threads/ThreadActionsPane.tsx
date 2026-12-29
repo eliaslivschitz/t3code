@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { lifecycleHookFlows, type LifecycleHookSettings } from "@t3tools/contracts/lifecycleHooks";
@@ -14,7 +15,9 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetPane } from "../../components/ui/SheetPane";
+import { readThreadSettingsPlacement, useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
+import { useThreadListActions } from "../home/useThreadListActions";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import {
@@ -30,12 +33,19 @@ type ActionItem = Extract<AppBarMenuItem, { readonly onPress: () => void }>;
 const flattenItems = (items: ReadonlyArray<AppBarMenuItem>): ActionItem[] =>
   items.flatMap((item) => ("items" in item ? flattenItems(item.items) : [item]));
 
-// These open another pane of this inspector; every other row opens a route over it.
-const IN_PLACE_ITEM_IDS = new Set(["thread-pipeline", "thread-files", "thread-agents", "git-more"]);
+// These stay in this inspector; every other row opens a route over it.
+const IN_PLACE_ITEM_IDS = new Set([
+  "thread-pipeline",
+  "thread-files",
+  "thread-agents",
+  "thread-settings-placement",
+  "git-more",
+]);
 
 /** The saved thread's actions, the inspector pane that replaces the header's menu. */
 export function ThreadActionsPane(props: {
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly gitControls: ThreadGitControlsProps;
   /** The folder Devin opens. */
   readonly cwd: string | null;
@@ -101,6 +111,9 @@ export function ThreadActionsPane(props: {
     ? flattenItems(terminalMenu.items).filter((item) => item.id !== "script-none")
     : [];
   const editor = useOpenInDevinRow(props.environmentId, props.cwd);
+  const thread = useThreadShell(scopeThreadRef(props.environmentId, props.threadId));
+  const { setThreadSettings } = useThreadListActions();
+  const settingsPlacement = thread === null ? null : readThreadSettingsPlacement(thread);
 
   const sections = [
     {
@@ -199,6 +212,19 @@ export function ThreadActionsPane(props: {
               subtitle: gt`Bring this thread's latest turn into its source`,
               disabled: !canOperate,
               onPress: props.mergeBack.onPress,
+            }
+          : null,
+        thread !== null && settingsPlacement !== null
+          ? {
+              id: "thread-settings-placement",
+              title:
+                settingsPlacement === "list"
+                  ? gt`Move to Settings threads`
+                  : gt`Return to thread list`,
+              icon: settingsPlacement === "list" ? "gearshape" : "arrow.uturn.backward",
+              disabled: !canOperate,
+              onPress: () =>
+                void setThreadSettings(thread, settingsPlacement === "list" ? {} : null),
             }
           : null,
       ].filter((item) => item !== null),

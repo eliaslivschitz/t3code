@@ -40,7 +40,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadIssueLink } from "@t3tools/contracts/issue";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { SettingsThread, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
@@ -133,6 +133,7 @@ import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable, type ThreadSwipeAccessibility } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
+import { readThreadSettingsPlacement } from "../../state/entities";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import {
   addThreadToNewGroup,
@@ -1538,6 +1539,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly onPinThread: (thread: EnvironmentThreadShell) => void;
   readonly onUnpinThread: (thread: EnvironmentThreadShell) => void;
   readonly onSetThreadAutoSettle: (thread: EnvironmentThreadShell, enabled: boolean) => void;
+  readonly onSetThreadSettings?: (
+    thread: EnvironmentThreadShell,
+    settingsThread: SettingsThread | null,
+  ) => void;
   readonly onOpenThreadMcp?: (thread: EnvironmentThreadShell) => void;
   readonly onOpenThreadSkills?: (thread: EnvironmentThreadShell) => void;
   readonly settlementSupported: boolean;
@@ -1593,6 +1598,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     onPinThread,
     onUnpinThread,
     onSetThreadAutoSettle,
+    onSetThreadSettings,
     onOpenThreadMcp,
     onOpenThreadSkills,
     onMoveThread,
@@ -1938,6 +1944,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     [gt, onOpenThreadMcp, onOpenThreadSkills],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
+  const settingsPlacement = onSetThreadSettings ? readThreadSettingsPlacement(thread) : null;
   const groupMenuItems = useMemo<MenuAction[]>(() => {
     if (props.canGroupThreads !== true) return [];
     const joinable = (props.threadGroups ?? []).filter((group) => group.id !== thread.group?.id);
@@ -2037,6 +2044,17 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             } satisfies MenuAction,
           ]
         : []),
+      ...(settingsPlacement === "list"
+        ? [{ id: "move-to-settings", title: gt`Move to Settings threads`, image: "gearshape" }]
+        : settingsPlacement === "settings"
+          ? [
+              {
+                id: "return-to-list",
+                title: gt`Return to thread list`,
+                image: "arrow.uturn.backward",
+              },
+            ]
+          : []),
       ...(thread.branch
         ? [
             {
@@ -2150,6 +2168,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     canContinueElsewhere,
     canMoveWorkspace,
     canTurnIntoProject,
+    settingsPlacement,
     groupMenuItems,
     onStartMultiSelect,
     thread.runtime,
@@ -2188,6 +2207,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "unpin") handleUnpin();
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
+      if (nativeEvent.event === "move-to-settings") onSetThreadSettings?.(thread, {});
+      if (nativeEvent.event === "return-to-list") onSetThreadSettings?.(thread, null);
       if (nativeEvent.event === "mcp") onOpenThreadMcp?.(thread);
       if (nativeEvent.event === "skills") onOpenThreadSkills?.(thread);
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
@@ -2282,6 +2303,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleSettle,
       handleSnooze,
       handleSetAutoSettle,
+      onSetThreadSettings,
       onOpenThreadMcp,
       onOpenThreadSkills,
       thread,

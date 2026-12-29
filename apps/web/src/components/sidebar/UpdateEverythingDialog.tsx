@@ -33,8 +33,8 @@ const runningThreadCountAtom = Atom.family((environmentIds: string) =>
       .reduce(
         (count, id) =>
           count +
-          get(environmentThreadShells.environmentThreadsAtom(EnvironmentId.make(id))).filter(
-            (thread) => isRunning(thread.status),
+          get(environmentThreadShells.allThreadsAtom(EnvironmentId.make(id))).filter((thread) =>
+            isRunning(thread.status),
           ).length,
         0,
       ),

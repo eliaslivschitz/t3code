@@ -38,6 +38,8 @@ export function StudioActionsSheet(props: {
   readonly onSwitchToChat?: (() => void) | undefined;
   readonly onOpenThreadPage?: (() => void) | undefined;
   readonly onOpenThreadActions?: (() => void) | undefined;
+  /** Set for the Studio's own conversation, which no thread list offers to archive. */
+  readonly onArchive?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const { studio } = props;
@@ -99,7 +101,10 @@ export function StudioActionsSheet(props: {
           </ListSection>
         ) : null}
 
-        {props.onSwitchToChat || props.onOpenThreadPage || props.onOpenThreadActions ? (
+        {props.onSwitchToChat ||
+        props.onOpenThreadPage ||
+        props.onOpenThreadActions ||
+        props.onArchive ? (
           <ListSection title={gt`Thread`}>
             {props.onSwitchToChat ? (
               <ListActionRow
@@ -120,6 +125,14 @@ export function StudioActionsSheet(props: {
                 icon="sidebar.right"
                 label={gt`Thread actions`}
                 onPress={() => runAndClose(props.onOpenThreadActions!)}
+              />
+            ) : null}
+            {props.onArchive ? (
+              <ListActionRow
+                icon="archivebox"
+                label={gt`Archive Studio chat`}
+                tone="danger"
+                onPress={() => runAndClose(props.onArchive!)}
               />
             ) : null}
           </ListSection>

@@ -506,6 +506,42 @@ it.effect("snoozes a thread indefinitely when an agent gives no wake time", () =
   );
 });
 
+it.effect("moves a thread to Settings with its skill, and back to the list", () => {
+  const dispatched: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    for (const input of [
+      { action: "mark_settings", skillName: "adaptive-development" },
+      { action: "mark_settings" },
+      { action: "unmark_settings" },
+    ]) {
+      yield* server
+        .callTool({ name: "t3_thread_organize", arguments: input })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    }
+    expect(dispatched).toMatchObject([
+      { type: "thread.settings.set", settingsThread: { skillName: "adaptive-development" } },
+      { type: "thread.settings.set", settingsThread: {} },
+      { type: "thread.settings.set", settingsThread: null },
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+            }).pipe(Effect.andThen(real.dispatch(command))),
+        }),
+      }),
+    ),
+  );
+});
+
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;

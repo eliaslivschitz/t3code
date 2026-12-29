@@ -21,7 +21,6 @@ import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { CommandId, MessageId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isCameraThread } from "@t3tools/contracts/cameraTakes";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -198,19 +197,9 @@ function findThread(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   message: QueuedThreadMessage,
 ): EnvironmentThreadShell | undefined {
-  const listed = threads.find(
+  return threads.find(
     (candidate) =>
       candidate.environmentId === message.environmentId && candidate.id === message.threadId,
-  );
-  if (listed !== undefined || !isCameraThread(message.threadId)) return listed;
-  // Camera threads stay out of threadShellsAtom for discovery; resolve them directly by id.
-  return (
-    appAtomRegistry.get(
-      environmentThreadShells.threadShellAtom({
-        environmentId: message.environmentId,
-        threadId: message.threadId,
-      }),
-    ) ?? undefined
   );
 }
 
@@ -731,7 +720,7 @@ const deliveryInputsAtom = Atom.make((get) => {
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     shellStatuses: get(threadOutboxShellStatusesAtom),
-    threads: get(environmentThreadShells.threadShellsAtom),
+    threads: get(environmentThreadShells.allThreadShellsAtom),
     projects: get(environmentProjects.projectsAtom),
     serverConfigs: get(environmentServerConfigsAtom),
     connectedEnvironments,
@@ -743,7 +732,7 @@ const deliveryInputsAtom = Atom.make((get) => {
 // outcome is recorded, and that entry must still be collected when it does.
 const settledCreationOutcomeKeysAtom = Atom.make((get): ReadonlyArray<string> => {
   const outcomes = get(pendingThreadCreationOutcomesAtom);
-  const threads = get(environmentThreadShells.threadShellsAtom);
+  const threads = get(environmentThreadShells.allThreadShellsAtom);
   return Object.entries(outcomes).flatMap(([threadKey, outcome]) =>
     outcome.kind === "delivered" &&
     threads.some(
@@ -1352,7 +1341,7 @@ export function createThreadOutboxDelivery(): {
             ? {
                 group: currentThreadGroup(
                   creation.group,
-                  appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+                  appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom),
                 ),
               }
             : {}),
@@ -1482,7 +1471,7 @@ export function createThreadOutboxDelivery(): {
         // The rows read at the start of this pass can lag the family that just settled;
         // decide from the merged rows as they are now.
         thread = findThread(
-          appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+          appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom),
           nextQueuedMessage,
         );
       } else if (familyRead === "failed") {
@@ -1584,7 +1573,7 @@ export function createThreadOutboxDelivery(): {
       if (isEditingQueuedMessage(messageId)) return;
       if (deliveryAction === "send") {
         const liveThread = findThread(
-          appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+          appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom),
           nextQueuedMessage,
         );
         const liveDeliveryAction = resolveThreadOutboxDeliveryAction({

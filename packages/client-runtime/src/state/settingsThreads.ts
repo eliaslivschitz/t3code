@@ -1,0 +1,67 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isListedThreadLineage, isMainThread } from "@t3tools/contracts/orchestrationV2";
+
+import type { EnvironmentThreadShell } from "./models.ts";
+import { threadTitleMatchesQuery } from "./threadSearch.ts";
+
+type SettingsThreadRow = Pick<
+  EnvironmentThreadShell,
+  "id" | "environmentId" | "title" | "updatedAt" | "settingsThread"
+>;
+
+/**
+ * Where a thread is listed, for the action that moves it. Null for threads no list offers to move:
+ * subagents and side chats live in their parent, Studio and camera chats in their own screens.
+ */
+export function settingsPlacement(
+  thread: Pick<EnvironmentThreadShell, "id" | "lineage" | "settingsThread">,
+): "list" | "settings" | null {
+  if (thread.settingsThread != null) return "settings";
+  return isListedThreadLineage(thread.lineage) && isMainThread(thread) ? "list" : null;
+}
+
+export function newestSettingsThreadFirst(
+  left: Pick<SettingsThreadRow, "id" | "updatedAt">,
+  right: Pick<SettingsThreadRow, "id" | "updatedAt">,
+): number {
+  if (left.updatedAt !== right.updatedAt) return left.updatedAt < right.updatedAt ? 1 : -1;
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+}
+
+/**
+ * The thread a skill's settings open. Skills of two machines can share a name, so only a thread on
+ * the skill's own machine that names it exactly counts. Of several, the newest opens.
+ */
+export function settingsThreadForSkill<Thread extends SettingsThreadRow>(
+  threads: ReadonlyArray<Thread>,
+  environmentId: EnvironmentId,
+  skillName: string,
+): Thread | null {
+  let newest: Thread | null = null;
+  for (const thread of threads) {
+    if (thread.environmentId !== environmentId || thread.settingsThread?.skillName !== skillName) {
+      continue;
+    }
+    if (newest === null || newestSettingsThreadFirst(thread, newest) < 0) newest = thread;
+  }
+  return newest;
+}
+
+/** Rows whose title, linked skill and environment name together hold every word of the query. */
+export function searchSettingsThreads<Thread extends SettingsThreadRow>(
+  threads: ReadonlyArray<Thread>,
+  query: string,
+  environmentLabel: (environmentId: EnvironmentId) => string | null,
+): ReadonlyArray<Thread> {
+  if (query.trim().length === 0) return threads;
+  return threads.filter((thread) =>
+    threadTitleMatchesQuery(
+      [
+        thread.title,
+        thread.settingsThread?.skillName ?? "",
+        environmentLabel(thread.environmentId) ?? "",
+      ].join(" "),
+      query,
+    ),
+  );
+}

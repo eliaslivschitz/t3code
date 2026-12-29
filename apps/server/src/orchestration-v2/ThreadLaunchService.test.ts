@@ -403,6 +403,25 @@ it.live("an agent's launch never starts work above the modes it asks for", () =>
   }),
 );
 
+it.live("a thread launched into Settings is there from its first event", () =>
+  withGitRepo("launch-settings-thread-", ({ repo }) => {
+    const fixture = makeLaunchFixture({ workspaceRoot: repo });
+    const settingsThread = { skillName: "adaptive-development" };
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const { projection } = yield* launches.launch({
+        ...launchInput({
+          command: "command:settings:launch",
+          thread: "thread:settings",
+          workspace: { type: "root" },
+        }),
+        settingsThread,
+      });
+      assert.deepEqual(projection.thread.settingsThread, settingsThread);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
 it.live("a run asked for a result stores what its agent submits once it fits the schema", () =>
   withGitRepo("launch-output-schema-", ({ repo }) => {
     const fixture = makeLaunchFixture({ workspaceRoot: repo, runSetup: () => Effect.never });

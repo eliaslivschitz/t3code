@@ -1,4 +1,4 @@
-import { isCameraThread } from "@t3tools/contracts/cameraTakes";
+import { isMainThread } from "@t3tools/contracts/orchestrationV2";
 import type { WorkspaceSelections } from "../../../persistence/mobile-preferences";
 import {
   SETTINGS_PAGE_TARGETS,
@@ -156,11 +156,13 @@ function sameIssue(left: IssueSelection | undefined, right: Omit<IssueSelection,
 
 /**
  * The page each tab shows in a root route chain: the newest chat, pull request and issue, and
- * the Settings page directly above the Settings route. Returns `previous` when nothing changed.
+ * the Settings page directly above the Settings route. Chats kept out of the thread list, such as
+ * `settingsThread` ones, leave the remembered chat alone. Returns `previous` when nothing changed.
  */
 export function workspaceSelectionsIn(
   routes: readonly RouteLike[],
   previous: WorkspaceSelections,
+  settingsThread: (thread: ThreadSelection) => boolean = () => false,
 ): WorkspaceSelections {
   let next = previous;
   const thread = routes.findLast((route) => route.name === "Thread");
@@ -169,7 +171,8 @@ export function workspaceSelectionsIn(
   if (
     environmentId &&
     threadId &&
-    !isCameraThread(threadId) &&
+    isMainThread({ id: threadId }) &&
+    !settingsThread({ environmentId, threadId }) &&
     (next.threads?.environmentId !== environmentId ||
       next.threads.threadId !== threadId ||
       next.threads.key !== thread?.key ||

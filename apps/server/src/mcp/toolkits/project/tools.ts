@@ -42,6 +42,7 @@ import {
   SourceControlCloneRepositoryInput,
   SourceControlCloneRepositoryResult,
 } from "@t3tools/contracts/sourceControl";
+import { SettingsThread } from "@t3tools/contracts/orchestrationV2";
 import { ThreadTopic } from "@t3tools/contracts/threadTags";
 import * as FileSystem from "effect/FileSystem";
 import * as DocumentText from "../../../provider/DocumentText.ts";
@@ -292,6 +293,9 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       Schema.Record(Schema.String, Schema.Json).annotate({
         description: "As in `t3_thread_send`. Needs `message`.",
       }),
+    ),
+    settingsThread: Schema.optional(
+      SettingsThread.annotate({ description: "List it under Settings, not the thread list." }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     notifyOnCompletion: Schema.optional(

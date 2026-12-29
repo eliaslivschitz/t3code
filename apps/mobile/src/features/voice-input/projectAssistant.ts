@@ -72,7 +72,7 @@ export function resolveMobileProjectDevAssistantModelSelection(input: {
   }
   if (input.sourceThread) {
     const sourceShell = appAtomRegistry
-      .get(environmentThreadShells.threadShellsAtom)
+      .get(environmentThreadShells.allThreadShellsAtom)
       .find(
         (candidate) =>
           candidate.environmentId === input.sourceThread!.environmentId &&
@@ -95,7 +95,7 @@ function resolveMobileProjectDevAssistantRuntimeMode(input: {
 }): RuntimeMode {
   if (input.sourceThread) {
     const sourceShell = appAtomRegistry
-      .get(environmentThreadShells.threadShellsAtom)
+      .get(environmentThreadShells.allThreadShellsAtom)
       .find(
         (candidate) =>
           candidate.environmentId === input.sourceThread!.environmentId &&
@@ -138,7 +138,7 @@ export async function ensureMobileProjectDevAssistantThread(input: {
   if (inFlight) return inFlight;
 
   const work = (async (): Promise<ResolvedMobileAssistantTarget> => {
-    const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+    const threads = appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom);
     const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
     const resolution = resolveProjectDevAssistant(
       threads,

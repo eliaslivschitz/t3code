@@ -298,6 +298,13 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`delete skill`,
     "skill.md",
   ],
+  SettingsThreadHub: [
+    "t3+",
+    msg({ context: "settings search keyword" })`threads`,
+    msg({ context: "settings search keyword" })`chats`,
+    msg({ context: "settings search keyword" })`hidden threads`,
+    msg({ context: "settings search keyword" })`link skill`,
+  ],
   SettingsProjectOverview: [
     msg({ context: "settings search keyword" })`project`,
     msg({ context: "settings search keyword" })`overview`,

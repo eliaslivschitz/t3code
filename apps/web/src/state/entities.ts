@@ -51,6 +51,7 @@ import {
   hasAnyThreadSubagents,
   hasSettledDelegatedChild,
 } from "@t3tools/client-runtime/state/thread-subagents";
+import { settingsPlacement } from "@t3tools/client-runtime/state/settings-threads";
 import { quietThreadShellList, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
@@ -570,7 +571,7 @@ export function readThreadTurnItems(ref: ScopedThreadRef) {
 /** An environment's thread shells with `threadId`'s family, which the shell can leave out. */
 export function readEnvironmentThreadsWithFamily(environmentId: EnvironmentId, threadId: ThreadId) {
   return threadFamilies.readWithFamily(appAtomRegistry, environmentId, threadId, () =>
-    appAtomRegistry.get(environmentThreadShells.environmentThreadsAtom(environmentId)),
+    appAtomRegistry.get(environmentThreadShells.allThreadsAtom(environmentId)),
   );
 }
 
@@ -647,6 +648,14 @@ export function readEnvironmentSupportsOpensOnPage(environmentId: EnvironmentId)
   );
 }
 
+/** Where a thread's menu can move it from, or null when it cannot move. */
+export function readThreadSettingsPlacement(thread: EnvironmentThreadShell) {
+  const supported =
+    appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId)?.environment
+      .capabilities.settingsThreads === true;
+  return supported ? settingsPlacement(thread) : null;
+}
+
 export function readThreadMcpConfig(environmentId: EnvironmentId) {
   return appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
 }
@@ -682,7 +691,7 @@ export function readEnvironmentThreadRefs(
 }
 
 export function readThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+  return appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom);
 }
 
 export function readVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
@@ -737,7 +746,7 @@ const relationshipShellsAtomFamily = Atom.family((key: string) => {
     const next = selectThreadRelationshipShells(
       ref.threadId,
       get(environmentThreadDetails.threadOutlineAtom(ref))?.projection ?? null,
-      get(environmentThreadShells.environmentThreadsAtom(ref.environmentId)),
+      get(environmentThreadShells.allThreadsAtom(ref.environmentId)),
     ).map(
       (thread) =>
         get(

@@ -107,20 +107,43 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
 }
 
 describe("v2 thread shell lists", () => {
-  it("resolves a gallery thread by id without listing it in navigation", () => {
+  it("keeps gallery, Studio and Settings threads out of navigation but reachable by id", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
-    const threadId = cameraThreadId("take-0005-abcd");
+    const hidden = [
+      { ...v2ThreadShell, id: cameraThreadId("take-0005-abcd") },
+      { ...v2ThreadShell, id: ThreadId.make("studio:alpha") },
+      { ...v2ThreadShell, id: ThreadId.make("configures-a-skill"), settingsThread: {} },
+    ];
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
-      threads: [{ ...v2ThreadShell, id: threadId }, v2ThreadShell],
+      threads: [...hidden, v2ThreadShell],
     });
-    expect(registry.get(threads.threadShellAtom({ environmentId, threadId }))?.id).toBe(threadId);
-    expect(registry.get(threads.threadShellsAtom).map((shell) => shell.id)).toEqual([
+    const ids = (shells: ReadonlyArray<{ readonly id: ThreadId }>) =>
+      shells.map((shell) => shell.id).toSorted();
+    const every = ids([...hidden, v2ThreadShell]);
+    for (const { id } of hidden) {
+      expect(registry.get(threads.threadShellAtom({ environmentId, threadId: id }))?.id).toBe(id);
+    }
+    expect(ids(registry.get(threads.threadShellsAtom))).toEqual([v2ThreadShell.id]);
+    expect(ids(registry.get(threads.environmentThreadsAtom(environmentId)))).toEqual([
       v2ThreadShell.id,
     ]);
-    expect(registry.get(threads.threadRefsAtom).map((ref) => ref.threadId)).toEqual([
-      v2ThreadShell.id,
-    ]);
+    expect(ids(registry.get(threads.allThreadShellsAtom))).toEqual(every);
+    expect(
+      registry
+        .get(threads.threadRefsAtom)
+        .map((ref) => ref.threadId)
+        .toSorted(),
+    ).toEqual(every);
+    expect(ids(registry.get(threads.settingsThreadsAtom))).toEqual(["configures-a-skill"]);
+
+    // Returned to the list, it is an ordinary thread again.
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...v2ThreadShell, id: hidden[2]!.id }],
+    });
+    expect(ids(registry.get(threads.threadShellsAtom))).toEqual(["configures-a-skill"]);
+    expect(registry.get(threads.settingsThreadsAtom)).toEqual([]);
   });
   it("reads a machine's threads as ungrouped while its Thread groups setting is off", () => {
     const { registry, threads, snapshotAtom, threadGroupsEnabledAtom } = makeHarness([

@@ -28,7 +28,7 @@ function goToStudio(params?: ThreadStudioRequest) {
   }
   if (state?.routeNames.includes("Thread")) {
     const standing = standingStudioThread(
-      appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+      appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom),
       params?.env,
     );
     if (standing) {

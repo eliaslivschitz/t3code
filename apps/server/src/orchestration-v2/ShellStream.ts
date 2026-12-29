@@ -18,7 +18,6 @@ import {
   isMovedThreadId,
   isOlderSettledThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import { isStudioThread } from "@t3tools/contracts/studioCanvases";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import { isAssistantInbox } from "@t3tools/shared/assistantInbox";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -246,7 +245,7 @@ function buildActiveShellSnapshot(input: {
 
 type ShellTrimRow = Pick<
   OrchestrationV2ThreadShell,
-  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt"
+  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "settingsThread"
 > & { readonly hasRemoteTasks?: boolean };
 
 /**
@@ -393,8 +392,6 @@ function omitOlderSettledShellsWith(
       thread.pinnedAt != null ||
       // Clients hide the copy a move left in the linked environment only while they hold this row.
       isMovedThreadId(thread.id) ||
-      // Studio reopens its one chat from the rows a client holds, also after it settled.
-      isStudioThread(thread.id) ||
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
       isLiveSubagentShell(thread) ||
       ancestorIds.has(thread.id) ||
@@ -498,7 +495,6 @@ function selectSubscriberThreads(
           isAssistantInbox(entry) ||
           entry.pinnedAt != null ||
           isMovedThreadId(entry.id) ||
-          isStudioThread(entry.id) ||
           entry.snoozedUntil != null ||
           entry.mayBeLive ||
           entry.hasRemoteTasks ||
@@ -646,6 +642,7 @@ const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
   "thread.unsnoozed",
   "thread.auto-settle-set",
   "thread.opens-on-page-set",
+  "thread.settings-set",
   "thread.magic-composer-set",
   "thread.gortex-set",
   "thread.pinned",

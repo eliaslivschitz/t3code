@@ -157,7 +157,8 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
   return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
 };
 
-// An older peer can omit the group, pin or message context, but must not silently lose the branches.
+// An older peer can omit the group, pin or message context, but must not silently lose the branches
+// or the place in Settings.
 const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
   failure.code === "invalid_request" &&
   /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
@@ -201,10 +202,12 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
       ? "Update T3 Code on the other machine before moving a No project thread."
       : refusesArgument(cause, "subagentBranches")
         ? "Update T3 Code on the other machine before moving a thread with subagent branches."
-        : // A lost transport's message ends in retry advice for an agent; a user reads this one.
-          isPeerTransportFailure(cause)
-          ? cause.diagnosis
-          : cause.message,
+        : refusesArgument(cause, "settingsThread")
+          ? "Update T3 Code on the other machine before moving a settings thread, or return it to the thread list first."
+          : // A lost transport's message ends in retry advice for an agent; a user reads this one.
+            isPeerTransportFailure(cause)
+            ? cause.diagnosis
+            : cause.message,
     cause,
   });
 
@@ -856,6 +859,7 @@ const make = Effect.gen(function* () {
         messages: messagesToMove(true),
         continuationPrompt: promptWith(lfsNotice),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
+        ...(thread.settingsThread ? { settingsThread: thread.settingsThread } : {}),
         ...(bundle === undefined ? {} : { bundle }),
       };
       type OptionalImportArgs = Pick<

@@ -29,7 +29,7 @@ type Thread = EnvironmentThreadShell;
 type GroupChange = { readonly thread: Thread; readonly group: ThreadGroup | null };
 
 function liveThreads(): ReadonlyArray<Thread> {
-  return appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+  return appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom);
 }
 
 function liveThread(thread: Thread): Thread {

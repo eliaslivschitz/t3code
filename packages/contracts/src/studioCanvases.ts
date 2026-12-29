@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { ForwardCompatibleArray, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
 
-const STUDIO_THREAD_PREFIX = "studio:";
+export const STUDIO_THREAD_PREFIX = "studio:";
 export const studioThreadId = (id: string) => ThreadId.make(`${STUDIO_THREAD_PREFIX}${id}`);
 export const isStudioThread = (id: string) => id.startsWith(STUDIO_THREAD_PREFIX);
 

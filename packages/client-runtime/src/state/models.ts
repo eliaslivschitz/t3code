@@ -284,6 +284,8 @@ export interface EnvironmentThreadShell {
   readonly autoSettleDisabledAt?: string | null;
   /** Opening the thread shows its page before the chat. */
   readonly opensOnPage?: boolean;
+  /** Set while the thread is listed under Settings instead of the main lists. */
+  readonly settingsThread?: OrchestrationV2ThreadShell["settingsThread"];
   /** Attaches the Gortex code-map MCP server to this thread's sessions. */
   readonly toolOverrides?: OrchestrationV2ThreadShell["toolOverrides"];
   readonly magicComposerOverride?: OrchestrationV2ThreadShell["magicComposerOverride"];
@@ -511,6 +513,7 @@ export function presentThreadShell(
     pinnedAt: nullableIso(thread.pinnedAt ?? null),
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
     ...(thread.opensOnPage ? { opensOnPage: true } : {}),
+    ...(thread.settingsThread ? { settingsThread: thread.settingsThread } : {}),
     ...(thread.toolOverrides ? { toolOverrides: thread.toolOverrides } : {}),
     ...(thread.magicComposerOverride
       ? { magicComposerOverride: thread.magicComposerOverride }

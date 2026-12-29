@@ -1,3 +1,4 @@
+import { isMainThread } from "@t3tools/contracts/orchestrationV2";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { LocalThreadMessage } from "@t3tools/client-runtime/work-log/thread-feed";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -146,6 +147,7 @@ export function withLaunchingThreads(
   const launchByKey = new Map<string, QueuedThreadMessage>();
   for (const message of input.launches) {
     if (!message.creation || input.hiddenThreadKeys.has(threadKey(message))) continue;
+    if (!isMainThread({ id: message.threadId })) continue;
     launchByKey.set(scopedThreadKey(message.environmentId, message.threadId), message);
   }
   if (launchByKey.size === 0) return input.threads;

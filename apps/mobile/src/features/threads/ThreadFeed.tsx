@@ -4405,9 +4405,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               props.environmentId,
               reply.sourceThreadId,
               () =>
-                appAtomRegistry.get(
-                  environmentThreadShells.environmentThreadsAtom(props.environmentId),
-                ),
+                appAtomRegistry.get(environmentThreadShells.allThreadsAtom(props.environmentId)),
               5_000,
               signal,
             ),

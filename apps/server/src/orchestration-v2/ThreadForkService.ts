@@ -117,8 +117,9 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         rollbackRequestId: _rollbackRequestId,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
-        // The source's page and Magic Composer override are not the fork's.
+        // The source's page, place under Settings and Magic Composer override are not the fork's.
         opensOnPage: _opensOnPage,
+        settingsThread: _settingsThread,
         magicComposerOverride: _magicComposerOverride,
         // The owner was told about the source.
         ownerNotice: _ownerNotice,

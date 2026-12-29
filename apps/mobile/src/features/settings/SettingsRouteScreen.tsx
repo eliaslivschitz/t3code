@@ -389,6 +389,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsHooks", "link", gt`Hooks`),
         serverPage("SettingsMcpServers", "wrench.and.screwdriver", gt`MCP servers`),
         serverPage("SettingsSkills", "wand.and.stars", gt`Skills`),
+        serverPage("SettingsThreadHub", "quote.bubble", gt`Settings threads`),
         serverPage("SettingsOpenWa", "bubble.left", "OpenWA"),
       ],
     },

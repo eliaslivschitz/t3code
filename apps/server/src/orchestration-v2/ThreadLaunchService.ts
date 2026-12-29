@@ -28,6 +28,7 @@ import type {
   OrchestrationV2ProviderThreadNativeMetadata,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadLaunchInput,
+  SettingsThread,
   ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -136,6 +137,8 @@ export interface ThreadLaunchInput {
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
+  /** Starts a new thread under Settings. */
+  readonly settingsThread?: SettingsThread;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -1767,6 +1770,9 @@ const make = Effect.gen(function* () {
                 : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
+              ...(input.settingsThread === undefined
+                ? {}
+                : { settingsThread: input.settingsThread }),
               ...(input.importedNativeThread === undefined
                 ? {}
                 : { importedNativeThread: input.importedNativeThread }),

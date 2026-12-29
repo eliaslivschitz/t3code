@@ -1386,6 +1386,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
             Effect.sync(() =>
               rows().map((row) => ({
                 ...row,
+                settingsThread: null,
                 mayBeLive: row.activityRunStatus !== null,
                 hasRemoteTasks: false,
               })),

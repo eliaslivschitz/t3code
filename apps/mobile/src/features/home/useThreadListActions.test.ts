@@ -150,7 +150,7 @@ vi.mock("../../state/thread-order", () => ({
   },
 }));
 vi.mock("../../state/threads", () => ({
-  environmentThreadShells: { threadShellsAtom: "thread-shells" },
+  environmentThreadShells: { allThreadShellsAtom: "thread-shells" },
   showLatestThreadRows: () => {
     state.holdingRows = state.heldReplay;
   },
@@ -174,6 +174,7 @@ vi.mock("../../state/threads", () => ({
         "updateMetadata",
         "regenerateTitle",
         "markUnread",
+        "setSettingsThread",
       ].map((action) => [
         action,
         async (request: {
@@ -292,6 +293,41 @@ describe("thread list operation permissions", () => {
 
     expect(state.requests).toEqual([expect.objectContaining({ action: "delete" })]);
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:other"]);
+  });
+});
+
+describe("moving a thread under Settings", () => {
+  it("offers an undo that puts the thread and its skill link back", async () => {
+    const thread = makeThread();
+    state.shells = [thread];
+    expect(await useThreadListActions().setThreadSettings(thread, {})).toBe(true);
+    expect(readThreadUndoNotice()?.action).toBe("MovedToSettings");
+    await readThreadUndoNotice()!.undo();
+
+    const marked = makeThread({ settingsThread: { skillName: "adaptive-development" } });
+    // The list still holds the row from before the mark; the live one decides.
+    state.shells = [marked];
+    expect(await useThreadListActions().setThreadSettings(thread, null)).toBe(true);
+    expect(readThreadUndoNotice()?.action).toBe("ReturnedToList");
+    await readThreadUndoNotice()!.undo();
+
+    expect(await useThreadListActions().setThreadSettings(marked, {})).toBe(true);
+    // Unlinking the skill moves nothing, so there is no move to undo.
+    expect(readThreadUndoNotice()).toBeNull();
+    expect(state.requests.map(({ input }) => input)).toEqual([
+      { threadId: "thread", settingsThread: {} },
+      { threadId: "thread", settingsThread: null },
+      { threadId: "thread", settingsThread: null },
+      { threadId: "thread", settingsThread: { skillName: "adaptive-development" } },
+      { threadId: "thread", settingsThread: {} },
+    ]);
+  });
+
+  it("needs the target environment's permission", async () => {
+    const thread = makeThread({ environmentId: otherEnvironmentId });
+    expect(await useThreadListActions().setThreadSettings(thread, {})).toBe(false);
+    expect(state.requests).toEqual([]);
+    expect(readThreadUndoNotice()).toBeNull();
   });
 });
 

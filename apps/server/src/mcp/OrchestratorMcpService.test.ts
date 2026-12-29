@@ -5020,6 +5020,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         threads: active.slice(cursor, cursor + limit),
       });
     };
+  const listEntry = (thread: OrchestrationV2ThreadShell) => ({
+    ...thread,
+    settingsThread: thread.settingsThread ?? null,
+  });
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorMcp({
     wrapThreads: (real) =>
@@ -5028,12 +5032,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         listActiveThreadPage: activePage(shells),
         listProjectThreads: (input) =>
           Effect.succeed(
-            shells.filter(
-              (thread) =>
-                (input.projectId === undefined || thread.projectId === input.projectId) &&
-                (thread.archivedAt !== null) === (input.archived === true) &&
-                (!input.liveCandidatesOnly || isLiveSubagentShell(thread)),
-            ),
+            shells
+              .map(listEntry)
+              .filter(
+                (thread) =>
+                  (input.projectId === undefined || thread.projectId === input.projectId) &&
+                  (thread.archivedAt !== null) === (input.archived === true) &&
+                  (!input.liveCandidatesOnly || isLiveSubagentShell(thread)),
+              ),
           ),
         readShellSnapshot: (options) => {
           const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
@@ -5093,6 +5099,39 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         ["thread:ordinary"],
       );
       assert.equal(listed.total, 1);
+    }).pipe(Effect.provide(layerOrchestratorMcp())),
+  );
+
+  it.effect("filters Studio and Settings threads by visibility, and lists them by default", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const settingsThread = { skillName: "adaptive-development" };
+      for (const [id, overrides] of [
+        ["thread:ordinary", {}],
+        ["studio:standing", {}],
+        ["thread:settings", { settingsThread }],
+      ] as const) {
+        const threadId = ThreadId.make(id);
+        yield* store.apply(
+          threadCreatedEvent(`create:${id}`, makeThread(threadId, EPOCH, overrides)),
+        );
+      }
+      const list = (visibility?: "main" | "settings" | "all") =>
+        mcp.listThreads(client, {
+          allProjects: true,
+          ...(visibility === undefined ? {} : { visibility }),
+        });
+      const ids = (listed: Effect.Success<ReturnType<typeof list>>) =>
+        listed.threads.map((row) => String(row.threadId)).toSorted();
+      const every = ["studio:standing", "thread:ordinary", "thread:settings"];
+      assert.deepStrictEqual(ids(yield* list()), every);
+      assert.deepStrictEqual(ids(yield* list("all")), every);
+      assert.deepStrictEqual(ids(yield* list("main")), ["thread:ordinary"]);
+      const settings = yield* list("settings");
+      assert.deepStrictEqual(ids(settings), ["thread:settings"]);
+      assert.equal(settings.total, 1);
+      assert.deepStrictEqual(settings.threads[0]?.settingsThread, settingsThread);
     }).pipe(Effect.provide(layerOrchestratorMcp())),
   );
 
@@ -5186,7 +5225,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       wrapThreads: (real) =>
         ThreadManagementService.ThreadManagementService.of({
           ...real,
-          listProjectThreads: () => Effect.succeed(threads),
+          listProjectThreads: () => Effect.succeed(threads.map(listEntry)),
           readShellSnapshot: (options) =>
             Effect.succeed(
               Effect.succeed(

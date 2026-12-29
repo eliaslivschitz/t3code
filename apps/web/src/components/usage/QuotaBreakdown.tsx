@@ -123,7 +123,7 @@ export function QuotaBreakdownButton({
   const gt = useGT();
   const counts = useCounts();
   const provider = usageProviderOfDriver(pool.driver);
-  const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const shells = useAtomValue(environmentThreadShells.allThreadShellsAtom);
   if (provider === null) return null;
   const active = activeProviderThreads(shells, driverInstances(pool, presentations));
   return (
@@ -605,7 +605,7 @@ function WorkingNow({
 }) {
   const gt = useGT();
   const counts = useCounts();
-  const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const shells = useAtomValue(environmentThreadShells.allThreadShellsAtom);
   const projects = useProjects();
   const openThread = useOpenThread();
   const active = activeProviderThreads(shells, driverInstances(pool, presentations));

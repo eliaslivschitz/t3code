@@ -159,7 +159,8 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   }, [threadPage, uri, localPage, cachedPage.loaded]);
   const terminalMenu = threadTerminalMenu(
     useThreadTerminalControls({
-      enabled: threadPage,
+      // T3 Lite shows pages too, but has no terminal screen to open.
+      enabled: threadPage && navigation.getState()?.routeNames.includes("ThreadTerminal") === true,
       threadScripts:
         localPage !== null
           ? (cachedPage.entry?.meta.scripts ?? [])

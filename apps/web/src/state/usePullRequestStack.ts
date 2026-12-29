@@ -19,7 +19,7 @@ const sameLinks = Schema.toEquivalence(Schema.Array(ThreadPullRequestLink));
 const environmentPullRequestLinksAtom = Atom.family((environmentId: EnvironmentId) => {
   let previous: ReadonlyArray<ThreadPullRequestLink> = [];
   return Atom.make((get) => {
-    const next = get(environmentThreadShells.environmentThreadsAtom(environmentId)).flatMap(
+    const next = get(environmentThreadShells.allThreadsAtom(environmentId)).flatMap(
       (thread) => thread.pullRequests ?? [],
     );
     if (sameLinks(previous, next)) return previous;

@@ -233,7 +233,7 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
 // Web/desktop intentionally keeps local-only running-thread keep-alive; mobile clients use createHotThreadKeepAlive for foreground/background-held pools.
 export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
   environmentIdsAtom: createLocalKeepAliveEnvironmentIdsAtom(environmentCatalog.catalogValueAtom),
-  threadsAtom: environmentThreadShells.environmentThreadsAtom,
+  threadsAtom: environmentThreadShells.allThreadsAtom,
   stateAtom: environmentThreads.stateAtom,
 });
 

@@ -1,4 +1,5 @@
 import { CAMERA_THREAD_PREFIX } from "@t3tools/contracts/cameraTakes";
+import { STUDIO_THREAD_PREFIX } from "@t3tools/contracts/studioCanvases";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
@@ -40,11 +41,18 @@ const excludedThreadSql = (alias: string) => `
   )
 `;
 
-/** Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow step, or departed). */
+/**
+ * Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow
+ * step, departed, or listed outside the main thread lists). Studio and Settings threads keep their
+ * messages in the index, so a thread returned to the lists is found again at once.
+ */
 export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
   sql.literal(`(
   ${alias}.deleted_at IS NULL
   AND ${alias}.archived_at IS NULL
+  AND ${alias}.thread_id NOT GLOB '${CAMERA_THREAD_PREFIX}*'
+  AND ${alias}.thread_id NOT GLOB '${STUDIO_THREAD_PREFIX}*'
+  AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_type(${alias}.payload_json, '$.settingsThread') END) IS NOT 'object'
   AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') END) IS NOT 'subagent'
   AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.sideChat') END) IS NOT 1
   AND NOT (

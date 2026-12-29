@@ -137,7 +137,7 @@ const findProject = (ref: { readonly environmentId: string; readonly projectId: 
 
 const readAssistantThread = () =>
   resolveAssistantThread(
-    appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+    appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom),
     appAtomRegistry.get(environmentProjects.projectsAtom),
   );
 
@@ -152,7 +152,7 @@ function assistantTarget(delivery: QuickDictationDelivery) {
   if (delivery.projectAssistant) {
     const project = findProject(delivery);
     const thread = appAtomRegistry
-      .get(environmentThreadShells.threadShellsAtom)
+      .get(environmentThreadShells.allThreadShellsAtom)
       .find(
         (candidate) =>
           candidate.environmentId === delivery.environmentId &&
@@ -442,7 +442,7 @@ export const quickDictation: QuickDictation = createQuickDictation({
     if (intent.kind === "assistant") {
       if (intent.sourceThread) {
         const resolution = resolveProjectDevAssistant(
-          appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+          appAtomRegistry.get(environmentThreadShells.allThreadShellsAtom),
           appAtomRegistry.get(environmentProjects.projectsAtom),
           intent.sourceThread,
           mobileProjectScratchRoot(intent.sourceThread.environmentId),

@@ -119,6 +119,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   pinnedAt: "null",
   autoSettleDisabledAt: "null",
   opensOnPage: "keep",
+  settingsThread: "keep",
   gortexEnabled: "keep",
   pinOrderKey: "null",
   activeOrderKey: "keep",

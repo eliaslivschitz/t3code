@@ -21,6 +21,7 @@ import {
   installAppearanceRuntime,
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
+import { LiteSettingsScreen } from "./features/connection/LiteSettingsScreen";
 import { LiteConnectionsScreen } from "./features/connection/LiteConnectionsScreen";
 import { LiteThreadEntry, warmLiteSession } from "./features/connection/LiteThreadEntry";
 import { installTailscaleSignIn } from "./features/connection/tailscaleSignIn";
@@ -29,6 +30,10 @@ import { UpdateNotice } from "./features/updates/UpdateNotice";
 import { offerPromptLinkInPlus } from "./features/prompt-links/offerPromptLinkInPlus";
 import { PromptLinkOpenerContext } from "./features/prompt-links/PromptLinkOpenerContext";
 import { ThreadRouteScreen } from "./features/threads/ThreadRouteScreen";
+import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
+import { SettingsSkillDetailRouteScreen } from "./features/settings/SettingsSkillDetailRouteScreen";
+import { SettingsSkillsRouteScreen } from "./features/settings/SettingsSkillsRouteScreen";
+import { SettingsThreadHubRouteScreen } from "./features/settings/SettingsThreadHubRouteScreen";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { appAtomRegistry } from "./state/atom-registry";
 import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
@@ -87,6 +92,10 @@ const LiteStack = createNativeStackNavigator({
     Thread: ThreadRouteScreen,
     ThreadAttachment: AttachmentFileScreen,
     ThreadSettingsSheet: ExistingThreadSettingsRouteScreen,
+    Settings: LiteSettingsScreen,
+    SettingsThreadHub: SettingsThreadHubRouteScreen,
+    SettingsSkills: SettingsSkillsRouteScreen,
+    SettingsSkillDetail: SettingsSkillDetailRouteScreen,
     Connections: { screen: LiteConnectionsScreen, if: isEmbeddedTailscaleAvailable },
   },
 });
@@ -146,7 +155,9 @@ function LiteContent() {
               <NativeLayoutMetricsProvider>
                 <LiteAssistantContext value={true}>
                   <PromptLinkOpenerContext value={offerPromptLinkInPlus}>
-                    <Navigation ref={attachRootNavigation} theme={navigationTheme} />
+                    <SettingsEnvironmentFilterProvider open>
+                      <Navigation ref={attachRootNavigation} theme={navigationTheme} />
+                    </SettingsEnvironmentFilterProvider>
                   </PromptLinkOpenerContext>
                 </LiteAssistantContext>
                 <UpdateNotice />

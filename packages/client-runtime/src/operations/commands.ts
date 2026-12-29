@@ -26,6 +26,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
+  type SettingsThread,
   type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
@@ -211,6 +212,8 @@ interface StartThreadBootstrap {
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
+    /** Starts the new thread under Settings. */
+    readonly settingsThread?: SettingsThread;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -834,6 +837,21 @@ export const setThreadOpensOnPage = Effect.fn("EnvironmentCommands.setThreadOpen
   },
 );
 
+export interface SetThreadSettingsInput extends ThreadCommandInput {
+  /** Null returns the thread to the main lists. */
+  readonly settingsThread: SettingsThread | null;
+}
+export const setThreadSettings = Effect.fn("EnvironmentCommands.setThreadSettings")(function* (
+  input: SetThreadSettingsInput,
+) {
+  return yield* dispatch({
+    type: "thread.settings.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    settingsThread: input.settingsThread,
+  });
+});
+
 export interface SetThreadMagicComposerOverrideInput extends ThreadCommandInput {
   readonly override: MagicComposerOverride | null;
 }
@@ -1108,6 +1126,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
+      ...(bootstrap?.settingsThread === undefined
+        ? {}
+        : { settingsThread: bootstrap.settingsThread }),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,

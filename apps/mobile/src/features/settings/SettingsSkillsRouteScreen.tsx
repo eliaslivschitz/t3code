@@ -6,6 +6,7 @@ import { AuthFilesystemWriteScope, AuthSettingsWriteScope } from "@t3tools/contr
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { SkillSource } from "@t3tools/client-runtime/skill-library";
+import { settingsThreadForSkill } from "@t3tools/client-runtime/state/settings-threads";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -17,13 +18,16 @@ import { Button } from "../../components/ui/Button";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { IconButton } from "../../components/ui/IconButton";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
+import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -98,20 +102,27 @@ function SkillRowView(props: {
   readonly canDelete: boolean;
   readonly onOpen: () => void;
   readonly onDelete: () => void;
+  readonly onOpenSettingsThread: (() => void) | null;
 }) {
   const gt = useGT();
   const { row } = props.item;
   const deletable = row.deletable && props.canDelete;
+  const { onOpenSettingsThread } = props;
+  const accessibilityActions = [
+    ...(onOpenSettingsThread ? [{ name: "settings-thread", label: gt`Open settings thread` }] : []),
+    ...(deletable
+      ? [{ name: "delete", label: isTrashedSkill(row.path) ? gt`Restore` : gt`Delete` }]
+      : []),
+  ];
   return (
     <RowPressable
       accessibilityRole="button"
       accessibilityLabel={[row.name, row.description].filter(Boolean).join(", ")}
-      accessibilityActions={
-        deletable
-          ? [{ name: "delete", label: isTrashedSkill(row.path) ? gt`Restore` : gt`Delete` }]
-          : undefined
-      }
-      onAccessibilityAction={deletable ? props.onDelete : undefined}
+      accessibilityActions={accessibilityActions}
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (nativeEvent.actionName === "settings-thread") onOpenSettingsThread?.();
+        else if (nativeEvent.actionName === "delete" && deletable) props.onDelete();
+      }}
       onPress={props.onOpen}
       onLongPress={deletable ? props.onDelete : undefined}
       className="ml-9 mr-5 min-h-14 flex-row items-center gap-3 border-b border-border-subtle bg-grouped-card px-4 py-3"
@@ -126,6 +137,13 @@ function SkillRowView(props: {
           </Text>
         ) : null}
       </View>
+      {onOpenSettingsThread ? (
+        <IconButton
+          accessibilityLabel={gt`Open settings thread`}
+          icon="quote.bubble"
+          onPress={onOpenSettingsThread}
+        />
+      ) : null}
       <SymbolView
         name="chevron.right"
         size={16}
@@ -169,6 +187,8 @@ export function SettingsSkillsRouteScreen() {
   const retry = (environmentId: EnvironmentId) =>
     registry.refresh(serverEnvironment.skillList({ environmentId, input: {} }));
   const confirmDelete = useConfirmSkillDelete();
+  const settingsThreads = useAtomValue(environmentThreadShells.settingsThreadsAtom);
+  const openThread = useOpenThread();
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const search = {
@@ -264,10 +284,23 @@ export function SettingsSkillsRouteScreen() {
         return <Text className="px-6 py-4 text-center text-foreground-muted">{item.text}</Text>;
       case "group":
         return <GroupHeader item={item} onPress={() => toggleGroup(item.groupKey)} />;
-      case "skill":
+      case "skill": {
+        const settingsThread = settingsThreadForSkill(
+          settingsThreads,
+          item.environmentId,
+          item.row.name,
+        );
         return (
           <SkillRowView
             item={item}
+            onOpenSettingsThread={
+              settingsThread &&
+              (() =>
+                openThread({
+                  environmentId: settingsThread.environmentId,
+                  threadId: settingsThread.id,
+                }))
+            }
             canDelete={movableEnvironments.has(item.environmentId)}
             onOpen={() =>
               navigation.navigate("SettingsSkillDetail", {
@@ -282,6 +315,7 @@ export function SettingsSkillsRouteScreen() {
             onDelete={() => confirmDelete({ environmentId: item.environmentId, skill: item.row })}
           />
         );
+      }
     }
   };
 
@@ -296,6 +330,7 @@ export function SettingsSkillsRouteScreen() {
         }}
         contentInsetAdjustmentBehavior="automatic"
         data={items}
+        extraData={settingsThreads}
         estimatedItemSize={72}
         getItemType={(item) => item.kind}
         keyboardDismissMode="on-drag"

@@ -86,6 +86,7 @@ const thread = (
     readonly departed?: boolean;
     readonly createdBy?: "user" | "agent" | "system";
     readonly title?: string;
+    readonly settingsThread?: { readonly skillName?: string };
     readonly settledAt?: DateTime.Utc;
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
     readonly branchPullRequest?: ThreadLinkedPullRequest;
@@ -113,6 +114,7 @@ const thread = (
     branchPullRequest: overrides.branchPullRequest ?? null,
     ...(overrides.issues === undefined ? {} : { issues: overrides.issues }),
     activeProviderThreadId: null,
+    ...(overrides.settingsThread === undefined ? {} : { settingsThread: overrides.settingsThread }),
     ...(overrides.delegatedFrom === undefined ? {} : { delegatedFrom: overrides.delegatedFrom }),
     ...(overrides.departed === true
       ? {
@@ -427,6 +429,8 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const parent = ThreadId.make("thread:tokens-parent");
       const subagent = ThreadId.make("thread:tokens-subagent");
       const sideChat = ThreadId.make("thread:tokens-side-chat");
+      const studio = ThreadId.make("studio:tokens");
+      const settings = ThreadId.make("thread:tokens-settings");
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -442,6 +446,10 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           message(subagent, "subagent", "assistant", "ThreadSearchService renamed"),
           thread(sideChat, project, { sideChatOf: parent, title: "ThreadSearchService question" }),
           message(sideChat, "side-chat", "user", "Why rename ThreadSearchService?"),
+          thread(studio, project),
+          message(studio, "studio", "user", "ThreadSearchService in Studio"),
+          thread(settings, project, { settingsThread: {} }),
+          message(settings, "settings", "user", "ThreadSearchService in Settings"),
         ],
         projections.apply,
         { discard: true },
@@ -877,6 +885,11 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
           thread(id("recent"), project, { title: "Kestrel nest", settledAt: at(50) }),
           thread(id("open"), project, { title: "Kestrel nest" }),
           thread(id("child"), project, { title: "Kestrel nest", subagentOf: id("old") }),
+          thread(id("settings"), project, {
+            title: "Kestrel nest",
+            settledAt: old,
+            settingsThread: {},
+          }),
           thread(id("elsewhere"), other, { title: "Kestrel nest", settledAt: old }),
           thread(id("note"), project, { title: "Unrelated", settledAt: old }),
           thread(id("new-note"), project, { title: "Unrelated", settledAt: at(50) }),

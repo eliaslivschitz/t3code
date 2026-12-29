@@ -12,6 +12,7 @@ import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/envir
 import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { settingsPlacement } from "@t3tools/client-runtime/state/settings-threads";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   guessThreadLinkRef,
@@ -122,7 +123,7 @@ export function useQuietThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
 }
 
 export function useThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.threadShellsAtom);
+  return useAtomValue(environmentThreadShells.allThreadShellsAtom);
 }
 
 /** Thread shells minus those the tag filter hides, for lists that show threads to the user. */
@@ -175,6 +176,14 @@ export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadSh
   return useAtomValue(
     ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.threadShellAtom(ref),
   );
+}
+
+/** Where a thread's menu can move it from, or null when it cannot move. */
+export function readThreadSettingsPlacement(thread: EnvironmentThreadShell) {
+  const supported =
+    appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId)?.environment
+      .capabilities.settingsThreads === true;
+  return supported ? settingsPlacement(thread) : null;
 }
 
 /** Streaming timestamps, item counts, and the latest message can be stale during a run. */
