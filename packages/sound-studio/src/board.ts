@@ -61,6 +61,8 @@ export type Field = FieldBase &
         readonly step: number;
         readonly value: number;
         readonly unit?: string;
+        /** Can be set on the card itself. The first one that matters now is the one shown. */
+        readonly compact?: true | ((params: Params) => boolean);
       }
     | {
         readonly type: "number";
@@ -482,6 +484,10 @@ export interface Near {
   /** Another output that goes into the new node. */
   readonly also?: End;
 }
+interface Step {
+  readonly graph: string;
+  readonly name: string;
+}
 export type Part = "graph" | "status" | "select" | "panel" | "takes" | "voices";
 
 /** One canvas that a person edits: its graph, what is selected, and every step back. */
@@ -492,8 +498,10 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
   wire: Wire | undefined;
   /** Says why an edit is not possible, or what came along with it. The page shows it for a moment. */
   say: (text: string) => void = toast;
-  private undoStack: string[] = [];
-  private redoStack: string[] = [];
+  /** What the ready-made or saved canvas on screen is called. Undoing brings it back too. */
+  pipelineName = "";
+  private undoStack: Step[] = [];
+  private redoStack: Step[] = [];
   private readonly listeners = new Set<(part: Part) => void>();
 
   constructor(kit: Kit<D>) {
@@ -519,16 +527,19 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
 
   /** Every edit goes through here, so all of them can be undone and reach a live run. */
   change(edit: (g: Graph<N>) => void, step = true) {
-    const before = JSON.stringify(this.graph);
+    const before = this.snapshot();
     edit(this.graph);
     this.order(this.graph);
-    if (JSON.stringify(this.graph) === before) return;
+    if (JSON.stringify(this.graph) === before.graph) return;
     if (step) {
       this.undoStack.push(before);
       if (this.undoStack.length > 80) this.undoStack.shift();
       this.redoStack = [];
     }
     this.changed();
+  }
+  private snapshot(): Step {
+    return { graph: JSON.stringify(this.graph), name: this.pipelineName };
   }
   private changed() {
     if (!this.node(this.selected)) this.selected = undefined;
@@ -547,19 +558,21 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
     this.undoStack = [];
     this.redoStack = [];
   }
-  private step(from: string[], to: string[]) {
+  private step(from: Step[], to: Step[]) {
     const next = from.pop();
     if (!next) return;
-    to.push(JSON.stringify(this.graph));
-    this.graph = JSON.parse(next) as Graph<N>;
+    to.push(this.snapshot());
+    this.graph = JSON.parse(next.graph) as Graph<N>;
+    this.pipelineName = next.name;
     this.changed();
   }
   undo = () => this.step(this.undoStack, this.redoStack);
   redo = () => this.step(this.redoStack, this.undoStack);
-  replace(graph: Graph<N>) {
+  replace(graph: Graph<N>, name = this.pipelineName) {
     this.change((g) => {
       g.nodes = graph.nodes;
       g.wires = graph.wires;
+      this.pipelineName = name;
     });
   }
   /** Whether the first card comes somewhere after the second, so that wiring them closes a loop. */

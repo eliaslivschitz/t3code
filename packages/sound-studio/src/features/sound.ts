@@ -35,6 +35,7 @@ import {
   type NodeDef,
   type VoiceKind,
 } from "../registry.ts";
+import { sameCanvas } from "../bind.ts";
 import type { Server } from "../server.ts";
 import { Shelf } from "../shelf.ts";
 import type { Bar, Desk, Feature, Preset, Shell } from "../shell.ts";
@@ -55,6 +56,8 @@ interface FollowedCanvas {
   loaded: AnyGraph;
 }
 const FOLLOWING = "sound.following";
+/** The canvas as it was loaded or saved last. What differs from it exists only on the screen. */
+const BASELINE = "sound.baseline";
 
 export function soundFeature(
   opening: Promise<App>,
@@ -75,12 +78,13 @@ export function soundFeature(
   return {
     ...SOUND,
     open: async (shell) => {
-      const [app, shelf, following] = await Promise.all([
+      const [app, shelf, following, baseline] = await Promise.all([
         opening,
         Shelf.open(SOUND.id, store, server),
         store.get<FollowedCanvas>(FOLLOWING),
+        store.get<AnyGraph>(BASELINE),
       ]);
-      return new SoundDesk(app, shell, shelf, following);
+      return new SoundDesk(app, shell, shelf, following, baseline);
     },
     running: () =>
       engine?.phase === "live"
@@ -97,7 +101,6 @@ class SoundDesk implements Desk {
   readonly face: SoundFace;
   readonly panel: Panel;
   readonly presets: readonly Preset[];
-  readonly top: readonly HTMLElement[];
   private readonly shell: Shell;
   private readonly shelf: Shelf;
   private generation = 0;
@@ -109,8 +112,17 @@ class SoundDesk implements Desk {
   }
   private picked: ((id: string) => void) | undefined;
 
-  constructor(app: App, shell: Shell, shelf: Shelf, following?: FollowedCanvas) {
+  private baseline: AnyGraph | undefined;
+
+  constructor(
+    app: App,
+    shell: Shell,
+    shelf: Shelf,
+    following?: FollowedCanvas,
+    baseline?: AnyGraph,
+  ) {
     this.following = following;
+    this.baseline = baseline ?? (app.fresh ? structuredClone(app.graph) : undefined);
     this.board = app;
     this.shell = shell;
     this.shelf = shelf;
@@ -195,7 +207,6 @@ class SoundDesk implements Desk {
         graph: () => app.preset(p),
       })),
     ];
-    this.top = [button("קולות", "person", () => this.voices(), { class: "b quiet" })];
     $("picker").addEventListener("change", () => this.bring());
   }
   /** Another canvas can send here for a voice that it needs. */
@@ -217,18 +228,48 @@ class SoundDesk implements Desk {
     const loaded = structuredClone(this.board.graph);
     return this.shelf.add(name, loaded, ({ id, graph }) => {
       this.follow({ id, saved: graph, loaded });
+      this.keepBaseline(loaded);
     });
   };
+  private keepBaseline(graph: AnyGraph) {
+    this.baseline = graph;
+    void this.board.store.set(BASELINE, graph).catch(report);
+  }
+  get unsaved() {
+    const { graph } = this.board;
+    if (!graph.nodes.length) return false;
+    // A canvas from before this was remembered is safe only when a saved copy says the same.
+    return this.baseline
+      ? !sameCanvas(this.baseline, graph)
+      : !this.saved.some((c) => sameCanvas(c.graph, graph));
+  }
+  get docTitle() {
+    return this.board.pipelineName || undefined;
+  }
+  get openSaved() {
+    return this.following && sameCanvas(this.following.loaded, this.board.graph)
+      ? this.following.id
+      : undefined;
+  }
+  holding(leaving: boolean) {
+    const { engine } = this.board;
+    if (!engine.running) return undefined;
+    // The phone goes on recording without this page, and a file is worked on behind it.
+    if (leaving && (engine.nativeRecording || engine.phase === "file")) return undefined;
+    return engine.phase === "file"
+      ? "הקובץ עוד מעובד. כשזה ייגמר אפשר להחליף קנבס"
+      : "ההקלטה עוד פעילה. עוצרים אותה, ואז אפשר להחליף קנבס";
+  }
   drop = (id: string) => this.shelf.drop(id);
   load(graph: AnyGraph, savedId?: string, label?: string) {
-    this.board.pipelineName = label ?? "";
-    this.board.replace(clean(graph as Graph));
+    this.board.replace(clean(graph as Graph), label ?? "");
     if (!savedId) this.follow(undefined);
-    // Loading from the shelf also lays out the graph in this turn.
-    if (savedId)
-      queueMicrotask(() => {
-        this.follow({ id: savedId, saved: graph, loaded: structuredClone(this.board.graph) });
-      });
+    // Loading may also lay out the graph in this turn.
+    queueMicrotask(() => {
+      const loaded = structuredClone(this.board.graph);
+      this.keepBaseline(loaded);
+      if (savedId) this.follow({ id: savedId, saved: graph, loaded });
+    });
   }
 
   tools(): readonly StudioToolAction[] {
@@ -275,7 +316,8 @@ class SoundDesk implements Desk {
     }
     if (id === "words" || id === "time" || id === "test" || id === "takes") {
       this.board.tab = id;
-      this.shell.read();
+      this.panel.render();
+      this.shell.toggleResults(true);
     }
   }
 

@@ -1,3 +1,4 @@
+import { STUDIO_THEME_EVENT } from "@t3tools/client-runtime/studio/themeContract";
 import type {
   SpeechStepActivity,
   SpeechStepReading as Reading,
@@ -308,7 +309,7 @@ export class TrialFlow {
     }));
     const box = h(
       "div",
-      { class: "trial-history" },
+      { class: "trial-history", "data-paint": "" },
       info,
       slider,
       rows.map(({ line, bar }) => [line, bar]),
@@ -337,11 +338,12 @@ export class TrialFlow {
       probe.remove();
       return value;
     };
-    const colors = {
+    const palette = () => ({
       passed: color("--success"),
       blocked: color("--warning"),
       quiet: color("--muted-foreground"),
-    };
+    });
+    let colors = palette();
     const refresh = () => {
       const end = Math.max(...wires.map((w) => readings(w).at(-1)?.end ?? 0));
       box.hidden = !end;
@@ -367,6 +369,11 @@ export class TrialFlow {
     };
     slider.oninput = render;
     refresh();
+    // The shell passes this on, also after the run ended.
+    box.addEventListener(STUDIO_THEME_EVENT, () => {
+      colors = palette();
+      refresh();
+    });
     if (!this.finished)
       this.refresh = () => {
         if (box.isConnected) refresh();

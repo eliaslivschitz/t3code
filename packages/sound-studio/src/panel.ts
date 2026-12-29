@@ -1,6 +1,7 @@
+import { STUDIO_THEME_EVENT } from "@t3tools/client-runtime/studio/themeContract";
 import type { App, Tab } from "./app.ts";
 import { $, button, clock, fill, h, icon, iconButton, toast } from "./dom.ts";
-import { DEVICE_NAMES, loadText, speakerColor } from "./features/sound-face.ts";
+import { DEVICE_NAMES, loadText, speakerColor, speakerToken } from "./features/sound-face.ts";
 import { saveText, saveWav } from "./host.ts";
 import { DEFS } from "./registry.ts";
 import type { Recording, Track } from "./store.ts";
@@ -60,6 +61,8 @@ export class Panel {
   constructor(app: App, act: PanelActions) {
     this.app = app;
     this.act = act;
+    // The time axis is drawn once a run ended, so a new theme has to ask for it again.
+    document.addEventListener(STUDIO_THEME_EVENT, () => this.redraw());
   }
   /** The panel lives in the side column on a wide screen and in a sheet on a narrow one. */
   mount(tabs: HTMLElement, host: HTMLElement) {
@@ -606,7 +609,7 @@ export class Panel {
   private drawLane(canvas: HTMLCanvasElement, lane: Lane, from: number, span: number) {
     const { c, w, t } = this.surface(canvas),
       x = (s: number) => ((s - from) / span) * w;
-    c.fillStyle = this.color("--muted");
+    c.fillStyle = this.color("--track");
     c.fillRect(0, 0, w, t);
     if (lane.kind === "audio") {
       c.fillStyle = this.color("--audio");
@@ -631,7 +634,7 @@ export class Panel {
         rows = Math.max(2, ...[...lane.items.values()].map((s) => s.speaker + 1)),
         tall = t / rows;
       for (const s of all) {
-        c.fillStyle = speakerColor(s.speaker);
+        c.fillStyle = this.color(speakerToken(s.speaker));
         c.fillRect(x(s.t0), s.speaker * tall + 1, Math.max(2, x(s.t1) - x(s.t0)), tall - 2);
       }
     } else if (lane.kind === "text") {

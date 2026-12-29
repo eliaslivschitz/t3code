@@ -3,24 +3,33 @@ import type {
   StudioPlace,
   StudioToolAction,
 } from "@t3tools/client-runtime/studio/protocol";
+import { STUDIO_THEME_EVENT } from "@t3tools/client-runtime/studio/themeContract";
 import {
   isFixed,
   meets,
   onwardPort,
   type Board,
+  type BoardNode,
   type Field,
   type Graph,
   type Near,
   type NodeDef,
 } from "./board.ts";
+import { CanvasBrowser, type Documents, type Filter } from "./browse.ts";
 import { CanvasView, type CanvasActions, type Face } from "./canvas.ts";
 import { $, button, complain, fill, h, icon, iconButton, toast } from "./dom.ts";
+import { branches } from "./expand.ts";
 import { fieldOr, fieldView, type FieldEdit } from "./fields.ts";
 import type { Server } from "./server.ts";
+import type { Saved } from "./shelf.ts";
 
 type Child = Parameters<typeof h>[2];
 
 export interface Preset {
+  /** The same as the id of a way to start a new canvas, when both are one template. */
+  readonly id?: string | undefined;
+  /** What it does to the canvas that is open. Without it, it takes its place. */
+  readonly operation?: "append" | "restore";
   readonly quickPick?: boolean;
   readonly quickTitle?: string;
   readonly title: string;
@@ -71,22 +80,30 @@ export interface Desk {
   readonly docTitle?: string | undefined;
   /** The place whose settings are open, where one canvas has several places to hold in. */
   readonly where?: string | undefined;
-  /** Answers what a person has to know about it, if anything. */
-  saveAs(name: string): Promise<string | undefined>;
+  /** Keeps a copy of the canvas under a name, next to the settings and not in them. */
+  saveAs(name: string): Promise<Saved>;
   drop(id: string): Promise<void>;
   /** Puts a ready-made or saved canvas in place of the current one. */
   load(graph: Graph, savedId?: string, label?: string): void;
   /** Feature-specific result & tool shortcuts surfaced in host action sheets. */
   tools?(): readonly StudioToolAction[];
   openTool?(id: string): void;
-  /** What else stands in the list of canvases, before the ready-made ones. */
-  more?(): Child;
+  /** The canvases of a feature that has many, and the ways to start another. */
+  documents?(): Documents | undefined;
+  /** The open canvas has something that replacing it would lose. */
+  readonly unsaved?: boolean;
+  /** The saved copy that is open, as long as nobody changed it. */
+  readonly openSaved?: string | undefined;
+  /** Why nothing can take the place of the canvas yet, such as settings that did not arrive. */
+  readonly waits?: string | undefined;
+  /** Why another canvas would cut what goes on now. `leaving` is for another feature. */
+  holding?(leaving: boolean): string | undefined;
+  /** What a card of any canvas of this feature is called. */
+  nameOf?(node: BoardNode): string;
   /** Whether a node can be added here and now. */
   offers(def: NodeDef): boolean;
   /** Said next to a node's hint in the list, such as the size of its download. */
   extra?(def: NodeDef): Child;
-  /** Buttons at the end of the top bar. */
-  readonly top?: readonly HTMLElement[];
   /** What the settings of a card are called, when it is not the name of its kind. */
   title?(id: string): string;
   /** What a card explains about itself, when that of its kind does not fit. */
@@ -181,14 +198,13 @@ const NAV_GROUPS: readonly NavGroup[] = [
 
 interface NavEntry {
   readonly key: string;
+  readonly featureId: string;
   readonly groupId: string;
   readonly groupTitle: string;
   readonly icon: string;
   readonly title: string;
   readonly note: string;
-  readonly badges?: readonly { text: string; tone?: "" | "primary" | "muted" }[];
   readonly active: boolean;
-  readonly status?: string | undefined;
   readonly run: () => void;
 }
 
@@ -201,8 +217,10 @@ interface DevMethodEntry {
 /** The page around the canvas. It knows how things look, and asks the open feature what they say. */
 export class Shell {
   private readonly compact = matchMedia("(max-width: 759px)");
+  /** In a thread the host keeps a part of the screen for itself, so a drawer needs more of the rest. */
+  private readonly tight = matchMedia("(max-width: 899px)");
   get narrow() {
-    return document.documentElement.classList.contains("thread") ? { matches: true } : this.compact;
+    return document.documentElement.classList.contains("thread") ? this.tight : this.compact;
   }
   readonly wide = matchMedia("(min-width: 1100px)");
   canvas!: CanvasView;
@@ -221,10 +239,15 @@ export class Shell {
   private last: string | undefined;
   private closing: (() => void | Promise<void>) | undefined;
   private from: Element | null = null;
+  /** Open while a person chooses a canvas. */
+  browser: CanvasBrowser | undefined;
+  private readonly which = h("span", { dir: "auto" });
   /** The open sheet is the results, which stay open while a recording starts or stops. */
   private reading = false;
-  /** Collapsible desktop results drawer state (closed by default so canvas gets 100% width). */
+  /** The results are open in the drawer. In the sheet of a narrow screen they are `reading`. */
   private resultsOpen = false;
+  /** Where each tab of the results was left. */
+  private readonly tops = new Map<string, number>();
   private readonly go = h("button", { type: "button", id: "go" });
   private readonly time = h("div", { class: "time num", "aria-live": "off" });
   private readonly state = h("button", { type: "button", class: "state" });
@@ -351,6 +374,17 @@ export class Shell {
     return desk;
   }
 
+  /** The desk of a feature, opened once, whether or not it is on screen. */
+  async deskOf(id: string) {
+    let opening = this.opening.get(id);
+    if (!opening) {
+      opening = this.prepare(this.features.filter(isHere).find((f) => f.id === id)!);
+      this.opening.set(id, opening);
+      opening.catch(() => this.opening.delete(id));
+    }
+    return opening;
+  }
+
   /** Goes where the app wants the page to go, also when that has a window of its own. */
   async visit({ feature, at, env }: StudioPlace) {
     if (!feature) {
@@ -374,13 +408,7 @@ export class Shell {
       if (at !== undefined) this.desk.goTo?.(at, env);
       return;
     }
-    let opening = this.opening.get(feature.id);
-    if (!opening) {
-      opening = this.prepare(feature);
-      this.opening.set(feature.id, opening);
-      opening.catch(() => this.opening.delete(feature.id));
-    }
-    const desk = await opening;
+    const desk = await this.deskOf(feature.id);
     if (this.wanted !== feature.id) return;
     void this.close();
     if (this.feature) {
@@ -401,8 +429,8 @@ export class Shell {
         pick: this.pick,
         offers: (near) => this.suiting(near).length > 0,
         renderSettings: (nodeId, host) => fill(host, this.settings(nodeId)),
-        onExpand: (nodeId) => {
-          this.server?.covered(!$("sheet").hidden || nodeId !== undefined);
+        onExpand: () => {
+          this.cover();
           this.publishToolbar(true);
         },
       });
@@ -426,22 +454,42 @@ export class Shell {
     const tabs = h("div", { id: "tabs", role: "tablist" });
     const pane = h("div", { id: "pane" });
     $("results").replaceChildren(head, tabs, pane);
-    this.desk.panel.mount(tabs, pane);
+    this.mountPanel(tabs, pane);
     this.syncResultsDrawer();
   }
 
+  /** Tells the app whether there is something here that going back would close first. */
+  private cover() {
+    this.server?.covered(
+      !$("sheet").hidden || this.canvas?.expandedId !== undefined || this.resultsOpen,
+    );
+  }
+
+  private topKey(tabs: Element) {
+    return `${this.feature.id} ${tabs.querySelector("[aria-selected=true]")?.textContent ?? ""}`;
+  }
+  private mountPanel(tabs: HTMLElement, pane: HTMLElement) {
+    this.desk.panel.mount(tabs, pane);
+    pane.addEventListener("scroll", () => {
+      if (pane.offsetParent) this.tops.set(this.topKey(tabs), pane.scrollTop);
+    });
+    pane.scrollTop = this.tops.get(this.topKey(tabs)) ?? 0;
+  }
+
   private syncResultsDrawer() {
-    const showSide = this.resultsOpen && !this.narrow.matches;
-    $("side").hidden = !showSide;
-    $("app").classList.toggle("results-open", showSide);
-    if (showSide) this.desk.panel.redraw();
-    else if (!this.reading) this.desk.panel.hidden?.();
+    $("side").hidden = !this.resultsOpen;
+    $("app").classList.toggle("results-open", this.resultsOpen);
+    if (this.resultsOpen) {
+      this.desk.panel.redraw();
+      $("pane").scrollTop = this.tops.get(this.topKey($("tabs"))) ?? 0;
+    } else if (!this.reading) this.desk.panel.hidden?.();
+    this.cover();
   }
 
   toggleResults(open: boolean) {
     if (this.narrow.matches) {
-      if (open) this.read();
-      else void this.close();
+      if (open && !this.reading) this.read();
+      else if (!open) void this.close();
       return;
     }
     this.resultsOpen = open;
@@ -493,15 +541,27 @@ export class Shell {
     });
     window.addEventListener("keydown", (e) => this.key(e));
     const resize = () => {
-      void this.close();
+      const narrow = this.narrow.matches,
+        results = this.reading || this.resultsOpen;
+      if (!this.reading || !narrow) void this.close();
+      this.resultsOpen = results && !narrow;
       this.syncResultsDrawer();
+      if (results && narrow && !this.reading) this.read();
       this.desk.panel.redraw();
       this.canvas.resize();
     };
-    for (const m of [this.compact, this.wide]) m.addEventListener("change", resize);
-    new MutationObserver(resize).observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"],
+    for (const m of [this.compact, this.tight, this.wide]) m.addEventListener("change", resize);
+    const root = document.documentElement;
+    let embedded = root.classList.contains("thread");
+    new MutationObserver(() => {
+      // The app may touch the root for other reasons, and those must not close what is open.
+      if (embedded === root.classList.contains("thread")) return;
+      embedded = !embedded;
+      resize();
+    }).observe(root, { attributes: true, attributeFilter: ["class"] });
+    document.addEventListener(STUDIO_THEME_EVENT, () => {
+      for (const drawing of document.querySelectorAll("[data-paint]"))
+        drawing.dispatchEvent(new Event(STUDIO_THEME_EVENT));
     });
     if (!this.server) return;
     this.server.onPlace = (place) => void this.visit(place).catch(complain);
@@ -511,10 +571,14 @@ export class Shell {
       switch (action) {
         case "choose":
           if (tool === undefined) this.choose();
-          else
-            this.navigationEntries()
-              .find((row) => row.key === tool)
-              ?.run();
+          else {
+            const held = this.desk.holding?.(true);
+            if (held !== undefined) toast(held);
+            else
+              this.navigationEntries()
+                .find((row) => row.key === tool)
+                ?.run();
+          }
           break;
         case "go":
           this.activate();
@@ -539,11 +603,11 @@ export class Shell {
           this.boards();
           break;
         case "results":
-          this.read();
+          this.toggleResults(true);
           break;
         case "tool":
           if (tool && this.desk.openTool) this.desk.openTool(tool);
-          else this.read();
+          else this.toggleResults(true);
           break;
         case "focus":
           if (this.canvas.expandedId) this.canvas.reveal(this.canvas.expandedId);
@@ -579,14 +643,30 @@ export class Shell {
       this.canvas.collapse();
       return true;
     }
+    if (this.resultsOpen) {
+      this.toggleResults(false);
+      return true;
+    }
     return false;
   }
 
   private key(e: KeyboardEvent) {
     const { board } = this.desk;
+    if (e.key === "Tab" && !$("sheet").hidden && !this.reading) {
+      const all = [
+          ...$("sheet").querySelectorAll<HTMLElement>("button, input, select, textarea, a[href]"),
+        ].filter((el) => !el.matches(":disabled") && el.getClientRects().length),
+        end = e.shiftKey ? all[0] : all.at(-1),
+        inside = $("sheet").contains(document.activeElement);
+      if (!inside || document.activeElement === end || document.activeElement === $("sheet")) {
+        e.preventDefault();
+        (e.shiftKey ? all.at(-1) : all[0])?.focus();
+      }
+      return;
+    }
     if (e.key === "Escape") {
       if (!$("sheet").hidden) void this.close();
-      else if (this.canvas.expandedId) this.canvas.collapse();
+      else if (!this.canvas.escape() && this.resultsOpen) this.toggleResults(false);
       return;
     }
     if ((e.target as Element).closest("input, textarea, select")) return;
@@ -609,7 +689,7 @@ export class Shell {
     $("sheet").hidden = true;
     $("scrim").hidden = true;
     this.reading = false;
-    this.server?.covered(this.canvas?.expandedId !== undefined);
+    this.cover();
     const f = this.closing;
     this.closing = undefined;
     const done = f?.();
@@ -631,7 +711,7 @@ export class Shell {
     $("scrim").hidden = false;
     el.tabIndex = -1;
     el.focus({ preventScroll: true });
-    this.server?.covered(true);
+    this.cover();
   }
 
   private groupOf(featureId: string) {
@@ -641,9 +721,6 @@ export class Shell {
   /** The top line: which feature this is, and what can be done with it. */
   private head() {
     const { feature, desk, server } = this;
-    const group = this.groupOf(feature.id);
-    const crumb =
-      group && group.title !== feature.title ? `${group.title} / ${feature.title}` : feature.title;
     fill(
       $("top"),
       server?.has("app.leave")
@@ -651,8 +728,9 @@ export class Shell {
             class: "ib leave",
           })
         : undefined,
-      this.features.length > 1 && !feature.alone
-        ? h(
+      feature.alone
+        ? h("h1", {}, feature.title)
+        : h(
             "h1",
             {},
             h(
@@ -660,20 +738,13 @@ export class Shell {
               {
                 type: "button",
                 class: "which",
-                "aria-label": `ניווט סטודיו · ${crumb}`,
                 "aria-haspopup": "dialog",
+                title: "בחירת קנבס",
                 onclick: () => this.choose(),
               },
-              h(
-                "strong",
-                {},
-                icon(group?.icon ?? feature.icon),
-                h("span", { dir: "auto" }, crumb),
-                icon("down"),
-              ),
+              h("strong", {}, icon(feature.icon), this.which, icon("down")),
             ),
-          )
-        : h("h1", {}, feature.title),
+          ),
       this.runs,
       iconButton("פעולות בקנבס", "more", () => {
         const tools = desk.tools?.() ?? [];
@@ -701,10 +772,6 @@ export class Shell {
               { class: "b quiet" },
             ),
           ),
-          desk.top,
-          feature.alone
-            ? undefined
-            : button("תבניות ושמורים", "boards", () => this.boards(), { class: "b quiet" }),
           tools.length
             ? [
                 h("h3", {}, "תוצאות וכלים"),
@@ -760,7 +827,37 @@ export class Shell {
     this.runs.onclick = () => void this.open(other.id);
   }
 
-  private navigationEntries(): NavEntry[] {
+  private noteOf(f: Feature | Elsewhere) {
+    return isHere(f) ? f.running?.() : undefined;
+  }
+  /** The features that a person can choose from here. */
+  places() {
+    return this.feature.alone ? [] : this.features;
+  }
+  /** The same ones by their subject, without opening any of them. */
+  groups() {
+    return NAV_GROUPS.map(({ title, featureIds }) => ({
+      title,
+      features: featureIds.flatMap((id) => {
+        const f = this.places().find((v) => v.id === id);
+        return f
+          ? [
+              {
+                ...f,
+                elsewhere: !isHere(f),
+                status: this.noteOf(f),
+                run: () => {
+                  if (isHere(f)) void this.open(f.id).catch(complain);
+                  else f.go();
+                },
+              },
+            ]
+          : [];
+      }),
+    })).filter((g) => g.features.length);
+  }
+
+  navigationEntries(): NavEntry[] {
     if (this.feature.alone) return [];
     const byId = new Map(this.features.map((f) => [f.id, f] as const));
     const out: NavEntry[] = [];
@@ -772,6 +869,7 @@ export class Shell {
             groupId: group.id,
             groupTitle: group.title,
             key: "general:blank",
+            featureId: "general",
             icon: "plus",
             title: "קנבס ריק חדש",
             note: "לוח חופשי בסגנון n8n: שלב מצלמה, מיקרופון, סוכנים והוקים",
@@ -783,20 +881,6 @@ export class Shell {
       for (const id of group.featureIds) {
         const f = byId.get(id);
         if (!f) continue;
-        const status = isHere(f) ? f.running?.() : undefined;
-        const title =
-          id === "sound"
-            ? "מעבדה חיה ושמורים"
-            : id === "threads"
-              ? "ברירת מחדל · שיחות והוקים"
-              : id === "general"
-                ? "הקנבסים הכלליים שלי"
-                : f.title;
-        const badges: { text: string; tone?: "" | "primary" | "muted" }[] = [];
-        if (id === "threads") {
-          badges.push({ text: "ברירת מחדל", tone: "primary" });
-          badges.push({ text: "שלבים קבועים", tone: "muted" });
-        }
         if (id === "development") {
           // Show each adaptive-development method directly inside the Threads group!
           for (const method of this.devMethods) {
@@ -804,12 +888,10 @@ export class Shell {
               groupId: group.id,
               groupTitle: group.title,
               key: "development:" + method.id,
+              featureId: "development",
               icon: "tidy",
               title: method.title,
               note: method.note,
-              ...(method.id === "adaptive-development"
-                ? { badges: [{ text: "ברירת מחדל", tone: "primary" as const }] }
-                : {}),
               active: this.feature.id === "development" && this.desk.doc === method.id,
               run: () => void this.open("development", method.id).catch(complain),
             });
@@ -820,12 +902,11 @@ export class Shell {
           groupId: group.id,
           groupTitle: group.title,
           key: f.id,
+          featureId: f.id,
           icon: f.icon,
-          title,
+          title: f.title,
           note: f.note,
-          badges,
           active: f === this.feature && !(id === "general" && this.desk.doc === "general-blank"),
-          status,
           run: () => {
             if (isHere(f)) void this.open(f.id).catch(complain);
             else f.go();
@@ -836,106 +917,13 @@ export class Shell {
     return out;
   }
 
-  /** Unified Studio Navigator: searchable, grouped by sub-project, with Threads + Adaptive Dev and General blank canvas. */
-  choose() {
+  /** The one place to choose a canvas. */
+  browse(filter: Filter) {
     if (this.feature.alone) return;
-    const search = h("input", {
-      type: "search",
-      class: "nav-search",
-      placeholder: "חיפוש פייפליין, שיטה או קנבס…",
-      "aria-label": "חיפוש פייפליין או קנבס",
-    }) as HTMLInputElement;
-    const list = h("div", { class: "nav-list" });
-    const activeGroupId = this.groupOf(this.feature.id)?.id ?? "voice";
-    const openGroups = new Set<string>([activeGroupId, "voice", "threads", "general"]);
-
-    const badge = (text: string, tone: "" | "primary" | "muted" = "") =>
-      h("span", { class: `nav-badge${tone ? ` ${tone}` : ""}` }, text);
-
-    const renderRow = (entry: NavEntry, showGroup = false) =>
-      h(
-        "button",
-        {
-          type: "button",
-          class: `item nav-item${entry.active ? " on" : ""}`,
-          "aria-current": entry.active ? "true" : undefined,
-          onclick: () => {
-            void this.close();
-            entry.run();
-          },
-        },
-        icon(entry.icon),
-        h(
-          "span",
-          { class: "grow" },
-          h(
-            "span",
-            { class: "nav-title-row" },
-            h("strong", {}, entry.title),
-            entry.badges?.map((b) => badge(b.text, b.tone)),
-          ),
-          h("small", {}, showGroup ? `${entry.groupTitle} · ${entry.note}` : entry.note),
-          entry.status ? h("small", { class: "now" }, entry.status) : undefined,
-        ),
-        entry.active ? icon("check") : undefined,
-      );
-
-    const draw = () => {
-      const q = search.value.trim().toLowerCase();
-      const all = this.navigationEntries();
-      if (q) {
-        const matched = all.filter((e) =>
-          `${e.title} ${e.note} ${e.groupTitle}`.toLowerCase().includes(q),
-        );
-        fill(
-          list,
-          matched.length
-            ? matched.map((e) => renderRow(e, true))
-            : h("p", { class: "empty" }, "לא נמצא פייפליין או קנבס מתאים"),
-        );
-        return;
-      }
-      fill(
-        list,
-        NAV_GROUPS.map((group) => {
-          const items = all.filter((e) => e.groupId === group.id);
-          if (!items.length) return undefined;
-          const isOpen = openGroups.has(group.id);
-          return h(
-            "section",
-            { class: "nav-group" },
-            h(
-              "button",
-              {
-                type: "button",
-                class: "nav-group-head",
-                "aria-expanded": String(isOpen),
-                onclick: () => {
-                  if (openGroups.has(group.id)) openGroups.delete(group.id);
-                  else openGroups.add(group.id);
-                  draw();
-                },
-              },
-              icon(group.icon),
-              h("span", { class: "grow" }, group.title),
-              h("span", { class: "dim small" }, String(items.length)),
-              icon(isOpen ? "up" : "down"),
-            ),
-            isOpen
-              ? h(
-                  "div",
-                  { class: "nav-group-body" },
-                  items.map((e) => renderRow(e)),
-                )
-              : undefined,
-          );
-        }),
-      );
-    };
-
-    search.addEventListener("input", draw);
-    draw();
-    this.sheet("ניווט בסטודיו", [search, list], true);
+    this.browser = new CanvasBrowser(this, filter);
+  }
+  choose() {
+    this.browse("all");
   }
 
   /** The nodes that can go in this place. */
@@ -1169,212 +1157,23 @@ export class Shell {
     this.canvas?.refreshExpanded(true);
   }
 
+  /** One undo takes all of it back: the cards, their places and what the canvas is called. */
   load(graph: Graph, savedId?: string, label?: string) {
     this.canvas.collapse();
+    const before = new Map(this.desk.board.graph.nodes.map((n) => [n.id, `${n.x} ${n.y}`]));
     this.desk.load(graph, savedId, label);
     void this.close();
-    this.desk.board.tidy(this.canvas.height, false);
+    // Someone chose where the cards of a saved canvas stand, and of one that only changed.
+    const chosen =
+      savedId !== undefined ||
+      this.desk.board.graph.nodes.some((n) => before.get(n.id) === `${n.x} ${n.y}`);
+    if (!chosen || this.canvas.overlaps()) this.desk.board.tidy(this.canvas.height, false);
     if (this.desk.begins) this.canvas.begin();
     else this.canvas.fit();
   }
 
-  /** Modern searchable Templates & Saved sheet with inline save, filter pills, and grouped cards. */
   boards() {
-    if (this.feature.alone) return;
-    const { desk } = this;
-    const more = desk.more?.();
-    const search = h("input", {
-      type: "search",
-      class: "nav-search",
-      placeholder: "חיפוש תבנית או קנבס שמור…",
-      "aria-label": "חיפוש תבנית או קנבס שמור",
-    }) as HTMLInputElement;
-    const nameInput = h("input", {
-      type: "text",
-      placeholder: "שם לשמירת הקנבס הנוכחי…",
-      "aria-label": "שם הקנבס לשמירה",
-    }) as HTMLInputElement;
-    let filter: "all" | "saved" | "presets" = "all";
-    const filterBar = h("div", { class: "tpl-filters" });
-    const content = h("div");
-
-    const badge = (text: string, tone: "" | "primary" | "muted" = "") =>
-      h("span", { class: `nav-badge${tone ? ` ${tone}` : ""}` }, text);
-
-    const presetTags = (p: Preset) => {
-      const tags: { text: string; tone?: "" | "primary" | "muted" }[] = [];
-      if (p.title.includes("NPU") || p.note.includes("NPU"))
-        tags.push({ text: "NPU", tone: "primary" });
-      if (p.title.includes("ניסוי") || p.title.includes("קולות אחרים"))
-        tags.push({ text: "ניסוי", tone: "muted" });
-      return tags;
-    };
-
-    const draw = () => {
-      const q = search.value.trim().toLowerCase();
-      fill(
-        filterBar,
-        (
-          [
-            ["all", "הכל"],
-            ["saved", `שמורים שלי (${desk.saved.length})`],
-            ["presets", `מוכנים מראש (${desk.presets.length})`],
-          ] as const
-        ).map(([id, label]) =>
-          h(
-            "button",
-            {
-              type: "button",
-              class: "chip",
-              "aria-pressed": String(filter === id),
-              onclick: () => {
-                filter = id;
-                draw();
-              },
-            },
-            label,
-          ),
-        ),
-      );
-
-      const matchedSaved = desk.saved.filter((c) => !q || c.name.toLowerCase().includes(q));
-      const matchedPresets = desk.presets.filter(
-        (p) => !q || `${p.title} ${p.note}`.toLowerCase().includes(q),
-      );
-
-      const sections: Child[] = [];
-      if (more && filter === "all" && !q) {
-        sections.push(
-          h("section", { class: "nav-group" }, h("div", { class: "nav-group-body" }, more)),
-        );
-      }
-
-      if (filter === "all" || filter === "saved") {
-        sections.push(
-          h(
-            "section",
-            { class: "nav-group" },
-            h(
-              "div",
-              { class: "nav-group-head" },
-              icon("boards"),
-              h("span", { class: "grow" }, "השמורים שלי"),
-              h("span", { class: "dim small" }, String(matchedSaved.length)),
-            ),
-            h(
-              "div",
-              { class: "nav-group-body" },
-              matchedSaved.length
-                ? matchedSaved.map((c) =>
-                    h(
-                      "div",
-                      { class: "tpl-row" },
-                      h(
-                        "button",
-                        {
-                          type: "button",
-                          class: "item",
-                          onclick: () => this.load(structuredClone(c.graph), c.id, c.name),
-                        },
-                        h(
-                          "span",
-                          { class: "grow" },
-                          h(
-                            "span",
-                            { class: "nav-title-row" },
-                            h("strong", {}, c.name),
-                            badge("שמור", "primary"),
-                          ),
-                          h("small", {}, `${c.graph.nodes.length} צמתים`),
-                        ),
-                      ),
-                      iconButton(
-                        "מחיקה",
-                        "trash",
-                        () => void desk.drop(c.id).then(() => this.boards()),
-                      ),
-                    ),
-                  )
-                : h(
-                    "p",
-                    { class: "empty" },
-                    q
-                      ? "אין קנבס שמור שתואם לחיפוש"
-                      : "עוד לא נשמרו קנבסים כאן. שמור למעלה כדי לחזור אליהם מהר.",
-                  ),
-            ),
-          ),
-        );
-      }
-
-      if ((filter === "all" || filter === "presets") && desk.presets.length > 0) {
-        sections.push(
-          h(
-            "section",
-            { class: "nav-group" },
-            h(
-              "div",
-              { class: "nav-group-head" },
-              icon("wand"),
-              h("span", { class: "grow" }, "תבניות מוכנות"),
-              h("span", { class: "dim small" }, String(matchedPresets.length)),
-            ),
-            h(
-              "div",
-              { class: "nav-group-body" },
-              matchedPresets.length
-                ? matchedPresets.map((p) => {
-                    const tags = presetTags(p);
-                    return h(
-                      "button",
-                      {
-                        type: "button",
-                        class: "item",
-                        onclick: () => this.load(p.graph(), undefined, p.title),
-                      },
-                      h(
-                        "span",
-                        { class: "grow" },
-                        h(
-                          "span",
-                          { class: "nav-title-row" },
-                          h("strong", {}, p.title),
-                          tags.map((t) => badge(t.text, t.tone)),
-                        ),
-                        h("small", {}, p.note),
-                      ),
-                    );
-                  })
-                : h("p", { class: "empty" }, "אין תבנית מוכנה שתואמת לחיפוש"),
-            ),
-          ),
-        );
-      }
-
-      fill(content, sections);
-    };
-
-    const saveCard = h(
-      "div",
-      { class: "tpl-save" },
-      nameInput,
-      button(
-        "שמירה",
-        "check",
-        () => {
-          const n = nameInput.value.trim() || `קנבס ${desk.saved.length + 1}`;
-          void desk.saveAs(n).then((note) => {
-            void this.close();
-            toast(`"${n}" נשמר${note ? `. ${note}` : ""}`);
-          });
-        },
-        { class: "b main" },
-      ),
-    );
-
-    search.addEventListener("input", draw);
-    draw();
-    this.sheet("תבניות ושמורים", [search, saveCard, filterBar, content], true);
+    this.browse("templates");
   }
 
   private get panelTitle() {
@@ -1382,10 +1181,9 @@ export class Shell {
   }
 
   /** The panel in a sheet, for a screen without a side drawer. */
-  read() {
+  private read() {
     const tabs = h("div", { id: "tabs", role: "tablist" }),
-      pane = h("div", { id: "pane" }),
-      { desk } = this;
+      pane = h("div", { id: "pane" });
     $("results").replaceChildren();
     this.sheet(this.panelTitle, [], true, () => {
       this.mountResults();
@@ -1393,7 +1191,7 @@ export class Shell {
     const body = $("sheet").querySelector<HTMLElement>(".body")!;
     body.replaceWith(h("div", { class: "hold" }, tabs, pane));
     this.reading = true;
-    desk.panel.mount(tabs, pane);
+    this.mountPanel(tabs, pane);
   }
 
   private currentFocus(): StudioFocus {
@@ -1401,12 +1199,13 @@ export class Shell {
     const nodeId = canvas?.expandedId ?? desk.board.selected;
     const nodeTitle = nodeId && desk.board.node(nodeId) ? this.titleOf(nodeId) : undefined;
     const canvasTitle = desk.docTitle ?? feature.title;
-    const nodes = desk.board.graph.nodes;
+    const { nodes } = desk.board.graph;
+    const ways = branches(desk.board.graph);
     const graphSummary = nodes.length
-      ? `${nodes.length} צמתים: ${nodes
-          .slice(0, 8)
-          .map((n) => this.titleOf(n.id))
-          .join(" → ")}${nodes.length > 8 ? "…" : ""}`
+      ? `${nodes.length} צמתים: ${ways
+          .slice(0, 6)
+          .map((way) => way.map((id) => this.titleOf(id)).join(" → "))
+          .join("; ")}${ways.length > 6 ? "…" : ""}`
       : "קנבס ריק";
     return {
       feature: feature.id,
@@ -1504,7 +1303,7 @@ export class Shell {
   private readonly where = h("button", {
     type: "button",
     "aria-haspopup": "dialog",
-    onclick: () => this.sheet("בחירת מקום", [this.desk.more?.()]),
+    onclick: () => this.browse("scope"),
   });
   private drawWhere() {
     const { where } = this.desk;
@@ -1522,6 +1321,12 @@ export class Shell {
   tick() {
     this.canvas.tick();
     this.drawWhere();
+    const title = this.desk.docTitle ?? this.feature.title;
+    if (this.which.textContent !== title) {
+      this.which.textContent = title;
+      // A narrow bar hides the words, and the button still has to say what it is.
+      this.which.closest("button")?.setAttribute("aria-label", `בחירת קנבס · ${title}`);
+    }
     this.desk.panel.tick();
     this.drawBar();
     const { text, rest, live } = this.desk.peek();

@@ -549,6 +549,7 @@ function presetsOf(desk: PipeEdit) {
       isServer(n) && modeOf(n.params) !== "off" ? { use: mode } : {};
   return [
     {
+      operation: "restore" as const,
       title: "מה ששמור עכשיו",
       note: "מה שהסוכנים מקבלים היום, בלי שינויים שעוד לא נשמרו",
       graph: () => (desk.base ? desk.toGraph(desk.base) : structuredClone(now)),
@@ -661,5 +662,5 @@ export const context: Pipe = {
   },
   presets: presetsOf,
   tabs: [CONTEXT_PREVIEW],
-  main: { label: "פרויקט אחר", icon: "folder", run: (desk) => desk.shell.boards() },
+  main: { label: "פרויקט אחר", icon: "folder", run: (desk) => desk.shell.browse("saved") },
 };

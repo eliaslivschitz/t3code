@@ -25,6 +25,7 @@ import { CHOICE, assistantState, currentAssistant, pipelineName } from "./assist
 import { voicesOf } from "./dictation-voices.ts";
 import { personalVoice } from "../focus.ts";
 import { personAction } from "./person-voice.ts";
+import { speakersOf } from "./speakers.ts";
 
 interface StoredVoicePipeline {
   readonly id: string;
@@ -134,6 +135,7 @@ function makeVoiceRolePipe(config: {
   readonly extraNodes: readonly NodeDef[];
   readonly extraGroups: readonly (readonly [string, string])[];
   readonly templates: readonly {
+    readonly id: string;
     readonly title: string;
     readonly note: string;
     readonly way: readonly string[];
@@ -203,6 +205,7 @@ function makeVoiceRolePipe(config: {
 
   const presetsOf = (see: See): readonly Preset[] => {
     return config.templates.map((t) => ({
+      id: t.id,
       title: t.title,
       note: t.note,
       graph: () => {
@@ -228,6 +231,7 @@ function makeVoiceRolePipe(config: {
     about: config.about,
     settings: config.settings,
     voices: true,
+    speakers: speakersOf,
     sources: (_doc, server) =>
       server.has("canvases") ? [{ from: "canvases", paths: [config.path] }] : [],
     topics: live ? ["assistant.active", "voice.device"] : ["models", "voice.device"],
@@ -277,6 +281,7 @@ function makeVoiceRolePipe(config: {
         };
       },
       starts: config.templates.map((t) => ({
+        id: t.id,
         title: t.title,
         note: t.note,
         graph: (see) => template(see, t),
@@ -553,6 +558,7 @@ export const assistant: Pipe = makeVoiceRolePipe({
   settings: "voice",
   templates: [
     {
+      id: "npu-voice",
       title: "אסיסטנט · סינון קול NPU",
       note: "מעביר לאסיסטנט רק את הקול שלך דרך GTCRN + טביעת קול NPU",
       cards: {
@@ -570,6 +576,7 @@ export const assistant: Pipe = makeVoiceRolePipe({
       ],
     },
     {
+      id: "wake-word",
       title: "אסיסטנט · מילת הפעלה",
       note: "נפתח רק כשנאמרת מילת ההפעלה השמורה",
       cards: {
@@ -583,6 +590,7 @@ export const assistant: Pipe = makeVoiceRolePipe({
       ],
     },
     {
+      id: "open-others",
       title: "אסיסטנט · פתוח + קולות אחרים",
       note: "מעביר את התמלול של הקול שלך לאסיסטנט ומפריד קולות אחרים",
       cards: {
@@ -599,6 +607,7 @@ export const assistant: Pipe = makeVoiceRolePipe({
       ],
     },
     {
+      id: "denoise",
       title: "אסיסטנט · ניקוי רעשים בלבד",
       note: "ללא זיהוי דובר. השמע של כל הדוברים נשלח לספק אחרי ניקוי רעשים.",
       cards: { gtcrn: { adaptive: true, strength: 1 } },
@@ -623,6 +632,7 @@ export const transcription: Pipe = makeVoiceRolePipe({
   settings: "voice",
   templates: [
     {
+      id: "zoom",
       title: "תמלול Zoom ושיחות",
       note: "DPDFNet + הפרדת דוברים + Whisper Turbo + שיוך דובר + סיכום",
       cards: {
@@ -634,6 +644,7 @@ export const transcription: Pipe = makeVoiceRolePipe({
       ],
     },
     {
+      id: "fast-hebrew",
       title: "תמלול מהיר בעברית (Zipformer)",
       note: "ניקוי רעש קל ב־NPU ותמלול מהיר בעברית",
       cards: {
@@ -642,6 +653,7 @@ export const transcription: Pipe = makeVoiceRolePipe({
       way: ["file-source > gtcrn > zipformer > transcript-out"],
     },
     {
+      id: "two-speakers",
       title: "תמלול דו־דוברי (אני + קולות אחרים)",
       note: "מפצל בין הדובר הראשי לשאר המשתתפים בהקלטה",
       cards: {

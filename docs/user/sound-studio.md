@@ -15,7 +15,7 @@ If processing falls behind, the recording is not affected. The remaining work fi
 
 ## Try different paths
 
-Tap a connection point to continue it with another node, or tap a wire to put a node in the middle. **קנבסים** (canvases) has ready-made paths for live transcription, noise removal, speaker labels, transcribing one saved voice, and a spoken password. To compare paths, open the **ניסוי** (test) tab, type the sentence that was read, and see which path came closest.
+Tap a connection point to continue it with another node, or tap a wire to put a node in the middle. The name at the top opens ready-made paths for live transcription, noise removal, speaker labels, transcribing one saved voice, and a spoken password. To compare paths, open the **ניסוי** (test) tab, type the sentence that was read, and see which path came closest.
 
 Some nodes answer a question, such as **זה הקול?** (is it this voice?). To transcribe only while the answer is yes, connect it straight to the transcription. The studio adds the node that stops everything else on the way.
 
@@ -25,13 +25,13 @@ Cleaning can cost words even when it sounds better. On **ניקוי רעש קל*
 
 ## Try Hebrew dictation in a crowd
 
-Under **קולות**, record about ten seconds of your voice alone and save it as **אני**. In **קנבסים**, try **אירוע · בידוד ואימות כפול**. The studio shows speakers on a separate timeline. It cleans the sound, isolates the saved voice and checks it against two speaker models before transcribing. Try **אירוע · סינון מהיר** if the phone falls behind. It uses one speaker check and skips isolation. Download the models before leaving Wi-Fi.
+Under **קולות**, record about ten seconds of your voice alone and save it as **אני**. Tap the name at the top and try **אירוע · בידוד ואימות כפול**. The studio shows speakers on a separate timeline. It cleans the sound, isolates the saved voice and checks it against two speaker models before transcribing. Try **אירוע · סינון מהיר** if the phone falls behind. It uses one speaker check and skips isolation. Download the models before leaving Wi-Fi.
 
 Record a short test with someone speaking nearby and check the words. Overlapping voices can still get through, and the checks can cut off parts of your speech. Recording here saves a local take without sending a message. Saving a voice for use in [chat dictation](./voice-input.md#try-speaker-checks-on-a-phone) also copies up to eight seconds of it to your synced settings.
 
 ## Hear a text read aloud
 
-Choose **להקריא טקסט** (read a text) under **קנבסים**, write or paste the text, and press **הקראה**. Tap the reading node to choose one of fifteen voices, change the speed, or save what you heard as a sound file. It reads Hebrew and English, also in the same sentence. If a Hebrew word comes out wrong, add its vowel points.
+Choose **להקריא טקסט** (read a text) from the name at the top, write or paste the text, and press **הקראה**. Tap the reading node to choose one of fifteen voices, change the speed, or save what you heard as a sound file. It reads Hebrew and English, also in the same sentence. If a Hebrew word comes out wrong, add its vowel points.
 
 The reading node can also follow a transcription. Two ready-made canvases repeat every sentence you say, one in another voice and one in English. Use headphones with them, so the microphone doesn't hear the reading.
 

@@ -62,8 +62,6 @@ export class App extends Board<GraphNode, NodeDef> {
   /** The recording shown in the panel. It is the running one while something runs. */
   take: Recording | undefined;
   results: Results | undefined;
-  /** Human label for the loaded preset or saved canvas, carried into run attribution. */
-  pipelineName = "";
   /** What was really said, for scoring. */
   said = "";
   names: Record<string, string> = {};
@@ -189,8 +187,8 @@ export class App extends Board<GraphNode, NodeDef> {
     if (this.engine.phase === "live")
       void this.clips(this.graph).then((clips) => this.engine.edit(this.graph, clips));
   }
-  override replace(graph: Graph) {
-    super.replace(this.settle(graph));
+  override replace(graph: Graph, name?: string) {
+    super.replace(this.settle(graph), name);
   }
   device(node: Pick<GraphNode, "type" | "params">): Device {
     const can = devicesOf(node, this.here);

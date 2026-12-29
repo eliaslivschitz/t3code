@@ -19,11 +19,12 @@ import {
   type NodeDef,
   type Wire,
 } from "./board.ts";
+import type { Documents } from "./browse.ts";
 import { asker, builder } from "./builder.ts";
 import type { CardFace, Face } from "./canvas.ts";
 import { differences } from "./differences.ts";
 import { OWN } from "./extras.ts";
-import { button, complain, fill, h, icon, iconButton, toast } from "./dom.ts";
+import { button, complain, fill, h, toast } from "./dom.ts";
 import type { FieldEdit } from "./fields.ts";
 import { modelField, modelsField, projectsField, threadField } from "./pickers.ts";
 import { askOf, NOTHING, OFF, PipeEdit, type Source } from "./pipe-edit.ts";
@@ -76,6 +77,8 @@ export interface Doc {
   readonly note: string;
   /** The computer that has it, where they do not all have the same. */
   readonly env?: string;
+  /** The way to start a new one that opening this one is the same as. */
+  readonly start?: string;
   /** There is nothing of it to delete now. */
   readonly bare?: boolean;
 }
@@ -112,6 +115,8 @@ export interface Docs {
   readonly gone?: string;
   /** Ways to start a new one. */
   readonly starts: readonly {
+    /** The same as the id of a ready-made canvas, when both are one template. */
+    readonly id?: string;
     readonly title: string;
     readonly note: string;
     /** `extras` says whether there is a place for cards that the settings do not know. */
@@ -146,6 +151,8 @@ export interface Pipe {
   readonly about: string;
   /** Made once. Its lists of choices ask `see`, which fills up as the app answers. */
   kit(see: See): Kit;
+  /** Which cards carry the words of this person, and which only those of others. */
+  speakers?(graph: Graph): ReadonlyMap<string, "mine" | "other">;
   /** The part of the list of steps that can be used here. Without it, all of it. */
   offers?(def: NodeDef, now: PipeEdit): boolean;
   /** Said next to a step in that list, such as the size of its download. */
@@ -1014,89 +1021,97 @@ export class PipeDesk extends PipeEdit implements Desk {
     return this.shelf.addLocal(name, graph, true);
   }
   drop = (id: string) => this.shelf.drop(id);
-  /** The canvases of this feature, above the ready-made ones in the same sheet. */
-  more() {
+  /** Whether another canvas of the list is kept in the settings that are here already. */
+  private knows({ id, env }: Doc) {
+    const { base, pipe, server } = this,
+      from = (doc: string) => JSON.stringify(pipe.sources(doc, server));
+    return (
+      base !== undefined &&
+      pipe.docs!.has(base, id) &&
+      (!env || env === (this.place ?? server.env)) &&
+      from(id) === from(this.doc)
+    );
+  }
+  /** The canvases of this feature, and the ways to start a new one. */
+  documents(): Documents | undefined {
     const { docs } = this.pipe,
       list = this.docs,
-      selected = this.selectedDoc;
+      selected = this.selectedDoc,
+      { base } = this;
     if (!docs || list === null) return undefined;
-    return [
-      h("h3", {}, docs.title),
-      this.drafts.map((id) =>
-        h(
-          "button",
-          {
-            type: "button",
-            class: `item${id === this.doc ? " on" : ""}`,
-            onclick: () => {
-              void this.shell.close();
-              void this.openDoc({ id });
-            },
-          },
-          h("span", { class: "grow" }, h("strong", {}, "טיוטה"), h("small", {}, "עוד לא נשמרה")),
-          id === this.doc ? icon("check") : undefined,
-        ),
-      ),
-      list?.length
-        ? list.map((d) =>
-            h(
-              "div",
-              { class: "row" },
-              h(
-                "button",
-                {
-                  type: "button",
-                  class: `item grow${d.id === selected?.id && d.env === selected.env ? " on" : ""}`,
-                  onclick: () => {
-                    void this.shell.close();
-                    void this.openDoc(d);
-                  },
-                },
-                h(
-                  "span",
-                  { class: "grow" },
-                  h("strong", {}, d.title),
-                  h(
-                    "small",
-                    {},
-                    d.id === this.openedByDefault?.id &&
-                      (!this.openedByDefault.env || d.env === this.openedByDefault.env)
-                      ? "נפתח כברירת מחדל · " + d.note
-                      : d.note,
-                  ),
-                ),
-                d.id === selected?.id && d.env === selected.env ? icon("check") : undefined,
-              ),
-              !docs.without || d.bare || (this.base && !docs.without(this.base, d.id))
+    const now = () => this.board.graph,
+      // Asked before the new canvas opens, because that place may be the last to answer.
+      extras = this.offers(OWN);
+    return {
+      title: docs.title,
+      scope: docs.clears !== undefined,
+      waits: list ? undefined : (this.see.lost ?? "טוען"),
+      rows: [
+        ...this.drafts.map((id) => ({
+          key: `draft:${id}`,
+          title: "טיוטה",
+          note: "עוד לא נשמרה",
+          draft: true,
+          active: id === this.doc,
+          preview: id === this.doc ? now : undefined,
+          open: () => this.openDoc({ id }),
+        })),
+        ...(list ?? []).map((d) => {
+          const active = d.id === selected?.id && d.env === selected.env,
+            byDefault =
+              d.id === this.openedByDefault?.id &&
+              (!this.openedByDefault.env || d.env === this.openedByDefault.env);
+          return {
+            key: `document:${d.env ?? ""}:${d.id}`,
+            title: d.title,
+            note: byDefault ? "נפתח כברירת מחדל · " + d.note : d.note,
+            active,
+            start: d.start,
+            preview: active
+              ? now
+              : this.knows(d)
+                ? () => this.pipe.toGraph(base!, this.see, d.id)
+                : undefined,
+            open: () => this.openDoc(d),
+            remove:
+              !docs.without || d.bare || (base && !docs.without(base, d.id))
                 ? undefined
-                : iconButton(docs.clears?.label ?? "מחיקה", docs.clears ? "undo" : "trash", () => {
-                    void this.shell.close();
-                    this.askDelete(d);
-                  }),
-            ),
-          )
-        : h("p", { class: "empty" }, list ? "עוד אין כאן כלום" : (this.see.lost ?? "טוען")),
-      docs.starts.length ? h("h3", {}, "להתחיל חדש") : undefined,
-      docs.starts.map((s) =>
-        h(
-          "button",
-          {
-            type: "button",
-            class: "item",
-            onclick: () => {
-              // Asked before the new canvas opens, because that place may be the last to answer.
-              const extras = this.offers(OWN);
-              void this.shell.close();
-              void this.openDoc({ id: docs.newId() }, (values) =>
-                s.graph(this.see, values, extras),
-              );
-            },
-          },
-          icon("plus"),
-          h("span", { class: "grow" }, h("strong", {}, s.title), h("small", {}, s.note)),
-        ),
-      ),
-    ];
+                : {
+                    label: docs.clears?.label ?? "מחיקה",
+                    icon: docs.clears ? "undo" : "trash",
+                    run: () => {
+                      void this.shell.close();
+                      this.askDelete(d);
+                    },
+                  },
+          };
+        }),
+      ],
+      starts: docs.starts.map((s) => ({
+        id: s.id,
+        title: s.title,
+        note: s.note,
+        preview: base && (() => s.graph(this.see, base, extras)),
+        create: () =>
+          this.openDoc({ id: docs.newId() }, (values) => s.graph(this.see, values, extras)),
+      })),
+    };
+  }
+  get unsaved() {
+    const { base } = this;
+    if (!base) return false;
+    return this.reading.problems.length > 0
+      ? !sameCanvas(this.board.graph, this.toGraph(base))
+      : this.changes.length > 0;
+  }
+  get waits() {
+    if (this.base) return undefined;
+    if (this.gone || !this.sources.length) return "קודם פותחים קנבס";
+    return this.trouble?.message ?? this.away ?? "הקנבס עוד נטען";
+  }
+  holding() {
+    if (this.capture) return "יש ניסיון פעיל. מסיימים אותו, ואז אפשר להחליף קנבס";
+    return this.saving ? "השמירה עוד לא הסתיימה" : undefined;
   }
 
   field(_id: string, f: Field, edit: FieldEdit) {
@@ -1301,8 +1316,8 @@ export class PipeDesk extends PipeEdit implements Desk {
         (this.sources.length && this.base && this.main.playWhileEditing))
     )
       return this.main.run(this);
-    if (this.gone) this.shell.sheet("בחירת מקום", [this.more()]);
-    else if (!this.sources.length) this.shell.boards();
+    if (this.gone) this.shell.browse("scope");
+    else if (!this.sources.length) this.shell.choose();
     else if (this.dirty) void this.save();
     else this.main?.run(this);
   }
@@ -1378,6 +1393,9 @@ class PipeFace implements Face {
   }
   active(part: string | Wire) {
     return this.desk.capture?.active(part) ?? false;
+  }
+  speakers(graph: Graph) {
+    return this.desk.pipe.speakers?.(graph) ?? new Map<string, never>();
   }
   took(wire: Wire) {
     return this.desk.run?.took?.(wire) ?? true;

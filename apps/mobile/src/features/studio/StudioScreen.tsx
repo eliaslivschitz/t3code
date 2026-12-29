@@ -6,6 +6,7 @@ import {
   type StudioSession,
   type ThreadStudioControls,
 } from "@t3tools/client-runtime/studio/session";
+import { studioThemeFromMobile } from "@t3tools/client-runtime/studio/theme";
 import { Asset } from "expo-asset";
 import { File } from "expo-file-system";
 import { T, useGT } from "gt-react-native";
@@ -111,11 +112,11 @@ function StudioPage(
   const visible = useAppForeground() && focused;
   const safeArea = useSafeAreaInsets();
   const keyboardShowing = useSoftKeyboardShowing();
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
   // The keyboard covers the bar at the bottom of the screen.
   const frame = studioFrameScript(
     resolveStudioFrameInsets(safeArea, { embedded, bottomCovered, keyboardShowing }),
-    themeAppearance,
+    studioThemeFromMobile(themeAppearance, themeVariables),
     embedded,
   );
 

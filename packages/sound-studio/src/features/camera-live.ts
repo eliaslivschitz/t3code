@@ -79,9 +79,9 @@ const pairs = <K extends string>(names: Readonly<Record<K, string>>, keys: reado
 
 const USUAL = "הערך הרגיל",
   usual = { unset: USUAL } as const,
-  amount = (id: string, label: string, value: number): Field => ({
+  amount = (id: string, label: string, value: number) => ({
     id,
-    type: "range",
+    type: "range" as const,
     label,
     min: 0,
     max: 100,
@@ -247,7 +247,7 @@ export const LIVE: readonly NodeDef[] = [
         value: "",
         when: (p) => p.effect === "own",
       },
-      amount("strength", "עוצמה", 80),
+      { ...amount("strength", "עוצמה", 80), compact: true },
       { ...amount("denoise", "ניקוי גרעיניות", 50), when: (p) => p.effect === "night" },
     ],
   }),
@@ -274,10 +274,12 @@ export const LIVE: readonly NodeDef[] = [
       },
       {
         ...amount("blur", "כמה טשטוש", 65),
+        compact: true,
         when: (p) => p.effect === "subjectBlur" || p.effect === "depthBokeh",
       },
       {
         ...amount("feather", "קצוות רכים", 50),
+        compact: true,
         when: (p) => changes(p) && p.effect !== "depthMap",
       },
       {
@@ -288,6 +290,7 @@ export const LIVE: readonly NodeDef[] = [
         id: "every",
         type: "range",
         label: "בדיקה כל",
+        compact: true,
         hint: "מספר קטן עוקב טוב יותר אחרי תנועה, וצורך יותר סוללה.",
         min: 50,
         max: 500,

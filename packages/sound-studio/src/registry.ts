@@ -85,7 +85,7 @@ const range = (
   step: number,
   unit?: string,
   hint?: string,
-): Field => ({
+): Extract<Field, { type: "range" }> => ({
   id,
   label,
   type: "range",
@@ -296,7 +296,7 @@ export const NODES: readonly NodeDef[] = [
     inputs: [AUDIO_IN],
     outputs: [AUDIO_OUT],
     fields: [
-      range("low", "לחתוך מתחת ל", 90, 20, 400, 10, "הרץ"),
+      { ...range("low", "לחתוך מתחת ל", 90, 20, 400, 10, "הרץ"), compact: true },
       range("high", "לחתוך מעל", 7800, 2000, 7800, 100, "הרץ"),
     ],
   },
@@ -310,7 +310,10 @@ export const NODES: readonly NodeDef[] = [
     outputs: [AUDIO_OUT],
     fields: [
       { id: "auto", label: "יישור אוטומטי", type: "toggle", value: true },
-      range("db", "הגברה קבועה", 0, -24, 24, 1, "דציבל", "פועלת כשהיישור האוטומטי כבוי."),
+      {
+        ...range("db", "הגברה קבועה", 0, -24, 24, 1, "דציבל", "פועלת כשהיישור האוטומטי כבוי."),
+        compact: (p) => !p.auto,
+      },
     ],
   },
 
@@ -841,7 +844,7 @@ export const NODES: readonly NodeDef[] = [
     icon: "headphones",
     inputs: [AUDIO_IN],
     outputs: [],
-    fields: [range("volume", "עוצמה", 0.8, 0, 1.5, 0.05)],
+    fields: [{ ...range("volume", "עוצמה", 0.8, 0, 1.5, 0.05), compact: true }],
     role: "sink",
   },
   {

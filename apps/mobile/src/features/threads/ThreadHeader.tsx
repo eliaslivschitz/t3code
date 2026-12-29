@@ -43,7 +43,7 @@ import {
   useWorkspaceBackAffordance,
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
-import { StudioActionsSheet, StudioPipelineSheet } from "./StudioActionsSheet";
+import { StudioActionsSheet } from "./StudioActionsSheet";
 import { buildThreadHeaderActions, type ThreadMenuRow } from "./threadHeaderItems";
 
 /** The thread bar's chrome, shared by saved threads and drafts. */
@@ -78,7 +78,6 @@ export function ThreadBar(props: {
   const thread = !denied && serverConfig ? props.thread : undefined;
   const triage = useThreadListActions();
   const [customFor, setCustomFor] = useState<string | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [studioSheetOpen, setStudioSheetOpen] = useState(false);
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread ?? null));
@@ -137,12 +136,7 @@ export function ThreadBar(props: {
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
   const studio = props.studio?.controls;
-  if (!studio && pickerOpen) setPickerOpen(false);
   const choosesPipeline = studio?.pipelines?.length !== 0;
-  const choose = () => {
-    if (studio?.pipelines?.length && studio.selectPipeline) setPickerOpen(true);
-    else studio?.choose();
-  };
   if (!studio && studioSheetOpen) setStudioSheetOpen(false);
   const archiveStudio = (chat: EnvironmentThreadShell) =>
     void Dialog.confirm({
@@ -177,7 +171,7 @@ export function ThreadBar(props: {
                 accessibilityRole={choosesPipeline ? "button" : "header"}
                 accessibilityLabel={`${studio.picker} · ${studio.title}`}
                 disabled={!choosesPipeline}
-                onPress={choose}
+                onPress={studio.choose}
                 className="min-h-10 flex-row items-center gap-1.5"
               >
                 <SymbolView
@@ -277,11 +271,9 @@ export function ThreadBar(props: {
     />
   );
   const studioSheet =
-    studio && pickerOpen ? (
-      <StudioPipelineSheet studio={studio} onClose={() => setPickerOpen(false)} />
-    ) : studio && studioSheetOpen ? (
+    studio && studioSheetOpen ? (
       <StudioActionsSheet
-        studio={{ ...studio, choose }}
+        studio={studio}
         onClose={() => setStudioSheetOpen(false)}
         onSwitchToChat={props.studio?.close}
         onOpenThreadPage={props.studio?.onOpenThreadPage}

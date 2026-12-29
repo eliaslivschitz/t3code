@@ -10,6 +10,12 @@ type ModelsField = Extract<Field, { readonly type: "models" }>;
 type ThreadField = Extract<Field, { readonly type: "thread" }>;
 type ProjectsField = Extract<Field, { readonly type: "projects" }>;
 
+/** More than this is searched and not only looked through. */
+const MANY = 8;
+const nothing = (text: string) => h("p", { class: "empty", role: "status" }, text);
+const searchFor = (what: string, id?: string) =>
+  h("input", { type: "search", id, dir: "auto", placeholder: what, "aria-label": what });
+
 const keyOf = (c: Pick<Chosen, "instanceId" | "model">) => JSON.stringify([c.instanceId, c.model]);
 const modelOf = (see: See, c: Chosen | null) =>
   c && see.providers.find((p) => p.id === c.instanceId)?.models.find((m) => m.slug === c.model);
@@ -38,7 +44,13 @@ function models(
         set({ instanceId, model });
       },
     },
-    none === undefined && now ? undefined : h("option", { value: "" }, none ?? "לבחור מודל"),
+    none === undefined && now
+      ? undefined
+      : h(
+          "option",
+          { value: "" },
+          none ?? (see.providers.length ? "לבחור מודל" : (see.lost ?? "טוען מודלים")),
+        ),
     now && !modelOf(see, now)
       ? h("option", { value: keyOf(now) }, `לא נמצא: ${now.model}`)
       : undefined,
@@ -141,6 +153,7 @@ export function modelsField(f: ModelsField, { value, set }: FieldEdit, see: See)
     "div",
     { class: "field", role: "group", "aria-label": f.label },
     h("span", { class: "label" }, f.label),
+    rows.length ? undefined : nothing("עוד לא נבחרו מודלים"),
     rows.map((row, i) => {
       const note = h("textarea", {
         rows: 2,
@@ -184,29 +197,38 @@ export function projectsField(f: ProjectsField, { value, set }: FieldEdit, see: 
         },
         title,
       ),
-    without = (ids: readonly string[]) => held.filter((id) => !ids.includes(id));
+    without = (ids: readonly string[]) => held.filter((id) => !ids.includes(id)),
+    search = known.length > MANY ? searchFor("חיפוש פרויקט", `f-${f.id}`) : undefined,
+    picks = h("div", { class: "picks" }),
+    draw = () => {
+      const q = search?.value.trim().toLowerCase() ?? "",
+        fits = known.filter((p) => p.title.toLowerCase().includes(q));
+      fill(
+        picks,
+        fits.map((p) =>
+          chip(p.title, p.has, () => (p.has ? without(p.ids) : [...held, ...p.chosen])),
+        ),
+        lost.length && !q
+          ? chip(
+              lost.length > 1
+                ? `${lost.length} פרויקטים שלא נמצאים עכשיו`
+                : "פרויקט שלא נמצא עכשיו",
+              true,
+              () => without(lost),
+            )
+          : undefined,
+        fits.length || (lost.length && !q)
+          ? undefined
+          : nothing(q ? "אין פרויקט כזה" : "אין פרויקטים"),
+      );
+    };
+  search?.addEventListener("input", draw);
+  draw();
   return h(
     "div",
     { class: "field", role: "group", "aria-label": f.label },
     h("span", { class: "label" }, f.label),
-    see.get("projects.all")
-      ? h(
-          "div",
-          { class: "picks" },
-          known.map((p) =>
-            chip(p.title, p.has, () => (p.has ? without(p.ids) : [...held, ...p.chosen])),
-          ),
-          lost.length
-            ? chip(
-                lost.length > 1
-                  ? `${lost.length} פרויקטים שלא נמצאים עכשיו`
-                  : "פרויקט שלא נמצא עכשיו",
-                true,
-                () => without(lost),
-              )
-            : undefined,
-        )
-      : h("small", {}, see.lost ?? "טוען"),
+    see.get("projects.all") ? [search, picks] : nothing(see.lost ?? "טוען פרויקטים"),
     f.hint ? h("small", {}, f.hint) : undefined,
   );
 }
@@ -222,7 +244,7 @@ export function threadField(
   const id = `f-${f.id}`,
     projectId = f.project && params[f.project],
     found = h("div", { class: "found" }),
-    search = h("input", { type: "search", id, dir: "auto", placeholder: "חיפוש שיחה" }),
+    search = searchFor("חיפוש שיחה", id),
     chosen = h("strong", { dir: "auto" }),
     now = typeof value === "string" ? value : "",
     name = () => {
@@ -235,6 +257,7 @@ export function threadField(
     };
   let asked = 0;
   const find = async () => {
+    if (!found.childElementCount) fill(found, nothing("טוען שיחות"));
     const mine = ++asked,
       wanted = {
         text: search.value.trim(),
@@ -246,7 +269,7 @@ export function threadField(
       );
     if (mine !== asked) return;
     if (!list?.length) {
-      fill(found, h("small", {}, list ? "אין שיחה כזאת" : "לא הגיעה תשובה"));
+      fill(found, nothing(list ? "אין שיחה כזאת" : (see.lost ?? "לא הגיעה תשובה")));
       return;
     }
     for (const t of list) see.threads.set(t.id, t);

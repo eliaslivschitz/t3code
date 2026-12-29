@@ -492,6 +492,7 @@ export const aloud: Pipe = {
   headline: (values, see) => nameOf(placeOf(values), see),
   presets: (desk: PipeEdit) => [
     {
+      operation: "restore",
       title: "מה ששמור עכשיו",
       note: "איך שזה עובד היום במכשיר הזה, בלי שינויים שעוד לא נשמרו",
       graph: () => (desk.base ? desk.toGraph(desk.base) : structuredClone(desk.board.graph)),

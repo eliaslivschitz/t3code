@@ -476,6 +476,7 @@ export const development: Pipe = {
     const choices: Preset[] = [];
     if (!past.length)
       choices.push({
+        operation: "restore",
         title: "הכנה לפרסום ראשון",
         note: "טעינת השיטה השמורה כגרסה ראשונה לאישור",
         graph() {
@@ -486,6 +487,7 @@ export const development: Pipe = {
       });
     for (const p of past.slice(0, -1).reverse())
       choices.push({
+        operation: "restore",
         title: `שחזור גרסה ${p.version}`,
         note: `${p.description} · ${p.steps.length} שלבים`,
         graph: () => developmentGraph(p),
@@ -493,12 +495,14 @@ export const development: Pipe = {
     const prior = drafts(base).find((p) => p.id === doc);
     if (prior && past.length)
       choices.push({
+        operation: "restore",
         title: "טעינת הטיוטה השמורה",
         note: prior.description,
         graph: () => developmentGraph(prior),
       });
     if (doc !== template(base).id)
       choices.push({
+        operation: "restore",
         title: "שחזור השיטה האדפטיבית",
         note: "חזרה לשלבים המקוריים בטיוטה",
         graph: () => developmentGraph(template(base)),

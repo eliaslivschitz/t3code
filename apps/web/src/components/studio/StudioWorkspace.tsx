@@ -16,9 +16,9 @@ import {
   CircleIcon,
   EllipsisIcon,
   FileTextIcon,
-  FolderKanbanIcon,
   LayoutGridIcon,
   Maximize2Icon,
+  PanelLeftIcon,
   PlayIcon,
   PlusIcon,
   Redo2Icon,
@@ -73,9 +73,19 @@ export function useStudioControls() {
   return use(Toolbar);
 }
 
+/** The toolbar shares its row with the panes of the chat, so the window says nothing about its room. */
+const ROOMY_WIDTH = 560;
+
 export function ThreadStudioToolbar() {
   const gt = useGT();
   const controls = use(Toolbar);
+  const [roomy, setRoomy] = useState(false);
+  const measure = (node: HTMLDivElement | null) => {
+    if (!node) return;
+    const update = () => setRoomy(node.clientWidth >= ROOMY_WIDTH);
+    update();
+    return observeResize([node], update);
+  };
   if (!controls) return <div className="flex-1" />;
   const record = controls.icon === "record";
   const Icon = controls.stopping
@@ -86,159 +96,97 @@ export function ThreadStudioToolbar() {
         ? CheckIcon
         : PlayIcon;
   const label = `${controls.picker} · ${controls.title}`;
-  const choosesPipeline = controls.pipelines?.length !== 0;
+  const tools = controls.tools ?? [];
+  const everyday = [
+    { label: gt`Undo`, icon: Undo2Icon, run: controls.undo, disabled: !controls.canUndo },
+    { label: gt`Redo`, icon: Redo2Icon, run: controls.redo, disabled: !controls.canRedo },
+    { label: gt`Fit to screen`, icon: Maximize2Icon, run: controls.fit, disabled: false },
+    { label: gt`Results`, icon: PanelLeftIcon, run: controls.results, disabled: false },
+  ];
   return (
-    <div dir="rtl" className="flex min-w-0 flex-1 items-center gap-1 [-webkit-app-region:no-drag]">
-      <div className="min-w-0 flex-1 sm:flex-none">
-        {choosesPipeline ? (
+    <div
+      ref={measure}
+      dir="rtl"
+      className="flex min-w-0 flex-1 items-center gap-1 [-webkit-app-region:no-drag]"
+    >
+      <div className={roomy ? "min-w-0" : "min-w-0 flex-1"}>
+        {controls.pipelines?.length === 0 ? (
+          <h2 className="grid min-w-0 px-1 text-start text-xs leading-tight">
+            <span className="truncate font-medium">{controls.title}</span>
+            <span className="truncate text-3xs text-muted-foreground">{controls.picker}</span>
+          </h2>
+        ) : (
           <Button
             variant="outline"
             size="sm"
             className="max-w-full"
             dir="rtl"
             aria-label={label}
+            aria-haspopup="dialog"
             title={label}
             onClick={controls.choose}
           >
-            <WorkflowIcon className="hidden size-3.5 text-primary sm:block" />
-            <span className="grid min-w-0 text-start text-xs leading-tight sm:text-sm">
+            {roomy ? <WorkflowIcon className="size-3.5 text-primary" /> : null}
+            <span className="grid min-w-0 text-start text-xs leading-tight">
               <span className="truncate font-medium">{controls.title}</span>
-              <span className="truncate text-3xs text-muted-foreground sm:hidden">
-                {controls.picker}
-              </span>
+              {roomy ? null : (
+                <span className="truncate text-3xs text-muted-foreground">{controls.picker}</span>
+              )}
             </span>
             <ChevronDownIcon className="size-3 shrink-0" />
           </Button>
-        ) : (
-          <h2 className="grid min-w-0 px-1 text-start text-xs leading-tight sm:text-sm">
-            <span className="truncate font-medium">{controls.title}</span>
-            <span className="truncate text-3xs text-muted-foreground">{controls.picker}</span>
-          </h2>
         )}
       </div>
-      <div className="hidden items-center gap-0.5 sm:flex">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          disabled={!controls.canUndo}
-          aria-label={gt`Undo`}
-          title={gt`Undo`}
-          onClick={controls.undo}
-        >
-          <Undo2Icon className="size-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          disabled={!controls.canRedo}
-          aria-label={gt`Redo`}
-          title={gt`Redo`}
-          onClick={controls.redo}
-        >
-          <Redo2Icon className="size-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={gt`Fit to screen`}
-          title={gt`Fit to screen`}
-          onClick={controls.fit}
-        >
-          <Maximize2Icon className="size-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={gt`Tidy cards`}
-          title={gt`Tidy cards`}
-          onClick={controls.tidy}
-        >
-          <LayoutGridIcon className="size-4" />
-        </Button>
-        {choosesPipeline ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={gt`Templates and saved`}
-            title={gt`Templates and saved`}
-            onClick={controls.boards}
-          >
-            <FolderKanbanIcon className="size-4" />
-          </Button>
-        ) : null}
-        {(controls.tools?.length ?? 0) > 0 ? (
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={gt`Studio actions`}
-                  title={gt`Studio actions`}
-                />
-              }
+      {roomy
+        ? everyday.map(({ label: name, icon: Glyph, run, disabled }) => (
+            <Button
+              key={name}
+              variant="ghost"
+              size="icon-sm"
+              disabled={disabled}
+              aria-label={name}
+              title={name}
+              onClick={run}
             >
-              <EllipsisIcon className="size-4" />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {controls.tools?.map((tool) => (
-                <MenuItem key={tool.id} onClick={() => controls.openTool(tool.id)}>
-                  <FileTextIcon className="size-4" />
-                  {tool.title}
+              <Glyph className="size-4" />
+            </Button>
+          ))
+        : null}
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={gt`Studio actions`}
+              title={gt`Studio actions`}
+            />
+          }
+        >
+          <EllipsisIcon className="size-4" />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          {roomy
+            ? null
+            : everyday.map(({ label: name, icon: Glyph, run, disabled }) => (
+                <MenuItem key={name} disabled={disabled} onClick={run}>
+                  <Glyph className="size-4" />
+                  {name}
                 </MenuItem>
               ))}
-            </MenuPopup>
-          </Menu>
-        ) : null}
-      </div>
-      <div className="sm:hidden">
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={gt`Studio actions`}
-                title={gt`Studio actions`}
-              />
-            }
-          >
-            <EllipsisIcon className="size-4" />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuItem disabled={!controls.canUndo} onClick={controls.undo}>
-              <Undo2Icon className="size-4" />
-              {gt`Undo`}
+          <MenuItem onClick={controls.tidy}>
+            <LayoutGridIcon className="size-4" />
+            {gt`Tidy cards`}
+          </MenuItem>
+          {tools.length > 0 ? <MenuSeparator /> : null}
+          {tools.map((tool) => (
+            <MenuItem key={tool.id} onClick={() => controls.openTool(tool.id)}>
+              <FileTextIcon className="size-4" />
+              {tool.title}
             </MenuItem>
-            <MenuItem disabled={!controls.canRedo} onClick={controls.redo}>
-              <Redo2Icon className="size-4" />
-              {gt`Redo`}
-            </MenuItem>
-            <MenuSeparator />
-            <MenuItem onClick={controls.fit}>
-              <Maximize2Icon className="size-4" />
-              {gt`Fit to screen`}
-            </MenuItem>
-            <MenuItem onClick={controls.tidy}>
-              <LayoutGridIcon className="size-4" />
-              {gt`Tidy cards`}
-            </MenuItem>
-            {choosesPipeline ? (
-              <MenuItem onClick={controls.boards}>
-                <FolderKanbanIcon className="size-4" />
-                {gt`Templates and saved`}
-              </MenuItem>
-            ) : null}
-            {(controls.tools?.length ?? 0) > 0 ? <MenuSeparator /> : null}
-            {controls.tools?.map((tool) => (
-              <MenuItem key={tool.id} onClick={() => controls.openTool(tool.id)}>
-                <FileTextIcon className="size-4" />
-                {tool.title}
-              </MenuItem>
-            ))}
-          </MenuPopup>
-        </Menu>
-      </div>
+          ))}
+        </MenuPopup>
+      </Menu>
       {controls.canAdd !== false ? (
         <Button
           variant="outline"
@@ -248,12 +196,14 @@ export function ThreadStudioToolbar() {
           onClick={controls.add}
         >
           <PlusIcon className="size-3.5" />
-          <span className="hidden text-xs md:inline">
-            <T>Node</T>
-          </span>
+          {roomy ? (
+            <span className="text-xs">
+              <T>Node</T>
+            </span>
+          ) : null}
         </Button>
       ) : null}
-      <div className="flex-1" />
+      {roomy ? <div className="flex-1" /> : null}
       <Button
         variant={controls.stopping ? "destructive" : "default"}
         size="sm"
@@ -263,7 +213,7 @@ export function ThreadStudioToolbar() {
         onClick={controls.go}
       >
         <Icon className="size-3.5" />
-        <span className="hidden text-xs sm:inline">{controls.label}</span>
+        {roomy ? <span className="text-xs">{controls.label}</span> : null}
       </Button>
     </div>
   );

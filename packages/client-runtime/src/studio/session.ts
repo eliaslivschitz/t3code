@@ -168,7 +168,6 @@ function messageOf(cause: Cause.Cause<unknown>) {
 
 export interface ThreadStudioControls extends StudioToolbar {
   readonly choose: () => void;
-  readonly selectPipeline?: (key: string) => void;
   readonly go: () => void;
   readonly undo: () => void;
   readonly redo: () => void;
@@ -372,7 +371,6 @@ export function openStudioSession(
           publish?.({
             ...message,
             choose: () => invoke("choose"),
-            selectPipeline: (key) => invoke("choose", key),
             go: () => invoke("go"),
             undo: () => invoke("undo"),
             redo: () => invoke("redo"),

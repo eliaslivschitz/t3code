@@ -1,16 +1,21 @@
+import { STUDIO_SPEAKER_COLORS } from "@t3tools/client-runtime/studio/themeContract";
 import type { App } from "../app.ts";
 import type { Wire } from "../board.ts";
 import type { CardFace, Face } from "../canvas.ts";
 import { button, clock, fill, h, icon, iconButton, megabytes } from "../dom.ts";
 import { lagOf, placesOf, rateOf } from "../engine.ts";
+import { stopped } from "../flow.ts";
 import { MODELS } from "../models.ts";
 import { READERS } from "../names.ts";
 import { modelsOf } from "../registry.ts";
 import type { Lane } from "../results.ts";
+import { speakersOf } from "./speakers.ts";
 import { speakerHearKey, summarizeSpeakers, type SpeakerPlayMode } from "../speaker-track.ts";
 import { SR, type TextItem } from "../types.ts";
 
-export const speakerColor = (n: number) => `hsl(${(205 + n * 137) % 360} 62% 55%)`;
+/** The theme has a color for each, so a card that is already drawn follows a new theme by itself. */
+export const speakerToken = (n: number) => `--speaker-${Math.abs(n) % STUDIO_SPEAKER_COLORS}`;
+export const speakerColor = (n: number) => `var(${speakerToken(n)})`;
 export const DEVICE_NAMES = {
   cpu: "CPU",
   gpu: "GPU",
@@ -25,6 +30,7 @@ export const loadText = (rate: number) =>
 
 /** What a sound card says while it works: the sound's level, the answer, the last words. */
 export class SoundFace implements Face {
+  readonly speakers = speakersOf;
   private readonly app: App;
   private readonly sample: () => void;
   private readonly onSpeaker: ((speaker: number) => void) | undefined;
@@ -38,6 +44,11 @@ export class SoundFace implements Face {
 
   active(part: string | Wire) {
     return this.app.engine.active(part);
+  }
+
+  /** A card says by itself that it failed, and its wires say how far that reaches. */
+  wireTones() {
+    return stopped(this.app.graph.wires, (id) => this.app.state(id)?.status);
   }
 
   title(id: string) {
@@ -447,9 +458,9 @@ export class SoundFace implements Face {
     if (!modelsOf(n).length && !def.tool)
       return s?.status === "failed" ? [s.message, "failed"] : ["", ""];
     const cost = this.app.engine.running ? undefined : this.app.results?.costs[id],
-      where = (cost?.devices ?? s?.ran ?? placesOf(n, this.app.here.native))
-        .map((d) => DEVICE_NAMES[d])
-        .join(" + ");
+      ran = cost?.devices ?? s?.ran,
+      places = (ran ?? placesOf(n, this.app.here.native)).map((d) => DEVICE_NAMES[d]).join(" + "),
+      where = ran || !places ? places : `מתוכנן: ${places}`;
     if (!s || !this.app.engine.running) {
       if (s?.status === "failed") return [s.message, "failed"];
       return [cost ? `${where} · ${loadText(cost.rate)}` : where, ""];

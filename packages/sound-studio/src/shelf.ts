@@ -17,6 +17,10 @@ type LocalUpdate = {
   readonly drop?: readonly string[];
   readonly undrop?: readonly string[];
 };
+/** How saving went. Saved here with a `note` is still saved: only the backup did not work. */
+export type Saved =
+  | { readonly ok: true; readonly note?: string }
+  | { readonly ok: false; readonly reason: string };
 const json = <T>(value: T) => JSON.parse(JSON.stringify(value)) as StudioValues[string],
   isSmall = (canvas: SavedCanvas) => JSON.stringify(canvas).length <= MOST,
   /** An id is the time when it was saved. The ids from before that were shorter, and by chance. */
@@ -164,15 +168,23 @@ export class Shelf {
     return { durable: (await Promise.race([backed, late])) === true };
   }
   /** Saves locally first and answers what a person has to know about backup, if anything. */
-  async add(name: string, graph: Graph, saved?: (canvas: SavedCanvas) => void) {
-    if (this.unreadable) return "לא הצלחתי לקרוא את הקנבסים השמורים במכשיר הזה";
-    const canvas = await this.put(name, graph);
+  async add(name: string, graph: Graph, saved?: (canvas: SavedCanvas) => void): Promise<Saved> {
+    if (this.unreadable)
+      return { ok: false, reason: "לא הצלחתי לקרוא את הקנבסים השמורים במכשיר הזה" };
+    let canvas: SavedCanvas;
+    try {
+      canvas = await this.put(name, graph);
+    } catch {
+      return { ok: false, reason: "השמירה במכשיר הזה לא הצליחה" };
+    }
     saved?.(canvas);
     if (this.server && !isSmall(canvas))
-      return "הוא גדול מדי כדי לעבור למכשירים האחרים, אז הוא רק כאן";
+      return { ok: true, note: "הוא גדול מדי כדי לעבור למכשירים האחרים, אז הוא רק כאן" };
     const late = new Promise<undefined>((resolve) => setTimeout(resolve, PATIENCE)),
       refused = await Promise.race([this.send(), late]);
-    return typeof refused === "string" ? `הוא רק במכשיר הזה. ${refused}` : undefined;
+    return typeof refused === "string"
+      ? { ok: true, note: `הוא רק במכשיר הזה. ${refused}` }
+      : { ok: true };
   }
   async drop(id: string) {
     if (this.unreadable) return;

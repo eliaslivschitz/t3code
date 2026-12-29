@@ -342,6 +342,8 @@
     "./studio/magic-flow": "./src/studio/magicFlow.ts",
     "./studio/changes": "./src/studio/changes.ts",
     "./studio/host": "./src/studio/host.ts",
+    "./studio/theme": "./src/studio/theme.ts",
+    "./studio/themeContract": "./src/studio/themeContract.ts",
     "./studio/thread": "./src/studio/thread.ts",
     "./studio/session": "./src/studio/session.ts",
     "./studio/local-canvases": "./src/studio/localCanvases.ts",

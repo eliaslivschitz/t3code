@@ -818,6 +818,7 @@ export const threads: Pipe = {
   },
   presets: (desk: PipeEdit) => [
     {
+      operation: "restore",
       title: "מה ששמור עכשיו",
       note: "איך שזה עובד היום, בלי שינויים שעוד לא נשמרו",
       graph: () => (desk.base ? desk.toGraph(desk.base) : structuredClone(desk.board.graph)),
@@ -828,6 +829,7 @@ export const threads: Pipe = {
       graph: () => goWay(structuredClone(desk.board.graph), cards),
     })),
     ...READY.map((ready) => ({
+      operation: "append",
       title: `עוד כלל: ${ready.title}`,
       note: ready.note,
       graph: () => withRule(structuredClone(desk.board.graph), ready, desk.see).graph,

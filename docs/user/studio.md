@@ -15,7 +15,7 @@ On web and desktop, choose **Studio** in the thread header and **Messages** to r
 
 ## The pipelines
 
-Tap the name at the top to choose what to work on:
+Tap the name at the top, then **תחום**, to choose what to work on:
 
 - **אולפן קול** (sound): Your own paths for recording, noise removal, speakers, and transcription. See [Sound studio](./sound-studio.md).
 - **מצלמה ותוכן** (camera and content): What the camera does with the picture while you record, and what happens to a take after it reaches your computer. The pipelines that the camera runs are the same on all your devices, so you can also build them on a computer. On the phone that films, tap **AI** in the camera to see them all and turn them on or off.
@@ -63,7 +63,7 @@ The project actions preview shows the proposed commands and which ones would run
 
 Tap a step to see what it does and change it. To add one, tap a connection point or a wire, and choose from the steps that can take what comes out there. Drag from one point to another to connect them, or cut a wire to take a step out of the way. What goes in at the start and what comes out at the end stay; what happens between them is yours. A few steps always happen, and those can't be removed.
 
-You don't have to begin with an empty canvas. The button in the corner lists ready ways to work, such as a Magic Composer that corrects your words before it decides, or a dictation that hears only your voice. Choosing one changes nothing until you save, so look around first. In both of them **הרגיל** (the usual) is how it works from the start. To keep a canvas of your own for later, give it a name in the same list. It is then in that list on all your devices.
+You don't have to begin with an empty canvas. Tap the name at the top to see the ready ways to work, the canvases you saved and a small drawing of each, such as a Magic Composer that corrects your words before it decides, or a dictation that hears only your voice. Tap a drawing to enlarge it without opening anything. Choosing one changes nothing until you save, and one undo takes it back. If the open canvas has unsaved changes, the studio first offers to keep a copy. In both of them **הרגיל** (the usual) is how it works from the start. To keep a canvas of your own for later, give it a name in the same list. It is then in that list on all your devices.
 
 To change the recognizer while keeping the rest of a dictation pipeline, open its transcription card and use **מנוע התמלול בפייפליין**. Choose **Zipformer** for live Hebrew or **Whisper Turbo** for transcription after a pause. The regular card uses the computer's Hex or built-in settings when the computer listens. On phones that support running the canvas, **This device** uses system dictation for the plain microphone-to-regular-recognizer path and Zipformer for the regular card when other processing steps are connected. An explicit recognizer card selects that model. Try a short recording before saving. The pipeline is shared, and the listening destination remains a per-device choice.
 
@@ -77,7 +77,7 @@ Personal Android builds can set the Gradle property `t3WhisperTrialFolder` to an
 
 **When something isn't there yet**: Add **צעד משלך** (a step of your own) anywhere, and write what should happen there. It is marked as not working yet, and the rest goes on as if it weren't there. **לשלוח סוכן** opens a thread with an agent that builds it. On every other step, **לבקש שינוי** asks an agent for what its settings can't do.
 
-Nothing takes effect until you save. Until then your changes stay in a draft, also when you close the studio. Tap **טיוטה · מה השתנה?** to review or undo them. **סידור הכרטיסים** moves the cards, and **תבניות ושמירות** opens the presets and saved layouts. If something else was changed meanwhile, on another device or by an agent, the studio keeps both changes. When both changed the same thing, it asks which one to keep.
+Nothing takes effect until you save. Until then your changes stay in a draft, also when you close the studio. Tap **טיוטה · מה השתנה?** to review or undo them. **סידור הכרטיסים** moves the cards. If something else was changed meanwhile, on another device or by an agent, the studio keeps both changes. When both changed the same thing, it asks which one to keep.
 
 On the phone that films, add a **תצוגה** (view) step to a camera pipeline to see the live picture on the canvas, before a step changes it or after. Add several to compare them, and tap one to fill the screen. Changes show in the picture before you save, and the camera stops when you leave the canvas.
 

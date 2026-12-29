@@ -301,6 +301,7 @@ export const camera: Pipe = {
       ...(original && now && !samePipeline(original, now)
         ? [
             {
+              operation: "restore" as const,
               title: "הצורה המקורית",
               note: `מחזיר את "${pipelineTitle(original)}" למה שהיה. מה שקורה במחשב נשאר`,
               graph: () => {
@@ -315,6 +316,7 @@ export const camera: Pipe = {
       ...(now && desk.offers(VIEW)
         ? [
             {
+              operation: "append" as const,
               title: "תצוגה לפני ואחרי",
               note: "רואים כאן את התמונה של המצלמה, כמו שהיא ואחרי מה שמשנה אותה. הסרטונים לא משתנים",
               graph: () => withViews(structuredClone(desk.board.graph)),

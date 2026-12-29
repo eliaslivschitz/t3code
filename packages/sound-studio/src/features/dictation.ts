@@ -20,6 +20,7 @@ import type { PipeEdit } from "../pipe-edit.ts";
 import type { Pipe, PipeDesk, Values } from "../pipe.ts";
 import { DEFS, downloadOf, GROUPS, KIT, VOICES } from "../registry.ts";
 import type { See } from "../see.ts";
+import { speakersOf } from "./speakers.ts";
 import { ALWAYS, cardsOn, DOUBTFUL, DRAFT, needsVoice, voiceKind } from "./dictation-cards.ts";
 import {
   attachCleanup,
@@ -599,6 +600,7 @@ export const dictation: Pipe = {
   about: "מסלול ההכתבה משותף לכל המכשירים. ניקוי התמלול ותיקון הטיוטה מופעלים בכל מכשיר בנפרד.",
   settings: "voice",
   voices: true,
+  speakers: speakersOf,
   sources: (_doc, server) => [
     { from: "settings", paths: [...ENGINE_PATHS, MODEL, THRESHOLD, WORDS, STEPS] },
     ...(server.has("voice.preferences")

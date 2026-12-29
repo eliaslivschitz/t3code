@@ -1,6 +1,8 @@
 import * as NodeModule from "node:module";
 import { expect, it } from "vite-plus/test";
 import { defaultThreadStudioPlace, studioThread } from "@t3tools/client-runtime/studio/thread";
+import { studioThemeFromMobile } from "@t3tools/client-runtime/studio/theme";
+import { getMobileThemeVariables } from "@t3tools/shared/mobileTheme";
 import { resolveStudioFrameInsets, studioFrameScript } from "./studioFrame";
 
 const native = NodeModule.createRequire(
@@ -71,6 +73,7 @@ it("opens only the thread's own settings from an ordinary thread", () => {
 
 it("distinguishes standalone, fallback-embedded, and composer-embedded mobile safe-area insets", () => {
   const safeArea = { top: 44, bottom: 34, left: 0, right: 0 };
+  const theme = studioThemeFromMobile("dark", getMobileThemeVariables("plum-lime", "dark"));
 
   expect(
     resolveStudioFrameInsets(safeArea, {
@@ -105,10 +108,42 @@ it("distinguishes standalone, fallback-embedded, and composer-embedded mobile sa
     }),
   ).toEqual({ top: 0, bottom: 0, left: 0, right: 0 });
 
-  expect(studioFrameScript({ top: 0, bottom: 34, left: 0, right: 0 }, "dark", true)).toContain(
+  expect(studioFrameScript({ top: 0, bottom: 34, left: 0, right: 0 }, theme, true)).toContain(
     'root.classList.toggle("thread",true)',
   );
-  expect(studioFrameScript(safeArea, "light", false)).toContain(
+  expect(studioFrameScript(safeArea, theme, false)).toContain(
     'root.classList.toggle("thread",false)',
   );
+});
+
+it("repaints the open Studio page only when the palette changed", () => {
+  const insets = { top: 0, bottom: 0, left: 0, right: 0 };
+  const values = new Map<string, string>();
+  let repaints = 0;
+  const root = {
+    dataset: {} as Record<string, string>,
+    classList: { toggle: () => undefined },
+    style: { colorScheme: "", setProperty: (k: string, v: string) => void values.set(k, v) },
+  };
+  const page = { documentElement: root, dispatchEvent: () => (repaints += 1) };
+  const inject = (id: "grove" | "ocean") =>
+    new Function(
+      "document",
+      "CustomEvent",
+      studioFrameScript(
+        insets,
+        studioThemeFromMobile("dark", getMobileThemeVariables(id, "dark")),
+        true,
+      ),
+    )(page, Object);
+
+  inject("grove");
+  const grove = values.get("--background");
+  inject("grove");
+  expect(repaints).toBe(1);
+  // The same appearance with another palette is a change too.
+  inject("ocean");
+  expect(repaints).toBe(2);
+  expect(values.get("--background")).not.toBe(grove);
+  expect(root.style.colorScheme).toBe("dark");
 });

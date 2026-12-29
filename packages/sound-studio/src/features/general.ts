@@ -16,6 +16,7 @@ import {
 } from "../board.ts";
 import type { Pipe, Values } from "../pipe.ts";
 import type { Preset } from "../shell.ts";
+import { speakersOf } from "./speakers.ts";
 import { localSteps, tryGeneral } from "./general-trial.ts";
 
 interface SavedGeneralCanvas {
@@ -672,7 +673,7 @@ const GENERAL_KIT = kitOf({
     text: { name: "טקסט", color: "--text" },
     gate: { name: "תנאי", color: "--gate" },
     speakers: { name: "דוברים", color: "--speakers" },
-    [ANY]: { name: "נתונים", color: "--primary" },
+    [ANY]: { name: "נתונים", color: "--primary-ink" },
   },
 });
 
@@ -700,16 +701,19 @@ function buildTemplate(
 }
 
 const TEMPLATES: readonly {
+  readonly id: string;
   readonly title: string;
   readonly note: string;
   readonly graph: () => Graph;
 }[] = [
   {
+    id: "blank",
     title: "קנבס ריק חדש",
     note: "לוח חופשי בסגנון n8n: מוסיפים ומחברים כל שילוב של צמתים",
     graph: () => ({ nodes: [], wires: [] }),
   },
   {
+    id: "text-gate",
     title: "ניסוי מקומי · טקסט דרך שער",
     note: "שנו את התנאי ובדקו אם הטקסט מגיע לפלט. אין שליחה לשיחה.",
     graph: () =>
@@ -718,6 +722,7 @@ const TEMPLATES: readonly {
       }),
   },
   {
+    id: "camera-mic-agent",
     title: "מצלמה + מיקרופון + סוכן",
     note: "מחבר וידאו מהמצלמה ושמע מהמיקרופון אל סוכן אחד שמפיק פלט",
     graph: () =>
@@ -734,6 +739,7 @@ const TEMPLATES: readonly {
       ),
   },
   {
+    id: "meeting-summary",
     title: "הקלטת פגישה → סיכום + Bead",
     note: "מנקה ומתמלל הקלטה, מסכם החלטות ויוצר משימת המשך",
     graph: () =>
@@ -743,6 +749,7 @@ const TEMPLATES: readonly {
       ),
   },
   {
+    id: "scheduled-agent",
     title: "טריגר מתוזמן → זיכרון → סוכן",
     note: "רץ לפי שעה, שולף הקשר מ־Lobu/Honcho ומעדכן טרד",
     graph: () =>
@@ -774,6 +781,7 @@ export const general: Pipe = {
     "אפשר לבדוק כאן טקסט, תנאים, שערים וניתוב עד לתצוגת הטיוטה. יתר הכרטיסים מיועדים לתכנון בלבד. ניסוי לא שולח הודעות ולא מפעיל סוכנים.",
   sources: (_doc, server) => (server.has("canvases") ? [{ from: "canvases", paths: [PATH] }] : []),
   topics: ["models"],
+  speakers: speakersOf,
   kit: () => GENERAL_KIT,
   docs: {
     title: "הקנבסים שלי",
@@ -788,6 +796,7 @@ export const general: Pipe = {
               {
                 id: BLANK_ID,
                 title: "קנבס ריק חדש",
+                start: "blank",
                 note: "התחלה נקייה · הוסף כל צומת מכל תחום",
               },
             ]),
@@ -807,6 +816,7 @@ export const general: Pipe = {
       return { ...values, [PATH]: saved.filter((c) => c.id !== id) as unknown as Json };
     },
     starts: TEMPLATES.map((t) => ({
+      id: t.id,
       title: t.title,
       note: t.note,
       graph: () => t.graph(),
@@ -873,6 +883,7 @@ export const general: Pipe = {
   },
   presets: (): readonly Preset[] =>
     TEMPLATES.map((t) => ({
+      id: t.id,
       title: t.title,
       note: t.note,
       graph: () => t.graph(),

@@ -4,20 +4,20 @@ import {
   type StudioSession,
 } from "@t3tools/client-runtime/studio/session";
 import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
+import { studioThemeStyle } from "@t3tools/client-runtime/studio/theme";
 import { useMatch, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { AudioLinesIcon } from "lucide-react";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import studioHtml from "../../../../../packages/shared/assets/sound-studio.html?raw";
 import { isElectron } from "../../env";
-import { useTheme } from "../../hooks/useTheme";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { createStudioHost } from "./studioHost";
+import { paintStudioTheme, readStudioTheme, watchStudioTheme } from "./studioTheme";
 
-const paint = (frame: HTMLIFrameElement, theme: string, embedded: boolean) => {
+const setEmbedded = (frame: HTMLIFrameElement, embedded: boolean) => {
   const root = frame.contentDocument?.documentElement;
   if (!root) return;
-  root.style.colorScheme = theme;
   if (root.classList.contains("thread") !== embedded) root.classList.toggle("thread", embedded);
   if (root.hasAttribute("data-toolbar") !== embedded)
     root.toggleAttribute("data-toolbar", embedded);
@@ -36,12 +36,12 @@ export function StudioPage({
 }) {
   const gt = useGT();
   const router = useRouter();
-  const { resolvedTheme } = useTheme();
-  // A frame only sees whether the computer is dark, and the app can be set to something else.
+  // The page starts in the theme on screen and is painted later on, because a new srcDoc would end a
+  // recording.
   const [page] = useState(() =>
     studioHtml.replace(
       "<html",
-      `<html class="${embedded ? "thread" : ""}" style="color-scheme:${resolvedTheme}"`,
+      `<html class="${embedded ? "thread" : ""}" style="${studioThemeStyle(readStudioTheme())}"`,
     ),
   );
   const [element, setElement] = useState<HTMLIFrameElement | null>(null);
@@ -100,8 +100,15 @@ export function StudioPage({
   }, [element, visible]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The document in the frame is outside React.
   useLayoutEffect(() => {
-    if (element) paint(element, resolvedTheme, embedded);
-  }, [element, resolvedTheme, embedded]);
+    if (element) setEmbedded(element, embedded);
+  }, [element, embedded]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The document in the frame does not inherit the theme of its window.
+  useLayoutEffect(() => {
+    if (!element) return;
+    return watchStudioTheme((theme) => {
+      if (element.contentDocument) paintStudioTheme(element.contentDocument, theme);
+    });
+  }, [element]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The chat can request another pipeline without replacing its iframe.
   useLayoutEffect(() => {
     if (!element) return;
@@ -139,7 +146,11 @@ export function StudioPage({
         title={gt`Studio`}
         allow="microphone; screen-wake-lock"
         srcDoc={page}
-        onLoad={(event) => paint(event.currentTarget, resolvedTheme, embedded)}
+        onLoad={({ currentTarget: frame }) => {
+          setEmbedded(frame, embedded);
+          // The theme may have changed since the page was made.
+          if (frame.contentDocument) paintStudioTheme(frame.contentDocument, readStudioTheme());
+        }}
         className="min-h-0 w-full flex-1 border-0"
       />
     </main>
