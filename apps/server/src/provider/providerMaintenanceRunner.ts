@@ -166,6 +166,7 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
               shell: resolved.shell,
               // Nothing answers an update command, so one that reads stdin must see EOF, not wait.
               stdin: "ignore",
+              forceKillAfter: "5 seconds",
               ...env,
             }),
           )
@@ -178,7 +179,9 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
                 }),
             ),
           );
-        yield* Effect.addFinalizer(() => child.kill().pipe(Effect.ignore));
+        yield* Effect.addFinalizer(() =>
+          child.kill({ forceKillAfter: "5 seconds" }).pipe(Effect.ignore),
+        );
 
         const pendingProgress = yield* Ref.make<string | null>(null);
         const onProgress = input.onProgress;

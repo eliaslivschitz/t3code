@@ -777,7 +777,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
               (cause) => new NativeTelemetrySpawnFailed({ path: executablePath, cause }),
             ),
           ),
-        (child) => child.kill().pipe(Effect.ignore),
+        (child) => child.kill({ forceKillAfter: "2 seconds" }).pipe(Effect.ignore),
       );
       yield* Ref.update(state, (current) => ({
         ...current,

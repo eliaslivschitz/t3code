@@ -197,7 +197,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
             ),
             (child) =>
               child
-                .kill()
+                .kill({ forceKillAfter: WORKER_EXIT_TIMEOUT })
                 .pipe(
                   Effect.ignore,
                   Effect.andThen(
