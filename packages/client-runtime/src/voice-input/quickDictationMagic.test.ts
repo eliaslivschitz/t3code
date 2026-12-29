@@ -105,6 +105,7 @@ function deliverResponse(
 function makeHarness(options: {
   readonly assess: (input: MagicComposerAssessInput) => MagicComposerAssessResult | null;
   readonly commitStatus?: "accepted" | "not-sent";
+  readonly deliverPlainImpl?: () => Promise<void>;
 }) {
   const drafts = new Map<string, string>();
   const listeners = new Set<() => void>();
@@ -112,8 +113,16 @@ function makeHarness(options: {
   const notifyRecorder = () => {
     for (const listener of listeners) listener();
   };
-  const onBypassSend = vi.fn();
-  const deliverPlain = vi.fn(async () => undefined);
+  const deliverPlain = vi.fn(async () => {
+    if (options.deliverPlainImpl) {
+      await options.deliverPlainImpl();
+      return;
+    }
+    drafts.delete(ownerKey());
+  });
+  const onBypassSend = vi.fn(() => {
+    quick.send();
+  });
   const deliverMagic = vi.fn(
     async (
       _env: EnvironmentId,
@@ -313,5 +322,87 @@ describe("quickDictationMagic autoApply completion", () => {
     expect(h.quick.getSnapshot().phase).toBe("ready");
     expect(h.drafts.size).toBe(1);
     expect(h.controller.getState()).not.toBeNull();
+  });
+
+  it("sends plainly once on sendHere() and clears the bypass mark", async () => {
+    let assessCalls = 0;
+    const h = makeHarness({
+      assess: (input) => {
+        assessCalls += 1;
+        return autoApplyResult(input, { autoApply: false, needsConfirmation: true, undoMs: 0 });
+      },
+    });
+    h.quick.start({ kind: "new-thread" });
+    await flush();
+    h.quick.send();
+    await flush();
+
+    expect(h.controller.getState()?.snapshot.status).toBe("review");
+    h.controller.sendHere();
+    await flush();
+
+    expect(assessCalls).toBe(1);
+    expect(h.deliverPlain).toHaveBeenCalledTimes(1);
+    expect(h.quick.getSnapshot().phase).toBe("idle");
+    expect(h.drafts.size).toBe(0);
+    expect(h.controller.getState()).toBeNull();
+    expect(h.controller.hasBypass("draft-1")).toBe(false);
+  });
+
+  it("sends plainly once when retryAssessment resolves to send-here and clears the bypass mark", async () => {
+    let calls = 0;
+    const h = makeHarness({
+      assess: (input) => {
+        calls += 1;
+        if (calls === 1) return null;
+        return {
+          outcome: "send",
+          segments: [],
+          latencyMs: 5,
+          actionId: input.intent!.actionId,
+          revision: input.intent!.revision,
+          environmentId: envId,
+        };
+      },
+    });
+    h.quick.start({ kind: "new-thread" });
+    await flush();
+    h.quick.send();
+    await flush();
+    expect(h.controller.getState()?.snapshot.status).toBe("retry");
+
+    h.controller.retryAssessment();
+    await flush();
+
+    expect(calls).toBe(2);
+    expect(h.deliverPlain).toHaveBeenCalledTimes(1);
+    expect(h.quick.getSnapshot().phase).toBe("idle");
+    expect(h.drafts.size).toBe(0);
+    expect(h.controller.getState()).toBeNull();
+    expect(h.controller.hasBypass("draft-1")).toBe(false);
+  });
+
+  it("clears the bypass mark even if plain send fails or the draft is cancelled", async () => {
+    const h = makeHarness({
+      assess: (input) =>
+        autoApplyResult(input, { autoApply: false, needsConfirmation: true, undoMs: 0 }),
+      deliverPlainImpl: async () => {
+        throw new Error("offline");
+      },
+    });
+    h.quick.start({ kind: "new-thread" });
+    await flush();
+    h.quick.send();
+    await flush();
+
+    h.controller.sendHere();
+    await flush();
+
+    expect(h.deliverPlain).toHaveBeenCalledTimes(1);
+    expect(h.quick.getSnapshot().phase).toBe("error");
+    expect(h.controller.hasBypass("draft-1")).toBe(false);
+
+    h.quick.cancel();
+    expect(h.controller.hasBypass("draft-1")).toBe(false);
   });
 });

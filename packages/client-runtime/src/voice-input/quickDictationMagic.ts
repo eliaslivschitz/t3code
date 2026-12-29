@@ -61,15 +61,27 @@ export function createQuickDictationMagicController(deps: {
     for (const listener of listeners) listener();
   };
 
-  const clear = (ownerKey?: string) => {
+  const clear = (ownerKey?: string, options?: { readonly keepBypass?: boolean }) => {
+    if (options?.keepBypass !== true) {
+      if (ownerKey === undefined) bypassedOwners.clear();
+      else bypassedOwners.delete(ownerKey);
+    }
     if (ownerKey !== undefined && current?.delivery.ownerKey !== ownerKey) return;
-    if (ownerKey !== undefined) bypassedOwners.delete(ownerKey);
     if (!current) return;
     const old = current;
     current = null;
     old.unsubscribe();
     old.session.dispose();
     notify();
+  };
+
+  const handOffToPlainSend = (entry: Entry) => {
+    entry.finished = true;
+    const ownerKey = entry.delivery.ownerKey;
+    const bypass = entry.onBypassSend;
+    bypassedOwners.add(ownerKey);
+    clear(ownerKey, { keepBypass: true });
+    bypass();
   };
 
   const finishFromDeliveryOutcome = (entry: Entry, outcome: MagicComposerDeliveryOutcome) => {
@@ -120,12 +132,8 @@ export function createQuickDictationMagicController(deps: {
       sendHere: () => {
         if (createdEntry && !createdEntry.finished) {
           if (createdEntry.activeState) {
-            createdEntry.finished = true;
             createdEntry.bypassed = true;
-            bypassedOwners.add(delivery.ownerKey);
-            const bypass = createdEntry.onBypassSend;
-            clear(delivery.ownerKey);
-            bypass();
+            handOffToPlainSend(createdEntry);
           } else {
             createdEntry.resolvedViaSendHere = true;
           }
@@ -228,11 +236,7 @@ export function createQuickDictationMagicController(deps: {
     sendHere: () => {
       const entry = current;
       if (!entry || entry.finished) return;
-      entry.finished = true;
-      bypassedOwners.add(entry.delivery.ownerKey);
-      const bypass = entry.onBypassSend;
-      clear(entry.delivery.ownerKey);
-      bypass();
+      handOffToPlainSend(entry);
     },
     undo: () => {
       const entry = current;
@@ -261,11 +265,7 @@ export function createQuickDictationMagicController(deps: {
           snap.status === "handed-off" ||
           snap.status === "bypassed"
         ) {
-          entry.finished = true;
-          const bypass = entry.onBypassSend;
-          bypassedOwners.add(entry.delivery.ownerKey);
-          clear(entry.delivery.ownerKey);
-          bypass();
+          handOffToPlainSend(entry);
         }
       });
     },
