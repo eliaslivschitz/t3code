@@ -10,7 +10,7 @@ import type { CameraTakeEdit, CameraTakeRecord } from "@t3tools/contracts/camera
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
 
-import { styleThreadPage, threadPageMarker } from "../htmlRender/threadPageAuthoring.ts";
+import { styleThreadPage, threadPageV2Marker } from "../htmlRender/threadPageAuthoring.ts";
 import { parseSrt, srtTimeToSeconds } from "./edit/srt.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -178,15 +178,15 @@ export function renderVideoThreadPageSource(input: VideoThreadPageInput): string
 <html lang="he" dir="rtl">
 <head>
 <meta charset="utf-8">
-${threadPageMarker}
+${threadPageV2Marker}
 ${VIDEO_THREAD_PAGE_MARKER}
 ${SIG_PREFIX}${sig}-->
 <title>${escapeHtml(input.title)}</title>
 ${extraStyles}
 </head>
 <body>
-<main class="t3-page">
-  <header data-t3-item="summary" data-t3-label="סיכום סרטון">
+<main class="t3-page" data-mode="document" data-template="media">
+  <header class="t3-summary" data-t3-section="summary" data-t3-item="summary" data-t3-label="סיכום סרטון">
     <div class="t3-meta">
       <span class="t3-tag" data-tone="${badge.tone}">${escapeHtml(badge.label)}</span>
       <small dir="ltr">${duration} · ${take.capture.width}×${take.capture.height} · ${take.capture.fps}fps · ${escapeHtml(take.capture.videoCodec)} · ${formatBytes(take.sizeBytes)}</small>
@@ -197,22 +197,22 @@ ${extraStyles}
 
   ${errorBlock}
 
-  <section data-t3-item="preview" data-t3-label="הסרטון">
+  <section class="t3-section" data-t3-section="preview" data-t3-item="preview" data-t3-label="הסרטון">
     <h2>הסרטון</h2>
     ${frameMarkup}
   </section>
 
-  ${hookBlock || captionBlock ? `<div class="t3-grid">${hookBlock}${captionBlock}</div>` : ""}
+  ${hookBlock || captionBlock ? `<div class="t3-grid" data-t3-section="copy">${hookBlock}${captionBlock}</div>` : ""}
 
-  <section data-t3-item="edits" data-t3-label="עריכות, פיצולים ותוצרים">
+  <section class="t3-section" data-t3-section="edits" data-t3-item="edits" data-t3-label="עריכות, פיצולים ותוצרים">
     <h2>עריכות, פיצולים ותוצרים</h2>
     ${outputsMarkup}
     <p class="t3-muted">בשיחה הזו אפשר לבקש: תיקוני תמלול, חיתוך שקטים, פיצול לרילסים, הוק, צריבת כתוביות ושיפור סאונד. הסוכן יעדכן כאן את העמוד.</p>
   </section>
 
-  <details${cues.length > 0 && cues.length <= 45 ? " open" : ""}>
+  <details class="t3-evidence" data-t3-section="transcript"${cues.length > 0 && cues.length <= 45 ? " open" : ""}>
     <summary>תמליל עם חותמות זמן (${cues.length})</summary>
-    ${cuesMarkup}
+    <div class="t3-evidence-body">${cuesMarkup}</div>
   </details>
 </main>
 </body>

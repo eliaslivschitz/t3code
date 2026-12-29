@@ -7,7 +7,11 @@ import {
 import * as Schema from "effect/Schema";
 
 import { fnv1a64 } from "./fnv1a64.ts";
-import { threadPage } from "./htmlRender/assets.generated.ts";
+import {
+  threadPage,
+  threadPageV2Runtime,
+  threadPageV2Styles,
+} from "./htmlRender/assets.generated.ts";
 import {
   THREAD_PAGE_APP_STATE_METHOD,
   THREAD_PAGE_DRAFT_METHOD,
@@ -452,3 +456,11 @@ export const THREAD_PAGE_REACTIONS_CODE = threadPage;
 
 /** Appended to a served thread page, never stored in it, so a fix needs no page rewritten. */
 export const THREAD_PAGE_REACTIONS_SCRIPT = `<script>${threadPage}</script>`;
+
+/** Server-injected v2 stylesheet and progressive interactive runtime for `<!--t3-page:v2-->` pages. */
+export const THREAD_PAGE_V2_STYLES = threadPageV2Styles;
+export const THREAD_PAGE_V2_RUNTIME = threadPageV2Runtime;
+
+/** Stable internal scheme for on-demand managed media attachments inside compiled thread pages. */
+export const THREAD_PAGE_MEDIA_SCHEME = "t3-page-media://";
+export const THREAD_PAGE_MEDIA_URI_PATTERN = /t3-page-media:\/\/([a-z0-9_-]+)/gi;

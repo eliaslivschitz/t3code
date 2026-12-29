@@ -963,7 +963,9 @@ function start(view) {
         !listening ||
         target === page ||
         target === document.body ||
-        target.closest("a[href],input,select,textarea,label,option,summary") !== null ||
+        target.closest(
+          'a[href],input,select,textarea,label,option,summary,[data-t3-tabs] [role="tab"],[data-t3-filter],[data-t3-reset],[data-t3-more],[data-t3-sortable] button',
+        ) !== null ||
         String(getSelection() ?? "") !== ""
       ) {
         return;

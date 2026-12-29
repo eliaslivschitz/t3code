@@ -23,7 +23,10 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
-import { threadPageComponentNames } from "../../../htmlRender/threadPageAuthoring.ts";
+import {
+  threadPageComponentNames,
+  threadPageTemplateNames,
+} from "../../../htmlRender/threadPageAuthoring.ts";
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as ThreadPageInteractions from "../../../htmlRender/ThreadPageInteractions.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -61,6 +64,8 @@ export const HtmlPreviewTool = Tool.make("html_preview", {
     width: Schema.Int,
     contentHeight: Schema.Int,
     capturedHeight: Schema.Int,
+    overflowX: Schema.Int,
+    htmlBytes: Schema.Int,
     consoleMessages: Schema.Array(
       Schema.Struct({
         level: Schema.Literals(["log", "info", "warning", "error"]),
@@ -68,6 +73,7 @@ export const HtmlPreviewTool = Tool.make("html_preview", {
       }),
     ),
     missingImages: Schema.optional(Schema.Array(Schema.String)),
+    diagnostics: Schema.optional(Schema.Array(Schema.String)),
     screenshot: Schema.Struct({
       mimeType: Schema.Literal("image/png"),
       data: Schema.String,
@@ -140,17 +146,21 @@ const PageEdit = Schema.Struct({
 
 // Like html_render, this changes only a thread's page, so read-only sandboxes and plan mode may use it.
 const ThreadPageTool = Tool.make(THREAD_PAGE_TOOL_NAME, {
-  description: `Write this thread's page: one living HTML page the user opens from the thread header. Read first with thread_page_read. For a new layout request a template and check it with html_preview at narrow and wide widths. Every page is visual-first: the first screen leads with the outcome and one visual grounded in evidence, then the next action. ${THREAD_PAGE_READ_TOOL_NAME} supplies matrix, table, comparison, timeline, flow, callout, metrics, bars and chart components. Give each measurement its unit and source and never invent one; without numbers show labeled states. Pass exactly one of html or path to replace the whole page, or edits to change parts of it in order; ${THREAD_PAGE_READ_TOOL_NAME} returns the source the edits apply to. Commands the user should be able to run for this thread go in one block the page's terminal menu lists above the project's scripts: <script type="application/json" id="${THREAD_PAGE_SCRIPTS_ELEMENT_ID}">[{"name":"Dev server","command":"vp run dev"}]</script>; each runs in a thread terminal at the thread's workspace when the user taps it. A subagent writing its parent's page passes the parent's threadId, which its brief must give it. The page fills a full panel and scrolls. ${THREAD_PAGE_ITEMS_GUIDE} ${PAGE_RULES} ${HTML_RENDER_THEME_GUIDE}`,
+  description: `Write this thread's persistent HTML page. Call ${THREAD_PAGE_READ_TOOL_NAME} first. New pages must use <!--t3-page:v2--> in <head> with <main class="t3-page" data-mode="document|hub|app"> and be checked with html_preview at 390px dark and 760px light (overflowX=0). Lead visual-first with outcome + one evidence-backed visual and next action; cite units/sources for metrics and never invent numbers. Pass html or path to replace, or edits (with baseRevision from read) for targeted updates. Runnable commands go in <script type="application/json" id="${THREAD_PAGE_SCRIPTS_ELEMENT_ID}">[{"name":"Dev","command":"vp run dev"}]</script>. Subagents pass the parent threadId. ${THREAD_PAGE_ITEMS_GUIDE} ${PAGE_RULES} ${HTML_RENDER_THEME_GUIDE}`,
   parameters: Schema.Struct({
     path: Schema.optional(HtmlPath),
     html: Schema.optional(Html),
     edits: Schema.optional(
       Schema.Array(PageEdit).check(Schema.isMinLength(1), Schema.isMaxLength(64)),
     ),
+    baseRevision: Schema.optional(Schema.String),
     threadId: Schema.optional(PageThreadId),
   }),
   success: Schema.Struct({
     attachmentId: Schema.String,
+    revision: Schema.String,
+    changed: Schema.Boolean,
+    diagnostics: Schema.optional(Schema.Array(Schema.String)),
     message: Schema.String,
   }),
   failure: OrchestratorMcpFailure,
@@ -169,16 +179,18 @@ const ThreadPageTool = Tool.make(THREAD_PAGE_TOOL_NAME, {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const ThreadPageReadTool = Tool.make(THREAD_PAGE_READ_TOOL_NAME, {
-  description: `Read the HTML source of a thread's page, as ${THREAD_PAGE_TOOL_NAME} last wrote it. Also returns what the reader did on the page (reactions, answers, comments) and where each item stands. Request a template for the authoring guide and a themed starter, even before a page exists. Every page leads with the outcome and one visual grounded in evidence on the first screen, so request the components that fit by name and mix them with your own markup: matrix for checks, table or comparison for options, timeline for changes, flow for dependencies, callout for what to act on, and metrics, bars or chart only for verified measurements with units and sources, never invented ones. Request surface for a static A2UI tree with themed Card, Badge and T3 components.`,
+  description: `Read this thread's page HTML, revision, and reader reactions/answers. Use view:"outline" or section on large pages. When no page exists (or when template is set), returns the v2 authoring guide and starter (status, review, comparison, plan, debug, media, hub, app). Request optional components by name (matrix, table, comparison, timeline, flow, callout, metrics, bars, chart, decision, tabs, collection, thread-list, media, gallery, workspace, controls, surface, etc.).`,
   parameters: Schema.Struct({
     threadId: Schema.optional(PageThreadId),
+    view: Schema.optional(Schema.Literals(["full", "outline"])),
+    section: Schema.optional(Schema.String),
     components: Schema.optional(
       Schema.Array(Schema.Literals(threadPageComponentNames)).check(
         Schema.isMinLength(1),
         Schema.isMaxLength(threadPageComponentNames.length),
       ),
     ),
-    template: Schema.optional(Schema.Literals(["status", "comparison", "review"])),
+    template: Schema.optional(Schema.Literals(threadPageTemplateNames)),
   }),
   success: Schema.Struct({
     components: Schema.optional(
@@ -189,6 +201,17 @@ const ThreadPageReadTool = Tool.make(THREAD_PAGE_READ_TOOL_NAME, {
     guide: Schema.optional(Schema.String),
     template: Schema.optional(Schema.String),
     html: Schema.optional(Schema.String),
+    revision: Schema.optional(Schema.String),
+    bytes: Schema.optional(Schema.Int),
+    sections: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          heading: Schema.String,
+          bytes: Schema.Int,
+        }),
+      ),
+    ),
     reactions: Schema.optional(ThreadPageState),
     message: Schema.optional(Schema.String),
   }),

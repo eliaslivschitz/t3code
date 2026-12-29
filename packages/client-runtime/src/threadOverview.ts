@@ -96,6 +96,31 @@ export function toggleOverviewAction(selected: readonly string[], id: string) {
   return selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id];
 }
 
+const OVERVIEW_ACTION_TEMPLATE = {
+  research: "comparison",
+  review: "review",
+  risks: "review",
+  decisions: "review",
+  alignSkills: "review",
+  next: "plan",
+  tests: "debug",
+  summary: "status",
+  handoff: "status",
+  skill: "status",
+  workflow: "status",
+} as const;
+
+const OVERVIEW_TEMPLATE_PRIORITY = ["review", "comparison", "debug", "plan", "status"] as const;
+
+function overviewTemplateFor(selected: readonly string[]) {
+  const templates = new Set(
+    selected
+      .map((id) => OVERVIEW_ACTION_TEMPLATE[id as keyof typeof OVERVIEW_ACTION_TEMPLATE])
+      .filter((value): value is NonNullable<typeof value> => value !== undefined),
+  );
+  return OVERVIEW_TEMPLATE_PRIORITY.find((template) => templates.has(template)) ?? "status";
+}
+
 export function overviewMessage(
   sourceThreadId: string,
   selected: readonly string[],
@@ -104,6 +129,7 @@ export function overviewMessage(
   const chosen = actions.filter((action) => selected.includes(action.id));
   if (!chosen.length) return null;
   const reusable = chosen.some((action) => action.id === "skill" || action.id === "workflow");
+  const template = overviewTemplateFor(selected);
   const source = JSON.stringify({ threadId: sourceThreadId });
   const text = [
     "This is a separate side chat for the source thread " +
@@ -112,7 +138,7 @@ export function overviewMessage(
     chosen.map((action) => "- " + action.prompt).join("\n"),
     "Publish one combined result to the SOURCE thread page. Pass " +
       source +
-      " to thread_page_read and thread_page_update. Recheck source activity and read the current page before publishing. Preserve unrelated sections and use targeted edits on existing pages. Make it visual-first: lead with the outcome and one evidence-backed visual on the first screen. Use a timeline for changes, a before and target comparison or table for options, a status matrix for checks and a flow for dependencies. Use KPIs, bars or charts only for verified measurements with units and sources, and never invent metrics. Without numbers show labeled states and next actions. For new layouts use a template and html_preview at narrow and wide widths. Cite relevant evidence, identify missing context and separate proposals from verified results. If blocked, report it in this side chat. Never send a message to the source conversation.",
+      ` to thread_page_read (request template "${template}" when creating or redesigning a page) and thread_page_update (passing baseRevision when updating). Recheck source activity and read the current page before publishing. Preserve unrelated sections and use targeted edits on existing pages. For new pages use <!--t3-page:v2--> with data-mode="document", short plain-language headings, built-in tabs/filters/decisions with free text where helpful, and check html_preview at 390px dark and 760px light (overflowX=0). Make it visual-first: lead with the outcome and one evidence-backed visual on the first screen. Use a timeline for changes, a before and target comparison or table for options, a status matrix for checks and a flow for dependencies. Use KPIs, bars or charts only for verified measurements with units and sources, and never invent metrics. Without numbers show labeled states and next actions. Cite relevant evidence, identify missing context and separate proposals from verified results. If blocked, report it in this side chat. Never send a message to the source conversation.`,
     reusable
       ? "Reconstruct what worked, including corrections and decision criteria. Replace project names, people, paths, IDs and one-off values with inputs or discovery rules. Exclude incidental details, secrets and dead ends. Validate against a different hypothetical project. Create only the requested reusable artifacts and link them from the source page. If creation is unavailable, include the full contents there. Do not run generated automation."
       : "Do not modify the project.",

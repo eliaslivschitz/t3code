@@ -19,7 +19,12 @@ import {
   HTML_RENDER_SELECTION_PARAM,
   HTML_RENDER_SELECTION_SCRIPT,
 } from "@t3tools/shared/htmlRender";
-import { THREAD_PAGE_REACTIONS_SCRIPT, isThreadPageAttachmentId } from "@t3tools/shared/threadPage";
+import {
+  THREAD_PAGE_MEDIA_SCHEME,
+  THREAD_PAGE_MEDIA_URI_PATTERN,
+  THREAD_PAGE_REACTIONS_SCRIPT,
+  isThreadPageAttachmentId,
+} from "@t3tools/shared/threadPage";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import {
@@ -61,7 +66,13 @@ import * as OtlpTracer from "effect/observability/OtlpTracer";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 
 import * as ServerConfig from "./config.ts";
-import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import * as AssetSigner from "./assets/AssetSigner.ts";
+import {
+  ASSET_ROUTE_PREFIX,
+  issueThreadPageMediaUrl,
+  readMcpAppHtml,
+  resolveAsset,
+} from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -283,6 +294,9 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
     readonly htmlRenderScript?: string;
+    readonly resolveThreadPageMediaUrl?: (
+      attachmentId: string,
+    ) => Effect.Effect<string | undefined>;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -352,6 +366,38 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     const fs = yield* FileSystem.FileSystem;
     const info = yield* fs.stat(asset.path);
     const modifiedAt = Option.getOrUndefined(info.mtime);
+    if (
+      isThreadPage &&
+      asset.resolveThreadPageMediaUrl !== undefined &&
+      info.size <= BigInt(2 * 1024 * 1024)
+    ) {
+      const rawHtml = yield* fs.readFileString(asset.path);
+      if (rawHtml.includes(THREAD_PAGE_MEDIA_SCHEME)) {
+        // Only resolve managed media attachments belonging to this exact thread's prefix.
+        const pageBaseId = asset.path.replace(/^.*[\\/]/, "").replace(/\.html$/i, "");
+        const threadPrefix = pageBaseId.replace(/-00000000-0000-4000-8000-746872656164-html$/i, "");
+        const ids = [
+          ...new Set(
+            [...rawHtml.matchAll(THREAD_PAGE_MEDIA_URI_PATTERN)]
+              .map((match) => match[1] ?? "")
+              .filter((id) => id.toLowerCase().startsWith(`${threadPrefix.toLowerCase()}-`)),
+          ),
+        ];
+        const urls = new Map<string, string>();
+        for (const id of ids) {
+          const signed = yield* asset.resolveThreadPageMediaUrl(id);
+          if (signed !== undefined) urls.set(id, signed);
+        }
+        const rewritten =
+          rawHtml.replace(
+            THREAD_PAGE_MEDIA_URI_PATTERN,
+            (full, id: string) => urls.get(id) ?? full,
+          ) + servedScripts;
+        // Signed media URLs expire, so rewritten pages must not be cached across sessions.
+        headers["Cache-Control"] = "private, no-store";
+        return bytesOrHeadResponse(new TextEncoder().encode(rewritten), headers, method);
+      }
+    }
     if (modifiedAt !== undefined) {
       // The page is the file plus the script, so a T3 update that changes the script must miss.
       const scriptHash = Hash.string(servedScripts).toString(16);
@@ -919,9 +965,14 @@ export const layerAssetRoute = HttpRouter.add(
         ),
       );
     }
+    const mediaUrlEnv = yield* Effect.context<
+      ServerConfig.ServerConfig | Path.Path | AssetSigner.AssetSigner
+    >();
     return yield* assetFileResponse(
       {
         ...asset,
+        resolveThreadPageMediaUrl: (attachmentId) =>
+          issueThreadPageMediaUrl(attachmentId).pipe(Effect.provideContext(mediaUrlEnv)),
         htmlRenderScript:
           (url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM)
             ? HTML_RENDER_ESCAPE_SCRIPT

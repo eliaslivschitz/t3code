@@ -191,11 +191,15 @@ const SETTLE_EXPRESSION =
   "document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))";
 // scrollHeight is at least viewport height; use the root box for shorter pages.
 const MEASURE_EXPRESSION =
-  "(() => { const root = document.documentElement; return root.scrollHeight > root.clientHeight ? root.scrollHeight : root.getBoundingClientRect().height; })()";
+  "(() => { const root = document.documentElement; const height = root.scrollHeight > root.clientHeight ? root.scrollHeight : root.getBoundingClientRect().height; const scrollW = Math.max(root.scrollWidth, document.body ? document.body.scrollWidth : 0); const overflowX = Math.max(0, Math.ceil(scrollW - root.clientWidth)); return { height, overflowX }; })()";
 
 const Ignored = Schema.Unknown;
 const Navigation = Schema.Struct({ errorText: Schema.optional(Schema.String) });
-const Measured = Schema.Struct({ result: Schema.Struct({ value: Schema.Finite }) });
+const Measured = Schema.Struct({
+  result: Schema.Struct({
+    value: Schema.Struct({ height: Schema.Finite, overflowX: Schema.Finite }),
+  }),
+});
 
 // Effect's spawner names the signal that ended a child only in its error message.
 const EXIT_SIGNAL = /signal: '(SIG[A-Z0-9]+)'/;
@@ -546,7 +550,10 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         Measured,
         sessionId,
       );
-      return Math.max(0, Math.ceil(measured.result.value));
+      return {
+        height: Math.max(0, Math.ceil(measured.result.value.height)),
+        overflowX: Math.max(0, Math.ceil(measured.result.value.overflowX)),
+      };
     });
 
     const readText = send(
@@ -644,13 +651,17 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
       profileDirectory: path.join(directory, "profile"),
     });
     const page = yield* browser.openPage(input.width, input.appearance);
-    const contentHeight = yield* page.load(pageBody(input.html), input.urlFragment);
+    const { height: contentHeight, overflowX } = yield* page.load(
+      pageBody(input.html),
+      input.urlFragment,
+    );
     const capturedHeight = Math.max(1, Math.min(contentHeight, MAX_CAPTURE_HEIGHT));
     const png = yield* page.screenshot(capturedHeight);
     return {
       png,
       contentHeight,
       capturedHeight,
+      overflowX,
       consoleMessages: [...page.consoleMessages(), ...browser.fakeIpNote()],
     };
   },
@@ -690,7 +701,7 @@ export const measureHtmlRender = Effect.fn("headlessChrome.measureHtmlRender")(f
       browser.openPage(width, "dark").pipe(
         Effect.flatMap((page) =>
           Effect.gen(function* () {
-            const height = yield* page.load(body, input.urlFragment);
+            const { height } = yield* page.load(body, input.urlFragment);
             input.onHeight(width, height);
             if (width === HTML_RENDER_COLUMN_WIDTH) text = yield* page.readText;
           }).pipe(Effect.ensuring(page.close)),

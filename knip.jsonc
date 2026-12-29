@@ -229,7 +229,7 @@
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.
       "entry": [
-        "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage,selection,threadPage}.js!",
+        "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage,selection,threadPage,threadPageV2Runtime}.js!",
       ],
     },
     "packages/sound-studio": {

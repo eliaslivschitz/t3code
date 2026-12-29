@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- revision and media content hashes are synchronous SHA-256 over buffers.
+import * as NodeCrypto from "node:crypto";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -35,13 +37,19 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { openMediaFile } from "../assets/MediaFile.ts";
 import { extractedTextPath, resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId, removeAttachmentFiles } from "../attachmentStore.ts";
-import { THREAD_PAGE_STATE_SUFFIX, threadPageAttachmentId } from "@t3tools/shared/threadPage";
+import {
+  THREAD_PAGE_MEDIA_SCHEME,
+  THREAD_PAGE_STATE_SUFFIX,
+  threadPageAttachmentId,
+  toSafeThreadAttachmentSegment,
+} from "@t3tools/shared/threadPage";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
 import { renderThreadSurface } from "./threadPageSurface.ts";
-import { styleThreadPage, threadPageMarker } from "./threadPageAuthoring.ts";
+import { hasThreadPageMarker, styleThreadPage } from "./threadPageAuthoring.ts";
+import { validateThreadPageSource } from "./threadPageValidation.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
@@ -49,6 +57,7 @@ import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 
 const MIB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * MIB;
+const MAX_MANAGED_MEDIA_BYTES = 50 * MIB;
 const MAX_PAGE_BYTES = 25 * MIB;
 // Edits grow the source an agent reads back into its context, so cap it like inline html.
 const MAX_THREAD_PAGE_SOURCE_BYTES = 512_000;
@@ -147,13 +156,35 @@ export class ThreadPageSurfaceError extends Schema.TaggedError<ThreadPageSurface
   }
 }
 
+export class ThreadPageValidationError extends Schema.TaggedError<ThreadPageValidationError>()(
+  "ThreadPageValidationError",
+  { errors: Schema.Array(Schema.String) },
+) {
+  override get message() {
+    return `Thread page validation failed: ${this.errors.join(" ")}`;
+  }
+}
+
+export class ThreadPageRevisionConflictError extends Schema.TaggedError<ThreadPageRevisionConflictError>()(
+  "ThreadPageRevisionConflictError",
+  { expected: Schema.String, actual: Schema.optional(Schema.String) },
+) {
+  override get message() {
+    return `Thread page revision mismatch (expected ${this.expected}, current ${this.actual ?? "none"}). Call thread_page_read and retry.`;
+  }
+}
+
+export function threadPageRevision(source: string): string {
+  return NodeCrypto.createHash("sha256").update(source).digest("hex").slice(0, 12);
+}
+
 function compileThreadPage(source: string) {
   if (!source.includes("application/a2ui+json")) return Effect.succeed(styleThreadPage(source));
   return Effect.try({
     try: () => {
       let cursor = 0;
       const parts: string[] = [];
-      const themed = source.includes(threadPageMarker);
+      const themed = hasThreadPageMarker(source);
       for (const match of source.matchAll(HTML_CSS_SOURCE)) {
         const [, attributes, body] = match;
         if (
@@ -291,8 +322,11 @@ export interface HtmlPreview {
   readonly width: number;
   readonly contentHeight: number;
   readonly capturedHeight: number;
+  readonly overflowX: number;
+  readonly htmlBytes: number;
   readonly consoleMessages: ReadonlyArray<HeadlessChrome.ConsoleMessage>;
   readonly missingImages?: ReadonlyArray<string>;
+  readonly diagnostics?: ReadonlyArray<string>;
 }
 
 export class HtmlRender extends Context.Service<
@@ -319,15 +353,27 @@ export class HtmlRender extends Context.Service<
       | HtmlRenderStoreError
     >;
     readonly publishThreadPage: (
-      input: ThreadPageSource & { readonly threadId: ThreadId; readonly localImages: boolean },
+      input: ThreadPageSource & {
+        readonly threadId: ThreadId;
+        readonly localImages: boolean;
+        readonly validateV2?: boolean | undefined;
+        readonly baseRevision?: string | undefined;
+      },
     ) => Effect.Effect<
-      { readonly attachmentId: string },
+      {
+        readonly attachmentId: string;
+        readonly revision: string;
+        readonly changed: boolean;
+        readonly diagnostics?: ReadonlyArray<string>;
+      },
       | HtmlRenderFileError
       | HtmlRenderFileNotFoundError
       | HtmlRenderFileTooLargeError
       | HtmlRenderPrepareError
       | HtmlRenderStoreError
       | ThreadPageEditError
+      | ThreadPageValidationError
+      | ThreadPageRevisionConflictError
     >;
     readonly readThreadPage: (
       threadId: ThreadId,
@@ -380,8 +426,25 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   ico: "image/x-icon",
 };
 const VIDEO_MIME_TYPES: Record<string, string> = { mp4: "video/mp4" };
+const MANAGED_MEDIA_EXTENSIONS = [
+  "mp4",
+  "m4v",
+  "webm",
+  "mp3",
+  "m4a",
+  "wav",
+  "ogg",
+  "opus",
+  "aac",
+  "flac",
+] as const;
+const MANAGED_MEDIA_EXT_PATTERN = MANAGED_MEDIA_EXTENSIONS.join("|");
 const IMAGE_EXTENSIONS = Object.keys(IMAGE_MIME_TYPES).join("|");
 const ABSOLUTE_PATH = String.raw`(?:file:\/\/(?=\/(?![\\/]))|file:\/\/\/(?=[a-z]:[\\/]))?(?:/(?![\\/])|[a-z]:[\\/])`;
+const MANAGED_MEDIA_TAG = new RegExp(
+  String.raw`<(?:video|audio|source)\b[^>]*?\ssrc=(["'])(${ABSOLUTE_PATH}(?:(?!\1)[^\r\n]){0,2048}?\.(?:${MANAGED_MEDIA_EXT_PATTERN}))\1`,
+  "gid",
+);
 const LOCAL_IMAGE_PATTERN = new RegExp(
   String.raw`(["'\x60])(${ABSOLUTE_PATH}(?:(?!\1)[^\r\n]){0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#(?:(?!\1)[^\r\n]){0,2048})?\1` +
     String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\r\n"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)` +
@@ -497,6 +560,57 @@ const dataUriPrefix = (path: string) => {
 
 const latin1 = (bytes: Uint8Array, start: number, end: number) =>
   String.fromCharCode(...bytes.subarray(start, end));
+
+const isManagedMediaBytes = (bytes: Uint8Array) => {
+  if (bytes.byteLength < 4) return false;
+  const head = latin1(bytes, 0, Math.min(16, bytes.byteLength));
+  // MP4 / M4V / M4A / QuickTime
+  if (head.length >= 8 && head.slice(4, 8) === "ftyp") return true;
+  // WebM / Matroska
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return true;
+  // WAV (RIFF....WAVE)
+  if (head.startsWith("RIFF") && head.slice(8, 12) === "WAVE") return true;
+  // Ogg / Opus
+  if (head.startsWith("OggS")) return true;
+  // FLAC
+  if (head.startsWith("fLaC")) return true;
+  // MP3 (ID3 tag or MPEG sync) / AAC ADTS
+  if (head.startsWith("ID3")) return true;
+  if (bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0) return true;
+  return false;
+};
+
+const managedMediaAttachmentId = (
+  threadId: ThreadId,
+  digestHex: string,
+  ext: string,
+): string | null => {
+  const segment = toSafeThreadAttachmentSegment(threadId);
+  if (segment === null) return null;
+  const h = digestHex.slice(0, 32);
+  const uuid = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+  return `${segment}-${uuid}-${ext.toLowerCase()}`;
+};
+
+const findManagedMedia = (html: string) => {
+  const refs: Array<{
+    readonly start: number;
+    readonly end: number;
+    readonly path: string;
+    readonly ext: string;
+  }> = [];
+  for (const match of html.matchAll(MANAGED_MEDIA_TAG)) {
+    const span = match.indices?.[2];
+    if (!span) continue;
+    const rawPath = html.slice(span[0], span[1]);
+    const path = decodeHtmlAttribute(rawPath, true);
+    const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+    if (path === rawPath || !isNetworkPath(path)) {
+      refs.push({ start: span[0], end: span[1], path, ext });
+    }
+  }
+  return refs;
+};
 
 // Validate bytes, not filenames, so renamed files or symlinks cannot inline secrets.
 const isImageBytes = (bytes: Uint8Array) => {
@@ -979,27 +1093,154 @@ const make = Effect.gen(function* () {
     return lock;
   };
 
+  const externalizeThreadPageMedia = Effect.fn("HtmlRender.externalizeThreadPageMedia")(function* (
+    html: string,
+    threadId: ThreadId,
+    localImages: boolean,
+  ) {
+    const refs = findManagedMedia(html);
+    if (refs.length === 0) return html;
+    if (!localImages) {
+      return yield* new HtmlRenderLocalImagesDeniedError({
+        paths: [...new Set(refs.map((ref) => ref.path))],
+      });
+    }
+    const resolved = new Map<string, string>();
+    const missing: Array<string> = [];
+    for (const uniquePath of new Set(refs.map((ref) => ref.path))) {
+      let matchedPath: string | undefined;
+      for (const candidate of filePathCandidatesFor(uniquePath)) {
+        const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
+        if (Option.isSome(info) && info.value.type === "File") {
+          const size = Number(info.value.size);
+          if (size > MAX_MANAGED_MEDIA_BYTES) {
+            return yield* new HtmlRenderImageTooLargeError({ path: uniquePath, sizeBytes: size });
+          }
+          matchedPath = candidate;
+          break;
+        }
+      }
+      if (matchedPath === undefined) {
+        missing.push(uniquePath);
+        continue;
+      }
+      const bytes = yield* fileSystem
+        .stream(matchedPath, { bytesToRead: MAX_MANAGED_MEDIA_BYTES + 1 })
+        .pipe(Stream.mkUint8Array, Effect.option);
+      if (Option.isNone(bytes) || !isManagedMediaBytes(bytes.value)) {
+        missing.push(uniquePath);
+        continue;
+      }
+      if (bytes.value.byteLength > MAX_MANAGED_MEDIA_BYTES) {
+        return yield* new HtmlRenderImageTooLargeError({
+          path: uniquePath,
+          sizeBytes: bytes.value.byteLength,
+        });
+      }
+      const ext = uniquePath.slice(uniquePath.lastIndexOf(".") + 1).toLowerCase();
+      const digest = NodeCrypto.createHash("sha256")
+        .update(threadId)
+        .update("\0")
+        .update(bytes.value)
+        .digest("hex");
+      const attachmentId = managedMediaAttachmentId(threadId, digest, ext);
+      if (attachmentId === null) continue;
+      const destPath = resolveAttachmentRelativePath({
+        attachmentsDir: config.attachmentsDir,
+        relativePath: `${attachmentId}.${ext}`,
+      });
+      if (destPath === null) continue;
+      const exists = yield* fileSystem.exists(destPath).pipe(Effect.orElseSucceed(() => false));
+      if (!exists) {
+        yield* fileSystem
+          .writeFile(destPath, bytes.value)
+          .pipe(Effect.mapError((cause) => new HtmlRenderStoreError({ cause })));
+      }
+      resolved.set(uniquePath, `${THREAD_PAGE_MEDIA_SCHEME}${attachmentId}`);
+    }
+    if (missing.length > 0) {
+      return yield* new HtmlRenderImagesNotFoundError({ paths: missing });
+    }
+    const parts: Array<string> = [];
+    let cursor = 0;
+    for (const ref of refs) {
+      const replacement = resolved.get(ref.path);
+      if (replacement === undefined) continue;
+      parts.push(html.slice(cursor, ref.start), replacement);
+      cursor = ref.end;
+    }
+    parts.push(html.slice(cursor));
+    return parts.join("");
+  });
+
   const publishThreadPage = Effect.fn("HtmlRender.publishThreadPage")(function* (
-    input: ThreadPageSource & { readonly threadId: ThreadId; readonly localImages: boolean },
+    input: ThreadPageSource & {
+      readonly threadId: ThreadId;
+      readonly localImages: boolean;
+      readonly validateV2?: boolean | undefined;
+      readonly baseRevision?: string | undefined;
+    },
   ) {
     const { attachmentId, filePath } = yield* threadPagePath(input.threadId);
     return yield* pageLock(filePath).withPermits(1)(
       Effect.gen(function* () {
+        const existingSource = yield* readPageSource(filePath);
+        const existingRevision =
+          existingSource === undefined ? undefined : threadPageRevision(existingSource);
+        if (input.baseRevision !== undefined && existingRevision !== input.baseRevision) {
+          return yield* new ThreadPageRevisionConflictError({
+            expected: input.baseRevision,
+            actual: existingRevision,
+          });
+        }
         const source =
           "edits" in input
-            ? yield* applyEdits(yield* readPageSource(filePath), input.edits)
+            ? yield* applyEdits(existingSource, input.edits)
             : yield* readSource(input);
         const sourceBytes = Buffer.byteLength(source);
         if (sourceBytes > MAX_THREAD_PAGE_SOURCE_BYTES) {
           return yield* new ThreadPageEditError({ edit: 0, reason: "too-large" });
         }
-        const html = yield* prepare(yield* compileThreadPage(source), input.localImages);
+        const validation = validateThreadPageSource(source, {
+          requireV2: input.validateV2 === true && existingSource === undefined,
+        });
+        if (input.validateV2 === true && validation.errors.length > 0) {
+          return yield* new ThreadPageValidationError({ errors: validation.errors });
+        }
+        const revision = threadPageRevision(source);
+        const hasLocalRefs =
+          findLocalImages(source).length > 0 || findManagedMedia(source).length > 0;
+        if (existingSource === source && !hasLocalRefs) {
+          return {
+            attachmentId,
+            revision,
+            changed: false,
+            ...(validation.diagnostics.length === 0 ? {} : { diagnostics: validation.diagnostics }),
+          };
+        }
+        const compiled = yield* compileThreadPage(source);
+        const mediaProcessed =
+          validation.version === "v2"
+            ? yield* externalizeThreadPageMedia(compiled, input.threadId, input.localImages)
+            : compiled;
+        const html = yield* prepare(mediaProcessed, input.localImages);
+        const finalValidation = validateThreadPageSource(source, {
+          requireV2: false,
+          compiledBytes: Buffer.byteLength(html),
+        });
         // Source first: if the page swap then fails, the next write rebuilds it from the source.
         yield* replaceFile(input.threadId, `${filePath}.txt`, source).pipe(
           Effect.andThen(replaceFile(input.threadId, filePath, html)),
           Effect.uninterruptible,
         );
-        return { attachmentId };
+        return {
+          attachmentId,
+          revision,
+          changed: true,
+          ...(finalValidation.diagnostics.length === 0
+            ? {}
+            : { diagnostics: finalValidation.diagnostics }),
+        };
       }),
     );
   });
@@ -1089,10 +1330,20 @@ const make = Effect.gen(function* () {
         appearance,
       }).pipe(Effect.provideContext(services)),
     );
+    const htmlBytes = Buffer.byteLength(inlined.html);
+    const previewValidation = validateThreadPageSource(source, {
+      requireV2: false,
+      compiledBytes: htmlBytes,
+      overflowX: screenshot.overflowX,
+    });
     return {
       ...screenshot,
       width,
+      htmlBytes,
       ...(inlined.missing.length === 0 ? {} : { missingImages: inlined.missing }),
+      ...(previewValidation.diagnostics.length === 0
+        ? {}
+        : { diagnostics: previewValidation.diagnostics }),
     } satisfies HtmlPreview;
   });
 

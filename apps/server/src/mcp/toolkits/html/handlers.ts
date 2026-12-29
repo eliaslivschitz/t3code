@@ -8,6 +8,8 @@ import {
 import * as Effect from "effect/Effect";
 
 import {
+  extractThreadPageOutline,
+  extractThreadPageSection,
   threadPageGuide,
   threadPageTemplates,
   threadPageSnippets,
@@ -34,6 +36,8 @@ const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderViewportHeightError",
   "ThreadPageEditError",
   "ThreadPageSurfaceError",
+  "ThreadPageValidationError",
+  "ThreadPageRevisionConflictError",
 ]);
 
 const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
@@ -179,13 +183,22 @@ const handlers = {
                 message: "Pass exactly one of html, path or edits.",
               })
             : yield* pageSource(input);
-      const { attachmentId } = yield* htmlRender
-        .publishThreadPage({ ...source, threadId })
+      const { attachmentId, revision, changed, diagnostics } = yield* htmlRender
+        .publishThreadPage({
+          ...source,
+          threadId,
+          validateV2: true,
+          baseRevision: input.baseRevision,
+        })
         .pipe(Effect.mapError(toFailure));
       return {
         attachmentId,
-        message:
-          "The thread page is updated. Give the conclusion in chat; point to the page for the detail instead of repeating it.",
+        revision,
+        changed,
+        ...(diagnostics === undefined ? {} : { diagnostics }),
+        message: changed
+          ? "The thread page is updated. Give the conclusion in chat; point to the page for the detail instead of repeating it."
+          : "No changes detected; the thread page was left untouched.",
       };
     }),
   ),
@@ -200,19 +213,52 @@ const handlers = {
         ...(input.components ? { components: threadPageSnippets(input.components) } : {}),
       };
       if (html === undefined) {
+        const starterTemplate = input.template ?? "status";
         return {
-          message: "This thread has no page source yet. Write the page with html.",
-          ...authoring,
+          message:
+            "This thread has no page source yet. Write the page with html using the v2 starter.",
+          guide: threadPageGuide(input.components),
+          template: threadPageTemplates[starterTemplate],
+          ...(input.components ? { components: threadPageSnippets(input.components) } : {}),
         };
       }
+      const revision = HtmlRender.threadPageRevision(html);
+      const bytes = Buffer.byteLength(html);
       const reactions = yield* (yield* ThreadPageInteractions.ThreadPageInteractions)
         .state(threadId)
         .pipe(Effect.mapError(toFailure));
-      return reactions.items.length === 0 &&
+      const reactionField =
+        reactions.items.length === 0 &&
         reactions.patches.length === 0 &&
         reactions.remembered === undefined
-        ? { html, ...authoring }
-        : { html, reactions, ...authoring };
+          ? {}
+          : { reactions };
+      if (input.section !== undefined) {
+        const sectionHtml = extractThreadPageSection(html, input.section);
+        if (sectionHtml === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Section "${input.section}" was not found. Use view:"outline" to list available data-t3-section IDs.`,
+          });
+        }
+        return {
+          html: sectionHtml,
+          revision,
+          bytes: Buffer.byteLength(sectionHtml),
+          ...reactionField,
+          ...authoring,
+        };
+      }
+      if (input.view === "outline") {
+        return {
+          revision,
+          bytes,
+          sections: extractThreadPageOutline(html),
+          ...reactionField,
+          ...authoring,
+        };
+      }
+      return { html, revision, bytes, ...reactionField, ...authoring };
     }),
   ),
   thread_page_ack: McpToolAccess.actsAsCaller((input) =>

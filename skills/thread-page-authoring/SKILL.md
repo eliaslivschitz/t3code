@@ -1,64 +1,71 @@
 ---
 name: thread-page-authoring
-description: Create or maintain a persistent T3 Code thread page with thread_page_read and thread_page_update. Use when the user asks for a thread page or an existing page needs a meaningful update.
+description: Create or maintain a persistent T3 Code thread page (v2) with thread_page_read and thread_page_update. Use when the user asks for a thread page or an existing page needs a meaningful update.
 ---
 
 ## Decide what belongs on the page
 
-For an inline visual, use html_preview and html_render. Opening Overview or drafting an agent request does not authorize creating a page. For an existing page, update after a milestone, decision or changed requirement.
+For an inline one-off visual or chart, use `html_preview` and `html_render`. Opening Overview or drafting a prompt does not authorize creating a thread page. Keep an existing page current only after a real milestone, decision, or changed requirement — skip unchanged updates and prune stale rows.
 
-## Read once
+## Read first (full, outline, or section)
 
-Call thread_page_read. For a new page or redesign, include one template to get the built-in authoring guide and a complete starter.
+Always call `thread_page_read` before writing.
 
-- `{"template":"status"}` for a status matrix, decision, next steps and expandable evidence.
-- `{"template":"comparison"}` for before and target cards, a comparison table, a recommendation and evidence.
-- `{"template":"review"}` for a requirements matrix, dependency flow, decisions and evidence.
+- When **no page exists yet**, `thread_page_read` automatically returns the v2 authoring guide and the `status` starter (or pass `template` explicitly to pick another starter).
+- On **large existing pages**, use `{"view":"outline"}` to inspect `data-t3-section` ids and byte sizes, or `{"section":"<id>"}` to inspect one section before making targeted `edits`.
+- Save the returned `revision` and pass it as `baseRevision` on `thread_page_update` so concurrent edits are never silently overwritten.
+- Never rewrite an existing legacy `<!--t3-page:v1-->` or bespoke custom page unless the user explicitly asks for a redesign — apply targeted `edits` instead.
 
-The returned html is the existing source. The template is a separate example. A missing source means Overview is the default. A failed read calls for recovery before writing.
+## Pick one mode and one template
+
+Every new page MUST declare `<!--t3-page:v2-->` in `<head>`, explicit `lang` and `dir` on `<html>`, and `<main class="t3-page" data-mode="document|hub|app">`.
+
+| Mode       | Templates                                                  | When to use                                                                                                                                             |
+| ---------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `document` | `status`, `review`, `comparison`, `plan`, `debug`, `media` | Editorial briefing, status feed, review, comparison, rollout plan, root-cause debug, or media showcase (760px measure, calm spacing, scannable blocks). |
+| `hub`      | `hub`                                                      | Multi-thread control center, Q&A / research index, or searchable catalog (980px width, tabs, search, filter chips, show-more).                          |
+| `app`      | `app`                                                      | Working interactive tool, live sandbox, or calculator (1160px width, compact top bar, stage + control surface, zero filler prose).                      |
 
 ## Lead with a visual
 
-Every page is visual-first. The first screen states the outcome and shows one visual grounded in evidence. Pick it by the question the reader has.
+Every `document` and `hub` page is visual-first: the first screen leads with the outcome and one evidence-backed visual, then any decision or next action.
 
-| The reader asks                       | Component             | Needs                                              |
-| ------------------------------------- | --------------------- | -------------------------------------------------- |
-| What is done, failing or unchecked?   | `matrix`              | A named status, evidence and next check per row    |
-| Which option, and why?                | `table`, `comparison` | The same criteria for every option, with sources   |
-| What changed, and when?               | `timeline`            | Real dates                                         |
-| What depends on what?                 | `flow`                | Actual steps in order                              |
-| What must I notice or do?             | `callout`             | One heading and one action                         |
-| How much, right now?                  | `metrics`             | Verified values with unit and source               |
-| How do measured amounts compare?      | `bars`                | Verified values in one unit on one scale from zero |
-| How did a measurement move over time? | `chart`               | Verified data points, repeated in the data table   |
+| The reader asks                       | Component                           | Needs                                                         |
+| ------------------------------------- | ----------------------------------- | ------------------------------------------------------------- |
+| What is done, failing or unchecked?   | `matrix`                            | Named status, evidence, and next check per row                |
+| Which option, and why?                | `table`, `comparison`               | Same criteria for every option, with sources                  |
+| What changed, and when?               | `timeline`, `feed`                  | Real dates and concise plain-language summaries               |
+| What depends on what?                 | `flow`                              | Actual steps in order                                         |
+| What must I notice or do?             | `callout`, `decision`               | One heading, one action, and optional free text               |
+| How much, right now?                  | `metrics`                           | Verified values with unit and source                          |
+| How do measured amounts compare?      | `bars`                              | Verified values in one unit on one scale from zero            |
+| How did a measurement move over time? | `chart`                             | Verified points repeated in the data table                    |
+| Which threads or items match?         | `tabs`, `collection`, `thread-list` | Built-in progressive runtime (no custom JS needed)            |
+| Let me watch/listen or inspect media  | `media`, `gallery`                  | Local audio/video paths (auto-externalized to streaming URLs) |
 
-Never invent metrics or percentages, and label a proposed target as a target. Without numbers, show labeled states and next actions.
+Never invent metrics or percentages. Label proposed targets as targets. Without verified numbers, show labeled states and next actions.
 
-## Structured sections
+## Use built-in components and progressive runtime
 
-Request `{"components":["surface"]}` for a static A2UI v0.9.1 example. Place it inside the themed main alongside free HTML or snippets. Use plain HTML when shorter. Each block contains a single updateComponents message and an independent tree rooted at root (up to 128 unique nodes, one parent per child). Keep the exact script wrapper and JSON-escape less-than signs as `\u003c`. Use only literal text and the supported catalog. Card and Badge use shadcn-style HTML slots. Row wraps on phones. T3Steps and T3Evidence reuse page styling. No live bindings or actions.
+Request only the components you need in the same `thread_page_read` call (for example `{"template":"hub","components":["tabs","collection","thread-list","decision"]}`). T3 Code automatically injects the v2 stylesheet and — only when your page uses interactive attributes or `<audio>`/`<video>` — the small progressive runtime:
 
-## Mix components
+- **Tabs (`data-t3-tabs`)**: accessible RTL-aware tablists with arrow/Home/End keyboard navigation and automatic active-tab persistence across reloads.
+- **Search, filter chips & pagination (`data-t3-collection`)**: instant search (`data-t3-search`), OR/AND filter chips (`data-t3-filter`), live result counter (`data-t3-count`), reset button (`data-t3-reset`), and show-more (`data-t3-more`).
+- **Sortable tables (`table[data-t3-sortable]`)**: accessible `aria-sort` header buttons with numeric/text sorting.
+- **Coordinated media (`<audio>` / `<video>`)**: playing one player pauses the others. Point `<video>` / `<audio>` / `<source>` `src` at an authorized local file path (up to 50 MB); `thread_page_update` automatically stores it as a managed on-demand streaming asset (`t3-page-media://`) instead of bloating the HTML with base64.
+- **Decisions (`decision`)**: one `data-t3-item` per question with unique non-`page` IDs, clear whole-answer radio labels (never pre-checked), and a trailing `<textarea>` for free-text notes/alternatives. Always give a new question a new `data-t3-item` ID.
+- **A2UI (`surface`)**: available on explicit request for static A2UI v0.9.1 cards; prefer native v2 semantic HTML when shorter.
 
-Request only the pieces needed in the same read, for example `{"template":"status","components":["timeline","steps","flow"]}`. Use the returned HTML directly inside the template's main element. For custom documents include `<!--t3-page:v1-->` in head and wrap snippets in `<main class="t3-page">`. Preserve existing custom styles. Free HTML and inline SVG can sit between components.
+## Phone-first & Hebrew/RTL craft
 
-- Start with summary and one visual, then the decision. Keep one page heading.
-- Use decision to ask, one snippet per question. The reader's choice is saved on the page and reaches you in the words of its label, so write each label as a whole answer. Give a new question a new id: under an old id the reader sees their old choice.
-- In matrix and callout, data-tone takes success, warning, destructive or info. The visible words must carry the status without the color.
-- In metrics, keep the value and unit inside `<bdi dir="ltr">` and name the source on the card.
-- In bars, set `--scale` on the group to the scale maximum and `--value` on each fill to the raw number shown beside it. State the scale in the caption. `--series` takes `--chart-1` to `--chart-6`.
-- In chart, the starter line is empty. Compute its points from the values in the data table, write the title as the finding, and keep the table as the readable alternative.
-- Wide tables scroll inside `t3-table-wrap`. Keep the wrapper and its caption.
-- Use steps for verified, blocked and upcoming work. Keep status labels visible in text.
-- Show progress only for measured counts with a known positive total. Set both numeric attributes and the visible counts.
-- Put supporting checks and references in evidence. Translate labels, replace all placeholders and delete rows you have no evidence for.
+- Write short, plain headings in the reader's language (avoid raw filenames, commit hashes, or branch slugs in headings).
+- Use CSS theme tokens (`var(--t3-*)`); never hardcode `#fff`/`#000` page backgrounds, never use `vh`/`dvh`/`svh`/`lvh`, and never add continuously repainting animations.
+- Wrap technical identifiers, URLs, and numbers in `<bdi dir="ltr">`.
+- Keep all interactive targets >= 44px and inputs >= 16px so mobile Safari/Android never zoom awkwardly.
+- Tag major sections with `data-t3-section="<slug>"` so future updates can read or edit one section cleanly.
 
-## Compose
+## Verify and publish
 
-Read the user's requests in order, including later corrections. Reconcile them with actual results, linked Beads and remaining blockers. Explain uncertainty when the history is partial. Make the first screen useful to someone returning tomorrow. Cite the source of every measurement. Keep live inventories in Overview.
-
-Use the reader's language and set lang and dir explicitly for mixed scripts. Keep the template marker inside head to opt into theme styling. Mix sections freely within .t3-page or supply self-contained HTML. Escape quoted material. Keep commands out of the terminal menu unless deliberately intended for the user to run.
-
-## Verify and update
-
-Always preview new layouts with html_preview at 390px dark and 760px light. The outcome and its visual must be visible first, and the page must not scroll sideways. Check contrast, wrapping, RTL and keyboard navigation. Confirm that every graphic has a text or table alternative and every measurement has a source. Resolve missing assets, placeholder text and console errors. Publish with thread_page_update using html or path. For small changes use edits with unique oldText and newText. On mismatch reread and preserve concurrent changes. Report the conclusion and unresolved decisions in chat.
+1. Preview every new layout or major redesign with `html_preview` at **390px dark** and **760px light**. Confirm `overflowX === 0`, zero console errors, no missing images, crisp RTL wrapping, and the outcome + primary visual visible on the first screen.
+2. Publish with `thread_page_update` using `html` or `path` for a new/redesigned page, or targeted `edits` + `baseRevision` for incremental updates. Fix any validation errors or high-signal diagnostics reported back.
+3. Put the concise conclusion and open decisions in chat; keep the deep detail on the page.

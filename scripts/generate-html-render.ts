@@ -44,6 +44,8 @@ export const generateHtmlRender = Effect.fn("generateHtmlRender")(function* (che
           "nativeOpenImage.js",
           "selection.js",
           "threadPage.js",
+          "threadPageV2Styles.css",
+          "threadPageV2Runtime.js",
         ],
         outdir: "dist",
         write: false,

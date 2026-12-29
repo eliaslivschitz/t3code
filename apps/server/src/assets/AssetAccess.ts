@@ -85,13 +85,23 @@ const PROJECT_FAVICON_TOKEN_BUCKET_MS = 30 * 60 * 1000;
 const HTML_ATTACHMENT_TOKEN_BUCKET_MS = 30 * 60 * 1000;
 const PROJECT_FAVICON_VERSION_PREFIX = "v";
 const PROJECT_FAVICON_ICNS_MIN_SIZE = 96;
-const INLINE_VIDEO_MIME_TYPE_PATTERN = /^video\/[\w!#$&^.+-]+$/i;
+const INLINE_MEDIA_MIME_TYPE_PATTERN = /^(?:video|audio)\/[\w!#$&^.+-]+$/i;
 // Use server-assigned attachment extensions, never client MIME types.
 const INLINE_PREVIEW_MIME_TYPES: Record<string, string> = {
   svg: "image/svg+xml",
   pdf: "application/pdf",
   html: "text/html",
   htm: "text/html",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  webm: "video/webm",
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  opus: "audio/opus",
+  aac: "audio/aac",
+  flac: "audio/flac",
 };
 const inlinePreviewMimeTypeForExtension = (extension: string) =>
   INLINE_PREVIEW_MIME_TYPES[extension] ??
@@ -836,7 +846,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const extension = parseAttachmentFileExtension(input.resource.attachmentId);
       const isGenericFile = extension !== null;
       const videoMimeType = input.resource.mimeType?.split(";", 1)[0]?.trim() ?? "";
-      const isVideo = INLINE_VIDEO_MIME_TYPE_PATTERN.test(videoMimeType);
+      const isVideo = INLINE_MEDIA_MIME_TYPE_PATTERN.test(videoMimeType);
       const inlinePreviewMimeType =
         input.resource.disposition === "inline" && extension !== null
           ? inlinePreviewMimeTypeForExtension(extension)
@@ -1090,6 +1100,37 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     ...(fileRevision !== undefined ? { fileRevision } : {}),
     ...(mcpAppDocumentProof !== undefined ? { mcpAppDocumentProof } : {}),
   };
+});
+
+/** Signs an inline streaming URL for a managed thread-page media attachment. */
+export const issueThreadPageMediaUrl = Effect.fn("AssetAccess.issueThreadPageMediaUrl")(function* (
+  attachmentId: string,
+) {
+  const config = yield* ServerConfig.ServerConfig;
+  const path = yield* Path.Path;
+  const signer = yield* AssetSigner.AssetSigner;
+  const attachmentPath = resolveAttachmentPathById({
+    attachmentsDir: config.attachmentsDir,
+    attachmentId,
+  });
+  if (!attachmentPath) return undefined;
+  const extension = parseAttachmentFileExtension(attachmentId);
+  const mimeType = extension === null ? undefined : inlinePreviewMimeTypeForExtension(extension);
+  if (!mimeType || !INLINE_MEDIA_MIME_TYPE_PATTERN.test(mimeType)) return undefined;
+  const expiresAt = (yield* Clock.currentTimeMillis) + ASSET_TOKEN_TTL_MS;
+  const fileName = path.basename(attachmentPath);
+  const claims: AssetClaims = {
+    version: 1,
+    kind: "attachment",
+    attachmentId,
+    fileName,
+    mimeType,
+    expiresAt,
+  };
+  const encodedPayload = base64UrlEncode(encodeAssetClaims(claims));
+  const signature = yield* signer.sign(encodedPayload).pipe(Effect.orElseSucceed(() => undefined));
+  if (signature === undefined) return undefined;
+  return `${ASSET_ROUTE_PREFIX}/${encodedPayload}.${signature}/${encodeURIComponent(fileName)}`;
 });
 
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
