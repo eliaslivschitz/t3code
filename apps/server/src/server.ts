@@ -1439,7 +1439,7 @@ export const layerApplication = Layer.unwrap(
           return;
         }
         const releaseManagedTunnel = cloudLink.releaseManagedTunnelOnShutdown().pipe(
-          Effect.timeout("10 seconds"),
+          Effect.timeout("8 seconds"),
           Effect.tap((released) =>
             released ? Effect.logInfo("Released the managed tunnel on shutdown") : Effect.void,
           ),

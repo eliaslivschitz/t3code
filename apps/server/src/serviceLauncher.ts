@@ -58,7 +58,8 @@ const UPDATE_SELECTION_BUDGET_MS = UPDATE_REPLY_TIMEOUT_MS - 5_000;
  * and a missed window rolls back the database, so the next attempt would pay the same cost.
  */
 const PREPARED_TIMEOUT_MS = 30 * 60_000;
-const TERMINATE_GRACE_MS = 5_000;
+// Longer than the tunnel release in server.ts, so a stopping server also gets to close its database.
+const TERMINATE_GRACE_MS = 20_000;
 // Keep SQLite startup and journaling from turning a full filesystem into a restart loop.
 const MIN_SERVICE_START_FREE_BYTES = 64 * 1024 ** 2;
 const DISK_SPACE_RETRY_MS = 30_000;
