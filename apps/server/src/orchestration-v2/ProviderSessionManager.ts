@@ -745,6 +745,15 @@ export const layerWithOptions = (
         }
         return gortexCwd;
       });
+      const configuredToolsFor = (
+        threadId: ThreadId,
+        settings: ServerSettingsValue,
+        thread: OrchestrationV2AppThread,
+      ) =>
+        isStudioThread(threadId)
+          ? // Dedicated Studio threads strip heavy external MCPs & skills while keeping t3_studio + Continuity Memory.
+            agentTools([], [], resolveAgentTools(settings, null).disabledAgentMcpServers, true)
+          : resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId, cwd: string | null = null) {
           if (Option.isNone(serverSettings))
@@ -764,15 +773,7 @@ export const layerWithOptions = (
             const studioScoped = isStudioThread(threadId);
             const mcp = {
               mcpProject: mcpProjectFor(settings, thread),
-              // Dedicated Studio threads strip heavy external MCPs & skills while keeping t3_studio + Continuity Memory.
-              tools: studioScoped
-                ? agentTools(
-                    [],
-                    [],
-                    resolveAgentTools(settings, null).disabledAgentMcpServers,
-                    true,
-                  )
-                : resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+              tools: configuredToolsFor(threadId, settings, thread),
               projectId: thread.projectId,
               gortexCwd: yield* gortexCwdFor(thread, cwd),
             };
@@ -998,7 +999,7 @@ export const layerWithOptions = (
               Effect.orElseSucceed(() => undefined),
             );
             if (!mcpGatewayEnabled || settings === undefined) return session;
-            const configured = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+            const configured = configuredToolsFor(threadId, settings, thread);
             // Compare before shell expansion and OAuth routing so unchanged turns do neither.
             if (configured.fingerprint === fingerprint) return session;
             const tools = yield* withResolvedMcpTools(

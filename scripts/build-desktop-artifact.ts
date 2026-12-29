@@ -3764,11 +3764,13 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
     encodeJsonString(sidecarPackageJson),
     encodeStageWorkspaceConfig(sidecarWorkspaceConfig),
   ]);
+  yield* stageWindowsServerDist(
+    input.serverDistDir,
+    path.join(serverStageDir, "apps/server/dist"),
+    input.asarPath,
+  );
   yield* Effect.all(
     [
-      Effect.uninterruptible(
-        fs.copy(input.serverDistDir, path.join(serverStageDir, "apps/server/dist")),
-      ),
       fs.writeFileString(
         path.join(serverStageDir, "package.json"),
         `${sidecarPackageJsonString}\n`,
