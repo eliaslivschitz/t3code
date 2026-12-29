@@ -1,4 +1,4 @@
-import { assistantInbox, isAssistantInbox } from "@t3tools/shared/assistantInbox";
+import { assistantInbox } from "@t3tools/shared/assistantInbox";
 import { previousLiteThreadId } from "../connection/lite";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import { AssistantButton } from "../voice-input/AssistantButton";
@@ -1788,23 +1788,6 @@ function ThreadRouteContent(
               }
               onBack={
                 previousLite && navigation.canGoBack() ? () => navigation.goBack() : undefined
-              }
-              actions={
-                personalLite && isAssistantInbox(selectedThread)
-                  ? [
-                      {
-                        icon: "clock",
-                        accessibilityLabel: gt`History`,
-                        onPress: () =>
-                          navigation.dispatch(
-                            StackActions.push("Thread", {
-                              environmentId: selectedThread.environmentId,
-                              threadId: previousLiteThreadId,
-                            }),
-                          ),
-                      },
-                    ]
-                  : undefined
               }
               subtitle={delayedConnectionLabel}
               trailing={
