@@ -40,6 +40,11 @@ export {
   type QuickDictationSnapshot,
 } from "./quickDictation.ts";
 export {
+  createQuickDictationMagicController,
+  type QuickDictationMagicOverride,
+  type QuickDictationMagicState,
+} from "./quickDictationMagic.ts";
+export {
   VoiceInputController,
   resolveVoiceInputState,
   MICROPHONE_PERMISSION_ERROR,
