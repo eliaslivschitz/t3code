@@ -178,7 +178,11 @@ export class ProjectTopics extends Context.Service<
      * {@link MAX_SET_MOVES} times; with `projectId`, refuses one that is not in it instead.
      */
     readonly setThreadTopic: (
-      input: ThreadTopicSetInput & { readonly projectId?: ProjectId },
+      input: ThreadTopicSetInput & {
+        readonly projectId?: ProjectId;
+        /** When provided, only writes if the thread's current topic still matches. */
+        readonly expectedTopic?: string | null;
+      },
     ) => Effect.Effect<
       ThreadTopicSetResult,
       | ProjectTopicsThreadNotFoundError
@@ -686,7 +690,7 @@ const make = Effect.gen(function* () {
 
   const setThreadTopic: ProjectTopics["Service"]["setThreadTopic"] = Effect.fn(
     "ProjectTopics.setThreadTopic",
-  )(function* ({ threadId, topic, projectId: only }) {
+  )(function* ({ threadId, topic, projectId: only, expectedTopic }) {
     const name = topic === null ? null : yield* validName(topic);
     // Each attempt spells the topic as the thread's project does, under that project's lock;
     // the command refuses a thread that moved meanwhile, and the next attempt follows it.
@@ -706,23 +710,52 @@ const make = Effect.gen(function* () {
           cause: `The thread moved to another project ${MAX_SET_MOVES} times while its topic was set.`,
         });
       const at = projectId;
-      const { spelled, written } = yield* projectLocks.withLock(
+      const { spelled, written, currentTopic } = yield* projectLocks.withLock(
         at,
         Effect.gen(function* () {
           const spelled = name === null ? null : yield* existingSpelling(at, name);
           const [thread] = yield* readTopicTags({ threadId });
-          const written: Written =
-            thread === undefined
-              ? { landed: false, reason: "gone" }
-              : thread.projectId !== at
-                ? { landed: false, reason: "moved", projectId: thread.projectId }
-                : hasOnlyTopic(thread.tags, spelled)
-                  ? { landed: true }
-                  : yield* writeTopic(threadId, spelled, { projectId: at });
-          return { spelled, written };
+          if (thread === undefined) {
+            return {
+              spelled,
+              written: { landed: false, reason: "gone" } as Written,
+              currentTopic: null,
+            };
+          }
+          if (thread.projectId !== at) {
+            return {
+              spelled,
+              written: { landed: false, reason: "moved", projectId: thread.projectId } as Written,
+              currentTopic: thread.topic,
+            };
+          }
+          if (
+            expectedTopic !== undefined &&
+            (expectedTopic === null
+              ? thread.topic !== null
+              : thread.topic === null ||
+                threadTopicKey(thread.topic) !== threadTopicKey(expectedTopic))
+          ) {
+            return {
+              spelled,
+              written: { landed: false, reason: "changed" } as Written,
+              currentTopic: thread.topic,
+            };
+          }
+          const written: Written = hasOnlyTopic(thread.tags, spelled)
+            ? { landed: true }
+            : yield* writeTopic(threadId, spelled, {
+                projectId: at,
+                ...(expectedTopic === undefined ? {} : { topic: expectedTopic }),
+              });
+          return { spelled, written, currentTopic: thread.topic };
         }),
       );
       if (written.landed) return { topic: spelled };
+      if (written.reason === "changed") {
+        const [latest] = yield* readTopicTags({ threadId });
+        return { topic: latest?.topic ?? currentTopic };
+      }
       if (written.reason !== "moved")
         return yield* new ProjectTopicsThreadNotFoundError({ threadId });
       projectId = written.projectId;

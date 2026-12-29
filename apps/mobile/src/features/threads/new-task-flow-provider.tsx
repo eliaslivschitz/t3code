@@ -17,6 +17,10 @@ import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
+  isQuickDictationThread,
+  quickDictationRequestSnippet,
+} from "@t3tools/contracts/threadTags";
+import {
   type RuntimeMode,
   DEFAULT_PROVIDER_INTERACTION_MODE,
 } from "@t3tools/contracts/providerPolicy";
@@ -246,6 +250,8 @@ type NewTaskFlowContextValue = {
     metadata: TurnCommandMetadata,
     options?: {
       readonly currentCheckoutBranch?: string | null;
+      readonly tags?: ReadonlyArray<string>;
+      readonly requestSummary?: string;
     },
   ) => QueuedThreadMessage | null;
   readonly setPrompt: (value: string) => void;
@@ -1051,7 +1057,11 @@ export function NewTaskFlowProvider(
 
   const buildPendingTaskMessage = (
     metadata: TurnCommandMetadata,
-    options?: { readonly currentCheckoutBranch?: string | null },
+    options?: {
+      readonly currentCheckoutBranch?: string | null;
+      readonly tags?: ReadonlyArray<string>;
+      readonly requestSummary?: string;
+    },
   ): QueuedThreadMessage | null => {
     if (!selectedProject || !selectedProjectDraftKey) {
       return null;
@@ -1114,6 +1124,17 @@ export function NewTaskFlowProvider(
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
         ...(draft.group ? { group: draft.group } : {}),
+        ...(options?.tags?.length
+          ? { tags: options.tags }
+          : draft.tags?.length
+            ? { tags: draft.tags }
+            : {}),
+        ...(options?.requestSummary
+          ? { requestSummary: options.requestSummary }
+          : isQuickDictationThread(options?.tags ?? draft.tags) &&
+              quickDictationRequestSnippet(text, 140)
+            ? { requestSummary: quickDictationRequestSnippet(text, 140) }
+            : {}),
       },
       sourceDraftKey: selectedProjectDraftKey,
       createdAt: metadata.createdAt,

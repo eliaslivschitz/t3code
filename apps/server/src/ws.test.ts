@@ -5162,3 +5162,26 @@ it.effect("rejects agent source on the user Magic Composer WebSocket before asse
     assert.equal(error.message, "Agent proposals must be prepared by their calling thread.");
   }).pipe(Effect.scoped),
 );
+
+it("buildThreadLaunchInput forwards quick-dictation tags and requestSummary through the launch RPC", () => {
+  const result = Ws.buildThreadLaunchInput({
+    input: {
+      commandId: "cmd-launch-quick" as never,
+      creationSource: "mobile",
+      projectId: ProjectId.make("project:quick"),
+      title: "Seed title",
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "default",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      tags: ["source:quick-dictation" as never],
+      requestSummary: "להוסיף פיד הכתבות מהירות",
+    },
+    workspaceStrategy: { type: "root" },
+  });
+  assert.deepEqual(result.tags, ["source:quick-dictation"]);
+  assert.equal(result.requestSummary, "להוסיף פיד הכתבות מהירות");
+});

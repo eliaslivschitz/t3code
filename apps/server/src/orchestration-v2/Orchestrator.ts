@@ -984,6 +984,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.active.reorder":
     case "thread.tag.set":
     case "thread.topic.set":
+    case "thread.request-summary.set":
     case "thread.group.set":
     case "thread.tool-overrides.set":
     case "thread.visit":
@@ -5449,6 +5450,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { magicComposerOverride: initialMagicComposerOverride }),
       ...(group === undefined ? {} : { group }),
+      ...(command.tags?.length ? { tags: [...new Set(command.tags)] } : {}),
+      ...(command.requestSummary === undefined ? {} : { requestSummary: command.requestSummary }),
       ...(command.settingsThread === undefined ? {} : { settingsThread: command.settingsThread }),
       activeProviderThreadId: null,
       pullRequests:
@@ -5891,6 +5894,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.pin.reorder"
           | "thread.tag.set"
           | "thread.topic.set"
+          | "thread.request-summary.set"
           | "thread.group.set"
           | "thread.tool-overrides.set"
           | "thread.active.reorder"
@@ -6866,6 +6870,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.topic.set":
           return { ...thread, tags: withThreadTopic(thread.tags ?? [], command.topic) };
+        case "thread.request-summary.set":
+          return { ...thread, requestSummary: command.requestSummary };
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.
           const snoozeExpired =
@@ -7394,6 +7400,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.active-reordered" as const;
         case "thread.tag.set":
         case "thread.topic.set":
+        case "thread.request-summary.set":
           return "thread.tags-updated" as const;
         // Like a tag, a group is organization and not activity. Older clients decode this event.
         case "thread.group.set":
@@ -20568,6 +20575,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.active.reorder":
       case "thread.tag.set":
       case "thread.topic.set":
+      case "thread.request-summary.set":
       case "thread.group.set":
       case "thread.tool-overrides.set":
       case "thread.mark-unread":

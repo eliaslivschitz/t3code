@@ -82,6 +82,7 @@ import {
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadLaunchError,
+  type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PhoneBridgeError } from "@t3tools/contracts/phoneBridge";
@@ -3140,6 +3141,49 @@ export const layerAuthAccessWsRpc = (currentSessionId: AuthSessionId) =>
     }),
   );
 
+export function buildThreadLaunchInput(input: {
+  readonly input: OrchestrationV2ThreadLaunchInput;
+  readonly workspaceStrategy: ThreadLaunchService.ThreadLaunchWorkspaceStrategy;
+  readonly projectCheckStartedAt?: string | undefined;
+}): ThreadLaunchService.ThreadLaunchInput {
+  const { input: raw, workspaceStrategy, projectCheckStartedAt } = input;
+  return {
+    ...(projectCheckStartedAt && { projectCheckStartedAt }),
+    commandId: raw.commandId,
+    ...(raw.threadId === undefined ? {} : { threadId: raw.threadId }),
+    ...(raw.reuseExistingThread === undefined
+      ? {}
+      : { reuseExistingThread: raw.reuseExistingThread }),
+    projectId: raw.projectId,
+    title: raw.title,
+    ...(raw.generateTitle === undefined ? {} : { generateTitle: raw.generateTitle }),
+    modelSelection: raw.modelSelection,
+    runtimeMode: raw.runtimeMode,
+    interactionMode: raw.interactionMode,
+    workspaceStrategy,
+    ...(raw.group === undefined ? {} : { group: raw.group }),
+    ...(raw.tags?.length ? { tags: raw.tags } : {}),
+    ...(raw.requestSummary === undefined ? {} : { requestSummary: raw.requestSummary }),
+    ...(raw.settingsThread === undefined ? {} : { settingsThread: raw.settingsThread }),
+    ...(raw.initialMessage === undefined
+      ? {}
+      : {
+          initialMessage: {
+            ...(raw.initialMessage.messageId === undefined
+              ? {}
+              : { messageId: raw.initialMessage.messageId }),
+            text: raw.initialMessage.text,
+            attachments: raw.initialMessage.attachments,
+            ...(raw.initialMessage.context === undefined
+              ? {}
+              : { context: raw.initialMessage.context }),
+          },
+        }),
+    createdBy: "user",
+    creationSource: raw.creationSource ?? "web",
+  };
+}
+
 export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -4082,43 +4126,13 @@ const layerWsRpc = (
                         projectId: input.projectId,
                         workspaceStrategy,
                       });
-                      return yield* ThreadMessageIntake.launchThread({
-                        ...(projectCheckStartedAt && { projectCheckStartedAt }),
-                        commandId: input.commandId,
-                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                        ...(input.reuseExistingThread === undefined
-                          ? {}
-                          : { reuseExistingThread: input.reuseExistingThread }),
-                        projectId: input.projectId,
-                        title: input.title,
-                        ...(input.generateTitle === undefined
-                          ? {}
-                          : { generateTitle: input.generateTitle }),
-                        modelSelection: input.modelSelection,
-                        runtimeMode: input.runtimeMode,
-                        interactionMode: input.interactionMode,
-                        workspaceStrategy,
-                        ...(input.group === undefined ? {} : { group: input.group }),
-                        ...(input.settingsThread === undefined
-                          ? {}
-                          : { settingsThread: input.settingsThread }),
-                        ...(input.initialMessage === undefined
-                          ? {}
-                          : {
-                              initialMessage: {
-                                ...(input.initialMessage.messageId === undefined
-                                  ? {}
-                                  : { messageId: input.initialMessage.messageId }),
-                                text: input.initialMessage.text,
-                                attachments: input.initialMessage.attachments,
-                                ...(input.initialMessage.context === undefined
-                                  ? {}
-                                  : { context: input.initialMessage.context }),
-                              },
-                            }),
-                        createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
-                      });
+                      return yield* ThreadMessageIntake.launchThread(
+                        buildThreadLaunchInput({
+                          input,
+                          workspaceStrategy,
+                          projectCheckStartedAt,
+                        }),
+                      );
                     }).pipe(Effect.provide(intakeContext)),
                   )
                   .pipe(

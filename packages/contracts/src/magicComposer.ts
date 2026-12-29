@@ -884,6 +884,7 @@ const MagicComposerPreparedLaunchInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   creationSource: MagicComposerCreationSource,
+  entryPoint: Schema.optionalKey(MagicComposerEntryPoint),
 });
 
 export const MagicComposerPrepareNewInput = Schema.Struct({

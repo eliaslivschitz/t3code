@@ -8,11 +8,12 @@ export const NAVIGATION_TAB_ORDER = [
   "apps",
   "whatsapp",
   "beads",
+  "notifications",
 ] as const;
 /** Settings is the last button. Three sections beside it is what the bar was drawn for. */
 export const NAVIGATION_DOCK_CAPACITY = 3;
 /** Fixed workspace dock buttons shown beside New thread; other destinations live in Apps. */
-export const WORKSPACE_DOCK_TABS = ["threads", "apps"] as const;
+export const WORKSPACE_DOCK_TABS = ["threads", "notifications", "apps"] as const;
 export type WorkspaceDockTab = (typeof WORKSPACE_DOCK_TABS)[number];
 /** Built, but left out of the tab bar while workflows are a soft launch on web. */
 type UnlistedTab = "workflows";
@@ -22,7 +23,10 @@ export function selectedWorkspaceDockTab(
   selected: NavigationTab,
   settingsOpen: boolean,
 ): WorkspaceDockTab {
-  return !settingsOpen && selected === "threads" ? "threads" : "apps";
+  if (settingsOpen) return "apps";
+  if (selected === "threads") return "threads";
+  if (selected === "notifications") return "notifications";
+  return "apps";
 }
 
 const SHARED_SLOT_TABS = ["pullRequests", "issues"] as const;
@@ -63,6 +67,9 @@ export function navigationCustomizationAvailable(
 
 export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>> = {
   threads: msg({ context: "navigation tab, list of chat threads" })`Threads`,
+  notifications: msg({
+    context: "navigation tab, chronological feed of quick-dictation threads",
+  })`Notifications`,
   pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
   workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,

@@ -61,6 +61,8 @@ const QueuedThreadCreationSchema = Schema.Struct({
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
   group: Schema.optional(ThreadGroup),
+  tags: Schema.optional(Schema.Array(Schema.String)),
+  requestSummary: Schema.optional(Schema.String),
 });
 
 export const QueuedThreadMessageSchema = Schema.Struct({
@@ -102,6 +104,10 @@ export interface QueuedThreadCreation {
   readonly startsFromRepositoryDefaults?: boolean;
   /** The group the new thread joins, as the draft stored it. */
   readonly group?: ThreadGroup;
+  /** Optional initial tags attached atomically at thread creation. */
+  readonly tags?: ReadonlyArray<string>;
+  /** Optional initial 1-2 line request summary shown before server summary lands. */
+  readonly requestSummary?: string;
 }
 
 export interface QueuedThreadMessage {

@@ -178,9 +178,10 @@ describe("workspace apps menu", () => {
     ]);
     expect(isWorkspaceAppId("settings")).toBe(true);
     expect(isWorkspaceRouteApp("settings")).toBe(false);
-    expect(WORKSPACE_DOCK_TABS).toEqual(["threads", "apps"]);
+    expect(WORKSPACE_DOCK_TABS).toEqual(["threads", "notifications", "apps"]);
     expect(selectedWorkspaceDockTab("threads", false)).toBe("threads");
     expect(selectedWorkspaceDockTab("threads", true)).toBe("apps");
+    expect(selectedWorkspaceDockTab("notifications", false)).toBe("notifications");
     expect(selectedWorkspaceDockTab("usage", false)).toBe("apps");
     expect(selectedWorkspaceDockTab("whatsapp", false)).toBe("apps");
   });

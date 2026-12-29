@@ -2029,6 +2029,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           interactionMode: input.interactionMode,
           workspaceStrategy: input.workspaceStrategy,
           creationSource: input.creationSource,
+          ...(input.entryPoint === undefined ? {} : { entryPoint: input.entryPoint }),
           projectId: input.projectId,
           modelSelection: input.modelSelection,
           explicitEnvironment: true,

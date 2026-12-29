@@ -665,6 +665,7 @@ function stampRecoveryDraftProject(queuedMessage: QueuedThreadMessage, draftKey:
       createdAt: queuedMessage.createdAt,
     },
     ...(queuedMessage.creation.group ? { group: queuedMessage.creation.group } : {}),
+    ...(queuedMessage.creation.tags?.length ? { tags: [...queuedMessage.creation.tags] } : {}),
   });
 }
 
@@ -1338,6 +1339,8 @@ export function createThreadOutboxDelivery(): {
           ...(workspace.repositories === undefined
             ? {}
             : { worktreeRepositories: workspace.repositories }),
+          ...(creation.tags?.length ? { tags: creation.tags } : {}),
+          ...(creation.requestSummary ? { requestSummary: creation.requestSummary } : {}),
           ...(creation.group &&
           appAtomRegistry.get(
             serverEnvironment.threadGroupsEnabledAtom(queuedMessage.environmentId),

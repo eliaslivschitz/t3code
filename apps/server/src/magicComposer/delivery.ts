@@ -14,6 +14,7 @@ import {
   type MagicComposerDeliverInput,
   type MagicComposerDeliverResult,
   type MagicComposerDeliveryTaskResult,
+  type MagicComposerEntryPoint,
   type MagicComposerPreparedActionRef,
   type MagicComposerRouteTask,
 } from "@t3tools/contracts/magicComposer";
@@ -30,6 +31,10 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import {
+  QUICK_DICTATION_SOURCE_TAG,
+  quickDictationRequestSnippet,
+} from "@t3tools/contracts/threadTags";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- command ids need deterministic UUIDs before the intake call
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
@@ -676,6 +681,7 @@ export const makeDelivery = Effect.gen(function* () {
 
   const launchNew = Effect.fn("MagicComposerDelivery.launchNew")(function* (
     input: DeliveryTaskInput,
+    entryPoint: MagicComposerEntryPoint | undefined,
   ): Effect.fn.Return<DeliveryAttempt> {
     if (input.projectId === undefined || input.task.modelSelection === undefined) {
       return { status: "refused", reason: "model_unavailable" };
@@ -692,6 +698,12 @@ export const makeDelivery = Effect.gen(function* () {
         interactionMode: input.interactionMode,
         workspaceStrategy: input.workspaceStrategy,
         initialMessage: { messageId: input.messageId, text: input.text, attachments: [] },
+        ...(entryPoint === "quick-new-thread"
+          ? {
+              tags: [QUICK_DICTATION_SOURCE_TAG],
+              requestSummary: quickDictationRequestSnippet(input.text) || null,
+            }
+          : {}),
         ...creationFields(input),
       }),
     );
@@ -1514,7 +1526,13 @@ export const makeDelivery = Effect.gen(function* () {
       if (validation !== undefined) return { status: "refused", reason: validation };
     }
     if (task.task.destination._tag === "new") {
-      return yield* finishPrepared(task, caller, plan, "launch-started", launchNew(input));
+      return yield* finishPrepared(
+        task,
+        caller,
+        plan,
+        "launch-started",
+        launchNew(input, plan.input.intent?.entryPoint),
+      );
     }
     if (task.task.destination._tag === "fork" || task.task.destination._tag === "sideChat") {
       if (task.phase !== "fork-accepted" && task.phase !== "message-started") {

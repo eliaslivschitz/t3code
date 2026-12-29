@@ -28,7 +28,16 @@ describe("navigation tab order", () => {
   it("fills missing sections and drops removed placeholders, duplicates, and Settings", () => {
     expect(
       resolveNavigationTabOrder(["usage", "home", "inbox", "settings", "usage", null]),
-    ).toEqual(["usage", "threads", "pullRequests", "issues", "apps", "whatsapp", "beads"]);
+    ).toEqual([
+      "usage",
+      "threads",
+      "pullRequests",
+      "issues",
+      "apps",
+      "whatsapp",
+      "beads",
+      "notifications",
+    ]);
     expect(resolveNavigationTabOrder()).toEqual(NAVIGATION_TAB_ORDER);
   });
 
@@ -55,7 +64,12 @@ describe("navigation tab order", () => {
     // Pull requests and issues share a place, so the bar is always given one of them as hidden.
     const absent = ["issues"];
     expect(visibleNavigationTabs(undefined, absent)).toEqual(["threads", "pullRequests", "usage"]);
-    expect(overflowNavigationTabs(undefined, absent)).toEqual(["apps", "whatsapp", "beads"]);
+    expect(overflowNavigationTabs(undefined, absent)).toEqual([
+      "apps",
+      "whatsapp",
+      "beads",
+      "notifications",
+    ]);
     expect(selectedNavigationTab(undefined, "threads", true)).toBe("settings");
     expect(selectedNavigationTab(undefined, "whatsapp", false, absent)).toBe("settings");
     expect(selectedNavigationTab(undefined, "pullRequests", false, absent)).toBe("pullRequests");
@@ -79,6 +93,7 @@ describe("navigation tab order", () => {
       "pullRequests",
       "apps",
       "beads",
+      "notifications",
     ]);
   });
 
@@ -92,6 +107,7 @@ describe("navigation tab order", () => {
       "apps",
       "whatsapp",
       "beads",
+      "notifications",
     ]);
     expect(toggleNavigationTabVisibility(hidden, "usage")).toEqual([]);
     expect(visibleNavigationTabs(order, [], NAVIGATION_TAB_ORDER.length)).toEqual(order);
@@ -110,7 +126,7 @@ describe("navigation tab order", () => {
 
   it("offers Beads to a saved order from before it existed, and lets it move, hide, and reset", () => {
     const saved = ["usage", "threads", "pullRequests", "issues", "apps", "whatsapp"];
-    expect(resolveNavigationTabOrder(saved)).toEqual([...saved, "beads"]);
+    expect(resolveNavigationTabOrder(saved)).toEqual([...saved, "beads", "notifications"]);
     expect(enabledNavigationTabs(saved, ["issues"])).toContain("beads");
     expect(NAVIGATION_TAB_LABELS.beads).toBeDefined();
 

@@ -11,6 +11,7 @@ import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { UsageRouteScreen } from "../../usage/UsageRouteScreen";
 import { WorkflowsScreen } from "../../workflows/WorkflowsScreen";
 import { BeadsScreen } from "../../beads/BeadsScreen";
+import { QuickDictationFeedScreen } from "../../notifications/QuickDictationFeedScreen";
 
 import { WhatsAppScreen } from "../../whatsapp/WhatsAppScreen";
 
@@ -23,6 +24,8 @@ export function WorkspaceExtraTab(props: {
       <NativeStackScreenOptions options={{ headerSearchBarOptions: undefined }} />
       {props.tab === "apps" ? (
         <WorkspaceApps />
+      ) : props.tab === "notifications" ? (
+        <QuickDictationFeedScreen />
       ) : props.tab === "whatsapp" ? (
         <WhatsAppScreen />
       ) : props.tab === "workflows" ? (

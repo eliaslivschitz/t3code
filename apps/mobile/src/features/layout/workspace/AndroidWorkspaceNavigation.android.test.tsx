@@ -125,6 +125,10 @@ vi.mock("@react-navigation/native", () => ({
   }),
 }));
 
+vi.mock("../../notifications/useQuickDictationFeed", () => ({
+  useQuickDictationUnreadCount: () => 0,
+}));
+
 vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({
     scale: 1,
@@ -285,9 +289,9 @@ function findMenuItem(container: HTMLElement, label: string) {
 }
 
 describe("AndroidWorkspaceNavigation Apps floating menu", () => {
-  it("shows only Chats and Apps in the dock and keeps full control height in narrow split panes", () => {
-    mountFloatingDock(240);
-    expect(mocks.lastNativeNavProps?.tabs).toEqual(["threads", "apps"]);
+  it("shows Chats, Notifications and Apps in the dock and keeps full control height in narrow split panes", () => {
+    mountFloatingDock(280);
+    expect(mocks.lastNativeNavProps?.tabs).toEqual(["threads", "notifications", "apps"]);
     expect(mocks.lastNativeNavProps?.selectedTab).toBe("threads");
     // 56dp height + 2 * 8dp shadow inset = 72dp, matching compact portrait without shrinking.
     expect(mocks.lastNativeNavProps?.style?.height).toBe(72);

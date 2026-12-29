@@ -16,6 +16,10 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import {
+  QUICK_DICTATION_SOURCE_TAG,
+  quickDictationRequestSnippet,
+} from "@t3tools/contracts/threadTags";
 import Constants from "expo-constants";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -544,7 +548,15 @@ async function deliver(delivery: QuickDictationDelivery) {
     ? formatProjectAssistantMessage(draft.text.trim(), delivery.sourceThread, targetThreadId)
     : draft.text.trim();
   const message = ready
-    ? ready.buildPendingTaskMessage({ ...ids, threadId: delivery.threadId, createdAt })
+    ? ready.buildPendingTaskMessage(
+        { ...ids, threadId: delivery.threadId, createdAt },
+        {
+          tags: [QUICK_DICTATION_SOURCE_TAG],
+          ...(quickDictationRequestSnippet(draft.text, 140)
+            ? { requestSummary: quickDictationRequestSnippet(draft.text, 140) }
+            : {}),
+        },
+      )
     : {
         ...ids,
         environmentId,
@@ -686,7 +698,7 @@ export const quickDictation: QuickDictation = createQuickDictation({
   }),
   openDraft: ({ kind, environmentId, projectId, threadId }) =>
     kind === "new-thread"
-      ? createNewTaskDraft({ environmentId, projectId })
+      ? createNewTaskDraft({ environmentId, projectId }, undefined, [QUICK_DICTATION_SOURCE_TAG])
       : `${scopedThreadKey(environmentId, threadId)}:quick:${uuidv4()}`,
   hasContent: ({ ownerKey }) => {
     const { text, attachments } = getComposerDraftSnapshot(ownerKey);

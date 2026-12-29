@@ -19,6 +19,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
+import { QUICK_DICTATION_SOURCE_TAG } from "@t3tools/contracts/threadTags";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CameraTakes from "../cameraTakes/CameraTakes.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -114,6 +115,7 @@ function createThread(input: {
   readonly command: string;
   readonly thread: string;
   readonly worktreePath?: string;
+  readonly tags?: ReadonlyArray<string>;
 }) {
   return Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
@@ -129,6 +131,7 @@ function createThread(input: {
       interactionMode: "default",
       branch: null,
       worktreePath: input.worktreePath ?? null,
+      ...(input.tags?.length ? { tags: input.tags as never } : {}),
       createdBy: "user",
       creationSource: "web",
     });
@@ -672,6 +675,97 @@ describe("ThreadTitleRegenerationService", () => {
         yield* Fiber.interrupt(fiber);
 
         assert.isNotOk(projection.thread.titleRegeneration);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect(
+    "sets quick-dictation requestSummary and single-thread topic after title completion without tagging unrelated threads",
+    () =>
+      Effect.gen(function* () {
+        let callIndex = 0;
+        const harness = makeHarness({
+          generateTitle: () => {
+            callIndex += 1;
+            if (callIndex === 1) return Effect.succeed({ title: "Quick dictation feed" });
+            if (callIndex === 2)
+              return Effect.succeed({ title: "Add a chronological feed for voice dictations" });
+            return Effect.succeed({ title: "Mobile" });
+          },
+        });
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const unrelatedId = yield* createThread({
+            command: "command:quick:unrelated:create",
+            thread: "thread:quick:unrelated",
+          });
+          const threadId = yield* createThread({
+            command: "command:quick:create",
+            thread: "thread:quick:1",
+            tags: [QUICK_DICTATION_SOURCE_TAG],
+          });
+          yield* dispatchUserMessage({
+            command: "command:quick:message",
+            threadId,
+            text: "Please add a chronological feed for voice dictations",
+          });
+          const requestId = yield* armRegeneration({ command: "command:quick:title", threadId });
+          const messageId = MessageId.make("command:quick:message:message");
+
+          yield* service.execute({ threadId, requestId, kind: { type: "initial", messageId } });
+
+          const { thread } = yield* threads.getThreadProjection(threadId);
+          const { thread: unrelated } = yield* threads.getThreadProjection(unrelatedId);
+          assert.equal(thread.title, "Quick dictation feed");
+          assert.equal(thread.requestSummary, "Add a chronological feed for voice dictations");
+          assert.include(thread.tags ?? [], QUICK_DICTATION_SOURCE_TAG);
+          assert.include(thread.tags ?? [], "topic:Mobile");
+          assert.deepEqual(unrelated.tags ?? [], []);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect("keeps a completed initial title when quick-dictation summary generation hangs", () =>
+    Effect.gen(function* () {
+      let callIndex = 0;
+      const harness = makeHarness({
+        generateTitle: () => {
+          callIndex += 1;
+          if (callIndex === 1) return Effect.succeed({ title: "Finished title" });
+          return Effect.sleep("180 seconds").pipe(
+            Effect.andThen(Effect.succeed({ declined: true as const, title: "" })),
+          );
+        },
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:quick-hang:create",
+          thread: "thread:quick-hang:1",
+          tags: [QUICK_DICTATION_SOURCE_TAG],
+        });
+        yield* dispatchUserMessage({
+          command: "command:quick-hang:message",
+          threadId,
+          text: "Add a chronological feed for voice dictations",
+        });
+        const requestId = yield* armRegeneration({
+          command: "command:quick-hang:title",
+          threadId,
+        });
+        const messageId = MessageId.make("command:quick-hang:message:message");
+
+        const fiber = yield* Effect.forkChild(
+          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+        );
+        yield* TestClock.adjust("1 minute");
+        const { thread } = yield* threads.getThreadProjection(threadId);
+        yield* Fiber.interrupt(fiber);
+
+        assert.equal(thread.title, "Finished title");
+        assert.equal(thread.requestSummary, "Add a chronological feed for voice dictations");
       }).pipe(Effect.provide(harness.layer));
     }),
   );

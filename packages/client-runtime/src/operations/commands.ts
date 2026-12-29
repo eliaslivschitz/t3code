@@ -42,6 +42,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ThreadTag } from "@t3tools/contracts/threadTags";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -212,6 +213,10 @@ interface StartThreadBootstrap {
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
+    /** Optional initial tags applied atomically when the new thread is created. */
+    readonly tags?: ReadonlyArray<ThreadTag>;
+    /** Optional initial 1-2 line summary of the user's request. */
+    readonly requestSummary?: string | null;
     /** Starts the new thread under Settings. */
     readonly settingsThread?: SettingsThread;
   };
@@ -1126,6 +1131,10 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
+      ...(bootstrap?.tags?.length ? { tags: bootstrap.tags } : {}),
+      ...(bootstrap?.requestSummary === undefined
+        ? {}
+        : { requestSummary: bootstrap.requestSummary }),
       ...(bootstrap?.settingsThread === undefined
         ? {}
         : { settingsThread: bootstrap.settingsThread }),

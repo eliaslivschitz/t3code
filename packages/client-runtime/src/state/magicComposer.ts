@@ -5,6 +5,7 @@ import {
   type MagicComposerAssessResult,
   type MagicComposerAssessTarget,
   type MagicComposerCreationSource,
+  type MagicComposerEntryPoint,
   type MagicComposerCandidateResult,
   type MagicComposerCandidateInput,
   type MagicComposerDeliverInput,
@@ -534,6 +535,7 @@ export type MagicComposerFinalSendOutcome =
         readonly interactionMode?: ProviderInteractionMode;
         readonly workspaceStrategy?: OrchestrationV2ThreadLaunchWorkspaceStrategy;
         readonly creationSource?: MagicComposerCreationSource;
+        readonly entryPoint?: MagicComposerEntryPoint;
         readonly explicitProject?: boolean;
         readonly explicitModel?: boolean;
         readonly explicitEffort?: boolean;
@@ -582,7 +584,7 @@ export interface MagicComposerFinalSendInput<E = unknown> {
   readonly source: "user" | "agent";
   readonly hasAttachments?: boolean;
   readonly requestKind?: NonNullable<MagicComposerAssessInput["intent"]>["requestKind"];
-  readonly entryPoint?: NonNullable<MagicComposerAssessInput["intent"]>["entryPoint"];
+  readonly entryPoint?: MagicComposerEntryPoint;
   readonly guest?: boolean;
   readonly unsupportedTarget?: boolean;
   readonly projectId?: ProjectId;
@@ -880,6 +882,7 @@ export function createMagicComposerDeliveryController() {
             interactionMode: launch.interactionMode,
             workspaceStrategy: launch.workspaceStrategy,
             creationSource: launch.creationSource,
+            ...(launch.entryPoint ? { entryPoint: launch.entryPoint } : {}),
           });
           if (
             !input.isCurrent() ||
@@ -1566,6 +1569,7 @@ export function createMagicComposerFinalSendController(): MagicComposerFinalSend
           ...(input.interactionMode ? { interactionMode: input.interactionMode } : {}),
           ...(input.workspaceStrategy ? { workspaceStrategy: input.workspaceStrategy } : {}),
           ...(input.creationSource ? { creationSource: input.creationSource } : {}),
+          ...(input.entryPoint ? { entryPoint: input.entryPoint } : {}),
           ...(input.explicitProject !== undefined
             ? { explicitProject: input.explicitProject }
             : {}),

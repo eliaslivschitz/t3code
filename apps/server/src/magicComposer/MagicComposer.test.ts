@@ -17,6 +17,7 @@ import type {
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { QUICK_DICTATION_SOURCE_TAG } from "@t3tools/contracts/threadTags";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -165,6 +166,8 @@ function makeTestLayer(options: {
   readonly write?: (prompt: string) => string | undefined;
   readonly recalls?: { count: number };
   readonly capture?: { dispatched: string[]; beads: Array<Record<string, unknown>> };
+  /** Every launch a delivery asked for. The stub still fails each one. */
+  readonly launched?: Array<ThreadLaunchService.ThreadLaunchInput>;
   readonly historyFiles?: Map<string, string>;
   readonly historyStateDir?: string;
   readonly policy?: ManagedPolicyDocument;
@@ -318,15 +321,17 @@ function makeTestLayer(options: {
         getProjectByCommandId: () => Effect.succeedNone,
       } as unknown as CommandReceiptStore.CommandReceiptStoreV2["Service"]),
       Layer.succeed(ThreadLaunchService.ThreadLaunchService, {
-        launch: (input: { readonly commandId: string; readonly projectId: string }) =>
-          Effect.fail(
+        launch: (input: ThreadLaunchService.ThreadLaunchInput) => {
+          options.launched?.push(input);
+          return Effect.fail(
             new ThreadLaunchService.ThreadLaunchError({
               operation: "create-thread",
-              commandId: input.commandId as never,
-              projectId: input.projectId as never,
+              commandId: input.commandId,
+              projectId: input.projectId,
               cause: "Magic Composer tests do not launch threads",
             }),
-          ),
+          );
+        },
         checkWorktreeBase: () => Effect.void,
         isNonGitProject: () => Effect.succeed(false),
       } as unknown as ThreadLaunchService.ThreadLaunchService["Service"]),
@@ -1769,6 +1774,49 @@ it.effect("requires confirmation, then commits the exact text and records a Bead
       }),
     ),
   );
+});
+
+it.effect("marks a thread routed from a quick dictation, and no other", () => {
+  const launched: Array<ThreadLaunchService.ThreadLaunchInput> = [];
+  const caller = callerFor("session-quick");
+  const send = Effect.fnUntraced(function* (entryPoint?: "quick-new-thread") {
+    const composer = yield* MagicComposer.MagicComposer;
+    const assessed = yield* composer.assess(
+      {
+        text: "Fix the badge\n on the phone",
+        target: { kind: "new", projectId: CLINIC },
+        intent: {
+          actionId: `quick-${entryPoint ?? "none"}` as NonNullable<
+            MagicComposerAssessInput["intent"]
+          >["actionId"],
+          revision: 1,
+          environmentId: ENV,
+          source: "user",
+          ...(entryPoint ? { entryPoint } : {}),
+        },
+      },
+      caller,
+    );
+    assert.ok(assessed.prepared);
+    const delivery = {
+      reference: assessed.prepared,
+      taskIds: assessed.tasks!.map((task) => task.id),
+      confirmed: true,
+    } as const;
+    yield* composer.deliver({ operation: "validate", ...delivery }, caller);
+    yield* composer.deliver({ operation: "commit", ...delivery }, caller);
+  });
+  return Effect.gen(function* () {
+    yield* send("quick-new-thread");
+    yield* send();
+    assert.deepStrictEqual(
+      launched.map(({ tags, requestSummary }) => ({ tags, requestSummary })),
+      [
+        { tags: [QUICK_DICTATION_SOURCE_TAG], requestSummary: "Fix the badge on the phone" },
+        { tags: undefined, requestSummary: undefined },
+      ],
+    );
+  }).pipe(Effect.provide(makeTestLayer({ answer: answerEvery(`new:${T3}`), launched })));
 });
 
 it.effect("blocks a forbidden destination from the engine and from the agent", () => {

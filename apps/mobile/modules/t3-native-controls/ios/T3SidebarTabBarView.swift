@@ -48,6 +48,9 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   var tabLabels: [String: String] = [:] {
     didSet { itemsByTab.forEach { tab, item in item.accessibilityLabel = tabLabels[tab] } }
   }
+  var badgeCounts: [String: Int] = [:] {
+    didSet { updateBadges() }
+  }
   var selectedColor: UIColor = .systemBlue { didSet { tabBar.tintColor = selectedColor } }
   var compact = false {
     didSet {
@@ -127,7 +130,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     let iconBundle = Bundle(for: Self.self).url(forResource: "T3NativeControlIcons", withExtension: "bundle").flatMap(Bundle.init(url:))
     let pullRequestIcon = UIImage(named: "pull-request", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let labels = [
-      "threads": "Chats", "pullRequests": "PRs", "issues": "Issues",
+      "threads": "Chats", "notifications": "Notifications", "pullRequests": "PRs", "issues": "Issues",
       "workflows": "Workflows", "apps": "Apps", "whatsapp": "WhatsApp", "usage": "Usage",
       "beads": "Beads",
       "settings": "Settings",
@@ -135,6 +138,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     let issueIcon = UIImage(named: "issue", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let symbols = [
       "threads": "text.bubble",
+      "notifications": "bell.badge",
       "workflows": "point.3.connected.trianglepath.dotted",
       "apps": "square.grid.2x2", "usage": "chart.bar.xaxis", "beads": "circle.inset.filled",
       "settings": "gearshape",
@@ -150,7 +154,15 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
       let item = UITabBarItem(title: nil, image: tabIcon(icon), tag: 0)
       item.accessibilityIdentifier = "workspace-tab-\(tab)"
       if tab == "threads" { item.selectedImage = tabIcon(UIImage(systemName: "text.bubble.fill")) }
+      if tab == "notifications" { item.selectedImage = tabIcon(UIImage(systemName: "bell.badge.fill")) }
       itemsByTab[tab] = item
+    }
+  }
+
+  private func updateBadges() {
+    for (tab, item) in itemsByTab {
+      let count = badgeCounts[tab] ?? 0
+      item.badgeValue = count > 0 ? (count > 99 ? "99+" : String(count)) : nil
     }
   }
 
@@ -160,6 +172,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
       item.tag = index
       return item
     }
+    updateBadges()
     updateSelection()
   }
 

@@ -752,6 +752,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  /** Short 1-2 line summary of the user's original request (used by the quick-dictation feed). */
+  requestSummary: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
@@ -2994,6 +2996,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  /** Short 1-2 line summary of the user's original request (used by the quick-dictation feed). */
+  requestSummary: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
@@ -3106,6 +3110,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   activeOrderKey: OrchestrationV2ThreadShell.fields.activeOrderKey,
   activeOrderAt: OrchestrationV2ThreadShell.fields.activeOrderAt,
   tags: OrchestrationV2ThreadShell.fields.tags,
+  requestSummary: OrchestrationV2ThreadShell.fields.requestSummary,
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   magicComposerOverride: OrchestrationV2ThreadShell.fields.magicComposerOverride,
@@ -3834,6 +3839,10 @@ export const OrchestrationV2Command = Schema.Union([
     ),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
+    /** Optional initial tags applied atomically at thread creation (e.g., source:quick-dictation). */
+    tags: Schema.optional(Schema.Array(ThreadTag)),
+    /** Optional initial 1-2 line summary of the user's request. */
+    requestSummary: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     settingsThread: Schema.optional(SettingsThread),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
@@ -4469,6 +4478,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     expectedProjectId: ProjectId,
     expectedTopic: Schema.optional(Schema.NullOr(ThreadTopic)),
   }),
+  /** Sets the short 1-2 line request summary shown in the quick-dictation feed without touching `title`. */
+  Schema.Struct({
+    type: Schema.Literal("thread.request-summary.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    requestSummary: Schema.NullOr(TrimmedNonEmptyString),
+  }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({
     type: Schema.Literal("thread.project.adopt-folder"),
@@ -4880,6 +4896,10 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  /** Optional initial tags applied atomically on a new thread (ignored when reusing an existing thread). */
+  tags: Schema.optional(Schema.Array(ThreadTag)),
+  /** Optional initial 1-2 line summary of the user's request (ignored when reusing an existing thread). */
+  requestSummary: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** Starts a new thread under Settings. Ignored for an existing thread. */
   settingsThread: Schema.optional(SettingsThread),
   initialMessage: Schema.optional(

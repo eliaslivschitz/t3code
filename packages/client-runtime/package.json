@@ -205,6 +205,7 @@
     "./state/subagent-display": "./src/state/subagentDisplay.ts",
     "./state/subagentRuntime": "./src/state/subagentRuntime.ts",
     "./state/thread-sort": "./src/state/threadSort.ts",
+    "./state/quick-dictation-feed": "./src/state/quickDictationFeed.ts",
     "./state/thread-inbox": "./src/state/threadInbox.ts",
     "./state/workspace": "./src/state/workspace.ts",
     "./icon-search": "./src/iconSearch.ts",

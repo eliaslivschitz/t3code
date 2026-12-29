@@ -3,6 +3,8 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { ThreadTag } from "@t3tools/contracts/threadTags";
+import * as Schema from "effect/Schema";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   deriveThreadTitleSeed,
@@ -37,6 +39,10 @@ export interface ProjectThreadStartTurnSpec {
   readonly worktreeRepositories?: ReadonlyArray<string>;
   /** The group the new thread starts in. */
   readonly group?: ThreadGroup;
+  /** Optional initial tags attached atomically when creating the thread. */
+  readonly tags?: ReadonlyArray<string>;
+  /** Optional initial 1-2 line request summary shown before server summary lands. */
+  readonly requestSummary?: string;
 }
 
 export function buildProjectThreadStartTurnInput(
@@ -78,6 +84,8 @@ export function buildProjectThreadStartTurnInput(
         worktreePath: isWorktree ? null : spec.worktreePath,
         createdAt: spec.createdAt,
         ...(spec.group ? { group: spec.group } : {}),
+        ...(spec.tags?.length ? { tags: spec.tags.filter(Schema.is(ThreadTag)) } : {}),
+        ...(spec.requestSummary ? { requestSummary: spec.requestSummary } : {}),
       },
       ...(isWorktree
         ? {

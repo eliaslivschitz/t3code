@@ -30,6 +30,7 @@ import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { WorkspaceTabDock } from "./WorkspaceTabDock";
 import { openStudio } from "../../studio/openStudio";
+import { useQuickDictationUnreadCount } from "../../notifications/useQuickDictationFeed";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { WorkspaceAppsMenu } from "./WorkspaceAppsMenu";
@@ -42,7 +43,7 @@ import {
 } from "./workspace-apps-menu";
 
 const IOS_TAB_BAR_HEIGHT = 49;
-const NATIVE_DOCK_SLOTS = ["first", "settings"] as const;
+const NATIVE_DOCK_SLOTS = ["first", "notifications", "settings"] as const;
 
 /** Retain each native controller tree; removing its root can leave RNS's stack empty. */
 function RetainedWorkspaceTab(props: {
@@ -168,6 +169,7 @@ export function WorkspaceNativeTabs(props: {
   const window = useWindowDimensions();
   const workspace = useWorkspaceTabs()!;
   const selectTab = useSelectWorkspaceTab();
+  const notificationsUnread = useQuickDictationUnreadCount();
   const appsMenu = useWorkspaceAppsMenuAnchor();
   const [provenance, setProvenance] = useState(0);
   const systemTabBar = useSystemWorkspaceTabBar();
@@ -185,7 +187,11 @@ export function WorkspaceNativeTabs(props: {
   const { colors } = useControlTheme();
   const selectedTab = workspace.state.selectedTab;
   const selectedScreenKey =
-    !workspace.settingsOpen && selectedTab === "threads" ? "first" : "settings";
+    !workspace.settingsOpen && selectedTab === "threads"
+      ? "first"
+      : !workspace.settingsOpen && selectedTab === "notifications"
+        ? "notifications"
+        : "settings";
   // A slot renders its body the first time it's selected. Until it has, UIKit keeps the last
   // tab's snapshot over it, so the switch never shows a half-built tab.
   const [mountedSlots, setMountedSlots] = useState<ReadonlySet<string>>(() => new Set());
@@ -265,36 +271,61 @@ export function WorkspaceNativeTabs(props: {
               );
               return;
             }
+            if (nativeEvent.selectedScreenKey === "notifications") {
+              if (appsMenu.anchor !== null) appsMenu.close();
+              selectTab("notifications");
+              return;
+            }
             if (appsMenu.anchor !== null) appsMenu.close();
             selectTab("threads");
           }}
         >
           {NATIVE_DOCK_SLOTS.map((slot) => {
             const appsSlot = slot === "settings";
-            const tab: NavigationTab = appsSlot
-              ? selectedTab === "threads"
-                ? "whatsapp"
-                : selectedTab
-              : "threads";
+            const notificationsSlot = slot === "notifications";
+            const tab: NavigationTab = notificationsSlot
+              ? "notifications"
+              : appsSlot
+                ? selectedTab === "threads" || selectedTab === "notifications"
+                  ? "whatsapp"
+                  : selectedTab
+                : "threads";
             return (
               <Tabs.Screen
                 // Stable slot controllers keep UIKit's stacks attached across destination switches.
                 key={slot}
                 screenKey={slot}
                 title=""
+                badgeValue={
+                  notificationsSlot && notificationsUnread > 0
+                    ? notificationsUnread > 99
+                      ? "99+"
+                      : String(notificationsUnread)
+                    : undefined
+                }
                 tabBarItemAccessibilityLabel={
-                  appsSlot ? m(WORKSPACE_TAB_LABELS.apps) : m(WORKSPACE_TAB_LABELS.threads)
+                  notificationsSlot
+                    ? m(WORKSPACE_TAB_LABELS.notifications)
+                    : appsSlot
+                      ? m(WORKSPACE_TAB_LABELS.apps)
+                      : m(WORKSPACE_TAB_LABELS.threads)
                 }
                 ios={{
                   prewarmRequest: prewarmRequests.get(slot) ?? 0,
                   contentReady: mountedSlots.has(slot),
                   icon: {
                     type: "sfSymbol",
-                    name: appsSlot ? NAVIGATION_TAB_ICONS.apps : NAVIGATION_TAB_ICONS.threads,
+                    name: notificationsSlot
+                      ? NAVIGATION_TAB_ICONS.notifications
+                      : appsSlot
+                        ? NAVIGATION_TAB_ICONS.apps
+                        : NAVIGATION_TAB_ICONS.threads,
                   },
-                  selectedIcon: !appsSlot
-                    ? { type: "sfSymbol", name: "text.bubble.fill" }
-                    : undefined,
+                  selectedIcon: notificationsSlot
+                    ? { type: "sfSymbol", name: "bell.badge.fill" }
+                    : !appsSlot
+                      ? { type: "sfSymbol", name: "text.bubble.fill" }
+                      : undefined,
                   overrideScrollViewContentInsetAdjustmentBehavior: false,
                 }}
               >

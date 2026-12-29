@@ -551,6 +551,8 @@ export interface ComposerDraft {
   readonly project?: ComposerDraftProject;
   /** A new task started from a group heading: its thread joins this group. */
   readonly group?: ThreadGroup;
+  /** Initial tags carried from quick dictation through draft review until send. */
+  readonly tags?: ReadonlyArray<string>;
 }
 
 export interface ComposerDraftProject {
@@ -594,6 +596,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "workspaceSelection"
   | "project"
   | "group"
+  | "tags"
 >;
 
 const ComposerDraftWorkspaceSelectionSchema = Schema.Struct({
@@ -630,6 +633,7 @@ const ComposerDraftSchema = Schema.Struct({
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
   group: Schema.optional(ThreadGroupSchema),
+  tags: Schema.optional(Schema.Array(Schema.String)),
 });
 
 const decodeComposerDraft = Schema.decodeUnknownOption(ComposerDraftSchema);
@@ -2343,6 +2347,7 @@ export function removeComposerDraftsForEnvironment(
 export function createNewTaskDraft(
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
   group?: ThreadGroup,
+  tags?: ReadonlyArray<string>,
 ): string {
   const draftKey = newTaskDraftKey(newDraftId());
   const stamp: ComposerDraftProject = {
@@ -2352,7 +2357,12 @@ export function createNewTaskDraft(
   };
   updateComposerDrafts((current) => ({
     ...current,
-    [draftKey]: { ...EMPTY_DRAFT, project: stamp, ...(group ? { group } : {}) },
+    [draftKey]: {
+      ...EMPTY_DRAFT,
+      project: stamp,
+      ...(group ? { group } : {}),
+      ...(tags?.length ? { tags: [...tags] } : {}),
+    },
   }));
   return draftKey;
 }

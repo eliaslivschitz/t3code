@@ -10,7 +10,7 @@ export type WorkspaceTab = NavigationTab;
 export type WorkspaceSearchTab = WorkspaceTab | "settings";
 export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
-const PAGE_TABS = ["usage", "workflows", "whatsapp", "apps", "beads"] as const;
+const PAGE_TABS = ["notifications", "usage", "workflows", "whatsapp", "apps", "beads"] as const;
 export type WorkspacePageTab = (typeof PAGE_TABS)[number];
 
 /** Tabs that are one page, without their own search or a detail column. */
@@ -64,6 +64,7 @@ export function initialWorkspaceTabsState(
     whatsAppConversationOpen: false,
     tabs: {
       threads: emptyTab(),
+      notifications: emptyTab(),
       pullRequests: emptyTab(),
       issues: emptyTab(),
       workflows: emptyTab(),

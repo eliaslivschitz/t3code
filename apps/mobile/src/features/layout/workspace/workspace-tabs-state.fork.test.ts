@@ -76,6 +76,7 @@ describe("workspace root navigation", () => {
       "apps",
       "whatsapp",
       "beads",
+      "notifications",
     ]);
     expect(resolveWorkspaceTabOrder(["home", "usage", "issues", "threads"])).toEqual([
       "usage",
@@ -85,6 +86,7 @@ describe("workspace root navigation", () => {
       "apps",
       "whatsapp",
       "beads",
+      "notifications",
     ]);
   });
 

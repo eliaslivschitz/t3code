@@ -23,6 +23,7 @@ import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWo
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useChromeHidden } from "../ScrollChrome";
 import { openStudio } from "../../studio/openStudio";
+import { useQuickDictationUnreadCount } from "../../notifications/useQuickDictationFeed";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { WorkspaceAppsMenu } from "./WorkspaceAppsMenu";
 import { useWorkspaceAppsMenuAnchor } from "./useWorkspaceAppsMenuAnchor";
@@ -40,6 +41,7 @@ const NativeSidebarTabBar = requireNativeView<
     tabs: readonly string[];
     selectedTab: string;
     tabLabels: Readonly<Record<string, string>>;
+    badgeCounts?: Readonly<Record<string, number>>;
     selectedColor: string;
     appearance: string;
     showsCompose: boolean;
@@ -67,6 +69,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const selectTab = useSelectWorkspaceTab();
   const m = useMessages();
   const tabLabels = Object.fromEntries(tabs.map((tab) => [tab, m(WORKSPACE_TAB_LABELS[tab])]));
+  const notificationsUnread = useQuickDictationUnreadCount();
   const { colors, colorScheme } = useControlTheme();
   const compose = useWorkspaceCompose();
   const barHostRef = useRef<ViewInstance>(null);
@@ -153,6 +156,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
           tabs={tabs}
           selectedTab={appsMenu.anchor !== null ? "apps" : resolvedSelectedTab}
           tabLabels={tabLabels}
+          badgeCounts={notificationsUnread > 0 ? { notifications: notificationsUnread } : {}}
           selectedColor={colors["--color-primary"]}
           appearance={colorScheme}
           showsCompose={onCompose !== undefined}

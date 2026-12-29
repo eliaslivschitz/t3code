@@ -22,6 +22,22 @@ export const StoredThreadTags = Schema.Array(Schema.String).pipe(
  */
 export const THREAD_TOPIC_TAG_PREFIX = "topic:";
 
+/** Marks threads started by holding New thread to dictate (feeds the quick-dictation Notifications tab). */
+export const QUICK_DICTATION_SOURCE_TAG = "source:quick-dictation";
+
+export const isQuickDictationThread = (tags: ReadonlyArray<string> | null | undefined): boolean =>
+  tags?.includes(QUICK_DICTATION_SOURCE_TAG) === true;
+
+/** Collapses whitespace and trims a dictated request into a clean 1-2 line preview snippet. */
+export function quickDictationRequestSnippet(text: string, maxLength = 140): string {
+  const normalized = text.replace(/\s+/gu, " ").trim();
+  if (normalized.length <= maxLength) return normalized;
+  const sliced = normalized.slice(0, maxLength - 1);
+  const lastSpace = sliced.lastIndexOf(" ");
+  const cut = lastSpace >= Math.floor(maxLength * 0.6) ? sliced.slice(0, lastSpace) : sliced;
+  return `${cut.trimEnd()}…`;
+}
+
 export const ThreadTopic = TrimmedNonEmptyString.check(
   Schema.isMaxLength(64 - THREAD_TOPIC_TAG_PREFIX.length),
   singleLine,

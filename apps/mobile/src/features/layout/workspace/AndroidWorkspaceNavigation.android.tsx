@@ -33,6 +33,7 @@ import {
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
 import { openStudio } from "../../studio/openStudio";
+import { useQuickDictationUnreadCount } from "../../notifications/useQuickDictationFeed";
 import { useStartQuickDictation } from "../../voice-input/useQuickDictation";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
@@ -59,6 +60,7 @@ interface NativeNavigationProps extends ViewProps {
   readonly floating: boolean;
   readonly tabs: readonly string[];
   readonly tabTitles: Readonly<Record<string, string>>;
+  readonly badgeCounts: Readonly<Record<string, number>>;
   readonly expandedTabTitles: Readonly<Record<string, string>>;
   readonly newThreadTitle: string;
   readonly selectedTab: AndroidWorkspaceNavigationTab;
@@ -122,6 +124,7 @@ export function AndroidWorkspaceNavigation(props: {
   const hidden = useChromeHidden() || keyboardVisible;
   const { layout, dictateNewThread } = useAdaptiveWorkspaceLayout();
   const dictate = useStartQuickDictation();
+  const notificationsUnread = useQuickDictationUnreadCount();
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const { scale, fabSize } = useAndroidControlSizing();
   const window = useWindowDimensions();
@@ -243,6 +246,7 @@ export function AndroidWorkspaceNavigation(props: {
           floating={floating}
           tabs={tabs}
           tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
+          badgeCounts={notificationsUnread > 0 ? { notifications: notificationsUnread } : {}}
           expandedTabTitles={{ pullRequests: gt`Pull requests` }}
           assistantTitle={props.onAssistant ? gt`T3 Assistant` : ""}
           onAssistant={() => {

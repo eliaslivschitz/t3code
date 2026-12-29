@@ -32,6 +32,7 @@ import type {
   ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ThreadTag } from "@t3tools/contracts/threadTags";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
@@ -137,6 +138,10 @@ export interface ThreadLaunchInput {
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
+  /** Optional initial tags applied atomically on a new thread. */
+  readonly tags?: ReadonlyArray<ThreadTag>;
+  /** Optional initial 1-2 line request summary shown before server summary lands. */
+  readonly requestSummary?: string | null;
   /** Starts a new thread under Settings. */
   readonly settingsThread?: SettingsThread;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
@@ -1770,6 +1775,10 @@ const make = Effect.gen(function* () {
                 : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
+              ...(input.tags?.length ? { tags: input.tags } : {}),
+              ...(input.requestSummary === undefined
+                ? {}
+                : { requestSummary: input.requestSummary }),
               ...(input.settingsThread === undefined
                 ? {}
                 : { settingsThread: input.settingsThread }),

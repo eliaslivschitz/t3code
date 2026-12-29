@@ -400,11 +400,13 @@ const layerProviderContinuationWorkerProvided = ProviderContinuationService.laye
     Layer.mergeAll(layerThreadManagementProvided, IdAllocator.layer, EffectOutbox.layer),
   ),
 );
-const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
-  Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
-);
 const layerProjectTopicsProvided = ProjectTopics.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
+);
+const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(layerThreadManagementProvided, ProjectStore.layer, layerProjectTopicsProvided),
+  ),
 );
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
   Layer.provide(
