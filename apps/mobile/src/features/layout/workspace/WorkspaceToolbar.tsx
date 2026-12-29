@@ -41,6 +41,7 @@ export function WorkspaceToolbar(props: {
 }) {
   const gt = useGT();
   const openAssistant = useOpenAssistant();
+  const openThreadSearchAssistant = useOpenAssistant(undefined, undefined, "thread-search");
   const dictate = useStartQuickDictation();
   const m = useMessages();
   const workspace = useWorkspaceTabs()!;
@@ -188,13 +189,25 @@ export function WorkspaceToolbar(props: {
       </Toolbar.Custom>
     ) : null;
   const searchButton = foldedSearch ? (
-    <Toolbar.Button
-      identifier="workspace-search"
-      accessibilityLabel={searchVisible ? gt`Close search` : searchLabel}
-      icon={searchVisible ? "xmark" : "magnifyingglass"}
-      onPress={searchVisible ? () => searchRef.current?.cancelSearch() : focusSearch}
-      separateBackground
-    />
+    !searchVisible && selectedTab === "threads" ? (
+      <Toolbar.Custom>
+        <HoldToolbarButton
+          icon="magnifyingglass"
+          label={searchLabel}
+          hint={gt`Hold to find a thread with Assistant`}
+          onPress={focusSearch}
+          onLongPress={openThreadSearchAssistant}
+        />
+      </Toolbar.Custom>
+    ) : (
+      <Toolbar.Button
+        identifier="workspace-search"
+        accessibilityLabel={searchVisible ? gt`Close search` : searchLabel}
+        icon={searchVisible ? "xmark" : "magnifyingglass"}
+        onPress={searchVisible ? () => searchRef.current?.cancelSearch() : focusSearch}
+        separateBackground
+      />
+    )
   ) : null;
   return (
     <>
@@ -267,7 +280,17 @@ export function WorkspaceToolbar(props: {
           {assistantButton}
           {nativeToolbarCompose ? heldCompose : null}
           {headerComposeButton}
-          {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (
+          {NATIVE_LIQUID_GLASS_SUPPORTED ? null : selectedTab === "threads" ? (
+            <Toolbar.Custom>
+              <HoldToolbarButton
+                icon="magnifyingglass"
+                label={searchLabel}
+                hint={gt`Hold to find a thread with Assistant`}
+                onPress={focusSearch}
+                onLongPress={openThreadSearchAssistant}
+              />
+            </Toolbar.Custom>
+          ) : (
             <Toolbar.Button
               accessibilityLabel={searchLabel}
               icon="magnifyingglass"

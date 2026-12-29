@@ -1,3 +1,4 @@
+import { QUICK_DICTATION_HOLD_MS } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react-native";
 import { Box, Icon, RNHostView } from "@expo/ui/jetpack-compose";
 import { size } from "@expo/ui/jetpack-compose/modifiers";
@@ -44,6 +45,9 @@ export interface WorkspaceAppBarProps {
     readonly field: ReactNode;
     readonly onOpen: () => void;
     readonly onClose: () => void;
+    readonly onLongPress?: () => void;
+    readonly longPressHint?: string;
+    readonly longPressActionLabel?: string;
   };
   /** Opens Projects; omitted when the projects pane already sits beside the list. */
   readonly projects?: {
@@ -277,8 +281,30 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           {search ? (
             <Pressable
               accessibilityLabel={search.accessibilityLabel}
+              accessibilityHint={search.longPressHint}
               accessibilityRole="button"
+              accessibilityActions={
+                search.onLongPress
+                  ? [
+                      {
+                        name: "longpress",
+                        label: search.longPressActionLabel ?? search.longPressHint,
+                      },
+                    ]
+                  : undefined
+              }
+              onAccessibilityAction={
+                search.onLongPress
+                  ? (event) => {
+                      if (event.nativeEvent.actionName === "longpress") {
+                        search.onLongPress?.();
+                      }
+                    }
+                  : undefined
+              }
               android_ripple={{ borderless: true, radius: 20 }}
+              delayLongPress={search.onLongPress ? QUICK_DICTATION_HOLD_MS : undefined}
+              onLongPress={search.onLongPress}
               onPress={search.onOpen}
               className="absolute"
               style={{

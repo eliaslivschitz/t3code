@@ -81,6 +81,9 @@ export interface AppBarSearch {
   readonly active?: boolean;
   readonly onOpen?: () => void;
   readonly onClose?: () => void;
+  readonly onLongPress?: () => void;
+  readonly longPressHint?: string;
+  readonly longPressActionLabel?: string;
 }
 
 export interface AppBarProps {

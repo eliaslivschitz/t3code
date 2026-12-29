@@ -31,6 +31,7 @@ import {
 import type { LiveCallFailure } from "./liveCallFailure.ts";
 import type { LiveRunReceipt } from "./liveRunResult.ts";
 import { createLiveCaptionsStore, liveCaptionStatus } from "./liveCaptions.ts";
+import { matchLiveThread, searchLiveThreads } from "./liveControl.ts";
 
 it("keeps assistant calls in the bound inbox after a rename or when a namesake is visible", () => {
   const project = {
@@ -1087,4 +1088,117 @@ it("resolves project development assistant threads, falls back for scratch/globa
   expect(instructionText).toContain('Development Assistant for project "Web App"');
   expect(instructionText).toContain("explicitly asks to send a message to the open thread");
   expect(instructionText).toContain(openThreadId);
+});
+
+it("wires thread-search assistant calls with silent search instructions, thread search, and assistant-thread handoff", async () => {
+  const env = EnvironmentId.make("env-search");
+  const projectA = ProjectId.make("proj-a");
+  const projectB = ProjectId.make("proj-b");
+  const assistantId = ThreadId.make("thread-assistant");
+  const epkThreadId = ThreadId.make("thread-epk");
+  const epkOtherId = ThreadId.make("thread-epk-other");
+  const archivedId = ThreadId.make("thread-archived");
+  const projects = [
+    { environmentId: env, id: projectA, title: "t3code", archivedAt: null },
+    { environmentId: env, id: projectB, title: "Boring-UI", archivedAt: null },
+  ];
+  const threads = [
+    {
+      environmentId: env,
+      id: assistantId,
+      projectId: projectA,
+      title: "T3 Assistant",
+      archivedAt: null,
+      settledAt: null,
+      updatedAt: "2026-12-29T12:00:00.000Z",
+    },
+    {
+      environmentId: env,
+      id: epkThreadId,
+      projectId: projectA,
+      title: "קיצור זמני בניית EPK",
+      archivedAt: null,
+      settledAt: null,
+      updatedAt: "2026-12-29T11:00:00.000Z",
+      group: { id: "g1", name: "EPK Speed" },
+    },
+    {
+      environmentId: env,
+      id: epkOtherId,
+      projectId: projectB,
+      title: "EPK deploy notes",
+      archivedAt: null,
+      settledAt: "2026-12-28T10:00:00.000Z",
+      updatedAt: "2026-12-28T10:00:00.000Z",
+    },
+    {
+      environmentId: env,
+      id: archivedId,
+      projectId: projectA,
+      title: "Archived EPK",
+      archivedAt: "2026-12-20T10:00:00.000Z",
+      settledAt: null,
+      updatedAt: "2026-12-20T10:00:00.000Z",
+    },
+  ];
+
+  expect(matchLiveThread(threads, epkThreadId)).toEqual(threads[1]);
+  expect(matchLiveThread(threads, "EPK")).toBe("many");
+  expect(
+    searchLiveThreads(threads, projects, "Boring-UI deploy", { excludeThreadId: assistantId }),
+  ).toEqual([
+    {
+      id: epkOtherId,
+      title: "EPK deploy notes",
+      project: "Boring-UI",
+      settled: true,
+    },
+  ]);
+
+  let openedAssistant = false;
+  requestAssistant(
+    { environmentId: env, id: assistantId },
+    () => ({ screen: "Home/threads", projects, threads }),
+    undefined,
+    "thread-search",
+  );
+  const req = assistantRequest.get();
+  expect(req).not.toBeNull();
+  const taken = takeAssistantRequest(req!, env, {
+    threadId: assistantId,
+    thread: "T3 Assistant",
+    onSendMessage: async () => {},
+    onOpenAssistantThread: () => {
+      openedAssistant = true;
+    },
+    uiActions: { list: () => [], run: async () => "ok" },
+  });
+  expect(taken?.assistantIntent).toBe("thread-search");
+  expect(taken?.uiActions?.list().map((action) => action.id)).toEqual(
+    expect.arrayContaining(["read_workspace", "search_threads", "open_assistant_thread"]),
+  );
+
+  const foundJson = await taken?.uiActions?.run("search_threads", "EPK Speed");
+  expect(JSON.parse(String(foundJson))).toEqual([
+    {
+      id: epkThreadId,
+      title: "קיצור זמני בניית EPK",
+      project: "t3code",
+      group: "EPK Speed",
+    },
+  ]);
+
+  const openedReceipt = await taken?.uiActions?.run("open_assistant_thread", undefined);
+  expect(openedAssistant).toBe(true);
+  expect(openedReceipt).toBe("Opened the Assistant thread.");
+
+  const setup = buildGeminiLiveSetupMessage({
+    ...taken,
+    visibleThread: ["assistant: Ready"],
+  }).setup;
+  const instructionText = setup.systemInstruction?.parts.map((part) => part.text).join("\n") ?? "";
+  expect(instructionText).toContain("holding the thread list's Search button");
+  expect(instructionText).toContain("Stay completely silent until the caller speaks");
+  expect(instructionText).toContain("open_assistant_thread");
+  expect(instructionText).toContain('"intent":"thread-search"');
 });

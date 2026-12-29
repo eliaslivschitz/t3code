@@ -5,6 +5,7 @@ import { isScratchProject } from "../state/projects.ts";
 import { createLiveTimers } from "./liveTimers.ts";
 import { msg, type M } from "gt-i18n";
 import { liveCaptionStatusText } from "./liveCaptions.ts";
+import { searchLiveThreads } from "./liveControl.ts";
 import type { LiveCallOptions } from "./geminiLive.ts";
 
 type Target = Pick<EnvironmentThreadShell, "environmentId" | "id">;
@@ -32,6 +33,8 @@ export type ProjectAssistantContext = {
   readonly projectTitle: string;
   readonly sourceThread?: AssistantSourceThread | undefined;
 };
+
+export type AssistantIntent = "thread-search";
 
 export type ProjectDevAssistantResolution<TThread extends Thread, TProject extends Project> =
   | { readonly kind: "global"; readonly thread: TThread | null }
@@ -191,7 +194,10 @@ function signal<T>() {
 
 type Workspace = {
   screen: string;
-  threads: readonly (Thread & Pick<EnvironmentThreadShell, "settledAt" | "updatedAt">)[];
+  threads: readonly (Thread &
+    Pick<EnvironmentThreadShell, "settledAt" | "updatedAt"> & {
+      readonly group?: EnvironmentThreadShell["group"] | undefined;
+    })[];
   projects: readonly Project[];
 };
 
@@ -202,6 +208,7 @@ type Request = Target & {
   screen: string;
   read: () => Workspace;
   projectAssistant?: ProjectAssistantContext | undefined;
+  intent?: AssistantIntent | undefined;
 };
 export const assistantRequest = signal<Request>();
 export const assistantActivity = signal<{
@@ -259,6 +266,7 @@ export function requestAssistant(
   target: Target,
   read: () => Workspace,
   projectAssistant?: ProjectAssistantContext,
+  intent?: AssistantIntent,
 ) {
   const request: Request = {
     environmentId: target.environmentId,
@@ -267,6 +275,7 @@ export function requestAssistant(
     screen: read().screen,
     read,
     ...(projectAssistant ? { projectAssistant } : {}),
+    ...(intent ? { intent } : {}),
   };
   assistantRequest.set(request);
   timers.after(8000, () => {
@@ -292,25 +301,57 @@ export function takeAssistantRequest(
   const ui = options.uiActions;
   const send = options.onSendMessage;
   const projectAssistant = request.projectAssistant;
+  const openAssistantThread = options.onOpenAssistantThread;
   return {
     ...options,
     assistantScreen: request.screen,
     ...(projectAssistant ? { assistantProject: projectAssistant } : {}),
+    ...(request.intent ? { assistantIntent: request.intent } : {}),
     onSendMessage: projectAssistant?.sourceThread
       ? (text: string) =>
           send(formatProjectAssistantMessage(text, projectAssistant.sourceThread, request.id))
       : send,
     uiActions: {
       list: () => [
-        ...ui.list(),
+        ...ui.list().filter((action) => action.id !== "search_threads"),
         {
           id: "read_workspace",
           description:
             // oxlint-disable-next-line t3code/no-untranslated-copy -- tool description for the live model
             "Read the current screen and recent active thread and project titles on this machine.",
         },
+        {
+          id: "search_threads",
+          description:
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- tool description for the live model
+            "Search threads by title, project, or group across connected machines without opening any; returns ids and titles. Leave value empty for recent threads.",
+          value: "keywords from the thread title, project, or group, or empty for recent threads",
+        },
+        ...(openAssistantThread
+          ? [
+              {
+                id: "open_assistant_thread",
+                description:
+                  // oxlint-disable-next-line t3code/no-untranslated-copy -- tool description for the live model
+                  "Open your own Assistant thread so the caller can continue the conversation there.",
+              },
+            ]
+          : []),
       ],
       async run(id: string, value: string | undefined) {
+        if (id === "open_assistant_thread" && openAssistantThread) {
+          await openAssistantThread();
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- live model tool receipt
+          return "Opened the Assistant thread.";
+        }
+        if (id === "search_threads") {
+          const workspace = request.read();
+          const found = searchLiveThreads(workspace.threads, workspace.projects, value ?? "", {
+            excludeThreadId: request.id,
+          });
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- live model tool receipt
+          return found.length ? JSON.stringify(found) : "No visible thread matched those keywords.";
+        }
         if (id !== "read_workspace") return ui.run(id, value);
         const workspace = request.read();
         const projects = new Map(
@@ -330,6 +371,7 @@ export function takeAssistantRequest(
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
           .slice(0, 10)
           .map((t) => ({
+            id: t.id,
             project: projects.get(t.projectId)?.slice(0, 80),
             thread: t.title.slice(0, 120),
           }));

@@ -139,6 +139,9 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
                 field: searchField,
                 onOpen: openSearch,
                 onClose: closeSearch,
+                onLongPress: search.onLongPress,
+                longPressHint: search.longPressHint,
+                longPressActionLabel: search.longPressActionLabel,
               }
             : undefined
         }
@@ -267,6 +270,9 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
                 accessibilityLabel: searchLabel,
                 icon: "magnifyingglass",
                 onPress: openSearch,
+                onLongPress: search.onLongPress,
+                longPressHint: search.longPressHint,
+                longPressActionLabel: search.longPressActionLabel,
               },
               ...(actions ?? []),
             ]

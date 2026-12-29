@@ -58,6 +58,7 @@ import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
+import { useOpenAssistant } from "../voice-input/AssistantButton";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 
 export function HomeRouteScreen() {
@@ -68,6 +69,7 @@ export function HomeRouteScreen() {
   const projectsBesideList = useProjectsPaneBesideList();
   const { primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
+  const openThreadSearchAssistant = useOpenAssistant(selectDetail, undefined, "thread-search");
   const projects = useProjects();
   // Stop rebuilding the streaming thread list while Thread covers Home.
   const visible = useHomeRouteVisible();
@@ -250,6 +252,9 @@ export function HomeRouteScreen() {
           value: searchQuery,
           onChangeText: setSearchQuery,
           onActiveChange: setAndroidSearchActive,
+          onLongPress: openThreadSearchAssistant,
+          longPressHint: gt`Hold to find a thread with Assistant`,
+          longPressActionLabel: gt`Find thread with Assistant`,
           placeholder: gt({ context: "search field placeholder" })`Search`,
           accessibilityLabel: gt`Search threads`,
         }}

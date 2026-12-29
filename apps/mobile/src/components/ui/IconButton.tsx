@@ -1,3 +1,4 @@
+import { QUICK_DICTATION_HOLD_MS } from "@t3tools/client-runtime/voice-input";
 import type { IconButtonProps } from "./IconButton.types";
 import { cn } from "../../lib/cn";
 import { Pressable } from "react-native";
@@ -17,8 +18,25 @@ export function IconButton(props: IconButtonProps) {
   return (
     <Pressable
       onPress={props.onPress}
+      delayLongPress={props.onLongPress ? QUICK_DICTATION_HOLD_MS : undefined}
+      onLongPress={props.onLongPress}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={props.longPressHint}
+      accessibilityActions={
+        props.onLongPress
+          ? [{ name: "longpress", label: props.longPressActionLabel ?? props.longPressHint }]
+          : undefined
+      }
+      onAccessibilityAction={
+        props.onLongPress
+          ? (event) => {
+              if (event.nativeEvent.actionName === "longpress" && !props.disabled) {
+                props.onLongPress?.();
+              }
+            }
+          : undefined
+      }
       accessibilityRole="button"
       accessibilityState={{ disabled: Boolean(props.disabled), selected: props.selected }}
       className={cn(

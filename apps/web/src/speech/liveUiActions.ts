@@ -1,4 +1,8 @@
-import { matchLiveThread, type LiveUiControl } from "@t3tools/client-runtime/voice-input";
+import {
+  matchLiveThread,
+  searchLiveThreads,
+  type LiveUiControl,
+} from "@t3tools/client-runtime/voice-input";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -8,7 +12,7 @@ import {
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readProjects } from "../state/entities";
+import { readProjects, readThreadShells } from "../state/entities";
 import { readPrimaryEnvironmentId } from "../state/environments";
 import { environmentSummaries } from "../state/presentation";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -139,10 +143,14 @@ export function webLiveUiControl(input: {
     },
     {
       id: "open_thread",
-      description: "Open a thread by its title",
-      value: "the thread's title, or part of it",
+      description: "Open a thread by its id or title",
+      value: "the thread's id, or its title (or part of it)",
       run: async (value: string | undefined) => {
-        const thread = matchLiveThread(input.readThreads(), value ?? "");
+        const query = value ?? "";
+        const thread =
+          matchLiveThread(input.readThreads(), query) ??
+          readThreadShells().find((candidate) => String(candidate.id) === query.trim()) ??
+          null;
         if (thread === null) throw new Error("No thread has that title.");
         if (thread === "many") throw new Error("Several threads match. Ask the caller which one.");
         await input.openThread(scopeThreadRef(thread.environmentId, thread.id));
@@ -151,16 +159,12 @@ export function webLiveUiControl(input: {
     },
     {
       id: "search_threads",
-      description: "List the threads whose title contains some words, without opening any",
-      value: "words from the title",
+      description:
+        "Search threads by title, project, or group across connected machines without opening any; returns ids and titles. Leave value empty for recent threads.",
+      value: "keywords from the thread title, project, or group, or empty for recent threads",
       run: async (value: string | undefined) => {
-        const folded = (value ?? "").trim().toLowerCase();
-        const found = input
-          .readThreads()
-          .filter((thread) => folded && thread.title.toLowerCase().includes(folded))
-          .slice(0, 8)
-          .map((thread) => thread.title);
-        return found.length ? JSON.stringify(found) : "No thread has that in its title.";
+        const found = searchLiveThreads(input.readThreads(), readProjects(), value ?? "");
+        return found.length ? JSON.stringify(found) : "No visible thread matched those keywords.";
       },
     },
     ...(input.threadActions ?? []),

@@ -95,6 +95,7 @@ import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { useFabScroll } from "../home/FabScrollContext";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
+import { useOpenAssistant } from "../voice-input/AssistantButton";
 import { useProjectsPaneBesideList } from "../layout/adaptive-workspace-context";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
 import { useThreadRowLayout, useThreadSwipes } from "./thread-row-layout";
@@ -226,6 +227,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const activeNewTask = useActiveNewTask();
   const queuedThreadKeys = useQueuedThreadKeys();
   const selectDetail = useSelectWorkspaceDetail();
+  const openThreadSearchAssistant = useOpenAssistant(selectDetail, undefined, "thread-search");
   const projectsBesideList = useProjectsPaneBesideList();
   const { confirmDeletePendingTask } = usePendingTaskListActions((params) =>
     selectDetail({ name: "Thread", params }),
@@ -825,6 +827,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         value: props.searchQuery,
         onChangeText: props.onSearchQueryChange,
         onActiveChange: setSearchActive,
+        onLongPress: openThreadSearchAssistant,
+        longPressHint: gt`Hold to find a thread with Assistant`,
+        longPressActionLabel: gt`Find thread with Assistant`,
         placeholder: gt({ context: "search field placeholder" })`Search`,
         accessibilityLabel: gt`Search threads`,
       }}

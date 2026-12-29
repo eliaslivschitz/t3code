@@ -5,7 +5,11 @@ import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation, StackActions } from "@react-navigation/native";
 import { useMessages } from "gt-react-native";
 import { uuidv4 } from "../../lib/uuid";
-import { threadEnvironment, environmentThreadDetails } from "../../state/threads";
+import {
+  threadEnvironment,
+  environmentThreadDetails,
+  environmentThreadShells,
+} from "../../state/threads";
 import { readVisibleThreadShells } from "../../state/entities";
 import { workspaceConnections } from "../../state/workspace";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -137,8 +141,8 @@ export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspace
         },
         {
           id: "open_thread",
-          description: "Open a thread by its title",
-          value: "the thread's title, or part of it",
+          description: "Open a thread by its id or title",
+          value: "the thread's id, or its title (or part of it)",
         },
         {
           id: "new_thread_in_project",
@@ -168,7 +172,13 @@ export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspace
           return "Opened connections.";
         }
         if (id === "open_thread") {
-          const thread = matchLiveThread(readVisibleThreadShells(), value ?? "");
+          const query = value ?? "";
+          const thread =
+            matchLiveThread(readVisibleThreadShells(), query) ??
+            appAtomRegistry
+              .get(environmentThreadShells.allThreadShellsAtom)
+              .find((candidate) => String(candidate.id) === query.trim()) ??
+            null;
           if (thread === null) throw new Error("No thread has that title.");
           if (thread === "many")
             throw new Error("Several threads match. Ask the caller which one.");

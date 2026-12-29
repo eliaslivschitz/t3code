@@ -179,7 +179,10 @@ export function GeminiLiveButton({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consume the explicit microphone request when its composer has mounted
   useEffect(() => {
     if (!request || disabled || !presented || running || document.hidden) return;
-    const session = takeAssistantRequest(request, owner.environmentId, options());
+    const session = takeAssistantRequest(request, owner.environmentId, {
+      ...options(),
+      onOpenAssistantThread: owner.open,
+    });
     if (!session) return;
     toastManager.close(PROBLEM_TOAST);
     startLiveCall(owner, session, report);

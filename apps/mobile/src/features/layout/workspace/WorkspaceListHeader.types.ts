@@ -10,6 +10,9 @@ export interface WorkspaceListHeaderProps {
     readonly value: string;
     readonly onChangeText: (value: string) => void;
     readonly onActiveChange?: (active: boolean) => void;
+    readonly onLongPress?: () => void;
+    readonly longPressHint?: string;
+    readonly longPressActionLabel?: string;
     readonly placeholder: string;
     readonly accessibilityLabel: string;
   };

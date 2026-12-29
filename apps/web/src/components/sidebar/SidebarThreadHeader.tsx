@@ -28,6 +28,7 @@ export interface SidebarThreadHeaderProps {
   onNewThread: (event: ReactMouseEvent) => void;
   onHoldAssistant: () => void;
   onHoldNewThread: () => void;
+  onHoldSearch?: () => void;
   newThreadDisabled: boolean;
   newThreadShortcutLabel: string | null | undefined;
   newThreadInProjectShortcutLabel: string | null | undefined;
@@ -50,6 +51,7 @@ export function SidebarThreadHeader({
   onNewThread,
   onHoldAssistant,
   onHoldNewThread,
+  onHoldSearch,
   newThreadDisabled,
   newThreadShortcutLabel,
   newThreadInProjectShortcutLabel,
@@ -67,7 +69,9 @@ export function SidebarThreadHeader({
   const gt = useGT();
   const assistantHold = useHoldToDictate(onHoldAssistant);
   const newThreadHold = useHoldToDictate(onHoldNewThread);
+  const searchHold = useHoldToDictate(() => onHoldSearch?.());
   const holdHint = gt`Hold to dictate`;
+  const searchHoldHint = gt`Hold to find a thread with Assistant`;
 
   const newThreadLabel = newThreadShortcutLabel
     ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
@@ -76,7 +80,32 @@ export function SidebarThreadHeader({
   return (
     <div className="isolate flex items-center gap-1">
       <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
-        <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+        {onHoldSearch ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-micro"
+                variant="ghost-muted"
+                className="shrink-0"
+                aria-label={gt`Find thread with Assistant`}
+                aria-description={searchHoldHint}
+                onClick={() => searchInputRef.current?.focus()}
+                {...searchHold}
+              />
+            }
+            label={
+              <span className="flex flex-col gap-0.5">
+                <span>{gt`Search threads`}</span>
+                <span className="text-muted-foreground">{searchHoldHint}</span>
+              </span>
+            }
+          >
+            <SearchIcon className="size-4 text-(--sidebar-icon-color)" />
+          </SharedTooltipTrigger>
+        ) : (
+          <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+        )}
         <SidebarSearchInput
           inputRef={searchInputRef}
           query={searchQuery}

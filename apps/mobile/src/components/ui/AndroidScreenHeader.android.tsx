@@ -20,6 +20,9 @@ export interface AndroidHeaderAction {
   readonly accessibilityLabel: string;
   readonly icon: AppSymbolName;
   readonly onPress: () => void;
+  readonly onLongPress?: () => void;
+  readonly longPressHint?: string;
+  readonly longPressActionLabel?: string;
   readonly disabled?: boolean;
   readonly loading?: boolean;
   readonly selected?: boolean;
@@ -34,6 +37,9 @@ export function AndroidHeaderIconButton(props: {
   readonly accessibilityLabel: string;
   readonly icon: AppSymbolName;
   readonly onPress?: () => void;
+  readonly onLongPress?: () => void;
+  readonly longPressHint?: string;
+  readonly longPressActionLabel?: string;
   readonly disabled?: boolean;
   readonly selected?: boolean;
   readonly iconScale?: number;
@@ -177,6 +183,9 @@ export function AndroidScreenHeader(props: {
                       icon={action.icon}
                       iconScale={action.iconScale}
                       onPress={action.onPress}
+                      onLongPress={action.onLongPress}
+                      longPressHint={action.longPressHint}
+                      longPressActionLabel={action.longPressActionLabel}
                     />
                   ),
                 )}

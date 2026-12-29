@@ -102,17 +102,111 @@ export function liveQueueControl(input: {
   };
 }
 
-/** The one thread a spoken title names, `"many"` when it fits several, null when it fits none. */
-export function matchLiveThread<T extends { title: string }>(
+/** The one thread a spoken title or exact id names, `"many"` when it fits several, null when it fits none. */
+export function matchLiveThread<T extends { title: string; id?: string }>(
   threads: ReadonlyArray<T>,
   spoken: string,
 ): T | "many" | null {
-  const folded = spoken.trim().toLowerCase();
-  if (!folded) return null;
+  const trimmed = spoken.trim();
+  if (!trimmed) return null;
+  const byId = threads.find((thread) => thread.id !== undefined && String(thread.id) === trimmed);
+  if (byId) return byId;
+  const folded = trimmed.toLowerCase();
   const exact = threads.filter((thread) => thread.title.toLowerCase() === folded);
   const found =
     exact.length > 0
       ? exact
       : threads.filter((thread) => thread.title.toLowerCase().includes(folded));
   return found.length === 1 ? found[0]! : found.length > 1 ? "many" : null;
+}
+
+export type LiveThreadSearchResult = {
+  readonly id: string;
+  readonly title: string;
+  readonly project?: string | undefined;
+  readonly group?: string | undefined;
+  readonly settled?: true | undefined;
+};
+
+/** Finds candidate threads by title, project, or group across environments, newest first. */
+export function searchLiveThreads<
+  TThread extends {
+    readonly environmentId: string;
+    readonly id: string;
+    readonly projectId: string;
+    readonly title: string;
+    readonly archivedAt?: string | null | undefined;
+    readonly settledAt?: string | null | undefined;
+    readonly updatedAt: string;
+    readonly group?: { readonly name: string } | null | undefined;
+  },
+  TProject extends {
+    readonly environmentId: string;
+    readonly id: string;
+    readonly title: string;
+    readonly archivedAt?: string | null | undefined;
+  },
+>(
+  threads: ReadonlyArray<TThread>,
+  projects: ReadonlyArray<TProject>,
+  query: string,
+  options?: { readonly excludeThreadId?: string | undefined; readonly limit?: number | undefined },
+): LiveThreadSearchResult[] {
+  const limit = options?.limit ?? 12;
+  const projectTitles = new Map<string, string>();
+  for (const project of projects) {
+    if (!project.archivedAt) {
+      projectTitles.set(`${project.environmentId}:${project.id}`, project.title);
+    }
+  }
+  const candidates = threads.filter(
+    (thread) =>
+      !thread.archivedAt &&
+      (options?.excludeThreadId === undefined || thread.id !== options.excludeThreadId),
+  );
+  const terms = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/u)
+    .filter((term) => term.length > 0);
+  const toResult = (thread: TThread): LiveThreadSearchResult => {
+    const project = projectTitles.get(`${thread.environmentId}:${thread.projectId}`);
+    const group = thread.group?.name.trim();
+    return {
+      id: String(thread.id),
+      title: thread.title.slice(0, 120),
+      ...(project ? { project: project.slice(0, 80) } : {}),
+      ...(group ? { group: group.slice(0, 80) } : {}),
+      ...(thread.settledAt ? { settled: true as const } : {}),
+    };
+  };
+  if (terms.length === 0) {
+    return candidates
+      .slice()
+      .sort((a, b) => {
+        const aSettled = a.settledAt ? 1 : 0;
+        const bSettled = b.settledAt ? 1 : 0;
+        return aSettled - bSettled || b.updatedAt.localeCompare(a.updatedAt);
+      })
+      .slice(0, limit)
+      .map(toResult);
+  }
+  const scored = candidates
+    .map((thread) => {
+      const project = projectTitles.get(`${thread.environmentId}:${thread.projectId}`) ?? "";
+      const group = thread.group?.name ?? "";
+      const haystack = `${thread.title} ${project} ${group}`.toLowerCase();
+      let matched = 0;
+      for (const term of terms) {
+        if (haystack.includes(term)) matched += 1;
+      }
+      return { thread, matched };
+    })
+    .filter((entry) => entry.matched > 0);
+  const fullMatches = scored.filter((entry) => entry.matched === terms.length);
+  const pool = fullMatches.length > 0 ? fullMatches : scored;
+  return pool
+    .sort((a, b) => b.matched - a.matched || b.thread.updatedAt.localeCompare(a.thread.updatedAt))
+    .slice(0, limit)
+    .map((entry) => toResult(entry.thread));
 }

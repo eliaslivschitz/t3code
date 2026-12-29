@@ -13,7 +13,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { missingWorkspacePath, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -190,12 +190,14 @@ import { usePagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
-import { threadEnvironment } from "../state/threads";
+import { standaloneThreadMessage } from "@t3tools/client-runtime/operations";
+import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import {
   readEnvironmentScope,
+  readPreparedConnection,
   useEnvironmentScope,
   useEnvironmentsWithScope,
 } from "../state/session";
@@ -212,7 +214,7 @@ import {
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
-import { cn } from "~/lib/utils";
+import { cn, newMessageId } from "~/lib/utils";
 import {
   buildDraftActionMenuItems,
   buildGroupMenuItems,
@@ -294,8 +296,20 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarFilterChips } from "./sidebar/SidebarFilterChips";
 import { useStartQuickDictation } from "../speech/useQuickDictation";
-import { requestAssistant, resolveAssistantThread } from "@t3tools/client-runtime/voice-input";
-import { useLiveCall } from "../speech/liveCall";
+import {
+  assistantRequest,
+  isLiveKeyFailure,
+  liveCallFailureText,
+  liveRunReceipt,
+  liveThreadFeed,
+  MICROPHONE_PERMISSION_ERROR,
+  requestAssistant,
+  resolveAssistantThread,
+  takeAssistantRequest,
+  type LiveProvider,
+} from "@t3tools/client-runtime/voice-input";
+import { startLiveCall, useLiveCall, type LiveCallProblem } from "../speech/liveCall";
+import { webLiveUiControl } from "../speech/liveUiActions";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
@@ -1097,6 +1111,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     reportFailure: false,
   });
   const setThreadGroup = useOrchestrationCommand(threadEnvironment.setGroup, {
+    reportFailure: false,
+  });
+  const startAssistantTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: false,
+  });
+  const interruptAssistantTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
     reportFailure: false,
   });
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
@@ -4050,6 +4070,173 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onHoldAssistant={() => {
                 if (isMobile) setOpenMobile(false);
                 startQuickDictation({ kind: "assistant" });
+              }}
+              onHoldSearch={() => {
+                if (isMobile) setOpenMobile(false);
+                if (currentCall) {
+                  currentCall.owner.open();
+                  return;
+                }
+                const thread = resolveAssistantThread(readThreadShells(), readProjects());
+                if (!thread) {
+                  toastManager.add({
+                    type: "info",
+                    title: gt`The assistant thread is unavailable. Check your connection and try again.`,
+                  });
+                  return;
+                }
+                if (
+                  !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope) ||
+                  readPreparedConnection(thread.environmentId) === null
+                ) {
+                  toastManager.add({
+                    type: "info",
+                    title: gt`Connect to the assistant server with permission to send messages.`,
+                  });
+                  return;
+                }
+                const project = readProjects().find(
+                  (candidate) =>
+                    candidate.id === thread.projectId &&
+                    candidate.environmentId === thread.environmentId,
+                );
+                const cwd = thread.worktreePath ?? project?.workspaceRoot;
+                if (cwd && missingWorkspacePath(thread.runtime?.lastError ?? null) === cwd) {
+                  toastManager.add({
+                    type: "info",
+                    title: gt`Check the assistant workspace before starting a call.`,
+                  });
+                  return;
+                }
+                const ref = scopeThreadRef(thread.environmentId, thread.id);
+                const openAssistantThread = () => {
+                  void navigateToThread(ref);
+                };
+                requestAssistant(
+                  thread,
+                  () => ({
+                    screen: router.state.matches.at(-1)?.routeId ?? "/",
+                    projects: readProjects(),
+                    threads: readVisibleThreadShells(),
+                  }),
+                  undefined,
+                  "thread-search",
+                );
+                const req = assistantRequest.get();
+                const session =
+                  req &&
+                  takeAssistantRequest(req, thread.environmentId, {
+                    thread: thread.title,
+                    threadId: thread.id,
+                    threadFeed: liveThreadFeed(
+                      appAtomRegistry,
+                      environmentThreadDetails.quietThreadAtom({
+                        environmentId: thread.environmentId,
+                        threadId: thread.id,
+                      }),
+                    ),
+                    uiActions: webLiveUiControl({
+                      navigate: (to) => router.navigate({ to }),
+                      openProject: (environment, projectId) =>
+                        router.navigate({
+                          to: "/projects",
+                          search: { environment, project: projectId },
+                        }),
+                      openMachine: (machine) =>
+                        router.navigate({ to: "/projects", search: { machine } }),
+                      openThread: (targetRef) => navigateToThread(targetRef),
+                      readThreads: readVisibleThreadShells,
+                    }),
+                    onOpenAssistantThread: openAssistantThread,
+                    onStopThread: async () => {
+                      const result = await interruptAssistantTurn({
+                        environmentId: thread.environmentId,
+                        input: { threadId: thread.id },
+                      });
+                      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                    },
+                    onSendMessage: async (text) => {
+                      const messageId = newMessageId();
+                      const result = await startAssistantTurn({
+                        environmentId: thread.environmentId,
+                        input: standaloneThreadMessage({
+                          creationSource: "web",
+                          threadId: thread.id,
+                          messageId,
+                          runtimeMode: thread.runtimeMode,
+                          text,
+                        }),
+                      });
+                      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                      return liveRunReceipt(
+                        appAtomRegistry,
+                        environmentThreadDetails.threadAtom({
+                          environmentId: thread.environmentId,
+                          threadId: thread.id,
+                        }),
+                        messageId,
+                      );
+                    },
+                  });
+                if (!session) return;
+                const reportProblem = (
+                  problem: LiveCallProblem,
+                  failed: LiveProvider,
+                  machine: string,
+                ) => {
+                  const title =
+                    problem === "microphone-blocked"
+                      ? messages(MICROPHONE_PERMISSION_ERROR)
+                      : problem === "microphone-missing"
+                        ? gt`No microphone found.`
+                        : problem === "microphone-failed"
+                          ? gt`Could not start the microphone.`
+                          : problem === "microphone-lost"
+                            ? gt`The microphone disconnected.`
+                            : liveCallFailureText(problem, { provider: failed, machine }, messages);
+                  toastManager.add({
+                    id: "live-call-problem",
+                    type: problem === "quiet" ? "info" : "error",
+                    title,
+                    ...(problem === "quiet" && { timeout: 0 }),
+                    ...(problem === "pipeline" && {
+                      timeout: 0,
+                      actionProps: {
+                        children: gt`Assistant pipeline`,
+                        onClick: () => {
+                          toastManager.close("live-call-problem");
+                          void router.navigate({
+                            to: "/studio/{-$feature}",
+                            params: { feature: "assistant" },
+                            search: { at: "select" },
+                          });
+                        },
+                      },
+                    }),
+                    ...(isLiveKeyFailure(problem) && {
+                      timeout: 0,
+                      actionProps: {
+                        children: gt`Open settings`,
+                        onClick: () => {
+                          toastManager.close("live-call-problem");
+                          void router.navigate({
+                            to: "/settings/gemini-live",
+                            hash: "gemini-live-keys",
+                          });
+                        },
+                      },
+                    }),
+                  });
+                };
+                startLiveCall(
+                  {
+                    target: ref,
+                    environmentId: thread.environmentId,
+                    open: openAssistantThread,
+                  },
+                  session,
+                  reportProblem,
+                );
               }}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}

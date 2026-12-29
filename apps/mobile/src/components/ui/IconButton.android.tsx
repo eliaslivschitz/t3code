@@ -1,3 +1,4 @@
+import { QUICK_DICTATION_HOLD_MS } from "@t3tools/client-runtime/voice-input";
 import type { IconButtonProps } from "./IconButton.types";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import {
@@ -6,7 +7,7 @@ import {
   IconButton as ComposeIconButton,
 } from "@expo/ui/jetpack-compose";
 import { semantics, size } from "@expo/ui/jetpack-compose/modifiers";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { useControlTheme } from "./useControlTheme";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
@@ -37,6 +38,39 @@ export function IconButton(props: IconButtonProps) {
         : variant === "tonal"
           ? "accent-secondary-foreground"
           : (props.tintColorClassName ?? "accent-foreground");
+  // Compose IconButton reports only clicks, so a button with a long-press handler uses Pressable.
+  if (props.onLongPress) {
+    return (
+      <Pressable
+        disabled={props.disabled}
+        onPress={props.onPress}
+        delayLongPress={QUICK_DICTATION_HOLD_MS}
+        onLongPress={props.onLongPress}
+        android_ripple={{ borderless: true, radius: 20 }}
+        accessibilityLabel={props.accessibilityLabel}
+        accessibilityHint={props.longPressHint}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: Boolean(props.disabled), selected: props.selected }}
+        accessibilityActions={[
+          { name: "longpress", label: props.longPressActionLabel ?? props.longPressHint },
+        ]}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "longpress" && !props.disabled) {
+            props.onLongPress?.();
+          }
+        }}
+        className="items-center justify-center"
+        style={{ width: buttonSize, height: buttonSize }}
+      >
+        <SymbolView
+          name={props.icon === "ellipsis" ? { ios: "ellipsis", android: "more_vert" } : props.icon}
+          size={iconSize * (props.iconScale ?? 1)}
+          tintColorClassName={iconTint}
+          type="monochrome"
+        />
+      </Pressable>
+    );
+  }
   // Expo's semantics modifier has no selected state, so React Native labels toggles.
   const toggle = props.selected !== undefined;
   const dimensions = size(buttonSize, buttonSize);

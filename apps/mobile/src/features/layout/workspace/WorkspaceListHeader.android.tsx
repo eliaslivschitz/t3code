@@ -88,6 +88,9 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         active: searching,
         onOpen: openSearch,
         onClose: closeSearch,
+        onLongPress: search.onLongPress,
+        longPressHint: search.longPressHint,
+        longPressActionLabel: search.longPressActionLabel,
         onSubmit: () => rememberSearch(search.value),
         onClear: () => {
           rememberSearch(search.value);

@@ -19,6 +19,7 @@ export {
   resolveAssistantThread,
   resolveProjectDevAssistant,
   takeAssistantRequest,
+  type AssistantIntent,
   type AssistantSourceThread,
   type ProjectAssistantContext,
   type ProjectDevAssistantResolution,
@@ -183,11 +184,13 @@ export { liveThreadFeed, type LiveThreadFeed, type LiveThreadState } from "./liv
 export {
   liveQueueControl,
   matchLiveThread,
+  searchLiveThreads,
   liveQueueEntries,
   liveQueueListing,
   type LiveQueueListing,
   type LiveQueueControl,
   type LiveQueueEntry,
+  type LiveThreadSearchResult,
   type LiveUiActionInfo,
   type LiveUiControl,
 } from "./liveControl.ts";

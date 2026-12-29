@@ -16,6 +16,7 @@ import {
   liveProviderNames,
   requestAssistant,
   resolveAssistantThread,
+  type AssistantIntent,
   type AssistantSourceThread,
 } from "@t3tools/client-runtime/voice-input";
 import { useRef, useSyncExternalStore } from "react";
@@ -37,6 +38,7 @@ import { useStartQuickDictation } from "./useQuickDictation";
 export function useOpenAssistant(
   select?: ReturnType<typeof useSelectWorkspaceDetail>,
   sourceThread?: AssistantSourceThread,
+  intent?: AssistantIntent,
 ) {
   const gt = useGT();
   const m = useMessages();
@@ -95,7 +97,13 @@ export function useOpenAssistant(
             sourceThread,
           }
         : undefined,
+      intent,
     );
+    const openAssistantThread = () =>
+      (select ?? selectDetail)({
+        name: "Thread",
+        params: { environmentId: target.environmentId, threadId: target.threadId },
+      });
     const request = assistantRequest.get();
     const options =
       request &&
@@ -112,6 +120,7 @@ export function useOpenAssistant(
         ),
         thread: target.title,
         threadId: target.threadId,
+        onOpenAssistantThread: openAssistantThread,
       });
     if (!options) return;
     const book = mobileLiveNotebook();
@@ -145,11 +154,7 @@ export function useOpenAssistant(
         assistant: true,
         title,
         environmentId: target.environmentId,
-        open: () =>
-          (select ?? selectDetail)({
-            name: "Thread",
-            params: { environmentId: target.environmentId, threadId: target.threadId },
-          }),
+        open: openAssistantThread,
       },
       { ...selected, onRecord: book.saveCall },
       { title: gt`${{ name }} call`, text: title, hangUp: gt`Hang up` },
