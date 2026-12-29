@@ -1,0 +1,74 @@
+name: Fork Android build check
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Build for arm64 with a disposable signing key
+        type: choice
+        options: [plus, lite, both]
+        required: true
+        default: plus
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-check-${{ github.ref }}-${{ inputs.variant }}
+  cancel-in-progress: true
+
+jobs:
+  assemble:
+    if: github.repository == 'eliaslivschitz/t3code' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(inputs.variant == 'both' && '["plus","lite"]' || format('["{0}"]', inputs.variant)) }}
+    env:
+      APP_VARIANT: ${{ matrix.variant }}
+      EXPO_NO_TELEMETRY: "1"
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+      - name: Generate Android project
+        working-directory: apps/mobile
+        run: |
+          pnpm exec expo prebuild --platform android --no-install
+          df -h .
+      - name: Assemble and verify disposable APK
+        working-directory: apps/mobile/android
+        shell: bash
+        run: |
+          export T3CODE_PLUS_SIGNING_DIR="$(mktemp -d)"
+          trap 'rm -rf "$T3CODE_PLUS_SIGNING_DIR"' EXIT
+          password=$(openssl rand -hex 24)
+          keytool -genkeypair -keystore "$T3CODE_PLUS_SIGNING_DIR/trial.jks" \
+            -storepass "$password" -keypass "$password" -alias trial -keyalg RSA \
+            -dname 'CN=Disposable CI build' -validity 2
+          printf 'storeFile=trial.jks\nstorePassword=%s\nkeyAlias=trial\nkeyPassword=%s\n' \
+            "$password" "$password" > "$T3CODE_PLUS_SIGNING_DIR/keystore.properties"
+          bash gradlew app:createReleaseUpdatesResources --rerun app:assembleRelease \
+            -PreactNativeArchitectures=arm64-v8a --max-workers=3 --no-daemon --console=plain \
+            -Pkotlin.compiler.execution.strategy=in-process -x lintVitalAnalyzeRelease -x lintVitalRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$apk" | grep -F 'CN=Disposable CI build'
+          id=com.t3tools.t3code
+          if [[ "$APP_VARIANT" == lite ]]; then id=local.t3.lite; fi
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='$id'"
+          echo "Verified disposable $APP_VARIANT APK ($(du -h "$apk" | cut -f1)). No upload." >> "$GITHUB_STEP_SUMMARY"

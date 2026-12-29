@@ -1,9 +1,3 @@
-# The fork's own test run. ci.yml asks for Blacksmith runners only upstream has,
-# so on the fork it never starts. The steps mirror its test jobs on GitHub's free
-# runners. Failing tests keep the run green: grep the logs for FORK_TESTS_RESULT.
-# Keep in step with upstream's ci.yml test jobs (script lists, native crates), the
-# inputs of setup-ci-deps and the shape of `vp run --dry-run --json`. Rust comes
-# from the runner image, so a crate that needs a newer toolchain fails here first.
 name: Fork Tests
 
 on:
@@ -11,14 +5,18 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      suite:
+        type: choice
+        description: Checks to run
+        options: [probe, full]
+        default: probe
 
 permissions:
   contents: read
 
-# A running run finishes; only the newest waiting one is kept. One group per branch,
-# so a hand-started run on another branch never cancels a waiting run of main.
 concurrency:
-  group: fork-tests-${{ github.ref }}
+  group: fork-tests-${{ github.sha }}-${{ github.event_name }}
   cancel-in-progress: false
 
 defaults:
@@ -26,8 +24,40 @@ defaults:
     shell: bash
 
 jobs:
-  # The small suites outside the workspace packages.
+  plan:
+    if: github.repository == 'eliaslivschitz/t3code' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      packages: ${{ steps.select.outputs.packages }}
+      mobile: ${{ steps.select.outputs.mobile }}
+      web: ${{ steps.select.outputs.web }}
+      server: ${{ steps.select.outputs.server }}
+      scripts: ${{ steps.select.outputs.scripts }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /pnpm-workspace.yaml
+            /.github/scripts/
+            **/package.json
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - id: select
+        if: inputs.suite != 'probe'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node .github/scripts/fork-tests.cjs >> "$GITHUB_OUTPUT"
+      - name: Verify the runner and test plan
+        if: inputs.suite == 'probe'
+        run: |
+          node -e 'const {plan} = require("./.github/scripts/fork-tests.cjs"); if (!plan(["apps/mobile/src/index.ts"]).mobile) process.exit(1)'
+          echo "Runner and test selection OK" >> "$GITHUB_STEP_SUMMARY"
+
   test_scripts:
+    needs: plan
+    if: needs.plan.outputs.scripts == 'true'
     name: Test Scripts
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -71,8 +101,10 @@ jobs:
         if: always()
         env:
           STEPS: ${{ toJSON(steps) }}
-          SHARD: ${{ matrix.shard || 1 }}/${{ strategy.job-total }}
+          JOB_INDEX: ${{ strategy.job-index || 0 }}
+          JOB_TOTAL: ${{ strategy.job-total || 1 }}
         run: |
+          SHARD="$((JOB_INDEX + 1))/$JOB_TOTAL"
           log="$RUNNER_TEMP/test.log"; touch "$log"
           outcome=$(jq -r 'if .test.outcome == "success" and all(.[]; .outcome != "failure") then "success" else "failure" end' <<< "$STEPS")
           echo "FORK_TESTS_RESULT job=${{ github.job }} shard=$SHARD outcome=$outcome"
@@ -84,21 +116,25 @@ jobs:
             sed -E 's/\x1b\[[0-9;]*m//g' "$log" | grep -E ' (Test Files|Tests)  ' || true
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$outcome" = success
 
   # vp stops every task when one fails, so each package runs in its own vp here.
   test:
-    name: Test ${{ matrix.shard }}
+    needs: plan
+    if: needs.plan.outputs.packages != '' && needs.plan.outputs.packages != '[]'
+    name: Packages starting with ${{ matrix.batch.label }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        batch: ${{ fromJSON(needs.plan.outputs.packages) }}
     steps:
       - *checkout
 
       # The desktop tests compile the browser secret helper.
       - name: Install browser secret helper build libraries
+        if: contains(matrix.batch.items.*.dir, 'apps/desktop')
         run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
 
       - &setup
@@ -106,67 +142,67 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
 
       - name: Cache Electron download
+        if: contains(matrix.batch.items.*.dir, 'apps/desktop')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
 
       - name: Ensure Electron runtime is installed
+        if: contains(matrix.batch.items.*.dir, 'apps/desktop')
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Test
         id: test
         continue-on-error: true
         timeout-minutes: 30
+        env:
+          BATCH: ${{ toJSON(matrix.batch.items) }}
         run: |
-          vp run --dry-run --json --parallel --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test > "$RUNNER_TEMP/plan.json"
-          jq -r '.plan[] | select(.name == "test") | .package' "$RUNNER_TEMP/plan.json" > "$RUNNER_TEMP/planned"
-          test -s "$RUNNER_TEMP/planned"
-          # These have tests and no test task, so vp does not plan them. A test script there starts
-          # a phone build with nothing new in it; add it with the package's next real change.
-          printf '%s\n' packages/project-dashboard-dom packages/sound-studio |
-            LC_ALL=C sort -u - "$RUNNER_TEMP/planned" |
-            awk 'NR % ${{ strategy.job-total }} == ${{ matrix.shard }} % ${{ strategy.job-total }}' > "$RUNNER_TEMP/packages"
-          cat "$RUNNER_TEMP/packages"
-          test -s "$RUNNER_TEMP/packages"
+          jq -er '.[] | [.dir, .direct] | @tsv' <<< "$BATCH" > "$RUNNER_TEMP/packages"
           run_package() {
             cd "$1" || return 1
             local s=$SECONDS args=(run test)
-            # The plan decides, not package.json: apps/mobile keeps its test task in vite.config.ts.
-            grep -Fxq "$1" "$RUNNER_TEMP/planned" || args=(test run --config ../../vite.config.ts --dir .)
-            # The runner's trace writer can crash on surrogate pairs in test output.
+            if [[ $2 == true ]]; then args=(test run --config ../../vite.config.ts --dir .); fi
             vp "${args[@]}" 2>&1 | LC_ALL=C sed -u "s/[^\x00-\x7f]/?/g; s|^|[$1] |"
             local r=$?
             echo "[$1] took $((SECONDS - s))s exit $r"
             return $r
           }
           export -f run_package
-          xargs -P 2 -I{} bash -o pipefail -c 'run_package "$1"' _ {} < "$RUNNER_TEMP/packages" | tee "$RUNNER_TEMP/test.log"
+          xargs -P 2 -n 2 bash -o pipefail -c 'run_package "$1" "$2"' _ < "$RUNNER_TEMP/packages" | tee "$RUNNER_TEMP/test.log"
 
       - *report
 
-  # The other jobs compile the phone app's screens as the iOS release build does. This one
-  # compiles them as the Android build does, so the Android branches of a screen run too.
-  test_mobile_android:
-    name: Test Mobile Android
+  test_mobile:
+    needs: plan
+    if: needs.plan.outputs.mobile == 'true'
+    name: Mobile ${{ matrix.suite }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      T3_MOBILE_TEST_PLATFORM: android
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [runtime, compiler, android]
     steps:
       - *checkout
       - *setup
-
       - name: Test
         id: test
-        continue-on-error: true
-        timeout-minutes: 20
         working-directory: apps/mobile
-        run: vp test run --project react 2>&1 | LC_ALL=C sed -u "s/[^\x00-\x7f]/?/g" | tee "$RUNNER_TEMP/test.log"
-
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          case "$SUITE" in
+            runtime) vp test run --project unit --project react ;;
+            compiler) vp test run --project compiler ;;
+            android) T3_MOBILE_TEST_PLATFORM=android vp test run --project react ;;
+          esac 2>&1 | tee "$RUNNER_TEMP/test.log"
       - *report
 
   test_web:
+    needs: plan
+    if: needs.plan.outputs.web == 'true'
     name: Test Web ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -212,6 +248,8 @@ jobs:
 
   # Four files at a time, as upstream's test:cached runs them. That script also stops at the first failure.
   test_server:
+    needs: plan
+    if: needs.plan.outputs.server == 'true'
     name: Test Server ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
