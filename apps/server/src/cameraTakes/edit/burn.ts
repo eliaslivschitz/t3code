@@ -1,15 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- ffmpeg burns the captions. Effect has no video API.
 import * as NodeCrypto from "node:crypto";
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import * as NodeUtil from "node:util";
 
 import { captionFilter } from "./captionFilter.ts";
+import { isMediaTimeout, encodeTimeoutMs, runFfmpeg, runFfprobe } from "./mediaTool.ts";
 import type { TimedText } from "./retime.ts";
 import { secToSrt } from "./srt.ts";
-
-const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
 export async function burnCaptioned(
   input: string,
@@ -49,7 +46,7 @@ async function burnSrt(
   caption: NonNullable<Parameters<typeof burnCaptioned>[4]>,
 ): Promise<void> {
   const directory = NodePath.dirname(output);
-  const dims = await probeDims(input);
+  const { duration, ...dims } = await probeVideo(input);
   const assName = `._burn_${NodeCrypto.randomBytes(16).toString("hex")}.ass`;
   const filter = await captionFilter({
     ...caption,
@@ -60,8 +57,7 @@ async function burnSrt(
     style: caption.style ?? "classic",
   });
   try {
-    await exec(
-      "ffmpeg",
+    await runFfmpeg(
       [
         "-y",
         "-i",
@@ -84,32 +80,30 @@ async function burnSrt(
         "copy",
         NodePath.resolve(output),
       ],
-      { cwd: directory, windowsHide: true },
+      { cwd: directory, timeout: encodeTimeoutMs(duration) },
     );
-  } catch {
-    throw new Error("ffmpeg could not burn the captions.");
+  } catch (cause) {
+    if (isMediaTimeout(cause)) throw cause;
+    throw new Error("ffmpeg could not burn the captions.", { cause });
   } finally {
     await NodeFSP.rm(NodePath.join(directory, assName), { force: true });
   }
 }
 
-async function probeDims(input: string): Promise<{ w: number; h: number }> {
-  const { stdout } = await exec(
-    "ffprobe",
-    [
-      "-v",
-      "error",
-      "-select_streams",
-      "v:0",
-      "-show_entries",
-      "stream=width,height:stream_tags=rotate:stream_side_data=rotation",
-      "-of",
-      "json",
-      NodePath.resolve(input),
-    ],
-    { windowsHide: true },
-  );
-  const stream = JSON.parse(stdout)?.streams?.[0] as
+async function probeVideo(input: string): Promise<{ w: number; h: number; duration: number }> {
+  const { stdout } = await runFfprobe([
+    "-v",
+    "error",
+    "-select_streams",
+    "v:0",
+    "-show_entries",
+    "format=duration:stream=width,height:stream_tags=rotate:stream_side_data=rotation",
+    "-of",
+    "json",
+    NodePath.resolve(input),
+  ]);
+  const parsed = JSON.parse(stdout);
+  const stream = parsed?.streams?.[0] as
     | {
         width?: number;
         height?: number;
@@ -123,5 +117,5 @@ async function probeDims(input: string): Promise<{ w: number; h: number }> {
   const side = stream?.side_data_list?.find((item) => typeof item.rotation === "number");
   const rotation = side ? Number(side.rotation) : parseInt(stream?.tags?.rotate ?? "0", 10) || 0;
   if (Math.abs(rotation % 180) === 90) [w, h] = [h, w];
-  return { w, h };
+  return { w, h, duration: Number(parsed?.format?.duration) };
 }

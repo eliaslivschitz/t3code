@@ -292,7 +292,13 @@ export async function extractCompactFrameDataUris(
           "mjpeg",
           "pipe:1",
         ],
-        { encoding: "buffer", maxBuffer: 4 * 1024 * 1024, windowsHide: true, timeout: 15_000 },
+        {
+          encoding: "buffer",
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+          timeout: 15_000,
+          killSignal: "SIGKILL",
+        },
       );
       if (stdout.byteLength > 0) {
         uris.push(`data:image/jpeg;base64,${stdout.toString("base64")}`);

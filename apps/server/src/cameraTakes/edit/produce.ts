@@ -1,36 +1,30 @@
 // oxlint-disable effecttsgo/node-builtin-import -- ffmpeg renders, previews and grabs frames. Effect has no video API.
 import * as NodeCrypto from "node:crypto";
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import * as NodeUtil from "node:util";
 
 import { keptTimeline, probeClip } from "./join.ts";
+import { encodeTimeoutMs, isMediaTimeout, runFfmpeg } from "./mediaTool.ts";
 import type { EditPlan } from "./plan.ts";
 import { captionFilter } from "./captionFilter.ts";
 import { parseSrt, secToSrt } from "./srt.ts";
 import { normalizeKeep, retimeHooks, retimeSrt } from "./retime.ts";
 import { readWords, retimeWords } from "./words.ts";
 
-const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 const PREVIEW_LONG_SIDE = 640;
-/** Node refuses a longer timer, and one that is not a whole number. */
-const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 export async function enhanceAudio(
   source: string,
   output: string,
   options: { readonly denoise: boolean; readonly loudness: boolean },
 ): Promise<void> {
-  await probeClip(source);
+  const probe = await probeClip(source);
   const filter = audioFilter(options.denoise, options.loudness);
   if (!filter) throw new Error("Choose denoise, loudness, or both.");
   try {
-    await exec(
-      "ffmpeg",
+    await runFfmpeg(
       [
         "-y",
-        "-nostdin",
         "-loglevel",
         "error",
         "-i",
@@ -46,10 +40,11 @@ export async function enhanceAudio(
         ...audioEncode(false),
         output,
       ],
-      { windowsHide: true, timeout: 30 * 60_000 },
+      { timeout: encodeTimeoutMs(probe.duration) },
     );
-  } catch {
-    throw new Error("ffmpeg could not clean the audio.");
+  } catch (cause) {
+    if (isMediaTimeout(cause)) throw cause;
+    throw new Error("ffmpeg could not clean the audio.", { cause });
   }
 }
 
@@ -57,11 +52,9 @@ export async function previewFile(source: string, output: string): Promise<void>
   const probe = await probeClip(source, false);
   const scale = previewScale(probe.width, probe.height);
   try {
-    await exec(
-      "ffmpeg",
+    await runFfmpeg(
       [
         "-y",
-        "-nostdin",
         "-loglevel",
         "error",
         "-i",
@@ -71,10 +64,11 @@ export async function previewFile(source: string, output: string): Promise<void>
         ...audioEncode(true),
         output,
       ],
-      { windowsHide: true, timeout: 30 * 60_000 },
+      { timeout: encodeTimeoutMs(probe.duration) },
     );
-  } catch {
-    throw new Error("ffmpeg could not make a preview.");
+  } catch (cause) {
+    if (isMediaTimeout(cause)) throw cause;
+    throw new Error("ffmpeg could not make a preview.", { cause });
   }
 }
 
@@ -95,13 +89,13 @@ export async function extractFrames(
     const at = Math.min(Math.max(0, time), Math.max(0, probe.duration - 0.04));
     const file = NodePath.join(directory, `${String(index + 1).padStart(2, "0")}.jpg`);
     try {
-      await exec(
-        "ffmpeg",
+      await runFfmpeg(
         ["-y", "-ss", at.toFixed(3), "-i", source, "-frames:v", "1", "-q:v", "3", file],
-        { windowsHide: true, timeout: 60_000 },
+        { timeout: 60_000 },
       );
-    } catch {
-      throw new Error("ffmpeg could not grab a frame.");
+    } catch (cause) {
+      if (isMediaTimeout(cause)) throw cause;
+      throw new Error("ffmpeg could not grab a frame.", { cause });
     }
     frames.push({ time: at, file });
   }
@@ -172,11 +166,9 @@ export async function renderPlan(output: string, plan: EditPlan, preview: boolea
       script,
       cutGraph(keptTimeline(keep, probe.duration), videoFilters, audio),
     );
-    await exec(
-      "ffmpeg",
+    await runFfmpeg(
       [
         "-y",
-        "-nostdin",
         "-loglevel",
         "error",
         "-i",
@@ -191,17 +183,10 @@ export async function renderPlan(output: string, plan: EditPlan, preview: boolea
         ...audioEncode(preview),
         output,
       ],
-      // On a busy machine 4K takes 20 times its own length, so the limit grows with the video.
-      {
-        cwd: directory,
-        windowsHide: true,
-        timeout: Math.min(
-          MAX_TIMEOUT_MS,
-          Math.max(30 * 60_000, Math.ceil(probe.duration) * 60_000),
-        ),
-      },
+      { cwd: directory, timeout: encodeTimeoutMs(probe.duration) },
     );
   } catch (error) {
+    if (isMediaTimeout(error)) throw error;
     if (error instanceof Error && error.message === "Invalid cut range.") throw error;
     if (error instanceof Error && error.message === "There is nothing to keep.") throw error;
     throw new Error(

@@ -8,6 +8,7 @@ import * as NodeUtil from "node:util";
 
 import type { CameraTranscribeStep } from "@t3tools/contracts/cameraTakes";
 
+import { isMediaTimeout, READ_TIMEOUT_MS, runFfmpeg } from "./mediaTool.ts";
 import { parseWords, srtFromWords } from "./words.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -20,12 +21,12 @@ export const transcriptionHost = () => process.env.T3CODE_TRANSCRIPTION_ENVIRONM
 /** Writes the speech in `source` to `output` as mono Opus, small enough to send to another machine. */
 export async function extractSpeech(source: string, output: string) {
   try {
-    await exec(
-      "ffmpeg",
+    await runFfmpeg(
       ["-i", source, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "32k", output],
-      { windowsHide: true },
+      { timeout: READ_TIMEOUT_MS },
     );
   } catch (cause) {
+    if (isMediaTimeout(cause)) throw cause;
     throw new Error(
       cause instanceof Error && "code" in cause && cause.code === "ENOENT"
         ? "ffmpeg is not installed on this machine."
@@ -93,14 +94,13 @@ async function transcribeWithVibe(
     `temp_${NodeCrypto.randomBytes(16).toString("hex")}_audio.wav`,
   );
   try {
-    await exec(
-      "ffmpeg",
-      ["-i", videoPath, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav, "-y"],
-      { windowsHide: true },
-    );
-  } catch {
+    await runFfmpeg(["-i", videoPath, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav, "-y"], {
+      timeout: READ_TIMEOUT_MS,
+    });
+  } catch (cause) {
     await NodeFS.promises.rm(wav, { force: true });
-    throw new Error("The take has no audio that can be transcribed.");
+    if (isMediaTimeout(cause)) throw cause;
+    throw new Error("The take has no audio that can be transcribed.", { cause });
   }
 
   try {

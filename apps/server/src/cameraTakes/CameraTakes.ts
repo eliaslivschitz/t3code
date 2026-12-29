@@ -44,6 +44,7 @@ import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { isMediaTimeout } from "./edit/mediaTool.ts";
 import { isSettled } from "./edit/pipeline.ts";
 import { readSidecar, writeSidecar } from "./edit/sidecar.ts";
 import { runVideo, type VideoRequest } from "./edit/video.ts";
@@ -155,9 +156,13 @@ function decodeClaims(encodedPayload: string): CameraTakeUploadClaims | null {
 
 export class VideoError extends Schema.TaggedError<VideoError>()("VideoError", {
   operation: Schema.String,
+  /** A media tool ran past its time limit, so the file may be damaged. */
+  timedOut: Schema.optionalKey(Schema.Boolean),
   cause: Schema.Defect(),
 }) {
   override get message() {
+    if (this.timedOut === true)
+      return `Video ${this.operation} was stopped because it ran past its time limit. The source file may be damaged.`;
     return `Video ${this.operation} failed. Check the source file, time ranges and local media tools.`;
   }
 }
@@ -862,7 +867,12 @@ const make = Effect.gen(function* () {
     const finished = take && request.op === "transcribe" && (yield* progress(take)) !== "working";
     const result = yield* Effect.tryPromise({
       try: () => runVideo(request, take),
-      catch: (cause) => new VideoError({ operation: request.op, cause }),
+      catch: (cause) =>
+        new VideoError({
+          operation: request.op,
+          ...(isMediaTimeout(cause) ? { timedOut: true } : {}),
+          cause,
+        }),
     }).pipe(mediaLock.withPermits(1));
     if (take && "availableInGallery" in result) yield* Queue.offer(edits, take);
     // Now it has its words, so its other steps can still happen.

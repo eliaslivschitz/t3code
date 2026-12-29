@@ -1,11 +1,15 @@
 // oxlint-disable effecttsgo/node-builtin-import -- ffmpeg trims and joins the clips. Effect has no video API.
 import * as NodeCrypto from "node:crypto";
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import * as NodeUtil from "node:util";
 
-const exec = NodeUtil.promisify(NodeChildProcess.execFile);
+import {
+  encodeTimeoutMs,
+  isMediaTimeout,
+  READ_TIMEOUT_MS,
+  runFfmpeg,
+  runFfprobe,
+} from "./mediaTool.ts";
 
 const FALLBACK_GATE_DB = -35;
 const MIN_SILENCE_SEC = 0.5;
@@ -127,21 +131,18 @@ interface ProbeStream {
 export async function probeClip(path: string, requireBoth = true) {
   let stdout: string;
   try {
-    ({ stdout } = await exec(
-      "ffprobe",
-      [
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,sample_rate,channels,duration:stream_side_data=rotation",
-        "-of",
-        "json",
-        NodePath.resolve(path),
-      ],
-      { windowsHide: true },
-    ));
-  } catch {
-    throw new Error("ffprobe could not read a clip.");
+    ({ stdout } = await runFfprobe([
+      "-v",
+      "error",
+      "-show_entries",
+      "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,sample_rate,channels,duration:stream_side_data=rotation",
+      "-of",
+      "json",
+      NodePath.resolve(path),
+    ]));
+  } catch (cause) {
+    if (isMediaTimeout(cause)) throw cause;
+    throw new Error("ffprobe could not read a clip.", { cause });
   }
   const parsed = JSON.parse(stdout) as {
     streams?: ReadonlyArray<ProbeStream>;
@@ -182,8 +183,7 @@ export async function probeClip(path: string, requireBoth = true) {
 
 async function measureGateDb(path: string): Promise<number> {
   try {
-    const { stdout } = await exec(
-      "ffmpeg",
+    const { stdout } = await runFfmpeg(
       [
         "-hide_banner",
         "-nostats",
@@ -196,10 +196,11 @@ async function measureGateDb(path: string): Promise<number> {
         "null",
         "-",
       ],
-      { windowsHide: true, maxBuffer: OUTPUT_BUFFER_BYTES },
+      { timeout: READ_TIMEOUT_MS, maxBuffer: OUTPUT_BUFFER_BYTES },
     );
     return speechGateDb(parseRmsLevels(stdout)) ?? FALLBACK_GATE_DB;
-  } catch {
+  } catch (cause) {
+    if (isMediaTimeout(cause)) throw cause;
     return FALLBACK_GATE_DB;
   }
 }
@@ -213,8 +214,7 @@ export async function detectSilence(
   const gateDb = threshold ?? (await measureGateDb(path));
   let stderr: string;
   try {
-    ({ stderr } = await exec(
-      "ffmpeg",
+    ({ stderr } = await runFfmpeg(
       [
         "-hide_banner",
         "-nostats",
@@ -227,10 +227,11 @@ export async function detectSilence(
         "null",
         "-",
       ],
-      { windowsHide: true, maxBuffer: OUTPUT_BUFFER_BYTES },
+      { timeout: READ_TIMEOUT_MS, maxBuffer: OUTPUT_BUFFER_BYTES },
     ));
-  } catch {
-    throw new Error("ffmpeg could not read a clip's sound.");
+  } catch (cause) {
+    if (isMediaTimeout(cause)) throw cause;
+    throw new Error("ffmpeg could not read a clip's sound.", { cause });
   }
   return { gateDb, silences: parseSilencedetect(stderr, duration) };
 }
@@ -300,8 +301,7 @@ export async function joinClips(clipPaths: ReadonlyArray<string>, output: string
         (clip) => `file '${NodePath.resolve(clip).replaceAll("\\", "/").replaceAll("'", "'\\''")}'`,
       );
       await NodeFSP.writeFile(list, `${entries.join("\n")}\n`, "utf8");
-      await exec(
-        "ffmpeg",
+      await runFfmpeg(
         [
           "-y",
           "-hide_banner",
@@ -323,11 +323,10 @@ export async function joinClips(clipPaths: ReadonlyArray<string>, output: string
           "+faststart",
           joining,
         ],
-        { windowsHide: true, maxBuffer: OUTPUT_BUFFER_BYTES },
+        { timeout: READ_TIMEOUT_MS, maxBuffer: OUTPUT_BUFFER_BYTES },
       );
     } else {
-      await exec(
-        "ffmpeg",
+      await runFfmpeg(
         [
           "-y",
           "-hide_banner",
@@ -356,12 +355,16 @@ export async function joinClips(clipPaths: ReadonlyArray<string>, output: string
           "+faststart",
           joining,
         ],
-        { windowsHide: true, maxBuffer: OUTPUT_BUFFER_BYTES },
+        {
+          timeout: encodeTimeoutMs(probes.reduce((total, { duration }) => total + duration, 0)),
+          maxBuffer: OUTPUT_BUFFER_BYTES,
+        },
       );
     }
     await NodeFSP.rename(joining, output);
-  } catch {
-    throw new Error("ffmpeg could not join the clips.");
+  } catch (cause) {
+    if (isMediaTimeout(cause)) throw cause;
+    throw new Error("ffmpeg could not join the clips.", { cause });
   } finally {
     await NodeFSP.rm(joining, { force: true });
     await NodeFSP.rm(list, { force: true });
@@ -379,10 +382,8 @@ export async function cutVideo(
   const script = `${output}.filters`;
   try {
     await NodeFSP.writeFile(script, joinGraph([probe], timeline, true));
-    await exec(
-      "ffmpeg",
+    await runFfmpeg(
       [
-        "-nostdin",
         "-loglevel",
         "error",
         "-i",
@@ -409,7 +410,7 @@ export async function cutVideo(
         "+faststart",
         output,
       ],
-      { windowsHide: true, timeout: 30 * 60_000 },
+      { timeout: encodeTimeoutMs(probe.duration) },
     );
     return timeline;
   } finally {
