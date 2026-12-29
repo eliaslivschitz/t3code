@@ -664,6 +664,46 @@ describe("AgentScope service", () => {
   );
 });
 
+describe("Windows jobs", () => {
+  it.live("force-stops only the process its thread owns", () =>
+    Effect.gen(function* () {
+      // Only Windows has the job objects this ends.
+      if ((yield* HostProcess.Platform) !== "win32") return;
+      const scope = yield* make;
+      const launch = Effect.fnUntraced(function* (threadId: string, shared: boolean) {
+        const wrapped = yield* scope.wrap({
+          command: process.execPath,
+          args: ["-e", "setInterval(() => {}, 1000)"],
+          name: "agent",
+          threadId,
+          shared,
+        });
+        const child = yield* ChildProcess.make(wrapped.command, wrapped.args);
+        yield* scope.hold(wrapped.unit!, child.pid);
+        return child;
+      });
+      const own = yield* launch("own", false);
+      const shared = yield* launch("shared", true);
+
+      expect(yield* scope.kill("shared")).toBe(false);
+      expect(yield* scope.kill("own")).toBe(true);
+      yield* Effect.exit(own.exitCode);
+      expect(yield* own.isRunning).toBe(false);
+      expect(yield* shared.isRunning).toBe(true);
+      expect(yield* scope.kill("own")).toBe(false);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        ProviderProcesses.layer.pipe(
+          Layer.provideMerge(ProcessRunner.layer),
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-job-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+});
+
 describe("macOS launch marker", () => {
   it.each([
     ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", true],

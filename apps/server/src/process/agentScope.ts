@@ -131,10 +131,24 @@ const unitName = (name: string, suffix: string) =>
 // A job is created only once the agent runs, so a unit that is never held costs nothing.
 function makeWindows(): AgentScopeShape {
   const jobs = new Map<string, WindowsKillJob>();
+  const unitByThread = new Map<string, string>();
+  const stopJob = (unit: string) => {
+    const job = jobs.get(unit);
+    jobs.delete(unit);
+    job?.stop();
+    return job !== undefined;
+  };
   return {
     ...AgentScope.defaultValue(),
-    wrap: ({ command, args, name }) =>
-      Effect.sync(() => ({ command, args, unit: unitName(name, "job") })),
+    wrap: ({ command, args, name, threadId, shared }) =>
+      Effect.sync(() => {
+        const unit = unitName(name, "job");
+        if (threadId !== undefined) {
+          if (shared === true) unitByThread.delete(threadId);
+          else unitByThread.set(threadId, unit);
+        }
+        return { command, args, unit };
+      }),
     hold: (unit, pid) =>
       Effect.sync(() => {
         const existing = jobs.get(unit);
@@ -147,13 +161,20 @@ function makeWindows(): AgentScopeShape {
       }),
     windowsJobPids: (unit) => jobs.get(unit)?.pids() ?? [],
     stop: (unit, options) => {
-      const stopJob = Effect.sync(() => {
-        const job = jobs.get(unit);
-        jobs.delete(unit);
-        job?.stop();
+      const stop = Effect.sync(() => {
+        stopJob(unit);
+        for (const [threadId, owned] of unitByThread) {
+          if (owned === unit) unitByThread.delete(threadId);
+        }
       });
-      return options?.stopDelay === undefined ? stopJob : Effect.delay(stopJob, options.stopDelay);
+      return options?.stopDelay === undefined ? stop : Effect.delay(stop, options.stopDelay);
     },
+    kill: (threadId) =>
+      Effect.sync(() => {
+        const unit = unitByThread.get(threadId);
+        return unit !== undefined && stopJob(unit);
+      }),
+    clear: (threadId) => Effect.sync(() => void unitByThread.delete(threadId)),
   };
 }
 
