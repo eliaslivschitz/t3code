@@ -679,9 +679,15 @@ export function parseTokens(text: string) {
 const zipformer: CreateProcessor = async (c) => {
   const T = 141,
     SHIFT = 128,
+    // Sound that comes this many ms sooner than the sound before it was waiting, and more may be.
+    SOONER = 30,
     tokens = parseTokens(await c.text("asr-tokens")),
     bank = new Fbank(80),
-    pause = num(c, "pause", 1);
+    pause = num(c, "pause", 1),
+    early = c.params.early === true,
+    every = Math.round(num(c, "every", 0.32) * 100),
+    clock = c.now ?? (() => performance.now()),
+    gaveWay = new Error("a look gave way");
   const states: Record<string, string> = {};
   let rows: Float32Array = new Float32Array(0),
     chunk = 0,
@@ -689,90 +695,186 @@ const zipformer: CreateProcessor = async (c) => {
     hist = [-1, 0],
     dec: Float32Array | undefined,
     line = 0,
-    words: Word[] = [];
-  const decode = async () =>
-    (await c.run("asr-dec", { y: i64(hist, [1, 2]) })).decoder_out!.data as Float32Array;
-  const say = (final: boolean) => {
-    if (!words.length) return;
+    words: readonly Word[] = [],
+    ended = 0,
+    // Whether looks go on, and what tells the one that runs to give way.
+    looking = early,
+    over: (() => boolean) | undefined,
+    // What a look shows in place of the words, the rows it had, and what the last window took.
+    guess: string | undefined,
+    looked = 0,
+    cost = 0,
+    // How long after its end sound came: the last time, and at best.
+    last = -Infinity,
+    least = Infinity;
+  /** A look gives way before any call of a model, so nothing waits for it longer than for one. */
+  const run: typeof c.run = (...call) => {
+    if (over?.()) throw gaveWay;
+    return c.run(...call);
+  };
+  const decode = async (past: readonly number[]) =>
+    (await run("asr-dec", { y: i64(past, [1, 2]) })).decoder_out!.data as Float32Array;
+  const textOf = (said: readonly Word[]) => said.map((w) => w.text).join(" ");
+  const say = (said: readonly Word[], final: boolean, guessed = false) => {
+    const text = textOf(said);
+    guess = guessed ? text : undefined;
+    if (!said.length) return;
+    const t1 = said.at(-1)!.t1;
     c.emit("out", "text", {
       id: `w${line}`,
-      t0: words[0]!.t0,
-      t1: words.at(-1)!.t1,
-      text: words.map((w) => w.text).join(" "),
+      t0: said[0]!.t0,
+      t1,
+      text,
       final,
-      words,
+      words: said,
+      ...(guessed && { guess: true }),
     });
-    if (final) {
-      words = [];
-      line++;
-    }
+    if (!final) return;
+    ended = t1;
+    line++;
   };
-  const step = async (x: Float32Array) => {
-    const enc = (
-        await c.run("asr-enc", { x: f32(x, [1, T, 80]) }, { carry: states, reset: chunk === 0 })
+  /** A look showed words that are not there after all. Its times stay behind what was written. */
+  const unsay = () => {
+    guess = undefined;
+    c.emit("out", "text", {
+      id: `w${line++}`,
+      t0: ended,
+      t1: ended,
+      text: "",
+      final: true,
+      words: [],
+    });
+  };
+  /** Takes a guess back: what is shown is again what whole windows gave. */
+  const back = () => (words.length ? say(words, false) : unsay());
+  const padded = () => {
+    const x = new Float32Array(T * 80).fill(-15.9424);
+    x.set(rows);
+    return x;
+  };
+  /** The words after a window. One that is still filling is only looked at, and nothing of it is kept. */
+  const read = async (x: Float32Array, whole: boolean) => {
+    const began = looking ? clock() : 0,
+      enc = (
+        await run(
+          "asr-enc",
+          { x: f32(x, [1, T, 80]) },
+          { carry: states, reset: chunk === 0, ...(!whole && { peek: true }) },
+        )
       ).encoder_out!,
       frames = enc.dims[1]!,
       D = enc.dims[2]!,
       e = enc.data as Float32Array,
       zero = base / SR;
-    dec ??= (await decode()).slice();
-    let fresh = false;
+    let past = hist,
+      state = dec ?? (await decode(past)).slice(),
+      said = words,
+      fresh = false;
     for (let k = 0; k < frames; k++) {
       const logit = (
-        await c.run("asr-join", {
+        await run("asr-join", {
           encoder_out: f32(e.slice(k * D, (k + 1) * D), [1, D]),
-          decoder_out: f32(dec, [1, D]),
+          decoder_out: f32(state, [1, D]),
         })
       ).logit!.data as Float32Array;
       let best = 0;
       for (let i = 1; i < logit.length; i++) if (logit[i]! > logit[best]!) best = i;
       if (best === 0 || best === 2) continue;
-      hist = [hist[1]!, best];
-      dec = (await decode()).slice();
+      past = [past[1]!, best];
+      state = (await decode(past)).slice();
       // A token comes out about 0.3 s after its sound began.
       const at = zero + Math.max(0, ((chunk + k / frames) * SHIFT) / 100 - 0.3),
         piece = tokens[best] ?? "",
         text = piece.replaceAll("\u2581", "");
       fresh = true;
-      if (piece.startsWith("\u2581") || !words.length) {
-        const last = words.at(-1);
+      if (piece.startsWith("\u2581") || !said.length) {
+        const last = said.at(-1);
         if (
+          whole &&
           last &&
           (at - last.t1 > pause ||
-            (words.length >= 12 && /[.?!]$/.test(last.text)) ||
-            words.length >= 40)
-        )
-          say(true);
-        words = [...words, { text, t0: at, t1: at + 0.2 }];
+            (said.length >= 12 && /[.?!]$/.test(last.text)) ||
+            said.length >= 40)
+        ) {
+          say(said, true);
+          said = [];
+        }
+        said = [...said, { text, t0: at, t1: at + 0.2 }];
       } else {
-        const last = words.at(-1)!;
-        words = [...words.slice(0, -1), { text: last.text + text, t0: last.t0, t1: at + 0.2 }];
+        const last = said.at(-1)!;
+        said = [...said.slice(0, -1), { text: last.text + text, t0: last.t0, t1: at + 0.2 }];
       }
     }
+    if (looking) cost = clock() - began;
+    return { hist: past, dec: state, words: said, fresh };
+  };
+  const step = async (x: Float32Array) => {
+    const heard = await read(x, true);
+    ({ hist, dec, words } = heard);
     chunk++;
-    const now = zero + (chunk * SHIFT) / 100;
+    looked = T - SHIFT;
+    const now = base / SR + (chunk * SHIFT) / 100;
     // The words of a chunk come about a second after they were said.
-    if (words.length && now - words.at(-1)!.t1 > pause + 1) say(true);
-    else if (fresh) say(false);
+    if (words.length && now - words.at(-1)!.t1 > pause + 1) {
+      say(words, true);
+      words = [];
+    } else if (words.length && heard.fresh) say(words, false);
+    else if (guess !== undefined) back();
+  };
+  /** What the window that is still filling would say if silence followed, unless it gave way. */
+  const ahead = async () => {
+    try {
+      return (await read(padded(), false)).words;
+    } catch (e) {
+      if (e === gaveWay) return undefined;
+      // The words go on without their early draft.
+      looking = false;
+      c.note(`הטיוטה המוקדמת נעצרה: ${e instanceof Error ? e.message : String(e)}`);
+      if (guess !== undefined) back();
+      return undefined;
+    } finally {
+      over = undefined;
+    }
+  };
+  /** Shows that until the window is whole. It gives way to more sound, and to the sound that fills the window. */
+  const look = async (due: number) => {
+    looked = rows.length / 80;
+    over = () => c.behind?.() === true || clock() >= due;
+    const said = await ahead();
+    if (!said || textOf(said) === (guess ?? textOf(words))) return;
+    if (said.length) say(said, false, true);
+    else unsay();
   };
   const feed = async (more: Float32Array) => {
     rows = rows.length ? concat([rows, more]) : more;
     for (; rows.length >= T * 80; rows = rows.slice(SHIFT * 80)) await step(rows.slice(0, T * 80));
   };
+  // The models are opened and timed by a look at silence, so that it is not the first words that
+  // wait for them.
+  if (early) await ahead();
   return {
     async push(_, item) {
-      if (base < 0) base = audio(item).t;
-      await feed(bank.push(audio(item).x));
+      const { t, x } = audio(item);
+      if (base < 0) base = t;
+      if (!looking) return feed(bank.push(x));
+      const heard = (t + x.length) / (SR / 1000),
+        came = clock() - heard;
+      await feed(bank.push(x));
+      // With more sound already here, a look would show what is behind it.
+      if (c.behind?.()) return;
+      const live = came >= last - SOONER,
+        have = rows.length / 80;
+      last = came;
+      least = Math.min(least, came);
+      // When the sound that fills the window is here at the soonest. A look must end before that.
+      const due = heard + least + (T - have) * 10;
+      if (live && have - looked >= every && clock() + cost <= due) await look(due);
     },
     async flush() {
       await feed(bank.push(new Float32Array(24_000)));
       await feed(bank.flush());
-      if (rows.length > 13 * 80) {
-        const x = new Float32Array(T * 80).fill(-15.9424);
-        x.set(rows);
-        await step(x);
-      }
-      say(true);
+      if (rows.length > 13 * 80) await step(padded());
+      say(words, true);
     },
   };
 };
@@ -829,7 +931,8 @@ const phrase: CreateProcessor = (c) => {
     push(_, item) {
       const text = item as TextItem,
         hit = findPhrase(want, wordsOf(text));
-      if (hit.score < level || fired.has(text.id)) return;
+      // A guess can be taken back, and what this starts cannot.
+      if (text.guess || hit.score < level || fired.has(text.id)) return;
       fired.add(text.id);
       c.emit("out", "events", { t0: hit.t0, t1: hit.t1, label: `נאמר: ${want}`, p: hit.score });
     },
@@ -959,6 +1062,7 @@ const whoSaid: CreateProcessor = (c) => {
           final: settled,
           words: p.words,
           ...(p.speaker >= 0 ? { speaker: p.speaker } : {}),
+          ...(item.guess && { guess: true }),
         }),
       );
       const before = lines.get(id) ?? 0;

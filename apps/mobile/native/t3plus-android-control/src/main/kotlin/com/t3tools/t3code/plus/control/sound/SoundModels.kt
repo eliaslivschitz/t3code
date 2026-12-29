@@ -155,8 +155,11 @@ internal class SoundModels(
         val kept = memory.getOrPut(key) { Memory() }
         synchronized(kept) {
             check(!kept.gone) { "The node was closed" }
-            if (head.optBoolean("reset")) kept.clear()
-            val before = kept.tensors
+            // A peek reads what is kept and leaves it: the next call answers as if this one never ran.
+            val peek = head.optBoolean("peek")
+            val reset = head.optBoolean("reset")
+            if (reset && !peek) kept.clear()
+            val before = if (reset) null else kept.tensors
             val given = blocks.associate { it.name to tensor(it) }
             val made = mutableMapOf<String, OnnxTensor>()
             // An empty list means "every input I did not give, from the output called new_<input>".
@@ -175,13 +178,13 @@ internal class SoundModels(
                     val tensor = value as OnnxTensor
                     val target = links?.get(name)
                     if (target != null) {
-                        next.put(target, tensor)?.close()
+                        if (peek) tensor.close() else next.put(target, tensor)?.close()
                     } else {
                         answers += SoundFrames.Block(name, typeName(tensor.info.type), tensor.info.shape, tensor.byteBuffer)
                         tensor.close()
                     }
                 }
-                if (links != null) kept.tensors = next
+                if (links != null && !peek) kept.tensors = next
                 return answers
             } finally {
                 given.values.forEach(OnnxTensor::close)

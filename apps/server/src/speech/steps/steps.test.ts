@@ -468,3 +468,121 @@ it("holds one speaker frame, recovers a weak syllable and closes on another voic
     await trial.close();
   }
 });
+
+// My voice is a low tone and another person's a high one, so a recognizer can tell them apart.
+const tone = (seconds: number, hz: number) =>
+  Float32Array.from(
+    { length: seconds * 16_000 },
+    (_, i) => Math.sin((i * hz * Math.PI) / 8_000) / 2,
+  );
+const said = concat([tone(2, 500), tone(2.5, 5_000), tone(1.5, 500)]);
+/**
+ * Dictates that to a Zipformer that writes whose voice it hears, a tenth of a second at a time. The
+ * clock is the test's own: every tenth comes `paceMs` after the one before it.
+ */
+async function dictateTones(early: boolean, check?: Record<string, boolean>, paceMs = 100) {
+  // Two half-seconds of the saved voice, then every half-second of what is said.
+  const checks = [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1],
+    f32 = (data: Float32Array, dims: number[]) => ({ type: "float32" as const, data, dims }),
+    clock = { ms: 0 },
+    windows: { peek: boolean; mine: boolean; other: boolean }[] = [],
+    heard: Float32Array[] = [],
+    texts: string[] = [];
+  const dictation = new StepsDictation(
+    {
+      nodes: [
+        ...(check
+          ? [
+              { ...node("check", "voiceprint", check), voice: tone(1, 500) },
+              node("gate", "gate-audio", { before: 0 }),
+            ]
+          : []),
+        node("words", "zipformer", { early }),
+      ],
+      wires: [
+        ...(check ? [wire("mic", "check"), wire("check", "gate.gate"), wire("mic", "gate")] : []),
+        wire(check ? "gate" : "mic", "words"),
+        wire("words", "draft"),
+      ],
+    },
+    "d0",
+    {
+      now: () => clock.ms,
+      recognitionAudio: (pcm) => heard.push(pcm),
+      run: async (_key, model, feeds, options) => {
+        if (model === "spk-base") {
+          const same = checks.shift()!;
+          return { output: f32(Float32Array.of(same, 1 - same), [1, 2]) };
+        }
+        if (model === "asr-dec") return { decoder_out: f32(new Float32Array(2), [1, 2]) };
+        if (model === "asr-join") {
+          const [voice, k] = feeds.encoder_out!.data as Float32Array,
+            logit = new Float32Array(4);
+          logit[voice && k! % 8 === 0 ? (voice === 1 ? 1 : 3) : 0] = 1;
+          return { logit: f32(logit, [1, 4]) };
+        }
+        // Every fourth row of the window: silence, the low tone or the high one.
+        const x = feeds.x!.data as Float32Array,
+          out = new Float32Array(32 * 2);
+        for (let k = 0; k < 32; k++) {
+          const row = x.subarray(4 * k * 80, (4 * k + 1) * 80),
+            top = row.indexOf(Math.max(...row));
+          out.set([row[top]! < -10 ? 0 : top < 40 ? 1 : 2, k], k * 2);
+        }
+        const voices = out.filter((_, i) => i % 2 === 0);
+        windows.push({
+          peek: options.peek === true,
+          mine: voices.includes(1),
+          other: voices.includes(2),
+        });
+        return { encoder_out: f32(out, [1, 32, 2]) };
+      },
+      bytes: async () => new TextEncoder().encode("<blk> 0\n\u2581mine 1\n<sk> 2\n\u2581other 3\n"),
+      drop: () => undefined,
+      rewrite: nobody,
+    },
+  );
+  try {
+    for (let at = 0; at < said.length; at += 1_600) {
+      clock.ms += paceMs;
+      const reply = await dictation.sound(said.slice(at, at + 1_600), at + 1_600 === said.length);
+      texts.push(`${reply.add} ${reply.tentative}`.trim());
+    }
+  } finally {
+    await dictation.close();
+  }
+  return {
+    text: texts.join(" "),
+    // How much was said before the first words were shown, in seconds.
+    first: (texts.findIndex(Boolean) + 1) / 10,
+    // Looks at a window that holds a voice.
+    looks: windows.filter((w) => w.peek && (w.mine || w.other)).length,
+    other: windows.some((w) => w.other),
+    heard: concat(heard),
+  };
+}
+
+it("gives an early draft nothing of a voice that the check did not let in", async () => {
+  // Without the check, this recognizer does write what the other person says.
+  const open = await dictateTones(true);
+  expect(open.other).toBe(true);
+  expect(open.text).toContain("other");
+  // A check that decides on each half-second alone, and one that waits for the next to decide.
+  for (const check of [{ verify: true }, { continuous: true }]) {
+    const early = await dictateTones(true, check);
+    expect(early.looks).toBeGreaterThan(0);
+    expect(early.other).toBe(false);
+    expect(early.text).toContain("mine");
+    expect(early.text).not.toContain("other");
+    expect(early.heard).toHaveLength(said.length);
+    expect(early.heard.subarray(2 * 16_000, 4.5 * 16_000).some(Boolean)).toBe(false);
+  }
+  // The check judges half a second at a time, so the first words wait for it.
+  const first = async (early: boolean) => (await dictateTones(early, { verify: true })).first;
+  expect([open.first, await first(true), await first(false)]).toEqual([0.4, 0.5, 1.5]);
+});
+
+it("times an early draft by the clock of its host: sound that comes as it is said gets looks, a recording given at once gets none", async () => {
+  expect((await dictateTones(true)).looks).toBeGreaterThan(0);
+  expect((await dictateTones(true, undefined, 5)).looks).toBe(0);
+});

@@ -179,9 +179,10 @@ export async function connect(
     Object.values(MODELS).some(({ trial }) => trial && !trialBlocked(trial, devices, chip, true))
   )
     devices.add("npu-trial");
-  const kept = ({ carry, reset }: RunOptions) => ({
+  const kept = ({ carry, reset, peek }: RunOptions) => ({
     ...(carry ? { carry } : {}),
     ...(reset ? { reset: true } : {}),
+    ...(peek ? { peek: true } : {}),
   });
   /** Nothing takes over from a model on trial: a silent change of processor would hide the answer. */
   const runTrial = async (key: string, model: string, feeds: Tensors, options: RunOptions) => {

@@ -189,19 +189,28 @@ export async function runHere(
   feeds: Tensors,
   options: RunOptions,
 ) {
-  const s = await session(model, device),
-    o = await ort(device),
-    input: Record<string, OrtTensor> = {};
+  const s = await session(model, device);
+  return runOn(s, await ort(device), `${node}:${model}`, feeds, options);
+}
+/** One call of an open model, by the rules of `carry`, `reset` and `peek`. */
+export async function runOn(
+  s: Pick<OrtSession, "inputNames" | "inputMetadata" | "run">,
+  o: Pick<Ort, "Tensor">,
+  key: string,
+  feeds: Tensors,
+  options: RunOptions,
+) {
+  const input: Record<string, OrtTensor> = {};
   for (const [k, v] of Object.entries(feeds)) input[k] = new o.Tensor(v.type, v.data, v.dims);
-  const key = `${node}:${model}`,
-    // An empty map means "every input I did not give, from the output called new_<input>".
-    links = options.carry
+  // An empty map means "every input I did not give, from the output called new_<input>".
+  const links = options.carry
       ? Object.entries(options.carry).length
         ? options.carry
         : Object.fromEntries(s.inputNames.filter((n) => !(n in feeds)).map((n) => [`new_${n}`, n]))
-      : undefined;
+      : undefined,
+    keeps = links && !options.peek ? links : undefined;
   const before = options.reset ? undefined : carried.get(key);
-  if (options.reset) forget(key);
+  if (options.reset && !options.peek) forget(key);
   if (links) {
     const state: Record<string, OrtTensor> = before ?? {};
     if (!before)
@@ -220,9 +229,9 @@ export async function runHere(
     Object.assign(input, state);
   }
   const out = await alone(() => s.run(input));
-  if (links) {
+  if (keeps) {
     const next = { ...before };
-    for (const [from, to] of Object.entries(links)) {
+    for (const [from, to] of Object.entries(keeps)) {
       before?.[to]?.dispose();
       next[to] = out[from]!;
     }
@@ -230,7 +239,7 @@ export async function runHere(
   }
   // What stayed on the graphics chip and is not carried on would never be freed.
   for (const [name, t] of Object.entries(out))
-    if (t.location === "gpu-buffer" && !(links && name in links)) t.dispose();
+    if (t.location === "gpu-buffer" && !(keeps && name in keeps)) t.dispose();
   return out as unknown as Tensors;
 }
 

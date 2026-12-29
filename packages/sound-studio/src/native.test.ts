@@ -76,3 +76,11 @@ it("stops a failed trial with the phone's reason instead of moving to the proces
   expect(asked.map((r) => r.device)).toEqual(["npu"]);
   expect(places).toEqual([]);
 });
+
+it("tells the phone when a run only looks at what a model remembers", async () => {
+  const { native, asked } = await phone(FOLD),
+    feeds = { x: f32(new Float32Array(1), [1]) };
+  await native.run("card", "asr-enc", "cpu", feeds, { carry: {}, peek: true });
+  await native.run("card", "asr-enc", "cpu", feeds, { carry: {} });
+  expect(asked.map((head) => head.peek)).toEqual([true, undefined]);
+});

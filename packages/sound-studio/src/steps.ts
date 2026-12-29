@@ -242,6 +242,11 @@ export type StepsHost = {
   readonly assistant?: boolean;
   readonly profile?: VoiceProfile | undefined;
   readonly localDevice?: NonNullable<SpeechStepCard["localRun"]>["device"];
+  /**
+   * Milliseconds that only go forward. Whoever gives a recording faster than it was said tells here
+   * when each part would have come: an early draft is shown only for sound that came in time.
+   */
+  readonly now?: (() => number) | undefined;
   readonly run: (
     key: string,
     model: string,
@@ -626,7 +631,14 @@ export class StepsDictation {
     if (text === rewrite.shown) return;
     rewrite.shown = text;
     const { t0, t1 } = joined(all, item);
-    this.chain.push(node, "out", "text", { id: node, t0, t1, text, final: false });
+    this.chain.push(node, "out", "text", {
+      id: node,
+      t0,
+      t1,
+      text,
+      final: false,
+      ...(all.some((i) => i.guess) && { guess: true }),
+    });
   }
 
   /** Everything is in, so the model is asked, once. Without its answer the words go on as they were. */
@@ -723,6 +735,7 @@ export class StepsDictation {
     }
     return new Chain(this.graph, ALL_ENDS, {
       profile: this.host.profile,
+      now: this.host.now,
       run: (node, model, feeds, options) => {
         const running = this.host.run(prefix + node, model, feeds, options);
         if (!this.trace || !this.host.localDevice) return running;

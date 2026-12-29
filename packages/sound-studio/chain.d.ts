@@ -25,6 +25,8 @@ export interface TextItem {
   readonly final: boolean;
   readonly speaker?: number;
   readonly words?: readonly Word[];
+  /** Words that may still be taken back whole. They are shown, and nothing acts on them. */
+  readonly guess?: boolean;
 }
 /** One yes/no reading over [t, t + n), in samples. */
 export interface GateItem {
@@ -62,6 +64,8 @@ export interface RunOptions {
   /** Outputs kept and fed back on the next call of the same node: output name to input name. */
   readonly carry?: Readonly<Record<string, string>>;
   readonly reset?: boolean;
+  /** Reads what is kept and leaves it as it was, so the next call answers as if this one never ran. */
+  readonly peek?: boolean;
 }
 
 export interface ChainPort {
@@ -102,6 +106,11 @@ export interface VoiceProfile {
 }
 export interface ChainHost {
   readonly profile?: VoiceProfile | undefined;
+  /**
+   * Milliseconds that only go forward. A host that gives sound faster than it was said tells here
+   * when each part would have come, so a node that works against time sees what a listener would.
+   */
+  readonly now?: (() => number) | undefined;
   /** One model of `models.ts` for one node; what `carry` keeps belongs to that node. */
   run(node: string, model: string, feeds: Tensors, options: RunOptions): Promise<Tensors>;
   /** One file of `FILES` in `models.ts`. */

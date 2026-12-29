@@ -37,6 +37,8 @@ export interface TextItem {
   readonly final: boolean;
   readonly speaker?: number;
   readonly words?: readonly Word[];
+  /** Words that may still be taken back whole. They are shown, and nothing acts on them. */
+  readonly guess?: boolean;
 }
 export interface SpeakerItem {
   readonly id: string;
@@ -82,6 +84,11 @@ export interface RunOptions {
    */
   readonly carry?: Readonly<Record<string, string>>;
   readonly reset?: boolean;
+  /**
+   * Reads what is kept and leaves it as it was: nothing of this call is kept, and a reset only
+   * makes this call begin from nothing. The next call that keeps answers as if this one never ran.
+   */
+  readonly peek?: boolean;
 }
 
 /** What a processor may use. It never sees the graph, the page or the device it runs on. */
@@ -92,6 +99,16 @@ export interface NodeContext {
   readonly params: Params;
   readonly emit: <K extends Kind>(port: string, kind: K, item: Items[K]) => void;
   readonly run: (model: string, feeds: Tensors, options?: RunOptions) => Promise<Tensors>;
+  /**
+   * More was given to this node than it has taken up, or nobody listens to it any more: what it
+   * holds is not the latest, and work that only shows something sooner can stop.
+   */
+  readonly behind?: () => boolean;
+  /**
+   * Milliseconds that only go forward, by the clock that the sound comes by. Without it that is the
+   * clock of the machine.
+   */
+  readonly now?: (() => number) | undefined;
   /** One of the ready-made sound tools inside T3Code+. Fails anywhere else. */
   readonly tool: (
     name: Tool,
