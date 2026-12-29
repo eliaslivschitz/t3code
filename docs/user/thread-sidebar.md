@@ -39,6 +39,12 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 - **Change project folder** opens the folder picker on the thread's machine. Threads that use the project folder pick up the new path. For a thread in a missing worktree, **Choose folder** changes that thread's workspace.
 - **Continue without project** moves only this thread to an empty folder managed by T3 Code. Use **Move to project…** when you want to attach it to a project again.
 
+## Standing threads
+
+For work that keeps coming back, such as a nightly check or a cleanup, choose **Move to project page** from the thread's menu. The thread leaves the thread list and search, and its project's page lists it with its scheduled task and next run. Open it there and choose **Return to thread list** to move it back.
+
+You can also ask an agent to do this, or to move an idle thread to another project.
+
 ## Sidebar layout and organization
 
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.

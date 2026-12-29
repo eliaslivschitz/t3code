@@ -113,6 +113,11 @@ describe("v2 thread shell lists", () => {
       { ...v2ThreadShell, id: cameraThreadId("take-0005-abcd") },
       { ...v2ThreadShell, id: ThreadId.make("studio:alpha") },
       { ...v2ThreadShell, id: ThreadId.make("configures-a-skill"), settingsThread: {} },
+      {
+        ...v2ThreadShell,
+        id: ThreadId.make("runs-every-night"),
+        settingsThread: { standing: true },
+      },
     ];
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
@@ -136,6 +141,7 @@ describe("v2 thread shell lists", () => {
         .toSorted(),
     ).toEqual(every);
     expect(ids(registry.get(threads.settingsThreadsAtom))).toEqual(["configures-a-skill"]);
+    expect(ids(registry.get(threads.standingThreadsAtom))).toEqual(["runs-every-night"]);
 
     // Returned to the list, it is an ordinary thread again.
     registry.set(snapshotAtom(environmentId), {

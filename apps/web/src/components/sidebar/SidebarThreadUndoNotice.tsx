@@ -62,6 +62,14 @@ const SHORT_SUMMARY = {
         other: part`Moved ${{ count }},`,
       },
     )}`,
+  MovedToProject: ({ count }: { count: number }) =>
+    msg`${plural(
+      { count },
+      {
+        "=1": "Moved,",
+        other: part`Moved ${{ count }},`,
+      },
+    )}`,
   ReturnedToList: ({ count }: { count: number }) =>
     msg`${plural(
       { count },

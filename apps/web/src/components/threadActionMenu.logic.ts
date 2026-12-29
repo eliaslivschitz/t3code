@@ -1,6 +1,6 @@
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { SettingsThread, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
@@ -33,6 +33,7 @@ export type ThreadActionMenuId =
   | "unsnooze"
   | GroupMenuId
   | "move-to-settings"
+  | "move-to-project-page"
   | "return-to-list"
   | "rename"
   | "regenerate-title"
@@ -133,8 +134,10 @@ export interface ThreadActionMenuState {
   readonly autoSettleEnabled: boolean;
   /** Opening the thread shows its page before the chat. */
   readonly opensOnPage?: boolean;
-  /** Where the thread is listed. Null when it cannot move between the lists and Settings. */
-  readonly settingsPlacement?: "list" | "settings" | null;
+  /** Where the thread is listed. Null when it cannot move out of the lists and back. */
+  readonly settingsPlacement?: "list" | "settings" | "project" | null;
+  /** The thread's server keeps standing threads on the project page. */
+  readonly supportsStandingThreads?: boolean;
   readonly mcpMenu?: ContextMenuItem<ThreadActionMenuId> | undefined;
   readonly skillsMenu?: ContextMenuItem<ThreadActionMenuId> | undefined;
   readonly isSnoozed: boolean;
@@ -337,19 +340,38 @@ function copyChildren(
   ];
 }
 
+/** The mark a placement menu item writes. */
+export function settingsThreadForAction(
+  action: "move-to-settings" | "move-to-project-page" | "return-to-list",
+): SettingsThread | null {
+  if (action === "return-to-list") return null;
+  return action === "move-to-project-page" ? { standing: true } : {};
+}
+
 function settingsPlacementItems(
-  placement: ThreadActionMenuState["settingsPlacement"],
+  {
+    settingsPlacement: placement,
+    supportsStandingThreads,
+  }: Pick<ThreadActionMenuState, "settingsPlacement" | "supportsStandingThreads">,
   resolve: MessageResolver,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   if (placement == null) return [];
+  if (placement !== "list") {
+    return [
+      { id: "return-to-list", label: resolve(msg("Return to thread list")), icon: "list-tree" },
+    ];
+  }
   return [
-    placement === "settings"
-      ? { id: "return-to-list", label: resolve(msg("Return to thread list")), icon: "list-tree" }
-      : {
-          id: "move-to-settings",
-          label: resolve(msg("Move to Settings threads")),
-          icon: "settings",
-        },
+    { id: "move-to-settings", label: resolve(msg("Move to Settings threads")), icon: "settings" },
+    ...(supportsStandingThreads
+      ? [
+          {
+            id: "move-to-project-page" as const,
+            label: resolve(msg("Move to project page")),
+            icon: "folder",
+          },
+        ]
+      : []),
   ];
 }
 
@@ -482,9 +504,7 @@ export function buildSidebarThreadMenuItems(
           },
         ]
       : []),
-    ...settingsPlacementItems(state.settingsPlacement, resolve).map(
-      ({ icon: _icon, ...item }) => item,
-    ),
+    ...settingsPlacementItems(state, resolve).map(({ icon: _icon, ...item }) => item),
   ];
   const handOff: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canContinueElsewhere
@@ -644,7 +664,7 @@ export function buildThreadActionMenuItems(
     ...(state.grouped !== undefined
       ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
       : []),
-    ...settingsPlacementItems(state.settingsPlacement, resolve),
+    ...settingsPlacementItems(state, resolve),
     {
       id: "rename",
       label: resolve(msg("Rename thread")),

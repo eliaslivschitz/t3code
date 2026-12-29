@@ -989,7 +989,12 @@ export function useThreadActions() {
       return result;
     }
     showThreadUndoNotice({
-      action: settingsThread === null ? "ReturnedToList" : "MovedToSettings",
+      action:
+        settingsThread === null
+          ? "ReturnedToList"
+          : settingsThread.standing
+            ? "MovedToProject"
+            : "MovedToSettings",
       claim: action,
       undo: () => send(before),
       failureTitle: msg("Failed to move the thread back"),

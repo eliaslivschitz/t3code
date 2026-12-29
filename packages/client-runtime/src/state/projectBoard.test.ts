@@ -220,6 +220,7 @@ it("marks a settled thread the shell snapshot left out, lets a loaded shell win,
       thread("deleted"),
       thread("moved"),
       thread("elsewhere"),
+      thread("standing"),
     ],
   } satisfies ProjectDashboard;
   const { marks, data } = presentedProjectDashboard(
@@ -235,10 +236,11 @@ it("marks a settled thread the shell snapshot left out, lets a loaded shell win,
     "local",
     "beingyou",
     remote,
+    [row("standing", "Standing")],
   );
   expect(marks.older).toEqual({ state: "settled", note: null });
   expect(marks.reopened).toMatchObject({ state: "open" });
-  // A shell the snapshot left out keeps its row; one deleted from this project or moved out drops it.
+  // A shell the snapshot left out keeps its row; a deleted, moved or standing one drops it.
   expect(data.threads.map((thread) => thread.threadId)).toEqual(["reopened", "older", "elsewhere"]);
   expect(marks.deleted).toBeUndefined();
 });

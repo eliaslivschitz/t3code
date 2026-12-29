@@ -520,6 +520,7 @@ it.effect("moves a thread to Settings with its skill, and back to the list", () 
       { action: "mark_settings", skillName: "adaptive-development" },
       { action: "mark_settings" },
       { action: "unmark_settings" },
+      { action: "mark_standing" },
     ]) {
       yield* server
         .callTool({ name: "t3_thread_organize", arguments: input })
@@ -540,6 +541,7 @@ it.effect("moves a thread to Settings with its skill, and back to the list", () 
       { type: "thread.settings.set", settingsThread: { skillName: "adaptive-development" } },
       { type: "thread.settings.set", settingsThread: {} },
       { type: "thread.settings.set", settingsThread: null },
+      { type: "thread.settings.set", settingsThread: { standing: true } },
     ]);
   }).pipe(
     Effect.provide(

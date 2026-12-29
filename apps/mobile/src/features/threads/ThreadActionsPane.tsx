@@ -15,7 +15,11 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetPane } from "../../components/ui/SheetPane";
-import { readThreadSettingsPlacement, useThreadShell } from "../../state/entities";
+import {
+  readEnvironmentSupportsStandingThreads,
+  readThreadSettingsPlacement,
+  useThreadShell,
+} from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
@@ -148,6 +152,17 @@ export function ThreadActionsPane(props: {
               disabled: !canOperate,
               onPress: () =>
                 void setThreadSettings(thread, settingsPlacement === "list" ? {} : null),
+            }
+          : null,
+        thread !== null &&
+        settingsPlacement === "list" &&
+        readEnvironmentSupportsStandingThreads(thread.environmentId)
+          ? {
+              id: "thread-project-page",
+              title: gt`Move to project page`,
+              icon: "folder",
+              disabled: !canOperate,
+              onPress: () => void setThreadSettings(thread, { standing: true }),
             }
           : null,
         props.onOpenAgents

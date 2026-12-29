@@ -212,15 +212,58 @@ function mergeProjectDashboard(
   return { ...remote, threads };
 }
 
+/**
+ * The project's standing threads, each with the scheduled task that runs it next: the enabled one
+ * due soonest, else any enabled one, else a paused one. Scheduled tasks post to their `threadId`.
+ */
+export function projectStandingThreads<
+  Thread extends ProjectBoardShell,
+  Task extends {
+    readonly threadId: string | null;
+    readonly enabled: boolean;
+    readonly nextRunAt: string | null;
+  },
+>(threads: readonly Thread[], tasks: readonly Task[], environmentId: string, projectId: string) {
+  const rank = (task: Task) =>
+    !task.enabled
+      ? Infinity
+      : task.nextRunAt === null
+        ? Number.MAX_VALUE
+        : Date.parse(task.nextRunAt);
+  return threads
+    .filter(
+      (thread) =>
+        thread.environmentId === environmentId &&
+        thread.projectId === projectId &&
+        !thread.deletedAt &&
+        !thread.archivedAt,
+    )
+    .map((thread) => {
+      const own = tasks
+        .filter((task) => task.threadId === thread.id)
+        .sort((left, right) => rank(left) - rank(right) || 0);
+      return { thread, mark: markOf(thread), task: own[0] ?? null };
+    });
+}
+
 export function presentedProjectDashboard(
   threads: readonly ProjectBoardShell[],
   environmentId: string,
   projectId: string,
   remote: ProjectDashboard | null,
+  standing: readonly ProjectBoardShell[] = [],
 ) {
   const board = projectBoard(threads, environmentId, projectId);
   const marks = projectBoardMarks(board);
-  const data = mergeProjectDashboard(localProjectDashboard(board), remote, board.gone);
+  // Standing threads are listed apart, so an older snapshot must not keep them in a topic.
+  const listedApart = standing
+    .filter((thread) => thread.environmentId === environmentId)
+    .map((thread) => thread.id);
+  const data = mergeProjectDashboard(
+    localProjectDashboard(board),
+    remote,
+    listedApart.length > 0 ? new Set([...board.gone, ...listedApart]) : board.gone,
+  );
   // Shell snapshots omit older settled threads; a loaded shell's live mark still wins.
   for (const thread of data.threads) {
     if (thread.settled && !(thread.threadId in marks)) {

@@ -50,6 +50,8 @@ import {
 import type { ProjectDirectorySort, ProjectPulseFilter } from "@t3tools/project-dashboard-dom";
 import { projectPulse } from "@t3tools/project-dashboard-dom/overview";
 import { useGT, useLocale, useMessages } from "gt-react-native";
+import { useStandingThreads } from "./useStandingThreads";
+import { formatNextScheduledTaskRun } from "../settings/scheduledTaskPresentation";
 import {
   splitProjectDirectoryRows,
   visibleDirectoryRows,
@@ -767,6 +769,12 @@ export function Dashboard({
   const [extraRows, setExtraRows] = useState(NO_EXTRA_TOPIC_ROWS);
   const [sinceLimits, setSinceLimits] = useState<Record<string, number>>({});
   const shells = useQuietThreadShells();
+  const { standing, standingThreads } = useStandingThreads(
+    environmentId,
+    projectId,
+    taskList.data?.tasks ?? [],
+    taskList.data?.timeZone,
+  );
   const project = useProjects().find(
     (candidate) => candidate.id === projectId && candidate.environmentId === environmentId,
   );
@@ -795,6 +803,7 @@ export function Dashboard({
     environmentId,
     projectId,
     dashboard.data ?? null,
+    standing,
   );
   const topics = indexThreadTopics(presented.data.threads);
   const sections = presentTopicBrowser({
@@ -1011,6 +1020,27 @@ export function Dashboard({
                 },
               ]}
             />
+          ) : null}
+          {standingThreads.length > 0 ? (
+            <ListSection title={labels.standingThreads}>
+              {standingThreads.map((thread) => (
+                <ListActionRow
+                  key={thread.id}
+                  label={thread.title}
+                  description={[
+                    stateWord(thread.mark, labels),
+                    thread.paused ? labels.paused : null,
+                    thread.schedule ?? labels.noSchedule,
+                    !thread.paused && thread.nextRunAt
+                      ? formatNextScheduledTaskRun(thread.nextRunAt, now, m)
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  onPress={() => openThread(thread.id)}
+                />
+              ))}
+            </ListSection>
           ) : null}
           {pulseFilter ? (
             <ListSection

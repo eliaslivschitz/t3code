@@ -1327,8 +1327,8 @@ export function createEnvironmentThreadShellAtoms(input: {
     Atom.withLabel("environment-visible-thread-shell-list"),
   );
 
-  /** Active Settings threads, most recently updated first, wherever they run. */
-  const settingsThreadsAtom = quietRows(
+  /** Active threads listed outside the main lists, most recently updated first. */
+  const markedThreadsAtom = quietRows(
     Atom.make((get) => {
       const active = get(allThreadShellsAtom).filter((thread) => thread.archivedAt === null);
       const marked = active.filter((thread) => thread.settingsThread != null);
@@ -1345,7 +1345,20 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>)),
     shellKey,
     sameQuietThreadShell,
-  ).pipe(Atom.withLabel("environment-settings-threads"));
+  ).pipe(Atom.withLabel("environment-marked-threads"));
+  const markedThreads = (standing: boolean) =>
+    Atom.make((get) =>
+      get(markedThreadsAtom).filter(
+        (thread) => (thread.settingsThread?.standing ?? false) === standing,
+      ),
+    ).pipe(Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>));
+  const settingsThreadsAtom = markedThreads(false).pipe(
+    Atom.withLabel("environment-settings-threads"),
+  );
+  /** Threads their project's page lists. */
+  const standingThreadsAtom = markedThreads(true).pipe(
+    Atom.withLabel("environment-standing-threads"),
+  );
 
   const quietThreadShellsAtom = quietRows(
     visibleThreadShellsAtom,
@@ -1490,6 +1503,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     allThreadsAtom,
     allThreadShellsAtom,
     settingsThreadsAtom,
+    standingThreadsAtom,
     environmentThreadsAtom,
     environmentThreadIndexAtom,
     environmentThreadRefsAtom,

@@ -170,6 +170,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadOpensOnPage: Schema.optionalKey(Schema.Boolean),
   /** Server stores which threads live under Settings (`thread.settings.set`). */
   settingsThreads: Schema.optionalKey(Schema.Boolean),
+  /** `SettingsThread.standing` is stored; an older server would list the thread under Settings. */
+  standingThreads: Schema.optionalKey(Schema.Boolean),
   /** Server supports per-thread Gortex code-map MCP attachment. */
   threadGortex: Schema.optionalKey(Schema.Boolean),
   /** Gortex executable is installed on this environment. */

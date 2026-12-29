@@ -30,6 +30,7 @@ import {
 } from "../../threadAccess.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import * as ThreadWorkspaceService from "../../../project/ThreadWorkspaceService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -529,6 +530,27 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           .closeThread({ ...common, action: input.action, byOwnAgent })
           .pipe(Effect.mapError(dispatchFailure));
       }
+      if (input.action === "move_project") {
+        if (input.projectId === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "move_project requires `projectId`.",
+          });
+        }
+        const workspaces = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const moved = yield* workspaces
+          .moveWorkspace({
+            threadId: projection.thread.id,
+            target: { type: "project", projectId: input.projectId },
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+            ),
+          );
+        return { movedToProjectId: moved.projectId };
+      }
       let command: OrchestrationV2Command;
       switch (input.action) {
         case "snooze":
@@ -551,6 +573,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             ...common,
             type: "thread.opens-on-page.set",
             enabled: input.action === "open_on_page",
+          };
+          break;
+        case "mark_standing":
+          command = {
+            ...common,
+            type: "thread.settings.set",
+            settingsThread: { standing: true },
           };
           break;
         case "mark_settings":

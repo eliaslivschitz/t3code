@@ -656,6 +656,13 @@ export function readThreadSettingsPlacement(thread: EnvironmentThreadShell) {
   return supported ? settingsPlacement(thread) : null;
 }
 
+export function readEnvironmentSupportsStandingThreads(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .standingThreads === true
+  );
+}
+
 export function readThreadMcpConfig(environmentId: EnvironmentId) {
   return appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
 }

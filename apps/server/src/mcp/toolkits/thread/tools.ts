@@ -40,6 +40,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import * as ThreadWorkspaceService from "../../../project/ThreadWorkspaceService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -47,7 +48,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. This thread settles or archives at turn end; a failed turn or queued message cancels it. `open_on_page`: opening the thread shows its thread page before the chat; `open_on_chat` undoes it. `mark_settings` moves it from the thread list to Settings (optional `featureName`, `settingsPage`, `skillName`); `unmark_settings` returns it.",
+    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. This thread settles or archives at turn end; a failed turn or queued message cancels it. `open_on_page`: opening the thread shows its thread page before the chat; `open_on_chat` undoes it. `mark_settings` moves it from the thread list to Settings (optional `featureName`, `settingsPage`, `skillName`); `mark_standing` moves it to its project page's standing threads, for ones that recur; `unmark_settings` returns it from either. `move_project` moves an idle thread to `projectId`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -65,14 +66,18 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "open_on_chat",
       "mark_settings",
       "unmark_settings",
+      "mark_standing",
+      "move_project",
     ]),
     featureName: Schema.optional(TrimmedNonEmptyString),
     settingsPage: Schema.optional(SettingsThreadPageId),
+    projectId: Schema.optional(ProjectId),
     skillName: Schema.optional(TrimmedNonEmptyString),
     snoozedUntil: Schema.optional(IsoDateTime),
   }),
   success: Schema.Union([
     OrchestrationV2DispatchCommandResult,
+    Schema.Struct({ movedToProjectId: ProjectId }),
     Schema.Struct({ settlesWhenTurnEnds: Schema.Literal(true) }),
     Schema.Struct({ archivesWhenTurnEnds: Schema.Literal(true) }),
   ]),
@@ -81,6 +86,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   dependencies: [
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
+    ThreadWorkspaceService.ThreadWorkspaceService,
     SecureRandom.SecureRandom,
   ],
 })

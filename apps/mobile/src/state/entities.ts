@@ -186,6 +186,13 @@ export function readThreadSettingsPlacement(thread: EnvironmentThreadShell) {
   return supported ? settingsPlacement(thread) : null;
 }
 
+export function readEnvironmentSupportsStandingThreads(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .standingThreads === true
+  );
+}
+
 /** Streaming timestamps, item counts, and the latest message can be stale during a run. */
 export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {
   return useAtomValue(

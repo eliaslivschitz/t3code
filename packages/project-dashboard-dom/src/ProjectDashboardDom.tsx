@@ -17,6 +17,7 @@ import {
 import {
   laneWord,
   stateWord,
+  fillLabel,
   type ProjectDashboardLabels,
 } from "@t3tools/shared/projectDashboardCopy";
 import { projectThreadLane, type ProjectThreadMark } from "@t3tools/shared/projectThreadLane";
@@ -54,6 +55,7 @@ import {
   type ProjectPulsePullRequest,
   type ProjectPulseRepo,
   type ProjectPulseScheduledTask,
+  type ProjectPulseStandingThread,
   type ProjectPulseTasksSummary,
   type ProjectSinceVisitSummary,
 } from "./overview.ts";
@@ -66,6 +68,7 @@ export type {
   ProjectPulsePullRequest,
   ProjectPulseRepo,
   ProjectPulseScheduledTask,
+  ProjectPulseStandingThread,
   ProjectPulseTasksSummary,
   ProjectSinceVisitSummary,
 } from "./overview.ts";
@@ -605,6 +608,58 @@ const GroupThreads = memo(function GroupThreads({
   );
 });
 
+/** Recurring threads, which the thread lists leave out: what each is doing and when it runs next. */
+function StandingThreads({
+  threads,
+  labels,
+  now,
+  relative,
+  renderLink,
+}: {
+  readonly threads: readonly ProjectPulseStandingThread[];
+  readonly labels: ProjectDashboardLabels;
+  readonly now: number;
+  readonly relative: Intl.RelativeTimeFormat;
+  readonly renderLink: ThreadLink;
+}) {
+  const headingId = useId();
+  return (
+    <section className="pd-group pd-standing" aria-labelledby={headingId}>
+      <h2 id={headingId} className="pd-standing-title">
+        {labels.standingThreads} <span className="pd-muted">{threads.length}</span>
+      </h2>
+      <ul className="pd-group-threads">
+        {threads.map((thread) => {
+          const state = stateWord(thread.mark, labels);
+          const next = thread.nextRunAt && formatRelativeActivity(thread.nextRunAt, now, relative);
+          const meta = [
+            thread.paused && labels.paused,
+            thread.schedule ?? labels.noSchedule,
+            !thread.paused && next && fillLabel(labels.standingNextRun, "{time}", next),
+          ].filter(Boolean);
+          return (
+            <li key={thread.id}>
+              {renderLink(
+                { kind: "thread", threadId: thread.id },
+                <>
+                  <span className="pd-row-line">
+                    <span className="pd-row-title" dir="auto">
+                      {thread.title}
+                    </span>{" "}
+                    {state && <span className="pd-row-when">{state}</span>}
+                  </span>{" "}
+                  <span className="pd-group-cap">{meta.join(" · ")}</span>
+                </>,
+                "pd-thread-row",
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function TopicGroup({
   group,
   open,
@@ -968,6 +1023,7 @@ interface ProjectDashboardDomBaseProps {
   readonly openPullRequests?: readonly ProjectPulsePullRequest[] | undefined;
   readonly tasksSummary?: ProjectPulseTasksSummary | undefined;
   readonly scheduledTasks?: readonly ProjectPulseScheduledTask[] | undefined;
+  readonly standingThreads?: readonly ProjectPulseStandingThread[] | undefined;
   readonly sinceVisit?: ProjectSinceVisitSummary | null | undefined;
   readonly onNewThread?: (() => void) | undefined;
   readonly onOpenPullRequest?: ((pr: ProjectPulsePullRequest) => void) | undefined;
@@ -986,6 +1042,7 @@ const NO_LINKS: readonly T3ProjectFileLink[] = [];
 const NO_SCRIPTS: readonly ProjectScript[] = [];
 const NO_PULL_REQUESTS: readonly ProjectPulsePullRequest[] = [];
 const NO_SCHEDULED: readonly ProjectPulseScheduledTask[] = [];
+const NO_STANDING: readonly ProjectPulseStandingThread[] = [];
 
 export function ProjectDashboardDom({
   title = "",
@@ -1016,6 +1073,7 @@ export function ProjectDashboardDom({
   openPullRequests = NO_PULL_REQUESTS,
   tasksSummary,
   scheduledTasks = NO_SCHEDULED,
+  standingThreads = NO_STANDING,
   sinceVisit,
   onNewThread,
   onOpenPullRequest,
@@ -1447,6 +1505,15 @@ export function ProjectDashboardDom({
             />
           </div>
           {renderLive()}
+          {standingThreads.length > 0 && (
+            <StandingThreads
+              threads={standingThreads}
+              labels={labels}
+              now={now}
+              relative={relative}
+              renderLink={renderLink}
+            />
+          )}
           {(work || (!hideThreads && data.threads.length > 0)) && (
             <div className="pd-work-bar">
               <div className="pd-work-left">

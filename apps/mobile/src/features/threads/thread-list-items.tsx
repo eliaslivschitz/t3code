@@ -133,7 +133,10 @@ import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable, type ThreadSwipeAccessibility } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
-import { readThreadSettingsPlacement } from "../../state/entities";
+import {
+  readEnvironmentSupportsStandingThreads,
+  readThreadSettingsPlacement,
+} from "../../state/entities";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import {
   addThreadToNewGroup,
@@ -1945,6 +1948,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const settingsPlacement = onSetThreadSettings ? readThreadSettingsPlacement(thread) : null;
+  const supportsStandingThreads = readEnvironmentSupportsStandingThreads(thread.environmentId);
   const groupMenuItems = useMemo<MenuAction[]>(() => {
     if (props.canGroupThreads !== true) return [];
     const joinable = (props.threadGroups ?? []).filter((group) => group.id !== thread.group?.id);
@@ -2045,8 +2049,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           ]
         : []),
       ...(settingsPlacement === "list"
-        ? [{ id: "move-to-settings", title: gt`Move to Settings threads`, image: "gearshape" }]
-        : settingsPlacement === "settings"
+        ? [
+            { id: "move-to-settings", title: gt`Move to Settings threads`, image: "gearshape" },
+            ...(supportsStandingThreads
+              ? [{ id: "move-to-project-page", title: gt`Move to project page`, image: "folder" }]
+              : []),
+          ]
+        : settingsPlacement !== null
           ? [
               {
                 id: "return-to-list",
@@ -2169,6 +2178,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     canMoveWorkspace,
     canTurnIntoProject,
     settingsPlacement,
+    supportsStandingThreads,
     groupMenuItems,
     onStartMultiSelect,
     thread.runtime,
@@ -2208,6 +2218,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
       if (nativeEvent.event === "move-to-settings") onSetThreadSettings?.(thread, {});
+      if (nativeEvent.event === "move-to-project-page")
+        onSetThreadSettings?.(thread, { standing: true });
       if (nativeEvent.event === "return-to-list") onSetThreadSettings?.(thread, null);
       if (nativeEvent.event === "mcp") onOpenThreadMcp?.(thread);
       if (nativeEvent.event === "skills") onOpenThreadSkills?.(thread);

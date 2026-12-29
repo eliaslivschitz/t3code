@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { presentedProjectDashboard } from "@t3tools/client-runtime/state/project-board";
+import {
+  presentedProjectDashboard,
+  projectStandingThreads,
+} from "@t3tools/client-runtime/state/project-board";
 import {
   isPickableProjectMember,
   selectProjectGroupingSettings,
@@ -51,6 +54,8 @@ import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/ses
 import { projectEnvironment } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { vcsEnvironment } from "../../state/vcs";
+import { environmentThreadShells } from "../../state/threads";
+import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useUiStateStore } from "../../uiStateStore";
@@ -238,6 +243,8 @@ export function ProjectDashboardView({
   const ownerAction = useAtomCommand(serverEnvironment.beadsOwnerAction, {
     label: "change a bead as the owner",
   });
+  const standing = useAtomValue(environmentThreadShells.standingThreadsAtom);
+  const timestampFormat = useClientSettings((client) => client.timestampFormat);
   const openAutomationHome = useOpenAutomationHome(
     environmentId,
     result.data?.androidRelease?.home ?? null,
@@ -265,7 +272,13 @@ export function ProjectDashboardView({
   }, [liveSettled, liveThreads, projectKey]);
   // Every hook runs above this line: React Compiler caches a derivation only when no hook
   // call separates it from its later uses (docs/internals/10_web-ui.md).
-  const presented = presentedProjectDashboard(shells, environmentId, project.id, result.data);
+  const presented = presentedProjectDashboard(
+    shells,
+    environmentId,
+    project.id,
+    result.data,
+    standing,
+  );
   const labels = projectDashboardLabels(resolve);
   const projectGroup = projectGroups.find((group) =>
     group.memberProjectRefs.some(
@@ -309,6 +322,28 @@ export function ProjectDashboardView({
   const scheduledTasks = (scheduled.data?.tasks ?? [])
     .filter((task) => task.projectId === project.id)
     .map((task) => ({ id: task.id, title: task.title, enabled: task.enabled }));
+  const standingThreads = projectStandingThreads(
+    standing,
+    scheduled.data?.tasks ?? [],
+    environmentId,
+    project.id,
+  ).map(({ thread, mark, task }) => ({
+    id: thread.id,
+    title: thread.title,
+    mark,
+    schedule: task
+      ? scheduleLabel(
+          task.schedule,
+          timestampFormat,
+          scheduled.data?.timeZone,
+          task.nextRunAt,
+          resolve,
+          locale,
+        )
+      : null,
+    nextRunAt: task?.enabled ? task.nextRunAt : null,
+    paused: task ? !task.enabled : false,
+  }));
   const worktreeCount = projectWorktreeCount(
     shells,
     environmentId,
@@ -488,6 +523,7 @@ export function ProjectDashboardView({
             openPullRequests={projectOpenPullRequests(shells, environmentId, project.id)}
             tasksSummary={tasksSummary}
             scheduledTasks={scheduledTasks}
+            standingThreads={standingThreads}
             sinceVisit={
               since
                 ? {

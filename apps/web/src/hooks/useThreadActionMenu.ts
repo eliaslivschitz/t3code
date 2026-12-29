@@ -34,6 +34,7 @@ import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
   isThreadTriageAction,
+  settingsThreadForAction,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
   type ThreadActionMenuState,
@@ -60,6 +61,7 @@ import {
   readProjects,
   readThreadMcpConfig,
   readThreadSettingsPlacement,
+  readEnvironmentSupportsStandingThreads,
   readThreadShell,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -185,6 +187,7 @@ export function useThreadActionMenu(input: {
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         opensOnPage: thread.opensOnPage === true,
         settingsPlacement: readThreadSettingsPlacement(thread),
+        supportsStandingThreads: readEnvironmentSupportsStandingThreads(thread.environmentId),
         mcpMenu: mcp?.item,
         skillsMenu: skills?.item,
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
@@ -349,9 +352,10 @@ export function useThreadActionMenu(input: {
           );
           return;
         case "move-to-settings":
+        case "move-to-project-page":
         case "return-to-list":
           await reportFailure(m(msg("Failed to move thread")), () =>
-            setThreadSettings(threadRef, action === "move-to-settings" ? {} : null),
+            setThreadSettings(threadRef, settingsThreadForAction(action)),
           );
           return;
         case "rename":

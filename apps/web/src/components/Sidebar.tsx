@@ -178,6 +178,7 @@ import {
   readVisibleThreadShells,
   readProjects,
   readThreadSettingsPlacement,
+  readEnvironmentSupportsStandingThreads,
   readThreadShell,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
@@ -222,6 +223,7 @@ import {
   canMarkLatestRunUnread,
   joinMenuGroups,
   isThreadTriageAction,
+  settingsThreadForAction,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
@@ -3595,6 +3597,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             buildSidebarThreadMenuItems(
               {
                 settingsPlacement: readThreadSettingsPlacement(thread),
+                supportsStandingThreads: readEnvironmentSupportsStandingThreads(
+                  thread.environmentId,
+                ),
                 mcpMenu: mcp?.item,
                 skillsMenu: skills?.item,
                 canOperate: readEnvironmentScope(
@@ -3713,10 +3718,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "move-to-settings":
+          case "move-to-project-page":
           case "return-to-list": {
             const result = await setThreadSettings(
               threadRef,
-              clicked.value === "move-to-settings" ? {} : null,
+              settingsThreadForAction(clicked.value),
             );
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);

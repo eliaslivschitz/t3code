@@ -782,7 +782,12 @@ export function useThreadListActions(): {
       return saved;
     }
     showThreadUndoNotice({
-      action: settingsThread === null ? "ReturnedToList" : "MovedToSettings",
+      action:
+        settingsThread === null
+          ? "ReturnedToList"
+          : settingsThread.standing
+            ? "MovedToProject"
+            : "MovedToSettings",
       sequence,
       claim,
       undo: async () => {

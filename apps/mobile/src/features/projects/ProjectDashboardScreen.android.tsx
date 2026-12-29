@@ -15,6 +15,7 @@ import { projectOverview, type ProjectPulseFilter } from "@t3tools/project-dashb
 import { threadsSinceVisit } from "@t3tools/shared/projectVisit";
 import Storage from "expo-sqlite/kv-store";
 import { useGT, useLocale, useMessages } from "gt-react-native";
+import { useStandingThreads } from "./useStandingThreads";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -500,6 +501,12 @@ export function Dashboard({
   const taskList = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
+  const { standing, standingThreads } = useStandingThreads(
+    environmentId,
+    projectId,
+    taskList.data?.tasks ?? [],
+    taskList.data?.timeZone,
+  );
   const header = useProjectHeaderData({
     environmentId,
     projectId,
@@ -519,8 +526,9 @@ export function Dashboard({
   if (pulled && !dashboard.isPending) setPulled(false);
   const title = titleOverride ?? project?.title ?? gt`Project dashboard`;
   const presented = useMemo(
-    () => presentedProjectDashboard(shells, environmentId, projectId, dashboard.data ?? null),
-    [shells, environmentId, projectId, dashboard.data],
+    () =>
+      presentedProjectDashboard(shells, environmentId, projectId, dashboard.data ?? null, standing),
+    [shells, environmentId, projectId, dashboard.data, standing],
   );
   const overview = useMemo(
     () =>
@@ -575,6 +583,7 @@ export function Dashboard({
       openPullRequests: header.openPullRequests,
       tasksSummary: projectTasksSummary(beadsStatus.data, work.page.tasks.data),
       scheduledTasks,
+      standingThreads,
       sinceVisit,
       pulseFilter,
       openOnly,
@@ -589,8 +598,11 @@ export function Dashboard({
         setSettingsOpen(true);
         break;
       case "thread": {
-        const thread = presented.data.threads.find((t) => t.threadId === action.threadId);
-        if (thread) openThread({ environmentId, threadId: thread.threadId });
+        // Standing threads are not among the page's threads.
+        const threadId =
+          presented.data.threads.find((t) => t.threadId === action.threadId)?.threadId ??
+          standingThreads.find((t) => t.id === action.threadId)?.id;
+        if (threadId) openThread({ environmentId, threadId });
         break;
       }
       case "open-only":

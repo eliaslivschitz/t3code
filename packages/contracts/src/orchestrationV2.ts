@@ -664,8 +664,10 @@ export const SETTINGS_THREAD_PAGE_IDS = [
 export const SettingsThreadPageId = Schema.Literals(SETTINGS_THREAD_PAGE_IDS);
 export type SettingsThreadPageId = typeof SettingsThreadPageId.Type;
 
-/** Marks a thread as listed under Settings instead of the main thread lists. */
+/** Marks a thread as listed outside the main thread lists: under Settings, or on its project page. */
 export const SettingsThread = Schema.Struct({
+  /** A standing thread: its project's page lists it, and Settings does not. */
+  standing: Schema.optional(Schema.Boolean),
   /** Display label shown as the primary item in Settings → Settings threads. */
   featureName: Schema.optional(TrimmedNonEmptyString),
   /** Settings page opened when clicking the row in Settings → Settings threads. */

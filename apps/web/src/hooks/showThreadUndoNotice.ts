@@ -27,6 +27,7 @@ type UndoOptions = {
     | "Archived"
     | "Discarded"
     | "MovedToSettings"
+    | "MovedToProject"
     | "ReturnedToList";
   undo: () => Promise<UndoResult>;
   failureTitle: string;
@@ -83,6 +84,14 @@ const SUMMARY = {
         other: part`${{ count }} threads`,
       },
     )} to Settings threads`,
+  MovedToProject: ({ count }: { count: number }) =>
+    msg`Moved ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )} to the project page`,
   ReturnedToList: ({ count }: { count: number }) =>
     msg`Returned ${plural(
       { count },
@@ -142,14 +151,22 @@ const UNDONE = {
         other: part`${{ count }} threads`,
       },
     )} to the thread list`,
-  ReturnedToList: ({ count }: { count: number }) =>
-    msg`Moved ${plural(
+  MovedToProject: ({ count }: { count: number }) =>
+    msg`Returned ${plural(
       { count },
       {
         one: part`${{ count }} thread`,
         other: part`${{ count }} threads`,
       },
-    )} to Settings threads`,
+    )} to the thread list`,
+  ReturnedToList: ({ count }: { count: number }) =>
+    msg`Undid return of ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
   Discarded: ({ count }: { count: number }) =>
     msg`Undid discard of ${plural(
       { count },

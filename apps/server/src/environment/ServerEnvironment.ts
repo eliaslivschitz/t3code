@@ -294,6 +294,7 @@ export const make = Effect.gen(function* () {
       threadAutoSettleOptOut: true,
       threadOpensOnPage: true,
       settingsThreads: true,
+      standingThreads: true,
       threadGortex: true,
       gortexAvailable,
       threadProjectFromScratch: true,

@@ -147,6 +147,17 @@ export type ProjectPulseScheduledTask = {
   readonly enabled: boolean;
 };
 
+/** A recurring thread the project keeps out of its thread lists. */
+export type ProjectPulseStandingThread = {
+  readonly id: string;
+  readonly title: string;
+  readonly mark: ProjectThreadMark;
+  /** How the scheduled task that runs it repeats; null when none does. */
+  readonly schedule: string | null;
+  readonly nextRunAt: string | null;
+  readonly paused: boolean;
+};
+
 export type ProjectSinceVisitSummary = {
   readonly finished: number;
   readonly waiting: number;
