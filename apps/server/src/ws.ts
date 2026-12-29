@@ -1428,6 +1428,7 @@ const SPLIT_WS_RPC_PREFIXES = [
   "issueTrackers",
   "provider",
   "orchestration",
+  "skills",
 ] as const;
 type SplitWsRpc = Extract<
   RemainingWsRpc,
@@ -4684,6 +4685,10 @@ const layerWsRpc = (
           [WS_METHODS.skillsList]: () => skillLibrary.list,
           [WS_METHODS.skillsRead]: (input) => skillLibrary.read(input),
           [WS_METHODS.skillsDelete]: (input) => skillLibrary.remove(input),
+          [WS_METHODS.skillsSyncManifest]: () => skillLibrary.syncManifest,
+          [WS_METHODS.skillsSyncExport]: (input) => skillLibrary.syncExport(input),
+          [WS_METHODS.skillsSyncImport]: (input) => skillLibrary.syncImport(input),
+          [WS_METHODS.skillsConsolidate]: () => skillLibrary.consolidate,
           [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
             const thread =
               input.threadId === undefined

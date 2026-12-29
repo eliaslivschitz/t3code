@@ -317,6 +317,7 @@
     "./assistant-explain": "./src/assistantExplain.ts",
     "./scroll-chrome": "./src/scrollChrome.ts",
     "./skill-library": "./src/skillLibrary.ts",
+    "./skill-library-sync": "./src/skillLibrarySync.ts",
     "./project-script-keybindings": "./src/projectScriptKeybindings.ts",
     "./thread-overview": "./src/threadOverview.ts",
     "./thread-page-cache": "./src/threadPageCache.ts",

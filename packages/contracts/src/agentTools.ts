@@ -316,6 +316,70 @@ export type SkillDeleteInput = typeof SkillDeleteInput.Type;
 export const SkillDeleteResult = Schema.Struct({});
 export type SkillDeleteResult = typeof SkillDeleteResult.Type;
 
+export const MAX_SYNC_SKILL_BYTES = 2 * 1024 * 1024;
+export const MAX_SYNC_SKILL_FILES = 100;
+
+export const SkillLibrarySyncRole = Schema.Literals(["primary", "secondary"]);
+export type SkillLibrarySyncRole = typeof SkillLibrarySyncRole.Type;
+
+export const SkillLibraryState = Schema.Literals(["active", "disabled", "trash"]);
+export type SkillLibraryState = typeof SkillLibraryState.Type;
+
+export const SkillLibraryEntry = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  state: SkillLibraryState,
+  updatedAt: Schema.String,
+  digest: Schema.String,
+  totalBytes: Schema.Number,
+  fileCount: Schema.Number,
+  syncable: Schema.Boolean,
+  description: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type SkillLibraryEntry = typeof SkillLibraryEntry.Type;
+
+export const SkillSyncFile = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  contentBase64: Schema.String,
+});
+export type SkillSyncFile = typeof SkillSyncFile.Type;
+
+export const SkillSyncManifest = Schema.Struct({
+  role: SkillLibrarySyncRole,
+  entries: Schema.Array(SkillLibraryEntry),
+});
+export type SkillSyncManifest = typeof SkillSyncManifest.Type;
+
+export const SkillSyncExportInput = Schema.Struct({ name: TrimmedNonEmptyString });
+export type SkillSyncExportInput = typeof SkillSyncExportInput.Type;
+
+export const SkillSyncExportResult = Schema.Struct({
+  entry: SkillLibraryEntry,
+  files: Schema.Array(SkillSyncFile),
+});
+export type SkillSyncExportResult = typeof SkillSyncExportResult.Type;
+
+export const SkillSyncImportInput = Schema.Struct({
+  entry: SkillLibraryEntry,
+  files: Schema.optionalKey(Schema.Array(SkillSyncFile)),
+  /** Move an already-present matching digest between active, disabled, and trash without resending bytes. */
+  stateOnly: Schema.optionalKey(Schema.Boolean),
+});
+export type SkillSyncImportInput = typeof SkillSyncImportInput.Type;
+
+export const SkillSyncImportResult = Schema.Struct({
+  applied: Schema.Boolean,
+  entry: SkillLibraryEntry,
+});
+export type SkillSyncImportResult = typeof SkillSyncImportResult.Type;
+
+export const SkillConsolidateResult = Schema.Struct({
+  moved: Schema.Number,
+  linked: Schema.Number,
+  skipped: Schema.Number,
+  conflicts: Schema.Array(Schema.String),
+});
+export type SkillConsolidateResult = typeof SkillConsolidateResult.Type;
+
 export class SkillLibraryError extends Schema.TaggedError<SkillLibraryError>()(
   "SkillLibraryError",
   {

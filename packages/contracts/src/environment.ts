@@ -310,6 +310,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   magicComposerShadow: Schema.optionalKey(Schema.Boolean),
   /** Times each change of a user setting and takes `syncUserSettings`; older servers keep their own. */
   userSettingsSync: Schema.optionalKey(Schema.Boolean),
+  /** Consolidates personal skills into `~/.t3/skills` and serves skill library sync RPCs. */
+  skillLibrarySync: Schema.optionalKey(Schema.Boolean),
   /**
    * The groups of the studio's choices that this server reads, such as `hooks`. An older one drops
    * them without a word, so the studio refuses to save a choice whose group is not named.

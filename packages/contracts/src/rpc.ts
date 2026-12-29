@@ -28,11 +28,17 @@ import {
   AgentToolsList,
   AgentToolsListError,
   AgentToolsListInput,
+  SkillConsolidateResult,
   SkillDeleteInput,
   SkillDeleteResult,
   SkillLibraryError,
   SkillRead,
   SkillReadInput,
+  SkillSyncExportInput,
+  SkillSyncExportResult,
+  SkillSyncImportInput,
+  SkillSyncImportResult,
+  SkillSyncManifest,
   McpServerOAuthCompleteInput,
   McpServerOAuthCompleteResult,
   McpServerOAuthDisconnectInput,
@@ -839,6 +845,10 @@ export const WS_METHODS = {
   skillsList: "skills.list",
   skillsRead: "skills.read",
   skillsDelete: "skills.move",
+  skillsSyncManifest: "skills.syncManifest",
+  skillsSyncExport: "skills.syncExport",
+  skillsSyncImport: "skills.syncImport",
+  skillsConsolidate: "skills.consolidate",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateServer: "server.updateServer",
@@ -1305,6 +1315,30 @@ const WsSkillsReadRpc = Rpc.make(WS_METHODS.skillsRead, {
 const WsSkillsDeleteRpc = Rpc.make(WS_METHODS.skillsDelete, {
   payload: SkillDeleteInput,
   success: SkillDeleteResult,
+  error: Schema.Union([SkillLibraryError, EnvironmentAuthorizationError]),
+});
+
+const WsSkillsSyncManifestRpc = Rpc.make(WS_METHODS.skillsSyncManifest, {
+  payload: Schema.Struct({}),
+  success: SkillSyncManifest,
+  error: Schema.Union([SkillLibraryError, EnvironmentAuthorizationError]),
+});
+
+const WsSkillsSyncExportRpc = Rpc.make(WS_METHODS.skillsSyncExport, {
+  payload: SkillSyncExportInput,
+  success: SkillSyncExportResult,
+  error: Schema.Union([SkillLibraryError, EnvironmentAuthorizationError]),
+});
+
+const WsSkillsSyncImportRpc = Rpc.make(WS_METHODS.skillsSyncImport, {
+  payload: SkillSyncImportInput,
+  success: SkillSyncImportResult,
+  error: Schema.Union([SkillLibraryError, EnvironmentAuthorizationError]),
+});
+
+const WsSkillsConsolidateRpc = Rpc.make(WS_METHODS.skillsConsolidate, {
+  payload: Schema.Struct({}),
+  success: SkillConsolidateResult,
   error: Schema.Union([SkillLibraryError, EnvironmentAuthorizationError]),
 });
 
@@ -3672,6 +3706,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsSkillsListRpc,
   WsSkillsReadRpc,
   WsSkillsDeleteRpc,
+  WsSkillsSyncManifestRpc,
+  WsSkillsSyncExportRpc,
+  WsSkillsSyncImportRpc,
+  WsSkillsConsolidateRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderAuthStartRpc,

@@ -71,6 +71,7 @@ import { I18nProvider } from "./i18n/I18nProvider";
 import { appAtomRegistry } from "./state/atom-registry";
 import { magicComposerSync } from "./state/magicComposerSync";
 import { userSettingsSync } from "./state/userSettingsSync";
+import { skillLibrarySync } from "./state/skillLibrarySync";
 import {
   moveComposerDraftContent,
   subscribeComposerDraftModelReconciliation,
@@ -364,6 +365,7 @@ const appServiceDisposers = [
   installAgentThreadRowLayout(),
   magicComposerSync.start(appAtomRegistry),
   userSettingsSync.start(appAtomRegistry),
+  skillLibrarySync.start(appAtomRegistry),
   installSubscriptionUsageRefresh(),
   installBackgroundThreadSync(),
   installHotThreadKeepAlive(),

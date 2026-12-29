@@ -183,9 +183,16 @@ function SharedSettingsNote({ pathname }: { pathname: string }) {
 function sharedSettingsNote(pathname: string): ReactNode {
   switch (pathname) {
     case "/settings/hooks":
-    case "/settings/skills":
     case "/settings/stall-watchdog":
       return <T>These are your settings, the same on every environment.</T>;
+    case "/settings/skills":
+      return (
+        <T>
+          The switch and hidden-skill rules apply everywhere. Personal skills sync between primary
+          machines and pull to secondary ones; project, agent, and local-only skills stay where they
+          live.
+        </T>
+      );
     case "/settings/beads":
       return <T>Except for the path to bd, these settings are the same on every environment.</T>;
     case "/settings/mcp":

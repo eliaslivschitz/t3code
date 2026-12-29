@@ -1707,6 +1707,27 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:skill-delete",
       tag: WS_METHODS.skillsDelete,
     }),
+    /** This machine's sync role and manifest of central personal skills. */
+    skillSyncManifest: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:skill-sync-manifest",
+      tag: WS_METHODS.skillsSyncManifest,
+      refreshTrigger: ({ environmentId }) => providersValueAtom(environmentId),
+    }),
+    /** Exports a syncable central personal skill's files. */
+    skillSyncExport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skill-sync-export",
+      tag: WS_METHODS.skillsSyncExport,
+    }),
+    /** Imports a newer central personal skill or applies a state-only move. */
+    skillSyncImport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skill-sync-import",
+      tag: WS_METHODS.skillsSyncImport,
+    }),
+    /** Moves personal skills from provider folders into `~/.t3/skills` and links them back. */
+    skillConsolidate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skill-consolidate",
+      tag: WS_METHODS.skillsConsolidate,
+    }),
     memoryOverview: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:mcp:memory-overview",
       tag: WS_METHODS.memoryOverview,

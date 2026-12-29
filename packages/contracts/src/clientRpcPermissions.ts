@@ -48,6 +48,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   // Moves personal skills between the library and trash.
   [WS_METHODS.skillsDelete]: AuthFilesystemWriteScope,
+  [WS_METHODS.skillsSyncImport]: AuthFilesystemWriteScope,
+  [WS_METHODS.skillsConsolidate]: AuthFilesystemWriteScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,

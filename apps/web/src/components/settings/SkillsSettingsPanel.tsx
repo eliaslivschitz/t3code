@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   collectSkillRows,
   groupSkillRows,
+  type SkillOriginKind,
   type SkillRow,
 } from "@t3tools/client-runtime/skill-library";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -77,9 +78,16 @@ function SkillsSections({ environmentId }: { readonly environmentId: Environment
   const list = useEnvironmentQuery(serverEnvironment.skillList({ environmentId, input: {} }), m);
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canDelete = useAtomValue(serverEnvironment.skillDelete.permissionAtom(environmentId));
+  const canConsolidate = useAtomValue(
+    serverEnvironment.skillConsolidate.permissionAtom(environmentId),
+  );
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const deleteSkill = useAtomCommand(serverEnvironment.skillDelete, { reportFailure: false });
+  const consolidateSkills = useAtomCommand(serverEnvironment.skillConsolidate, {
+    reportFailure: false,
+  });
   const [saving, setSaving] = useState(false);
+  const [consolidating, setConsolidating] = useState(false);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [viewing, setViewing] = useState<SkillRow | null>(null);
@@ -89,9 +97,46 @@ function SkillsSections({ environmentId }: { readonly environmentId: Environment
   const settingsThreadOf = (skill: SkillRow) =>
     settingsThreadForSkill(settingsThreads, environmentId, skill.name);
   const enabled = settings?.skillsEnabled ?? false;
+  const syncRole = settings?.skillLibrarySyncRole ?? "secondary";
   const searching = query.trim() !== "";
   const rows = collectSkillRows(list.data?.providers ?? []);
   const groups = filterSkillGroups(groupSkillRows(rows), query);
+
+  const originLabel = (origin: SkillOriginKind) => {
+    switch (origin) {
+      case "central":
+        return gt`Central`;
+      case "project":
+        return gt`Project`;
+      case "agent":
+        return gt`Agent`;
+      case "local":
+        return gt`Local`;
+    }
+  };
+
+  const runConsolidate = async () => {
+    setConsolidating(true);
+    const result = await consolidateSkills({ environmentId, input: {} });
+    setConsolidating(false);
+    if (result._tag === "Success") {
+      list.refresh();
+      toastManager.add({
+        type: result.value.conflicts.length > 0 ? "warning" : "success",
+        title: gt`Personal skills consolidated`,
+        description:
+          result.value.conflicts.length > 0
+            ? gt`Moved ${{ moved: result.value.moved }}, linked ${{ linked: result.value.linked }}, kept ${{ conflicts: result.value.conflicts.length }} differing copies untouched.`
+            : gt`Moved ${{ moved: result.value.moved }} and linked ${{ linked: result.value.linked }} into the central library.`,
+      });
+      return;
+    }
+    toastManager.add({
+      type: "error",
+      title: gt`Couldn't consolidate skills`,
+      description: formatEnvironmentQueryError(result.cause, m),
+    });
+  };
 
   const toggleGroup = (key: string) =>
     setExpanded((current) => {
@@ -179,6 +224,41 @@ function SkillsSections({ environmentId }: { readonly environmentId: Environment
             />
           }
         />
+        <SettingsRow
+          title={gt`Primary sync source`}
+          description={gt`Primary machines sync personal skills two-way with each other. Secondary machines pull from the primaries.`}
+          control={
+            <Switch
+              aria-label={gt`Primary sync source`}
+              checked={syncRole === "primary"}
+              disabled={!canWriteSettings || settings === null || saving}
+              onCheckedChange={(checked) => {
+                setSaving(true);
+                void updateSettings({
+                  environmentId,
+                  input: {
+                    patch: { skillLibrarySyncRole: checked ? "primary" : "secondary" },
+                  },
+                }).finally(() => setSaving(false));
+              }}
+            />
+          }
+        />
+        <SettingsRow
+          title={gt`Consolidate personal skills`}
+          description={gt`Move local personal skills from agent folders into the single central library and link them back.`}
+          control={
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!canConsolidate || consolidating}
+              onClick={() => void runConsolidate()}
+            >
+              {consolidating ? <Spinner size="sm" /> : null}
+              <T>Consolidate</T>
+            </Button>
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="installed-skills" title={gt`Installed skills`}>
@@ -212,7 +292,12 @@ function SkillsSections({ environmentId }: { readonly environmentId: Environment
                       className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-muted/25"
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm leading-5 font-medium">{skill.name}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="truncate text-sm leading-5 font-medium">{skill.name}</p>
+                          <span className="shrink-0 text-2xs leading-4 text-muted-foreground">
+                            {originLabel(skill.origin)}
+                          </span>
+                        </div>
                         {skill.description === undefined ? null : (
                           <p className="truncate text-xs leading-5 text-muted-foreground">
                             {skill.description}

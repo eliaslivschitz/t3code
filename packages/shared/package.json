@@ -237,6 +237,7 @@
     "./peerProject": "./src/peerProject.ts",
     "./threadPage": "./src/threadPage.ts",
     "./studioCanvases": "./src/studioCanvases.ts",
+    "./skillLibrarySync": "./src/skillLibrarySync.ts",
     "./userSettings": "./src/userSettings.ts",
     "./magicComposer": "./src/magicComposer.ts",
     "./magicComposerFlow": "./src/magicComposerFlow.ts"

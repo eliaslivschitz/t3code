@@ -1009,7 +1009,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(
-    Layer.mergeAll(EnvironmentTheme.layer, HomeWidgets.layer, StudioCanvases.layer),
+    Layer.mergeAll(
+      EnvironmentTheme.layer,
+      HomeWidgets.layer,
+      StudioCanvases.layer,
+      SkillLibrary.layer,
+    ),
   ),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
@@ -1017,9 +1022,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerVcs),
   Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
   Layer.provideMerge(HistoryReads.layer.pipe(Layer.provideMerge(layerPersistence))),
-  Layer.provideMerge(
-    Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer, SkillLibrary.layer),
-  ),
+  Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
   Layer.provideMerge(ProviderRegistry.layer),
   Layer.provideMerge(
     ProviderInstanceRegistryHydration.layer.pipe(
@@ -1680,6 +1683,18 @@ export const layerApplication = Layer.unwrap(
       layerBackgroundCompactionWorker,
       layerRoutes,
       Layer.effectDiscard(AndroidReleaseDelivery.AndroidReleaseDelivery),
+      Layer.effectDiscard(
+        Effect.flatMap(SkillLibrary.SkillLibrary, (skills) =>
+          skills.consolidate.pipe(
+            Effect.tap((result) =>
+              result.moved > 0 || result.linked > 0 || result.conflicts.length > 0
+                ? Effect.logInfo("skill library consolidated on startup", result)
+                : Effect.void,
+            ),
+            Effect.ignore,
+          ),
+        ).pipe(Effect.forkScoped),
+      ),
       OwnerNotifications.layerPhones,
       layerHttpListening,
       layerDesktopReadySignal,

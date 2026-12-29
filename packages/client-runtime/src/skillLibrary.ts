@@ -6,6 +6,9 @@ export type SkillSource = Pick<ServerProvider, "instanceId"> & {
   readonly skills: ReadonlyArray<ServerProviderSkill>;
 };
 
+/** Where a skill lives: T3's unified library, a project, an agent/plugin, or one machine's folder. */
+export type SkillOriginKind = "central" | "project" | "agent" | "local";
+
 /** One installed skill, once however many providers load it. */
 export interface SkillRow {
   readonly name: string;
@@ -15,6 +18,7 @@ export interface SkillRow {
   readonly scope: string | undefined;
   readonly providers: ReadonlyArray<ProviderInstanceId>;
   readonly deletable: boolean;
+  readonly origin: SkillOriginKind;
 }
 
 export interface SkillGroup {
@@ -31,6 +35,44 @@ const MIN_FAMILY_SIZE = 3;
 export const isTrashedSkill = (path: string) => segments(path).at(-3) === "skills-trash";
 
 const segments = (path: string) => path.split(/[/\\]/);
+
+/** Classifies whether a skill belongs in T3's central library, a project, an agent, or one machine. */
+export function classifySkillOrigin(
+  skill: Pick<ServerProviderSkill, "name" | "path" | "scope">,
+  providers: ReadonlyArray<ProviderInstanceId>,
+): SkillOriginKind {
+  const parts = segments(skill.path);
+  const normalized = skill.path.replaceAll("\\", "/").toLowerCase();
+  if (
+    providers.includes("t3-library" as ProviderInstanceId) ||
+    normalized.includes("/.t3/skills/") ||
+    normalized.includes("/.t3/skills-disabled/") ||
+    normalized.includes("/.t3/skills-trash/")
+  ) {
+    return "central";
+  }
+  const scope = skill.scope?.trim().toLowerCase();
+  if (
+    scope === "project" ||
+    scope === "repo" ||
+    scope === "repository" ||
+    scope === "workspace" ||
+    scope === "local"
+  ) {
+    return "project";
+  }
+  if (
+    scope === "system" ||
+    skill.name.includes(":") ||
+    parts.includes("plugins") ||
+    normalized.includes("/skills-cursor/") ||
+    normalized.includes("/skills/synced/") ||
+    normalized.includes("/builtin/skills/")
+  ) {
+    return "agent";
+  }
+  return "local";
+}
 
 /**
  * Mirrors the server's rule for `skills.move`: a skill in a skills folder you own, not a
@@ -57,16 +99,23 @@ export function collectSkillRows(providers: ReadonlyArray<SkillSource>): SkillRo
       ]);
       const existing = rows.get(key);
       if (existing === undefined) {
+        const nextProviders = [provider.instanceId];
         rows.set(key, {
           name: skill.name,
           description: skill.description,
           path: skill.path,
           scope: skill.scope,
-          providers: [provider.instanceId],
+          providers: nextProviders,
           deletable: isSkillDeletable(skill),
+          origin: classifySkillOrigin(skill, nextProviders),
         });
       } else if (!existing.providers.includes(provider.instanceId)) {
-        rows.set(key, { ...existing, providers: [...existing.providers, provider.instanceId] });
+        const nextProviders = [...existing.providers, provider.instanceId];
+        rows.set(key, {
+          ...existing,
+          providers: nextProviders,
+          origin: classifySkillOrigin(skill, nextProviders),
+        });
       }
     }
   }

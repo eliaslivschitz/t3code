@@ -1,11 +1,14 @@
-import { isTrashedSkill } from "@t3tools/client-runtime/skill-library";
+import {
+  isTrashedSkill,
+  type SkillOriginKind,
+  type SkillSource,
+} from "@t3tools/client-runtime/skill-library";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import { AuthFilesystemWriteScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { SkillSource } from "@t3tools/client-runtime/skill-library";
 import { settingsThreadForSkill } from "@t3tools/client-runtime/state/settings-threads";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -28,10 +31,11 @@ import { useEnvironmentsWithScope } from "../../state/session";
 import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
+import * as Dialog from "../../components/ui/Dialog";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { SharedSettingsNote } from "./components/SharedSettingsNote";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { buildSkillListItems, type SkillListItem } from "./settings-skills.logic";
@@ -40,17 +44,48 @@ import { useConfirmSkillDelete } from "./useConfirmSkillDelete";
 function EnvironmentSkillsHeader(props: {
   readonly target: SettingsTarget;
   readonly canWrite: boolean;
+  readonly canConsolidate: boolean;
+  readonly onConsolidated: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { environmentId } = props.target;
   const settings = props.target.serverConfig.settings;
   const locked = isManagedSettingPath(props.target.serverConfig.managedPolicy, "skillsEnabled");
   const update = useAtomCommand(serverEnvironment.updateSettings);
+  const consolidate = useAtomCommand(serverEnvironment.skillConsolidate, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [consolidating, setConsolidating] = useState(false);
+
+  const runConsolidate = () => {
+    setConsolidating(true);
+    void consolidate({ environmentId, input: {} })
+      .then((result) => {
+        if (result._tag === "Success") {
+          props.onConsolidated();
+          Dialog.alert(
+            gt`Personal skills consolidated`,
+            result.value.conflicts.length > 0
+              ? gt`Moved ${{ moved: result.value.moved }}, linked ${{ linked: result.value.linked }}, kept ${{ conflicts: result.value.conflicts.length }} differing copies untouched.`
+              : gt`Moved ${{ moved: result.value.moved }} and linked ${{ linked: result.value.linked }} into the central library.`,
+          );
+          return;
+        }
+        Dialog.alert(
+          gt`Could not consolidate skills`,
+          formatEnvironmentQueryError(result.cause, messages),
+        );
+      })
+      .finally(() => setConsolidating(false));
+  };
+
   return (
     <View className="px-5 pb-2 pt-4">
       <SettingsSection
         title={props.target.label}
-        footer={gt`When off, T3 skips skills for every agent. Providers may still load their own built-in skills.`}
+        footer={gt`Primary machines sync personal skills two-way with each other. Secondary machines pull from the primaries.`}
       >
         <SettingsSwitchRow
           icon="wand.and.stars"
@@ -62,6 +97,32 @@ function EnvironmentSkillsHeader(props: {
             void update({ environmentId, input: { patch: { skillsEnabled } } })
           }
         />
+        <View className="border-t border-border-subtle">
+          <SettingsSwitchRow
+            icon="arrow.triangle.2.circlepath"
+            label={gt`Primary sync source`}
+            value={settings.skillLibrarySyncRole === "primary"}
+            disabled={!props.canWrite}
+            onValueChange={(isPrimary) =>
+              void update({
+                environmentId,
+                input: {
+                  patch: { skillLibrarySyncRole: isPrimary ? "primary" : "secondary" },
+                },
+              })
+            }
+          />
+        </View>
+        {props.canConsolidate ? (
+          <View className="border-t border-border-subtle">
+            <ListActionRow
+              icon="folder"
+              label={consolidating ? gt`Consolidating…` : gt`Consolidate personal skills`}
+              onPress={runConsolidate}
+              disabled={consolidating}
+            />
+          </View>
+        ) : null}
       </SettingsSection>
     </View>
   );
@@ -106,6 +167,18 @@ function SkillRowView(props: {
 }) {
   const gt = useGT();
   const { row } = props.item;
+  const originLabel = (origin: SkillOriginKind) => {
+    switch (origin) {
+      case "central":
+        return gt`Central`;
+      case "project":
+        return gt`Project`;
+      case "agent":
+        return gt`Agent`;
+      case "local":
+        return gt`Local`;
+    }
+  };
   const deletable = row.deletable && props.canDelete;
   const { onOpenSettingsThread } = props;
   const accessibilityActions = [
@@ -128,9 +201,14 @@ function SkillRowView(props: {
       className="ml-9 mr-5 min-h-14 flex-row items-center gap-3 border-b border-border-subtle bg-grouped-card px-4 py-3"
     >
       <View className="min-w-0 flex-1 gap-1">
-        <Text textRole="body" className="text-foreground" numberOfLines={1}>
-          {row.name}
-        </Text>
+        <View className="flex-row items-center gap-2">
+          <Text textRole="body" className="min-w-0 shrink text-foreground" numberOfLines={1}>
+            {row.name}
+          </Text>
+          <Text textRole="footnote" className="text-foreground-muted">
+            {originLabel(row.origin)}
+          </Text>
+        </View>
         {row.description ? (
           <Text textRole="footnote" className="text-foreground-muted" numberOfLines={2}>
             {row.description}
@@ -264,6 +342,8 @@ export function SettingsSkillsRouteScreen() {
           <EnvironmentSkillsHeader
             target={target}
             canWrite={writableEnvironments.has(target.environmentId)}
+            canConsolidate={movableEnvironments.has(target.environmentId)}
+            onConsolidated={() => retry(target.environmentId)}
           />
         );
       }
@@ -336,7 +416,16 @@ export function SettingsSkillsRouteScreen() {
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         keyExtractor={(item) => item.key}
-        ListHeaderComponent={SharedSettingsNote}
+        ListHeaderComponent={
+          <View className="px-5 pt-2">
+            <Text textRole="footnote" className="text-foreground-muted">
+              <T>
+                Personal skills sync between primary machines and pull to secondary ones. Project,
+                agent, and local-only skills stay where they live.
+              </T>
+            </Text>
+          </View>
+        }
         ListEmptyComponent={
           <View className="items-center px-6 py-12">
             <Text className="text-center text-base text-foreground-muted">

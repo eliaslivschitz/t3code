@@ -48,6 +48,7 @@ import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { magicComposerSync } from "./state/magicComposerSync";
 import { userSettingsSync } from "./state/userSettingsSync";
+import { skillLibrarySync } from "./state/skillLibrarySync";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import { startCanvasSync } from "./state/studioCanvases";
 import {
@@ -338,6 +339,7 @@ export function startAppServices(): AppRouter {
   startModelPreferencesMigration();
   magicComposerSync.start(appAtomRegistry);
   userSettingsSync.start(appAtomRegistry);
+  skillLibrarySync.start(appAtomRegistry);
   startCanvasSync();
   startFollowingWorkspaceDefaults();
   startGitHubStarPromptSync();

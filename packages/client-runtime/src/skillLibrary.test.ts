@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupSkillRows, isSkillDeletable, type SkillRow } from "./skillLibrary.ts";
+import {
+  classifySkillOrigin,
+  groupSkillRows,
+  isSkillDeletable,
+  type SkillRow,
+} from "./skillLibrary.ts";
 
 const row = (name: string, path = `/home/me/.claude/skills/${name}/SKILL.md`): SkillRow => ({
   name,
@@ -9,6 +14,7 @@ const row = (name: string, path = `/home/me/.claude/skills/${name}/SKILL.md`): S
   scope: "user",
   providers: [],
   deletable: isSkillDeletable({ name, path }),
+  origin: classifySkillOrigin({ name, path, scope: "user" }, []),
 });
 
 describe("skill library", () => {
@@ -33,5 +39,19 @@ describe("skill library", () => {
     expect(row("a:b").deletable).toBe(false);
     expect(row("x", "/home/me/.claude/plugins/p/skills/x/SKILL.md").deletable).toBe(false);
     expect(row("x", String.raw`C:\Users\me\.claude\skills\x\SKILL.md`).deletable).toBe(true);
+  });
+
+  it("classifies central, project, agent, and local-only skills", () => {
+    expect(row("tdd", "/home/me/.t3/skills/tdd/SKILL.md").origin).toBe("central");
+    expect(row("tdd", "/home/me/.t3/skills-disabled/tdd/SKILL.md").origin).toBe("central");
+    expect(row("a:b").origin).toBe("agent");
+    expect(row("x", "/home/me/.claude/plugins/p/skills/x/SKILL.md").origin).toBe("agent");
+    expect(
+      classifySkillOrigin(
+        { name: "repo-skill", path: "/repo/.claude/skills/repo-skill/SKILL.md", scope: "project" },
+        [],
+      ),
+    ).toBe("project");
+    expect(row("local-one").origin).toBe("local");
   });
 });

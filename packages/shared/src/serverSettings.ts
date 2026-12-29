@@ -814,6 +814,9 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
     ...(patch.skillsEnabled !== undefined ? { skillsEnabled: patch.skillsEnabled } : {}),
+    ...(patch.skillLibrarySyncRole !== undefined
+      ? { skillLibrarySyncRole: patch.skillLibrarySyncRole }
+      : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined
       ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }
       : {}),

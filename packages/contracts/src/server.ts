@@ -164,6 +164,7 @@ export const SkillList = Schema.Struct({
       skills: Schema.Array(ServerProviderSkill),
     }),
   ),
+  libraryRole: Schema.optionalKey(Schema.Literals(["primary", "secondary"])),
 });
 export type SkillList = typeof SkillList.Type;
 

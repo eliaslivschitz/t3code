@@ -1947,6 +1947,10 @@ export const ServerSettings = Schema.Struct({
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /** Global T3 gate, applied before any project or thread skill preferences. */
   skillsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Per-machine role in unified skill library sync. Primaries sync two-way; secondaries pull only. */
+  skillLibrarySyncRole: Schema.Literals(["primary", "secondary"]).pipe(
+    Schema.withDecodingDefault(Effect.succeed("secondary")),
+  ),
   /** Standalone Magic Composer settings (pre-send split gate & new-thread live-fill). */
   magicComposer: MagicComposerSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_MAGIC_COMPOSER_SETTINGS)),
@@ -2716,6 +2720,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
   skillsEnabled: Schema.optionalKey(Schema.Boolean),
+  skillLibrarySyncRole: Schema.optionalKey(Schema.Literals(["primary", "secondary"])),
   magicComposer: Schema.optionalKey(MagicComposerSettingsPatch),
   /** The rules as another of the user's machines has them. Takes only what changed later there. */
   syncMagicComposer: Schema.optionalKey(MagicComposerCopy),
