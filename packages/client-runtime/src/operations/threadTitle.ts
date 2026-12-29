@@ -12,8 +12,20 @@ import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
 export interface ThreadTitleSeedInput {
   readonly text: string;
   readonly attachments: ReadonlyArray<
-    Pick<ChatAttachment, "type" | "name" | "sizeBytes" | "mimeType">
+    Pick<ChatAttachment, "type" | "name" | "sizeBytes" | "mimeType"> & {
+      readonly id?: string | undefined;
+    }
   >;
+  readonly context?:
+    | {
+        readonly records: ReadonlyArray<{
+          readonly kind: string;
+          readonly contextId: string;
+          readonly attachmentId?: string | undefined;
+        }>;
+      }
+    | null
+    | undefined;
   readonly fallbackLabels?: ReadonlyArray<string | null | undefined>;
 }
 
@@ -46,7 +58,33 @@ export function threadTitleTextFromPrompt(value: string, resolve: M = mSource): 
 }
 
 export function deriveThreadTitleSeed(input: ThreadTitleSeedInput, resolve: M = mSource): string {
-  const text = threadTitleTextFromPrompt(input.text, resolve);
+  let textSource = input.text;
+  if (
+    textSource.includes("t3-context://") &&
+    input.attachments.some((attachment) => voiceMessageDuration(attachment) !== null) &&
+    input.context?.records.length
+  ) {
+    const voiceIds = new Set(
+      input.attachments.flatMap((attachment) =>
+        attachment.id && voiceMessageDuration(attachment) !== null ? [attachment.id] : [],
+      ),
+    );
+    const voiceChips = new Set(
+      input.context.records.flatMap((record) =>
+        record.kind === "file" &&
+        typeof record.attachmentId === "string" &&
+        voiceIds.has(record.attachmentId)
+          ? [record.contextId]
+          : [],
+      ),
+    );
+    if (voiceChips.size > 0) {
+      textSource = replaceComposerContextReferences(textSource, (reference) =>
+        reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
+      );
+    }
+  }
+  const text = threadTitleTextFromPrompt(textSource, resolve);
   if (text.length > 0) {
     return truncate(text);
   }

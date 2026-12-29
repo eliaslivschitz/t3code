@@ -2281,6 +2281,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ThreadId,
     NonNullable<OrchestrationV2ProviderTurn["runAttemptId"]>
   >();
+  // Tracks voice-only threads still sitting on "Loading…" so a retry or follow-up after a
+  // failed/stopped run 1 (or failed title gen) still triggers retitling without scanning all runs.
+  const voiceThreadsAwaitingTitle = new Set<ThreadId>();
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
@@ -4586,17 +4589,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     run: OrchestrationV2Run,
   ) {
-    if (run.status !== "completed" || run.ordinal !== 1) return;
+    if (
+      run.status !== "completed" ||
+      (run.ordinal !== 1 && !voiceThreadsAwaitingTitle.has(threadId))
+    )
+      return;
     const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
       messageIds: [run.userMessageId],
     });
+    const pendingVoiceTitle =
+      thread.title === VOICE_LOADING_THREAD_TITLE && thread.titleRenamed === false;
     const message = messages[0];
     if (
       message === undefined ||
       !(thread.titleRenamed === false || thread.titleRegeneration != null) ||
-      !isVoiceOnlyMessage(message)
-    )
+      (!pendingVoiceTitle && !isVoiceOnlyMessage(message))
+    ) {
+      if (thread.titleRenamed === true) voiceThreadsAwaitingTitle.delete(threadId);
       return;
+    }
     const commandId = CommandId.make(`command:voice-thread-title:${run.id}`);
     const effect = pendingThreadTitleGenerationEffect(commandId, threadId, { type: "regenerate" });
     if (Option.isSome(yield* effectOutbox.get(effect.id))) return;
@@ -7477,6 +7488,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.type === "thread.title.regeneration.complete") &&
       updatedThread.title !== thread.title
     ) {
+      voiceThreadsAwaitingTitle.delete(command.threadId);
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {
@@ -9850,8 +9862,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             messageId: command.messageId,
           }),
         ]);
+      } else {
+        voiceThreadsAwaitingTitle.add(command.threadId);
       }
       projection = applyToProjection(projection, event);
+    } else if (
+      projection.thread.title === VOICE_LOADING_THREAD_TITLE &&
+      projection.thread.titleRenamed === false
+    ) {
+      // Re-arm after a server restart or a failed/stopped run 1 so the next completed turn retitles.
+      voiceThreadsAwaitingTitle.add(command.threadId);
     }
     if (isOwnerMemoryMessage(command, projection.thread)) {
       yield* Ref.update(effects, (existing) => [
@@ -21010,6 +21030,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.delete"
     ) {
       checkedSteers.delete(command.threadId);
+      if (command.type === "thread.delete") voiceThreadsAwaitingTitle.delete(command.threadId);
     }
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -21837,7 +21858,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }),
             ),
           );
-        if (run.status === "completed" && run.ordinal === 1) {
+        if (
+          run.status === "completed" &&
+          (run.ordinal === 1 || voiceThreadsAwaitingTitle.has(threadId))
+        ) {
           yield* threadDispatch.withLock(threadId, retitleVoiceThread(threadId, run)).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Failed to retitle a voice thread", {

@@ -4592,6 +4592,121 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect("retitles a voice-only thread on a later completed turn after run 1 fails", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-layer-voice-title-retry-after-fail");
+      const recording = {
+        type: "file" as const,
+        id: createAttachmentId(threadId)!,
+        name: "recording-1798522502421-41300ms.m4a",
+        mimeType: "audio/mp4",
+        sizeBytes: 436_537,
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "mobile",
+        commandId: CommandId.make("runtime-layer-voice-title-retry-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-layer-voice-title-retry-project"),
+        title: "New thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-voice-title-retry",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "mobile",
+        commandId: CommandId.make("runtime-layer-voice-title-retry-msg1"),
+        threadId,
+        messageId: MessageId.make("runtime-layer-voice-title-retry-msg1"),
+        titleSeed: "Voice",
+        text: "",
+        attachments: [recording],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run1 = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-layer-voice-title-retry-run1-failed"),
+        events: [
+          {
+            id: EventId.make("runtime-layer-voice-title-retry-run1-failed"),
+            type: "run.updated",
+            threadId,
+            runId: run1.id,
+            occurredAt: now,
+            payload: { ...run1, status: "failed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      assert.isTrue(
+        Option.isNone(
+          yield* effectOutbox.get(
+            `effect:command:voice-thread-title:${run1.id}:thread-title.generate`,
+          ),
+        ),
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "mobile",
+        commandId: CommandId.make("runtime-layer-voice-title-retry-msg2"),
+        threadId,
+        messageId: MessageId.make("runtime-layer-voice-title-retry-msg2"),
+        text: "try again",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run2 = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (candidate) => candidate.ordinal === 2,
+      )!;
+      const requestId = `command:voice-thread-title:${run2.id}`;
+      const retitled = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId,
+          afterSequence: 0,
+          eventType: "thread.metadata-updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "thread.metadata-updated" &&
+              stored.event.payload.titleRegeneration?.requestId === requestId,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-layer-voice-title-retry-run2-completed"),
+        events: [
+          {
+            id: EventId.make("runtime-layer-voice-title-retry-run2-completed"),
+            type: "run.updated",
+            threadId,
+            runId: run2.id,
+            occurredAt: now,
+            payload: { ...run2, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* Fiber.join(retitled);
+      const effect = yield* effectOutbox.get(`effect:${requestId}:thread-title.generate`);
+      assert.deepEqual(Option.getOrUndefined(effect)?.request, {
+        type: "thread-title.generate",
+        kind: { type: "regenerate" },
+      });
+    }),
+  );
+
   // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.
   it.effect("archive keeps preparing and queued runs cancelled through disposal and replay", () =>
     Effect.gen(function* () {
