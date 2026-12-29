@@ -77,7 +77,12 @@ export const makeWindowsFolderOpener = (
     started.stdin?.on("error", () => {});
     if (started.stdout !== null) {
       NodeReadline.createInterface({ input: started.stdout }).on("line", (line) => {
-        const reply = JSON.parse(line) as WindowsShellOpenReply;
+        let reply: WindowsShellOpenReply | null = null;
+        try {
+          reply = JSON.parse(line) as WindowsShellOpenReply;
+        } catch {}
+        // Another program's output on the worker's stdout; the deadline still settles the open.
+        if (typeof reply !== "object" || reply === null) return;
         if ("ready" in reply) {
           state.ready = true;
           settleReady(true);
