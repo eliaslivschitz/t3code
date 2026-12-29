@@ -437,6 +437,35 @@ function start(view) {
     return toggle;
   };
 
+  const flexRowMode = (node) => {
+    if (node === null) return null;
+    const style = getComputedStyle(node);
+    if (style.display !== "flex" && style.display !== "inline-flex") return null;
+    if (!style.flexDirection.startsWith("row")) return null;
+    return style.flexWrap === "nowrap" ? "nowrap" : "wrap";
+  };
+
+  const BLOCK_CONTAINERS =
+    /^(?:DIV|SECTION|ARTICLE|MAIN|ASIDE|HEADER|FOOTER|FORM|FIELDSET|BLOCKQUOTE|FIGURE|LI|DD)$/;
+
+  const blockChildOf = (item) => {
+    const itemWidth = item.getBoundingClientRect().width;
+    let best = null;
+    let bestWidth = -1;
+    for (const child of item.children) {
+      if (child.tagName === "T3-REACTIONS" || child.tagName === "T3-MARK") continue;
+      if (!BLOCK_CONTAINERS.test(child.tagName)) continue;
+      if (flexRowMode(child) === "nowrap") continue;
+      const width = child.getBoundingClientRect().width;
+      if (itemWidth > 0 && width < itemWidth * 0.4) continue;
+      if (width >= bestWidth) {
+        best = child;
+        bestWidth = width;
+      }
+    }
+    return best;
+  };
+
   const place = ({ itemId, host, mark }) => {
     const item = elementFor(itemId);
     if (item === null) {
@@ -453,7 +482,33 @@ function start(view) {
       anchor.lastElementChild.append(host);
     } else if (/^(?:TD|TH|LI|DT|DD)$/.test(anchor.tagName)) anchor.append(host);
     else if (anchor !== item || HOLDS_NO_BLOCK.test(item.tagName)) anchor.after(host);
-    else item.append(host);
+    else if (flexRowMode(item) === "nowrap") {
+      // A 100%-basis flex child inside a non-wrapping row spills past the card edge and adds page-wide scroll.
+      const body = blockChildOf(item);
+      if (body !== null) body.append(host);
+      else if (
+        flexRowMode(item.parentElement) === null &&
+        !/grid/.test(getComputedStyle(item.parentElement ?? item).display)
+      ) {
+        item.after(host);
+      } else item.append(host);
+    } else item.append(host);
+
+    const parentRow = flexRowMode(host.parentElement);
+    if (parentRow === "wrap") {
+      host.style.flex = "1 0 100%";
+      host.style.width = "100%";
+      host.style.marginBlockStart = "8px";
+    } else if (parentRow === "nowrap") {
+      host.style.flex = "0 0 auto";
+      host.style.width = "auto";
+      host.style.maxWidth = "100%";
+      host.style.marginBlockStart = "0";
+    } else {
+      host.style.flex = "0 0 auto";
+      host.style.width = "100%";
+      host.style.marginBlockStart = "8px";
+    }
   };
 
   const mount = (item) => {
@@ -463,7 +518,7 @@ function start(view) {
     host.dir = text.dir;
     // Inline-block: a line-through the page's assistant puts on an item must not strike this out.
     host.style.cssText =
-      "display:none;width:100%;flex:1 0 100%;grid-column:1/-1;vertical-align:top;margin-block-start:8px";
+      "display:none;width:100%;flex:0 0 auto;grid-column:1/-1;vertical-align:top;margin-block-start:8px";
     const mark = el("t3-mark");
     mark.style.cssText = "margin-inline-start:8px;font-size:12px;opacity:.75";
     const line = lineNode();
