@@ -328,6 +328,7 @@ import {
   failedFeedRunIds,
   deriveThreadFeedPresentation,
   feedReplyIsInProgress,
+  foldAssistantHistory,
   threadFeedRunIsUnsettled,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
@@ -2272,7 +2273,7 @@ function RunFoldButton({
         className="min-w-0 flex-1 flex-row items-center gap-2"
         style={{
           minHeight: Math.max(
-            entry.collapsibleWhileWorking
+            entry.collapsibleWhileWorking || entry.question
               ? 48
               : entry.workingSince || entry.agents
                 ? 44
@@ -2281,6 +2282,13 @@ function RunFoldButton({
           ),
         }}
       >
+        {entry.question ? (
+          <SymbolView
+            name={entry.question === "voice" ? "mic" : "bubble.left"}
+            size={16}
+            tintColor={iconColor}
+          />
+        ) : null}
         {entry.workingSince ? (
           <RunFoldWorking
             environmentId={environmentId}
@@ -2290,10 +2298,14 @@ function RunFoldButton({
         ) : (
           <Text
             key={rowSizing.textSizeKey}
-            numberOfLines={1}
-            className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
+            numberOfLines={entry.question ? 2 : 1}
+            className={
+              entry.question
+                ? "flex-1 py-2 font-t3-medium text-sm text-foreground"
+                : "shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
+            }
           >
-            {entry.label}
+            {entry.question && entry.expanded ? gt`Collapse question and answer` : entry.label}
             {error ? ` · ${error}` : ""}
           </Text>
         )}
@@ -3804,33 +3816,34 @@ function useThreadFeedPresentation(
   const messages = useMessages();
   const locale = useLocale();
   const foldActiveWork = useContext(LiteAssistantContext);
-  const presentation = appendPendingThreadMessages(
-    deriveThreadFeedPresentation(
-      props.feed,
-      props.latestRun,
-      expandedTurnIds,
-      new Set(
-        Object.entries(expandedWorkGroups)
-          .filter(([, expanded]) => expanded)
-          .map(([groupId]) => groupId),
-      ),
-      props.activeWorkStartedAt,
-      props.runlessWorkActive ?? false,
-      feedCache,
-      {
-        foldActiveWork,
-        hasSubagents: props.onOpenAgents !== undefined,
-        environmentId: props.environmentId,
-        childThreadInputs: props.childThreadInputs,
-        toolCallVisibility: props.toolCallVisibility ?? "showAll",
-        foldBackgroundUpdates: props.foldBackgroundUpdates ?? false,
-        revealedMessageId,
-        windowsHost: props.windowsHost ?? false,
-        cutOffRun: props.cutOffRun,
-      },
-      messages,
-      locale,
+  const rows = deriveThreadFeedPresentation(
+    props.feed,
+    props.latestRun,
+    expandedTurnIds,
+    new Set(
+      Object.entries(expandedWorkGroups)
+        .filter(([, expanded]) => expanded)
+        .map(([groupId]) => groupId),
     ),
+    props.activeWorkStartedAt,
+    props.runlessWorkActive ?? false,
+    feedCache,
+    {
+      foldActiveWork,
+      hasSubagents: props.onOpenAgents !== undefined,
+      environmentId: props.environmentId,
+      childThreadInputs: props.childThreadInputs,
+      toolCallVisibility: props.toolCallVisibility ?? "showAll",
+      foldBackgroundUpdates: props.foldBackgroundUpdates ?? false,
+      revealedMessageId,
+      windowsHost: props.windowsHost ?? false,
+      cutOffRun: props.cutOffRun,
+    },
+    messages,
+    locale,
+  );
+  const presentation = appendPendingThreadMessages(
+    foldActiveWork ? foldAssistantHistory(rows, expandedTurnIds, revealedMessageId) : rows,
     props.feed,
     props.queuedMessages,
   );
@@ -5816,6 +5829,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       case "run-fold":
         if (
           entry.collapsibleWhileWorking ||
+          entry.question ||
           entry.agents ||
           entry.agentsOnly ||
           entry.deferredWorkItemIds?.length

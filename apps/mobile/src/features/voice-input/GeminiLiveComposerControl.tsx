@@ -154,7 +154,7 @@ function LiveIconButton({
       className={cn(
         "shrink-0 flex-row items-center justify-center",
         props.floating
-          ? "absolute top-[6px] right-2 size-[48px] rounded-full border border-border bg-card shadow-md"
+          ? "absolute top-[6px] right-2 size-[48px] rounded-full bg-primary shadow-md"
           : "size-[44px]",
         !props.disabled && "active:opacity-70",
       )}
@@ -201,7 +201,7 @@ function LiveIconButton({
               name={props.icon}
               size={iconSize}
               weight="regular"
-              tintColorClassName="accent-icon"
+              tintColorClassName={props.floating ? "accent-primary-foreground" : "accent-icon"}
               type="monochrome"
             />
           ))

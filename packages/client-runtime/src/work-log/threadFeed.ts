@@ -315,9 +315,9 @@ type ThreadFeedEntryContent =
   | {
       readonly type: "run-fold";
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
-      /** Only live turns with agents can toggle their work. */
       readonly workingSince?: string;
       readonly collapsibleWhileWorking?: boolean;
+      readonly question?: "text" | "voice";
       readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
       readonly id: string;
@@ -2106,6 +2106,110 @@ function feedEntryRunId(entry: ThreadFeedEntry): RunId | null {
 
 function isUserMessageEntry(entry: ThreadFeedEntry | undefined): boolean {
   return entry?.type === "message" && entry.message.role === "user";
+}
+
+function canFoldWithQuestion(row: ThreadFeedEntry): boolean {
+  switch (row.type) {
+    case "message":
+      return !row.message.streaming && !isAsyncFeedMessage(row.message);
+    case "run-fold":
+      return !row.workingSince && !row.agents?.active;
+    case "work-toggle":
+      return !row.live && !row.hasFailure;
+    case "activity-group":
+      return (
+        !staysOutOfFold(row) &&
+        row.activities.every(
+          (activity) => activity.status !== "failure" && activity.lifecycleStatus !== "inProgress",
+        )
+      );
+    default:
+      return false;
+  }
+}
+
+// Keep older rows stable while the latest answer streams into the list.
+const questionRows = new WeakMap<ThreadFeedEntry, Extract<ThreadFeedEntry, { type: "run-fold" }>>();
+
+/** A local disclosure around an earlier exchange, independent of its nested work log. */
+export function foldAssistantHistory(
+  rows: ReadonlyArray<ThreadFeedEntry>,
+  expanded: ReadonlySet<RunId>,
+  revealedMessageId: MessageId | null,
+): ReadonlyArray<ThreadFeedEntry> {
+  const latest = rows.findLastIndex(isUserMessageEntry);
+  if (latest <= 0) return rows;
+  const result: ThreadFeedEntry[] = [];
+  for (let i = 0; i < latest;) {
+    const prompt = rows[i]!;
+    if (
+      prompt.type !== "message" ||
+      prompt.message.role !== "user" ||
+      prompt.message.createdBy !== "user" ||
+      prompt.message.inputIntent === "steer" ||
+      !prompt.message.runId
+    ) {
+      result.push(prompt);
+      i++;
+      continue;
+    }
+    const start = i++;
+    while (
+      i < latest &&
+      !isUserMessageEntry(rows[i]) &&
+      feedEntryRunId(rows[i]!) === prompt.message.runId
+    )
+      i++;
+    const turn = rows.slice(start, i);
+    const answer = turn.at(-1);
+    if (
+      answer?.type !== "message" ||
+      answer.message.role !== "assistant" ||
+      turn.some(
+        (row) =>
+          (revealedMessageId !== null && threadFeedEntryMatchesSource(row, revealedMessageId)) ||
+          !canFoldWithQuestion(row),
+      )
+    ) {
+      result.push(...turn);
+      continue;
+    }
+    const text = prompt.message.text.trim();
+    const attachment = prompt.message.attachments[0];
+    const voice = !text && attachment?.mimeType.startsWith("audio/");
+    const source = voice ? answer : prompt;
+    const previous = questionRows.get(source);
+    const label =
+      previous?.label ??
+      (voice
+        ? formatLiveThoughtPreview(answer.message.text.slice(0, 600))
+        : compactWorkEntryText(text || attachment?.name || ""));
+    if (!label) {
+      result.push(...turn);
+      continue;
+    }
+    const runId = previous?.runId ?? RunId.make(`question:${prompt.id}`);
+    const open = expanded.has(runId);
+    const historyEndOrdinal = feedEntryHistoryEndOrdinal(open ? prompt : answer);
+    if (previous?.expanded === open && previous.historyEndOrdinal === historyEndOrdinal) {
+      result.push(previous);
+    } else {
+      const question = {
+        type: "run-fold",
+        question: voice ? "voice" : "text",
+        id: `run-fold:${runId}`,
+        createdAt: prompt.createdAt,
+        runId,
+        label,
+        expanded: open,
+        historyEndOrdinal,
+      } as const;
+      questionRows.set(source, question);
+      result.push(question);
+    }
+    if (open) result.push(...turn);
+  }
+  return result.concat(rows.slice(latest));
 }
 
 /**

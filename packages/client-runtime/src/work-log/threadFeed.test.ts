@@ -37,6 +37,7 @@ import {
   createThreadFeedCache,
   feedReplyIsInProgress,
   deriveThreadFeedPresentation,
+  foldAssistantHistory,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
   type ThreadFeedCache,
@@ -2566,6 +2567,51 @@ describe("subagent continued by a later turn", () => {
     ]);
     expect(live[4]).toMatchObject({ workingSince: at(30) });
     expect(live.filter((entry) => entry.type === "run-fold")).toHaveLength(2);
+  });
+
+  it("keeps the latest exchange open and restores older questions with their own work log", () => {
+    const feed = buildThreadFeed(
+      [
+        user("first", runId, 1, 0),
+        reasoning("work", runId, 2, 1),
+        assistant("reply", runId, 3, 2),
+        user("next", run2, 4, 3),
+        assistant("latest", run2, 5, 4),
+      ].map((entry, index) => projected(entry, index)),
+    );
+    const rows = deriveThreadFeedPresentation(feed, null, new Set());
+    const [question, ...current] = foldAssistantHistory(rows, new Set(), null);
+    expect(question).toMatchObject({ question: "text", label: "Prompt first", expanded: false });
+    expect(current.map((row) => row.id)).toEqual(["next", "latest"]);
+    expect(foldAssistantHistory(rows, new Set(), null)[0]).toBe(question);
+    if (question?.type !== "run-fold") throw new Error("Missing question");
+    const opened = foldAssistantHistory(rows, new Set([question.runId]), null);
+    expect(opened.slice(1)).toEqual(rows);
+    expect(foldAssistantHistory(rows, new Set(), MessageId.make("reply"))).toEqual(rows);
+    const recording = rows.map((row) =>
+      row.type === "message" && row.id === "first"
+        ? {
+            ...row,
+            message: {
+              ...row.message,
+              text: "",
+              attachments: [
+                {
+                  type: "file" as const,
+                  id: "voice-file",
+                  name: "voice.m4a",
+                  mimeType: "audio/mp4",
+                  sizeBytes: 123,
+                },
+              ],
+            },
+          }
+        : row,
+    );
+    expect(foldAssistantHistory(recording, new Set(), null)[0]).toMatchObject({
+      question: "voice",
+      label: "Answer reply",
+    });
   });
 
   it("folds live progress without hiding the answer or dropping work on expand", () => {

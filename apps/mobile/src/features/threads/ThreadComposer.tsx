@@ -1143,7 +1143,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const offeredPromptSuggestion =
     !independent && editorText.length === 0 ? (props.promptSuggestion ?? null) : null;
   const editorPlaceholder = independent
-    ? gt`Ask a side question`
+    ? gt`Ask another question`
     : (offeredPromptSuggestion ?? props.placeholder);
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
@@ -1665,6 +1665,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={[{ maxWidth: props.contentMaxWidth, transformOrigin: "right bottom" }, editorMotion]}
       >
         {props.draftControls}
+        {independent && props.canStopThread && !dictationOwnsSend ? (
+          <View className="min-h-11 flex-row items-center gap-2 px-3">
+            <View className="size-2 rounded-full bg-primary" />
+            <Text className="flex-1 text-sm text-foreground-muted">
+              {gt`Working in the background`}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Stop background work`}
+              className="min-h-11 min-w-11 items-center justify-center active:opacity-70"
+              disabled={!props.canOperateThread}
+              onPress={props.onStopThread}
+            >
+              <Text className="font-t3-medium text-sm text-danger-foreground">{gt`Stop`}</Text>
+            </Pressable>
+          </View>
+        ) : null}
         {showsCommandMenu || showDictationLevel ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
             <Animated.View
@@ -2516,7 +2533,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     onCancel={voiceInput.cancel}
                   />
                 ) : null}
-                {showStopAction && !dictationOwnsSend ? (
+                {showStopAction && independent && !dictationOwnsSend ? (
+                  <ComposerActionButton
+                    size={usesLargeControls ? "large" : "regular"}
+                    accessibilityLabel={gt`Ask another question`}
+                    icon="square.and.pencil"
+                    variant="primary"
+                    disabled={isEditorLocked}
+                    onPress={() => inputRef.current?.focus()}
+                  />
+                ) : showStopAction && !dictationOwnsSend ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}
                     accessibilityLabel={gt`Stop agent`}
