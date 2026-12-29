@@ -34,6 +34,7 @@ import {
 import { IssueGlyph } from "../issue/issuePresentation";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
+import { PanelErrorBoundary } from "../PanelErrorBoundary";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
@@ -170,7 +171,9 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
     .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
   return (
     <>
-      <SelectedSurface key="selected" {...props} />
+      <PanelErrorBoundary key="selected" resetKey={`${scope}:${surface?.id}`}>
+        <SelectedSurface {...props} />
+      </PanelErrorBoundary>
       {panels.map(({ panel, attachment, key }) => {
         const shown = panel.id === surface?.id;
         return (
@@ -187,18 +190,20 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
                   "pointer-events-none invisible absolute inset-0 flex flex-col overflow-hidden"
             }
           >
-            <Suspense fallback={null}>
-              <FilePanel
-                {...props}
-                surface={panel}
-                shown={shown}
-                keptDocumentPaths={
-                  attachment
-                    ? undefined
-                    : keptWorkspace.map((candidate) => candidate.relativePath).toSorted()
-                }
-              />
-            </Suspense>
+            <PanelErrorBoundary resetKey={`${scope}:${panel.id}`}>
+              <Suspense fallback={null}>
+                <FilePanel
+                  {...props}
+                  surface={panel}
+                  shown={shown}
+                  keptDocumentPaths={
+                    attachment
+                      ? undefined
+                      : keptWorkspace.map((candidate) => candidate.relativePath).toSorted()
+                  }
+                />
+              </Suspense>
+            </PanelErrorBoundary>
           </div>
         );
       })}

@@ -17,6 +17,7 @@ import {
   MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
   reconcileMountedTerminalThreadIds,
 } from "../ChatView.logic";
+import { PanelErrorBoundary } from "../PanelErrorBoundary";
 import {
   PersistentThreadTerminalDrawer,
   type PersistentTerminalLaunchContext,
@@ -101,21 +102,26 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
   });
 
   return mountedTerminalThreadRefs.map(({ key: mountedThreadKey, threadRef: mountedThreadRef }) => (
-    <PersistentThreadTerminalDrawer
+    <PanelErrorBoundary
       key={mountedThreadKey}
-      threadRef={mountedThreadRef}
-      threadId={mountedThreadRef.threadId}
-      active={mountedThreadKey === activeThreadKey}
-      composerHeight={mountedThreadKey === activeThreadKey ? props.composerHeight : 0}
-      launchContext={mountedThreadKey === activeThreadKey ? props.launchContext : null}
-      onTerminalOpenChange={props.onTerminalOpenChange}
-      toggleShortcutLabel={props.toggleShortcutLabel}
-      splitShortcutLabel={props.splitShortcutLabel}
-      splitVerticalShortcutLabel={props.splitVerticalShortcutLabel}
-      newShortcutLabel={props.newShortcutLabel}
-      closeShortcutLabel={props.closeShortcutLabel}
-      keybindings={props.keybindings}
-      onAddTerminalContext={props.onAddTerminalContext}
-    />
+      resetKey={mountedThreadKey}
+      shown={mountedThreadKey === activeThreadKey}
+    >
+      <PersistentThreadTerminalDrawer
+        threadRef={mountedThreadRef}
+        threadId={mountedThreadRef.threadId}
+        active={mountedThreadKey === activeThreadKey}
+        composerHeight={mountedThreadKey === activeThreadKey ? props.composerHeight : 0}
+        launchContext={mountedThreadKey === activeThreadKey ? props.launchContext : null}
+        onTerminalOpenChange={props.onTerminalOpenChange}
+        toggleShortcutLabel={props.toggleShortcutLabel}
+        splitShortcutLabel={props.splitShortcutLabel}
+        splitVerticalShortcutLabel={props.splitVerticalShortcutLabel}
+        newShortcutLabel={props.newShortcutLabel}
+        closeShortcutLabel={props.closeShortcutLabel}
+        keybindings={props.keybindings}
+        onAddTerminalContext={props.onAddTerminalContext}
+      />
+    </PanelErrorBoundary>
   ));
 }
