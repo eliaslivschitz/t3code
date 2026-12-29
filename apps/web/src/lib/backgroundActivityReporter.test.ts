@@ -20,10 +20,11 @@ import { vi } from "vite-plus/test";
 
 const reports = vi.hoisted((): Array<ClientActivityReportInput> => []);
 
-vi.mock("@t3tools/client-runtime/rpc", async (importOriginal) => {
+// The shared reporter imports `request` from this module, not from the package entry.
+vi.mock("../../../../packages/client-runtime/src/rpc/client.ts", async (importOriginal) => {
   const { void: sent } = await import("effect/Effect");
   return {
-    ...(await importOriginal<typeof import("@t3tools/client-runtime/rpc")>()),
+    ...(await importOriginal<object>()),
     request: (_method: string, input: ClientActivityReportInput) => {
       reports.push(input);
       return sent;

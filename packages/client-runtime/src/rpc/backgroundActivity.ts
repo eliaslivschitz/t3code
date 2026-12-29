@@ -120,16 +120,48 @@ function scopeForSubscription(
   return typeof input.cwd === "string" ? { type: "vcs-status", cwd: input.cwd } : null;
 }
 
+/** What a platform observes about its user at the moment a report is built. */
+export type ActivityReading = Pick<
+  ClientActivityReportInput,
+  "clientKind" | "visible" | "focused" | "recentlyInteracted" | "appState"
+>;
+
+/** How a platform tells a running reporter that something happened. */
+export interface ActivityEvents {
+  /** The next report may differ from the last one. */
+  readonly changed: () => void;
+  /** Pending retries are moot, as the app left view. */
+  readonly cancelRetries: () => void;
+  /** Sends from before this moment no longer count as delivered state. */
+  readonly newLifecycle: () => void;
+  /** The network came back: forget what was sent or is in flight, and report. */
+  readonly reconnected: () => void;
+}
+
+/** One platform's view of its user, opened once per reporter layer. */
+export interface ActivitySession<R> {
+  /** Resolves before a report cycle; the returned getter is read into each payload. */
+  readonly loadClientId: Effect.Effect<() => string, never, R>;
+  /** Whether the app can be seen now. A failed report is only retried while it can. */
+  readonly inView: () => boolean;
+  /**
+   * Whether leases are renewed out of view. When false, leaving view is reported at once and
+   * nothing more is sent until the app returns.
+   */
+  readonly renewsOutOfView: boolean;
+  readonly read: (observedAtMs: number) => ActivityReading;
+  readonly subscribe: (events: ActivityEvents) => () => void;
+  /** Prefix of the reporter's span names, and the name of the span around a report cycle. */
+  readonly traceName: string;
+  readonly reportSpanName: string;
+}
+
 /**
- * A mobile client's background-work leases: while the app is in the foreground it tells each
- * environment it is watching (provider status, plus the VCS status and diagnostics it subscribes
- * to), so the server keeps that work running for it and stops when the app leaves.
+ * A client's background-work leases: it tells each environment it is watching (provider status,
+ * plus the VCS status and diagnostics it subscribes to), so the server keeps that work running
+ * for it.
  */
-export function makeBackgroundActivity<R>(options: {
-  readonly clientKind: ClientActivityReportInput["clientKind"];
-  readonly clientId: Effect.Effect<string, never, R>;
-  readonly appState: AppStateSource;
-}) {
+export function makeActivityReporter<R>(openSession: Effect.Effect<ActivitySession<R>>) {
   interface RetainedScope {
     readonly environmentId: EnvironmentId;
     readonly scope: BackgroundScope;
@@ -206,11 +238,12 @@ export function makeBackgroundActivity<R>(options: {
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const layerScope = yield* Effect.scope;
-      const getClientId = yield* Effect.cached(options.clientId);
+      const session = yield* openSession;
       const reportRequests = yield* Queue.sliding<void>(1);
       const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
       // Android pauses JS timers in the background, so a debounced report would wait for the
       // next foreground, and hosts would keep treating this device as visible until its lease ends.
+      // Only used by sessions that do not renew out of view.
       const backgroundReports = yield* Queue.sliding<void>(1);
       const lastSentByEnvironment = new Map<EnvironmentId, LastSentReport>();
       const inFlightByEnvironment = new Map<EnvironmentId, ReportAttempt>();
@@ -220,7 +253,6 @@ export function makeBackgroundActivity<R>(options: {
       const lookupInFlightByEnvironment = new Map<EnvironmentId, PendingStateLookup>();
       const pendingRetryByEnvironment = new Map<EnvironmentId, PendingRetry>();
       const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
-      let appState = options.appState.current();
       let lifecycleVersion = 0;
       let nextAttemptSeq = 0;
       let disposed = false;
@@ -274,8 +306,10 @@ export function makeBackgroundActivity<R>(options: {
         }
       };
 
+      const keepsReporting = () => session.renewsOutOfView || session.inView();
+
       const scheduleCurrentStateReport = () => {
-        if (!isForeground(appState)) {
+        if (!keepsReporting()) {
           Queue.offerUnsafe(backgroundReports, undefined);
         } else {
           requestReport();
@@ -290,7 +324,7 @@ export function makeBackgroundActivity<R>(options: {
             )
           : Effect.undefined;
 
-      const syncStateWatchers = Effect.fn("BackgroundActivity.syncStateWatchers")(function* (
+      const syncStateWatchers = Effect.fn(`${session.traceName}.syncStateWatchers`)(function* (
         entries: ReadonlyMap<EnvironmentId, { readonly enabled: boolean }>,
       ) {
         const enabledIds = new Set(
@@ -338,10 +372,10 @@ export function makeBackgroundActivity<R>(options: {
         }
       });
 
-      const scheduleRetry = Effect.fn("BackgroundActivity.scheduleRetry")(function* (
+      const scheduleRetry = Effect.fn(`${session.traceName}.scheduleRetry`)(function* (
         environmentId: EnvironmentId,
         entry: unknown,
-        clientId: string,
+        getClientId: () => string,
         attemptSeq: number,
         attemptLifecycleVersion: number,
       ): Effect.fn.Return<void> {
@@ -357,7 +391,7 @@ export function makeBackgroundActivity<R>(options: {
                 retryRecord.cancelled ||
                 pendingRetryByEnvironment.get(environmentId) !== retryRecord ||
                 latestAttemptByEnvironment.get(environmentId)?.attemptSeq !== attemptSeq ||
-                !isForeground(appState) ||
+                !session.inView() ||
                 lifecycleVersion !== attemptLifecycleVersion
               ) {
                 return;
@@ -368,7 +402,7 @@ export function makeBackgroundActivity<R>(options: {
               if (currentEntry !== entry || !currentEntry?.enabled) {
                 return;
               }
-              yield* forkEnvironmentReport(environmentId, currentEntry, clientId, {
+              yield* forkEnvironmentReport(environmentId, currentEntry, getClientId, {
                 isRetry: true,
               });
             }),
@@ -390,11 +424,11 @@ export function makeBackgroundActivity<R>(options: {
         }
       });
 
-      const forkEnvironmentReport = Effect.fn("BackgroundActivity.forkEnvironmentReport")(
+      const forkEnvironmentReport = Effect.fn(`${session.traceName}.forkEnvironmentReport`)(
         function* (
           environmentId: EnvironmentId,
           entry: unknown,
-          clientId: string,
+          getClientId: () => string,
           reportOptions?: { readonly isRetry?: boolean },
         ): Effect.fn.Return<void> {
           const isRetry = reportOptions?.isRetry === true;
@@ -446,25 +480,19 @@ export function makeBackgroundActivity<R>(options: {
             const attemptIsRetry = lookupRecord.isRetry;
             const attemptLifecycleVersion = lifecycleVersion;
             const attemptReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
-            const currentAppState = appState;
-            const foreground = isForeground(currentAppState);
-            if (attemptIsRetry && !foreground) {
-              return;
-            }
             const observedAtMs = yield* Clock.currentTimeMillis;
             const observedAtNanos = yield* Clock.monotonicTimeNanos;
             const payload: ClientActivityReportInput = {
               environmentId,
-              clientId,
-              clientKind: options.clientKind,
-              visible: foreground,
-              focused: foreground,
-              recentlyInteracted: foreground,
-              appState: normalizeAppState(currentAppState),
+              clientId: getClientId(),
+              ...session.read(observedAtMs),
               scopes: [...BASELINE_SCOPES, ...retainedScopes(environmentId)],
               ttlMs: LEASE_TTL_MS,
               observedAt: DateTime.makeUnsafe(observedAtMs),
             };
+            if (attemptIsRetry && !payload.visible) {
+              return;
+            }
             const fingerprint = reportFingerprint(payload);
             const previous = lastSentByEnvironment.get(environmentId);
             const unchanged =
@@ -476,7 +504,7 @@ export function makeBackgroundActivity<R>(options: {
               previous.fingerprint === fingerprint;
             if (
               unchanged &&
-              (!foreground ||
+              (!keepsReporting() ||
                 (observedAtNanos >= previous.sentAtNanos &&
                   observedAtNanos - previous.sentAtNanos < UNCHANGED_SKIP_WINDOW_NANOS))
             ) {
@@ -505,6 +533,8 @@ export function makeBackgroundActivity<R>(options: {
               isRetry: attemptIsRetry,
             };
             latestAttemptByEnvironment.set(environmentId, attempt);
+            // Invalidate the cached fingerprint as soon as a new report goes on the wire so a
+            // failed, timed-out, or superseded attempt cannot suppress a quick state restore.
             lastSentByEnvironment.delete(environmentId);
             inFlightByEnvironment.set(environmentId, attempt);
             yield* Effect.suspend(() =>
@@ -540,15 +570,15 @@ export function makeBackgroundActivity<R>(options: {
                     lastSentByEnvironment.delete(environmentId);
                     if (
                       !attemptIsRetry &&
-                      foreground &&
+                      payload.visible &&
                       !disposed &&
-                      isForeground(appState) &&
+                      session.inView() &&
                       lifecycleVersion === attemptLifecycleVersion
                     ) {
                       yield* scheduleRetry(
                         environmentId,
                         currentEntry,
-                        clientId,
+                        getClientId,
                         attemptSeq,
                         attemptLifecycleVersion,
                       );
@@ -587,25 +617,33 @@ export function makeBackgroundActivity<R>(options: {
         const enabledIds = new Set(enabledEntries.map(([environmentId]) => environmentId));
         pruneDisabledEnvironments(enabledIds);
         if (enabledEntries.length === 0) return;
-        const clientId = yield* getClientId;
+        const getClientId = yield* session.loadClientId;
         for (const [environmentId, entry] of enabledEntries) {
-          yield* forkEnvironmentReport(environmentId, entry, clientId);
+          yield* forkEnvironmentReport(environmentId, entry, getClientId);
         }
-      }).pipe(Effect.withSpan("client.backgroundActivity.report"));
+      }).pipe(Effect.withSpan(session.reportSpanName));
+
+      const events: ActivityEvents = {
+        changed: scheduleCurrentStateReport,
+        cancelRetries: cancelAllPendingRetries,
+        newLifecycle: () => {
+          lifecycleVersion += 1;
+        },
+        reconnected: () => {
+          for (const environmentId of lookupInFlightByEnvironment.keys()) {
+            cancelPendingLookup(environmentId);
+          }
+          cancelAllPendingRetries();
+          lastSentByEnvironment.clear();
+          inFlightByEnvironment.clear();
+          scheduleCurrentStateReport();
+        },
+      };
 
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           const removeScopeListener = onRetainedScopesChange(scheduleCurrentStateReport);
-          const removeAppStateListener = options.appState.onChange((nextState) => {
-            const changed = isForeground(appState) !== isForeground(nextState);
-            appState = nextState;
-            if (!changed) return;
-            lifecycleVersion += 1;
-            if (!isForeground(nextState)) {
-              cancelAllPendingRetries();
-            }
-            scheduleCurrentStateReport();
-          });
+          const unsubscribe = session.subscribe(events);
           return () => {
             disposed = true;
             cancelAllPendingRetries();
@@ -613,7 +651,7 @@ export function makeBackgroundActivity<R>(options: {
               cancelPendingLookup(environmentId);
             }
             removeScopeListener();
-            removeAppStateListener();
+            unsubscribe();
           };
         }),
         (remove) => Effect.sync(remove),
@@ -627,15 +665,15 @@ export function makeBackgroundActivity<R>(options: {
       );
       yield* Stream.fromQueue(reportRequests).pipe(
         Stream.debounce("250 millis"),
-        Stream.runForEach(() => (isForeground(appState) ? report : Effect.void)),
+        Stream.runForEach(() => (keepsReporting() ? report : Effect.void)),
         Effect.forkScoped,
       );
       yield* Stream.fromQueue(backgroundReports).pipe(
-        Stream.runForEach(() => (!isForeground(appState) ? report : Effect.void)),
+        Stream.runForEach(() => (!keepsReporting() ? report : Effect.void)),
         Effect.forkScoped,
       );
       yield* Effect.sync(() => {
-        if (isForeground(appState)) requestReport();
+        if (keepsReporting()) requestReport();
       }).pipe(Effect.repeat(Schedule.spaced(`${REPORT_INTERVAL_MS} millis`)), Effect.forkScoped);
     }),
   );
@@ -647,4 +685,52 @@ export function makeBackgroundActivity<R>(options: {
     retainedScopes,
     onRetainedScopesChange,
   };
+}
+
+/**
+ * A mobile client's leases: while the app is in the foreground it holds them, and it stops
+ * renewing when the app leaves.
+ */
+export function makeBackgroundActivity<R>(options: {
+  readonly clientKind: ClientActivityReportInput["clientKind"];
+  readonly clientId: Effect.Effect<string, never, R>;
+  readonly appState: AppStateSource;
+}) {
+  return makeActivityReporter(
+    Effect.gen(function* () {
+      const loadClientId = yield* Effect.cached(
+        options.clientId.pipe(Effect.map((clientId) => () => clientId)),
+      );
+      let appState = options.appState.current();
+      const session: ActivitySession<R> = {
+        loadClientId,
+        inView: () => isForeground(appState),
+        renewsOutOfView: false,
+        read: () => {
+          const foreground = isForeground(appState);
+          return {
+            clientKind: options.clientKind,
+            visible: foreground,
+            focused: foreground,
+            recentlyInteracted: foreground,
+            appState: normalizeAppState(appState),
+          };
+        },
+        subscribe: (events) =>
+          options.appState.onChange((nextState) => {
+            const changed = isForeground(appState) !== isForeground(nextState);
+            appState = nextState;
+            if (!changed) return;
+            events.newLifecycle();
+            if (!isForeground(nextState)) {
+              events.cancelRetries();
+            }
+            events.changed();
+          }),
+        traceName: "BackgroundActivity",
+        reportSpanName: "client.backgroundActivity.report",
+      };
+      return session;
+    }),
+  );
 }
