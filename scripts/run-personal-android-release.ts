@@ -565,6 +565,119 @@ function releaseOwnedPath(worktreeDir: string): string {
   return `${worktreeDir}.owned`;
 }
 
+// pnpm junctions and CMake debug paths embed the checkout's absolute path.
+// Keep the location stable under run.lock, but check out the source anew.
+function canReuseReleasePath(dir: string, repoRoot: string, source: string) {
+  try {
+    NodeChildProcess.execFileSync(
+      "git",
+      ["cat-file", "-e", `${source}:apps/mobile/scripts/android-release-cache.gradle`],
+      { cwd: repoRoot, windowsHide: true, stdio: "ignore" },
+    );
+    const entry = NodeFS.lstatSync(dir, { throwIfNoEntry: false });
+    const marker = NodeFS.lstatSync(releaseOwnedPath(dir), { throwIfNoEntry: false });
+    return (
+      (!entry && !marker) ||
+      ((!entry || entry.isDirectory()) &&
+        marker?.isFile() === true &&
+        /^[a-f0-9]{40}$/.test(NodeFS.readFileSync(releaseOwnedPath(dir), "utf8").trim()))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function androidInstallKey(worktreeDir: string) {
+  const inputs = NodeChildProcess.execFileSync(
+    "git",
+    [
+      "ls-files",
+      "--stage",
+      "-z",
+      "--",
+      "package.json",
+      "**/package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      ".npmrc",
+      ".pnpmfile.*",
+      "patches",
+      "apps/mobile/deps",
+      "apps/mobile/modules",
+      ":(exclude).repos",
+    ],
+    { cwd: worktreeDir, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+  );
+  return NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([worktreeDir, process.version, HostProcess.Architecture.defaultValue()]))
+    .update(inputs)
+    .digest("hex");
+}
+
+function withinInstallBudget(root: string) {
+  const disk = NodeFS.statfsSync(root);
+  if (disk.bavail * disk.bsize < 30 * 1024 ** 3) return false;
+  let left = 3 * 1024 ** 3;
+  const dirs = [root];
+  for (const dir of dirs) {
+    for (const file of NodeFS.readdirSync(dir, { withFileTypes: true })) {
+      const full = NodePath.join(dir, file.name);
+      if (file.isDirectory()) dirs.push(full);
+      else if (file.isFile()) left -= NodeFS.lstatSync(full).size;
+      if (left < 0) return false;
+    }
+  }
+  return true;
+}
+
+// Only a completed JS-only run may seed the next frozen install. Gradle writes
+// generated sources and build junctions inside the virtual store during an APK.
+export function releaseInstallCache(
+  worktreeDir: string,
+  pendingTrash: string[],
+  withinBudget = withinInstallBudget,
+) {
+  const saved = `${worktreeDir}.pnpm-v1`;
+  const store = NodePath.join(worktreeDir, "node_modules", ".pnpm");
+  const modules = NodePath.dirname(store);
+  const parent = NodeFS.lstatSync(modules, { throwIfNoEntry: false });
+  if (parent && !parent.isDirectory()) return;
+  const marker = NodePath.join(saved, ".t3-install-key");
+  const key = androidInstallKey(worktreeDir);
+  const entry = NodeFS.lstatSync(saved, { throwIfNoEntry: false });
+  if (entry) {
+    if (!entry.isDirectory() || !NodeFS.lstatSync(marker, { throwIfNoEntry: false })?.isFile())
+      return;
+    const previous = NodeFS.readFileSync(marker, "utf8");
+    if (!/^[a-f0-9]{64}$/.test(previous)) return;
+    const fresh =
+      DateTime.toEpochMillis(DateTime.nowUnsafe()) - NodeFS.statSync(marker).mtimeMs <
+      14 * 24 * 60 * 60 * 1000;
+    if (previous === key && fresh) {
+      NodeFS.mkdirSync(modules, { recursive: true });
+      NodeFS.renameSync(saved, store);
+      NodeFS.unlinkSync(NodePath.join(store, ".t3-install-key"));
+    } else {
+      const trash = NodePath.join(
+        NodePath.dirname(saved),
+        `.trash-${process.pid}-${DateTime.toEpochMillis(DateTime.nowUnsafe())}-${NodeCrypto.randomBytes(4).toString("hex")}`,
+      );
+      NodeFS.renameSync(saved, trash);
+      pendingTrash.push(trash);
+    }
+  }
+  return () => {
+    if (
+      !NodeFS.lstatSync(modules).isDirectory() ||
+      !NodeFS.lstatSync(store).isDirectory() ||
+      !withinBudget(store)
+    )
+      return;
+    NodeFS.writeFileSync(NodePath.join(store, ".t3-install-key"), key, { flag: "wx" });
+    NodeFS.renameSync(store, saved);
+  };
+}
+
 type GitWorktreeHold = "add" | "remove" | "prune";
 
 function rmReleaseTree(dir: string): void {
@@ -2317,6 +2430,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   readonly skipDelivery: boolean;
   readonly preferredClientId?: string;
   readonly keepWorktree: boolean;
+  readonly useCache: boolean;
   readonly onStillRunning?: (message: string) => void;
   readonly progress?: BuildProgressTracker | undefined;
 }) {
@@ -2329,7 +2443,8 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   const releasesDir = path.join(options.stateDir, "releases");
 
   const shortSha = options.sourceSha.slice(0, 10);
-  const worktreeDir = path.join(options.worktreeRoot, shortSha);
+  const reusableDir = path.join(options.worktreeRoot, "release");
+  let worktreeDir = path.join(options.worktreeRoot, shortSha);
   const stageLog = (stage: string) =>
     path.join(options.stateDir, "logs", `${shortSha}-${stage.replace(/[^a-z0-9]+/gi, "_")}.log`);
   yield* fs.makeDirectory(options.worktreeRoot, { recursive: true });
@@ -2339,6 +2454,13 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   return yield* withFileLock(
     path.join(options.stateDir, "run.lock"),
     Effect.gen(function* () {
+      const useCache =
+        options.useCache &&
+        !options.dryRun &&
+        !options.keepWorktree &&
+        HostProcess.Platform.defaultValue() === "win32" &&
+        canReuseReleasePath(reusableDir, options.repoRoot, options.sourceSha);
+      if (useCache) worktreeDir = reusableDir;
       const observations = yield* Config.option(
         Config.String("T3_ANDROID_RELEASE_OBSERVATIONS"),
       ).pipe(
@@ -2399,10 +2521,29 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             message: `Could not mark the build worktree owned: ${errorText(error)}`,
           }),
       });
+      // sparse-checkout may enable worktreeConfig in the shared repository. Only
+      // use it when this repository already has per-worktree configuration.
+      const sparse =
+        useCache &&
+        (yield* runCommandCapture(
+          "worktree",
+          "git",
+          ["config", "--bool", "--get", "extensions.worktreeConfig"],
+          { cwd: options.repoRoot, logPath: stageLog("worktree") },
+        ).pipe(Effect.orElseSucceed(() => ""))).trim() === "true";
       yield* runCommandCapture(
         "worktree",
         "git",
-        ["worktree", "add", "--force", "--force", "--detach", worktreeDir, options.sourceSha],
+        [
+          "worktree",
+          "add",
+          "--force",
+          "--force",
+          "--detach",
+          ...(sparse ? ["--no-checkout"] : []),
+          worktreeDir,
+          options.sourceSha,
+        ],
         {
           cwd: options.repoRoot,
           logPath: stageLog("worktree"),
@@ -2411,6 +2552,30 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           ...(options.onStillRunning ? { onStillRunning: options.onStillRunning } : {}),
         },
       );
+      if (sparse) {
+        for (const args of [
+          ["sparse-checkout", "set", "--no-cone", "/*", "!/.repos/"],
+          ["read-tree", "-mu", "HEAD"],
+        ]) {
+          yield* runCommandCapture("worktree", "git", args, {
+            cwd: worktreeDir,
+            logPath: stageLog("worktree"),
+            timeoutMs: GIT_WORKTREE_ADD_TIMEOUT_MS,
+            holdUntilExit: "add",
+            ...(options.onStillRunning ? { onStillRunning: options.onStillRunning } : {}),
+          });
+        }
+      }
+      const saveInstall = useCache
+        ? yield* Effect.try({
+            try: () => releaseInstallCache(worktreeDir, pendingTrash),
+            catch: (error) => errorText(error),
+          }).pipe(
+            Effect.catch((reason) =>
+              Console.warn(`Android install cache skipped: ${reason}`).pipe(Effect.as(undefined)),
+            ),
+          )
+        : undefined;
       const installArgs = [
         "pnpm",
         "install",
@@ -2447,6 +2612,9 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           shell: spawn.shell,
         });
       });
+      if (saveInstall && NodeFS.existsSync(NodePath.join(worktreeDir, "node_modules", ".pnpm"))) {
+        yield* Console.log("Android: reusing the virtual store for the frozen install.");
+      }
       noteInstall("--offline");
       const installedOffline = yield* runInstall(["--offline"]).pipe(Effect.option);
       if (installedOffline._tag === "None") {
@@ -2474,6 +2642,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           }),
       });
 
+      let ranApkBuild = false;
       const executeInWorktree = Effect.gen(function* () {
         options.progress?.setStage("planner", {
           activeLogFile: NodePath.basename(stageLog("planner")),
@@ -2583,8 +2752,6 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           },
           Effect.orElseSucceed(() => undefined),
         );
-        // APK prebuild can rewrite native files in this checkout before the next variant packs.
-        let ranApkBuild = false;
         const buildReleaseJob = Effect.fn("buildReleaseJob")(function* (
           job: Omit<ReleasePlanJob, "action"> & { readonly action: "apk" | "ota" },
         ) {
@@ -2730,6 +2897,13 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               String(allocation.versionCode),
               "-OutApk",
               outApk,
+              ...(useCache
+                ? [
+                    "-ReleaseCache",
+                    "-ProfileReport",
+                    path.join(options.stateDir, "logs", `${shortSha}-gradle-${job.variant}.html`),
+                  ]
+                : []),
             ],
             {
               cwd: worktreeDir,
@@ -2850,6 +3024,13 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       return yield* executeInWorktree.pipe(
         Effect.tap(() =>
           Effect.sync(() => {
+            if (!ranApkBuild && saveInstall) {
+              try {
+                saveInstall();
+              } catch {
+                // A locked or full disk only costs the next install its cache.
+              }
+            }
             const attemptId = runnerAttemptId();
             if (options.dryRun) {
               writeSkippedBuildOutcome(
@@ -3011,7 +3192,9 @@ const command = Command.make(
       let attempt = 0;
       while (true) {
         progress.startAttempt(attempt + 1);
-        const outcome = yield* Effect.result(runPipeline(pipelineOptions));
+        const outcome = yield* Effect.result(
+          runPipeline({ ...pipelineOptions, useCache: attempt === 0 }),
+        );
         if (outcome._tag === "Success") {
           const attemptId = runnerAttemptId();
           if (dryRun) {

@@ -7,7 +7,9 @@ param(
   [string]$SigningDir = "",
   [string]$CxxDir = "",
   [string]$OutApk = "",
-  [string]$InstallDevice = ""
+  [string]$InstallDevice = "",
+  [switch]$ReleaseCache,
+  [string]$ProfileReport = ""
 )
 
 function Invoke-CapturedNativeCommand {
@@ -209,6 +211,52 @@ function Test-StaleGeneratedAndroidGradle {
   return ($Gradle -notmatch "applicationId\s+['""]$escapedPkg['""]" -or ($ExpectedVersionCode -and $Gradle -notmatch "versionCode\s+$ExpectedVersionCode\b") -or -not ($hasDefinition -and $hasWiring))
 }
 
+function Limit-AndroidGradleCache {
+  param([string]$Directory)
+  if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return }
+  if ((Get-Item -LiteralPath $Directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+  $remaining = 1GB
+  $cutoff = [DateTime]::UtcNow.AddDays(-14)
+  # Gradle owns its journal and locks. Only evict content-addressed entries while idle.
+  Get-ChildItem -LiteralPath $Directory -File | Where-Object { $_.Name -cmatch '^[0-9a-f]{32}$' } |
+    Sort-Object LastWriteTimeUtc -Descending | ForEach-Object {
+      if ($_.LastWriteTimeUtc -lt $cutoff -or $_.Length -gt $remaining) {
+        Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+      } else {
+        $remaining -= $_.Length
+      }
+    }
+}
+
+function Enable-AndroidReleaseCache {
+  param([string]$Root, [string]$Checkout)
+  if ((Test-Path -LiteralPath $Root) -and ((Get-Item -LiteralPath $Root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+  $drive = [System.IO.DriveInfo]::new([IO.Path]::GetPathRoot($Root))
+  $env:T3_ANDROID_GRADLE_CACHE = Join-Path $Root "gradle"
+  foreach ($dir in @($env:T3_ANDROID_GRADLE_CACHE, (Join-Path $Root "ccache"))) {
+    if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+  }
+  Limit-AndroidGradleCache $env:T3_ANDROID_GRADLE_CACHE
+  if ($drive.AvailableFreeSpace -lt 30GB) {
+    Write-Host "Android cache disabled: reserving space for the release."
+    return $false
+  }
+  $ccache = Join-Path $env:USERPROFILE ".cache\t3code\tools\ccache-4.14.4.exe"
+  if ((Test-Path -LiteralPath $ccache -PathType Leaf) -and
+      (Get-FileHash -LiteralPath $ccache).Hash -eq "1C9404CF061C3955F79941C30C0CA0A5040F20B5E4BAB57B4BA995C6B2FE7A6E") {
+    $env:CCACHE_DIR = Join-Path $Root "ccache"
+    $env:CCACHE_STATSLOG = Join-Path $Checkout ".c\ccache-$Variant.log"
+    $env:CCACHE_MAXSIZE = "960Mi"
+    $env:CCACHE_CONFIGPATH = Join-Path $Root "ccache.conf"
+    $env:CCACHE_BASEDIR = $Checkout
+    $env:CCACHE_COMPILERCHECK = "content"
+    $env:CCACHE_REMOTE_STORAGE = $null
+    $env:CMAKE_C_COMPILER_LAUNCHER = $ccache.Replace("\", "/")
+    $env:CMAKE_CXX_COMPILER_LAUNCHER = $env:CMAKE_C_COMPILER_LAUNCHER
+  }
+  return $true
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 $mobileDir = Split-Path -Parent $PSScriptRoot
@@ -335,6 +383,7 @@ $needsPrebuild = (-not (Test-PersonalUpdatesConfig)) -or $Clean -or $staleGenera
 
 Push-Location $mobileDir
 try {
+  $timer = [Diagnostics.Stopwatch]::StartNew()
   if ($needsPrebuild) {
     Write-Host "Running expo prebuild (--clean=$Clean)..."
     $prebuildArgs = @("pnpm", "exec", "expo", "prebuild", "--platform", "android", "--no-install")
@@ -366,7 +415,14 @@ try {
   }
 
   if (-not (Test-PersonalUpdatesConfig)) { throw "Expo prebuild did not configure the requested $Variant update feed." }
+  Write-Host "Android timing: preparation $($timer.ElapsedMilliseconds) ms"
 
+  $cacheRoot = Join-Path $env:USERPROFILE ".cache\t3code\android-release-v1"
+  $useCache = $false
+  if ($ReleaseCache -and !$Clean) {
+    try { $useCache = Enable-AndroidReleaseCache -Root $cacheRoot -Checkout $repoRoot }
+    catch { Write-Warning "Android cache unavailable. Building without it: $_" }
+  }
   Push-Location $androidDir
   $ErrorActionPreference = "Continue"
   try {
@@ -374,7 +430,6 @@ try {
       "app:createReleaseUpdatesResources", "--rerun",
       "app:assembleRelease",
       "-PreactNativeArchitectures=arm64-v8a",
-      "-Pkotlin.incremental=false",
       "--max-workers=4",
       "--console=plain",
       "-x", "lintVitalAnalyzeRelease",
@@ -382,6 +437,12 @@ try {
       "--no-daemon",
       "-Pkotlin.compiler.execution.strategy=in-process"
     )
+    if ($useCache) {
+      $gradleArgs += @("--build-cache", "--init-script", (Join-Path $PSScriptRoot "android-release-cache.gradle"), "-Pkotlin.incremental=true")
+    } else {
+      $gradleArgs += @("--no-build-cache", "-Pkotlin.incremental=false")
+    }
+    if ($ProfileReport) { $gradleArgs += "--profile" }
     # In-process Kotlin compiles on this Gradle JVM. 4 GB covers it without a Kotlin daemon.
     if (-not $env:GRADLE_OPTS -or $env:GRADLE_OPTS -notmatch "Xmx") {
       $env:GRADLE_OPTS = "-Xmx4g -XX:MaxMetaspaceSize=1g $($env:GRADLE_OPTS)".Trim()
@@ -389,8 +450,22 @@ try {
     if ($Fast) {
       $gradleArgs += "-Pandroid.enableMinifyInReleaseBuilds=false"
     }
+    $timer.Restart()
     & .\gradlew.bat @gradleArgs
     $gradleExit = $LASTEXITCODE
+    Write-Host "Android timing: Gradle $($timer.ElapsedMilliseconds) ms"
+    if ($useCache) {
+      Limit-AndroidGradleCache $env:T3_ANDROID_GRADLE_CACHE
+      if ($env:CCACHE_STATSLOG -and (Test-Path -LiteralPath $env:CCACHE_STATSLOG)) {
+        & "$env:USERPROFILE\.cache\t3code\tools\ccache-4.14.4.exe" --show-log-stats
+      }
+    }
+    if ($ProfileReport -and $gradleExit -eq 0) {
+      $profile = Get-ChildItem -LiteralPath "build\reports\profile" -File -Filter "profile-*.html" |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+      if ($profile) { Copy-Item -LiteralPath $profile.FullName -Destination $ProfileReport }
+    }
+    $timer.Restart()
   } finally {
     Pop-Location
     $ErrorActionPreference = "Stop"
@@ -473,6 +548,7 @@ try {
   $expectedDigest = Get-KotlinConstHex -Source $signerSource -Name $signerConst
   Assert-ApkReleaseSigner -CertText $captured.Stdout -ExpectedDigest $expectedDigest -Variant $Variant -SigningDir $env:T3CODE_PLUS_SIGNING_DIR
   Write-Host "Verified: $Variant release certificate $expectedDigest"
+  Write-Host "Android timing: verification $($timer.ElapsedMilliseconds) ms"
 
   if ($OutApk) {
     $outParent = Split-Path -Parent $OutApk

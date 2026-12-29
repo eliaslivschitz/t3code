@@ -20,6 +20,16 @@ To try another version of the sound studio, build it with `node packages/sound-s
 
 The release thread reconciles the requested changes into committed local `main` before packaging. Build from that exact commit in a clean Git checkout at a short Windows path, with no source overlays from manual copies. Treat `C:/t3p` and `C:/tpwa14r` as historical build snapshots, not source. `C:/t3w` is a junction to the shared checkout, not a clean build checkout.
 
+## Windows build cache
+
+The first attempt uses a fresh checkout at a stable short path under the release lock. On repositories with per-worktree Git configuration it omits the vendored `.repos` references. A successful run without Gradle can lend the next frozen install its pnpm virtual store. An APK build consumes it and never saves it back. Gradle writes generated files into those dependencies. The normal retry starts with a fresh install and the release caches disabled.
+
+The release cache lives under `~/.cache/t3code/android-release-v1`. Gradle reuses library outputs. The app still generates its bundle, packages and verifies its own release. For native compilation the optional [Windows x64 ccache 4.14.4](https://github.com/ccache/ccache/releases/tag/v4.14.4) executable goes at `~/.cache/t3code/tools/ccache-4.14.4.exe`. The build checks its digest before using it. No system installation or remote cache is required.
+
+The runner keeps one pnpm store of up to 3 GiB beside the checkout. Gradle entries are trimmed to 1 GiB between builds and ccache targets 960 MiB. The runner skips saving dependencies and enabling build caches below 30 GiB free. It rejects a store after 14 days or a dependency input change. Gradle entries older than 14 days expire at the next build. These limits apply to retained cache files. Active builds need additional space.
+
+To investigate a slow build, open the matching Gradle profile under the release state's `logs/` folder. Task times overlap. Compare the total with the APK log's preparation, Gradle and verification times, and compare cache hits only between runs of the same variant. A manual build with `-Clean` bypasses these caches.
+
 ## Delivery and confirmation
 
 The pipeline queues the verified artifact locally. To enable server delivery, set the host environment variable `T3_ANDROID_RELEASE_DELIVERY_CONFIG` to an owner-only JSON file with absolute `releaseDir`, `java` and `apksignerJar` paths, the Fold's `clientId` and `connectProofKeyThumbprint`, the `ownerThread`, optional `repairThread`, and a positive `alertHours`. Restrict write access to these paths and server state to the host operator. Set the watcher's `T3_ANDROID_RELEASE_OBSERVATIONS` to the absolute path of `android-release-delivery/observations.json` under server state. The runner merges installation receipts under the build lock. Build failures use the server outbox while its worker reports the configured target. An unavailable worker or a target mismatch also triggers the configured fallback route and logs the local failure record. After two minutes without acknowledgment the watcher retries the same episode. A configured webhook must deduplicate its Idempotency-Key.

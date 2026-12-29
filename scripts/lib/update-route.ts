@@ -44,7 +44,7 @@ const PHONE_RULES: ReadonlyArray<readonly [files: RegExp, part: PhonePart | Vari
   [/^apps\/mobile\/(.+\/)?(ios\/|[^/]+\.(xcframework\/|podspec$))/, "none"],
   [/^apps\/mobile\/(modules\/[^/]+\/tests|native\/[^/]+\/src\/test)\//, "none"],
   // The halves of shared packages that only a server imports.
-  [/^packages\/(provider|source-control)-[^/]+\/src\/server\//, "none"],
+  [/^packages\/(provider|source-control|issue-tracker)-[^/]+\/src\/server\//, "none"],
   [/^packages\/(effect-acp|provider-acp|provider-testing|source-control-testing)\//, "none"],
   [/^packages\/source-control-github\/(schema|scripts)\//, "none"],
   // Expo writes these into the native project.

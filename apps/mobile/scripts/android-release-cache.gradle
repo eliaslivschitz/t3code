@@ -1,0 +1,21 @@
+// Only library outputs are shared. Expo reads the release identity and JS inputs
+// outside Gradle's model, so the application must always package its own files.
+settingsEvaluated { settings ->
+    settings.buildCache {
+        local {
+            directory = new File(System.getenv("T3_ANDROID_GRADLE_CACHE"))
+        }
+        if (remote != null) remote.enabled = false
+    }
+}
+
+beforeProject { project ->
+    if (project.path == ":app") {
+        project.tasks.configureEach { task ->
+            task.outputs.doNotCacheIf("Personal Android release inputs") { true }
+            if (task.name == "createBundleReleaseJsAndAssets") {
+                task.outputs.upToDateWhen { false }
+            }
+        }
+    }
+}

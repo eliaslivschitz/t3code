@@ -92,6 +92,7 @@ import {
   pathsDeletedAfterLockRelease,
   pruneOtherReleaseWorktrees,
   quarantineReleaseWorktree,
+  releaseInstallCache,
   releaseSkipReason,
   removeReleaseWorktree,
   resolveCorepackEntry,
@@ -2118,7 +2119,7 @@ it("junctions a shortened Android build directory back to android/build", () => 
     release.indexOf("while (true)"),
   );
   expect(release.indexOf("writeFileSync(releaseOwnedPath(worktreeDir)")).toBeLessThan(
-    release.indexOf('["worktree", "add"'),
+    release.search(/\[\s*"worktree",\s*"add"/),
   );
   const quarantineCall = release.lastIndexOf("quarantineReleaseWorktree(");
   expect(release).toContain("resolveInstallSpawn");
@@ -2745,6 +2746,54 @@ it("retries the next main commit while a worktree is still in use", async () => 
 it("reads --state-dir=path as well as the split flag", () => {
   expect(stateDirFromArgs(["node", "watch", "--state-dir=C:/t3/state"])).toBe("C:/t3/state");
   expect(stateDirFromArgs(["node", "watch", "--state-dir", "C:/t3/other"])).toBe("C:/t3/other");
+});
+
+it("reuses one virtual store and rejects it after a local mobile dependency changes", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-install-"));
+  const tree = NodePath.join(root, "release");
+  const store = NodePath.join(tree, "node_modules", ".pnpm");
+  const source = "apps/mobile/modules/t3-terminal/index.ts";
+  const pending: string[] = [];
+  try {
+    NodeFS.mkdirSync(NodePath.dirname(NodePath.join(tree, source)), { recursive: true });
+    const git = (...args: string[]) =>
+      NodeChildProcess.execFileSync("git", args, { cwd: tree, windowsHide: true });
+    git("init", "-q");
+    const change = (file: string, text: string) => {
+      NodeFS.writeFileSync(NodePath.join(tree, file), text);
+      git("add", "--", file);
+    };
+    change(source, "before");
+    const cache = () => releaseInstallCache(tree, pending, () => true);
+    const save = cache();
+    NodeFS.mkdirSync(store, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(store, "package"), "cached");
+    save?.();
+    expect(NodeFS.existsSync(store)).toBe(false);
+    change("apps/mobile/screen.ts", "UI");
+    const saveAgain = cache();
+    expect(NodeFS.readFileSync(NodePath.join(store, "package"), "utf8")).toBe("cached");
+    saveAgain?.();
+    change(source, "after");
+    cache();
+    expect(NodeFS.existsSync(store)).toBe(false);
+    expect(pending).toHaveLength(1);
+    expect(NodePath.dirname(pending[0]!)).toBe(root);
+    NodeFS.mkdirSync(store, { recursive: true });
+    releaseInstallCache(tree, pending, () => false)?.();
+    expect(NodeFS.existsSync(store)).toBe(true);
+    cache()?.();
+    const marker = NodePath.join(`${tree}.pnpm-v1`, ".t3-install-key");
+    NodeFS.utimesSync(marker, 1, 1);
+    cache();
+    expect(NodeFS.existsSync(store)).toBe(false);
+    expect(pending).toHaveLength(2);
+    NodeFS.mkdirSync(`${tree}.pnpm-v1`);
+    expect(cache()).toBeUndefined();
+    expect(NodeFS.existsSync(`${tree}.pnpm-v1`)).toBe(true);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it("prunes only sha-named release worktrees and logs each removal", async () => {
