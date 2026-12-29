@@ -7,6 +7,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { readAloudButtonAction, type ReadAloudHighlight } from "@t3tools/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "./playback";
 import { useReadAloudSettings } from "./useReadAloudSettings";
+import { useLiveMessageControl } from "../voice-input/useLiveItemControls";
 
 /**
  * The block and word being read in message `id` (the button's id), as markdown ranges of the
@@ -55,6 +56,11 @@ function EnabledReadAloudButton({
   useEffect(() => warmReadAloud(settings), [settings]);
   const gt = useGT();
   const reading = action !== "read";
+  const toggleReading = async () => {
+    await readAloudController.toggle(id, text, settings, { windowsDrivePaths });
+    alertReadAloudError(id, gt`Could not read aloud`);
+  };
+  useLiveMessageControl(action === "read" ? "read_aloud" : action + "_reading", toggleReading);
   const label =
     action === "cancel"
       ? gt`Cancel speech generation`
@@ -70,10 +76,7 @@ function EnabledReadAloudButton({
       accessibilityState={{ selected: reading }}
       className="items-center justify-center"
       style={{ width: buttonSize, height: buttonSize }}
-      onPress={async () => {
-        await readAloudController.toggle(id, text, settings, { windowsDrivePaths });
-        alertReadAloudError(id, gt`Could not read aloud`);
-      }}
+      onPress={toggleReading}
     >
       {/* The same speaker as web; the player above the composer shows what is being read. */}
       <SymbolView

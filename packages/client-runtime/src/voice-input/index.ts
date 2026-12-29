@@ -181,6 +181,7 @@ export {
 
 export { liveThreadItemActions, setThreadFolds, shownThreadItems } from "./liveThreadItems.ts";
 export { createLiveScreenActions, type LiveScreenAction } from "./liveScreenActions.ts";
+export { createLiveItemControls, type LiveItemControl } from "./liveItemControls.ts";
 export { liveRunReceipt } from "./liveRunResult.ts";
 export { liveThreadFeed, type LiveThreadFeed, type LiveThreadState } from "./liveThreadFeed.ts";
 export {

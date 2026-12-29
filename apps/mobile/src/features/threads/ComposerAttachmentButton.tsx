@@ -8,6 +8,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import type { ComposerMediaSource } from "../../lib/composerImages";
 import { useComposerCamera } from "./ComposerCamera";
+import { useLiveItemControls } from "../voice-input/useLiveItemControls";
 
 const MEDIA_MENU_ACTIONS: MenuAction[] = [
   { id: "camera", title: msg("Take Photo"), image: "camera" },
@@ -20,6 +21,7 @@ export function ComposerAttachmentButton(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly supportsFiles?: boolean;
+  readonly liveComposer?: boolean;
   readonly children?: ReactNode;
   readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickFiles?: () => Promise<void>;
@@ -55,6 +57,28 @@ export function ComposerAttachmentButton(props: {
     ...(props.onAddSecret ? [SECRET_MENU_ACTION] : []),
   ];
 
+  const choose = (id: string) => {
+    if (id === "camera") void props.onPickMedia({ captureMedia });
+    else if (id === "photos") void props.onPickMedia("library");
+    else if (id === "files") void props.onPickFiles?.();
+    else if (id === "secret") props.onAddSecret?.();
+  };
+  useLiveItemControls(() =>
+    props.disabled || !props.liveComposer
+      ? []
+      : actions.flatMap(({ id }) =>
+          id
+            ? [
+                {
+                  action: "open_" + id + "_picker",
+                  target: "composer",
+                  label,
+                  press: () => choose(id),
+                },
+              ]
+            : [],
+        ),
+  );
   return (
     <>
       {camera}
@@ -73,17 +97,7 @@ export function ComposerAttachmentButton(props: {
                 : action.title,
             ),
           }))}
-          onPressAction={({ nativeEvent }) => {
-            if (nativeEvent.event === "camera") {
-              void props.onPickMedia({ captureMedia });
-            } else if (nativeEvent.event === "photos") {
-              void props.onPickMedia("library");
-            } else if (nativeEvent.event === "files") {
-              void props.onPickFiles?.();
-            } else if (nativeEvent.event === "secret") {
-              props.onAddSecret?.();
-            }
-          }}
+          onPressAction={({ nativeEvent }) => choose(nativeEvent.event)}
         >
           {button}
         </Menu>

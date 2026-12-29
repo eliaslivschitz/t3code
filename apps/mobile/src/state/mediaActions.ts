@@ -19,7 +19,8 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { normalizeNativeMarkdownUrl } from "../lib/markdownLinks";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useLiveItemControls } from "../features/voice-input/useLiveItemControls";
 import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
 
 import { useRefreshAssetUrl } from "./assets";
@@ -306,6 +307,26 @@ export function useMediaActions(
           },
         ]
       : [];
+  const mediaId = useId();
+  useLiveItemControls(() =>
+    source
+      ? actions.flatMap((item) =>
+          item.disabled
+            ? []
+            : [
+                {
+                  action:
+                    item.id === "save"
+                      ? "open_media_share_sheet"
+                      : "media_" + item.id.replaceAll("-", "_"),
+                  target: "media:" + mediaId,
+                  label: source.name,
+                  press: item.run,
+                },
+              ],
+        )
+      : [],
+  );
   return {
     title: reference?.kind === "file" ? reference.path : reference?.url,
     actions,

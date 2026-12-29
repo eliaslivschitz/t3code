@@ -8,6 +8,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
 import { useThreadListActions } from "../home/useThreadListActions";
+import { useLiveItemControls } from "../voice-input/useLiveItemControls";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 /**
@@ -21,6 +22,14 @@ export function ThreadSideChatsRow(props: {
   const { sideChats } = props;
   const openLinkedThread = useOpenLinkedThread();
   const { confirmDeleteThread } = useThreadListActions();
+  useLiveItemControls(() =>
+    sideChats.map((chat) => ({
+      action: "request_delete_side_chat",
+      target: "side_chat:" + chat.id,
+      label: chat.title,
+      press: () => confirmDeleteThread(chat),
+    })),
+  );
   const gt = useGT();
   if (sideChats.length === 0) return null;
   return (

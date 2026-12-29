@@ -17,6 +17,11 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useLiveScreenActions, useLiveConfirmation } from "../voice-input/useLiveScreenActions";
+import {
+  LiveMessage,
+  useLiveItemControls,
+  useLiveMessageControl,
+} from "../voice-input/useLiveItemControls";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import {
   liveMessageAuthor,
@@ -640,12 +645,16 @@ function UserMessageCopyButton(props: {
     />
   );
   const linkText = replaceComposerContextReferences(props.text, (reference) => reference.label);
-  if (
-    linkText.length > PROMPT_LINK_MAX_PROMPT_LENGTH ||
-    sanitizeLinkedPrompt(linkText).text.length === 0
-  ) {
-    return button;
-  }
+  const copyLink =
+    linkText.length <= PROMPT_LINK_MAX_PROMPT_LENGTH &&
+    sanitizeLinkedPrompt(linkText).text.length > 0
+      ? () => {
+          props.onBeforeCopy();
+          return copyPromptLink(linkText);
+        }
+      : undefined;
+  useLiveMessageControl("copy_prompt_link", copyLink);
+  if (!copyLink) return button;
   return (
     <Menu
       actions={USER_MESSAGE_COPY_MENU_ACTIONS.map((action) => ({
@@ -653,10 +662,7 @@ function UserMessageCopyButton(props: {
         title: m(action.title),
       }))}
       onPressAction={({ nativeEvent }) => {
-        if (nativeEvent.event === "copy-prompt-link") {
-          props.onBeforeCopy();
-          void copyPromptLink(linkText);
-        }
+        if (nativeEvent.event === "copy-prompt-link") void copyLink();
       }}
       shouldOpenOnLongPress
     >
@@ -686,16 +692,19 @@ function AssistantForkButton(props: {
   });
   const runId = props.projectedItem.item.runId;
 
-  if (!canFork || runId === null) return null;
+  const forkResponse =
+    canFork && runId !== null
+      ? () => fork({ sourceThreadId: props.projectedItem.sourceThreadId, runId })
+      : undefined;
+  useLiveMessageControl("fork_from_response", busy ? undefined : forkResponse);
+  if (!forkResponse) return null;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={gt`Fork from this response`}
       disabled={busy}
-      onPress={() => {
-        fork({ sourceThreadId: props.projectedItem.sourceThreadId, runId });
-      }}
+      onPress={forkResponse}
       className="h-7 w-7 items-center justify-center disabled:opacity-40"
       style={
         Platform.OS === "android"
@@ -724,18 +733,22 @@ function AssistantShareButton(props: {
   readonly iconSize: number;
 }) {
   const gt = useGT();
-  if (props.text.trim().length === 0) return null;
+  const share = props.text.trim().length
+    ? () => {
+        void Haptics.selectionAsync();
+        Share.share({ message: props.text }).catch((cause: unknown) =>
+          console.error("Failed to share response.", cause),
+        );
+      }
+    : undefined;
+  useLiveMessageControl("open_response_share_sheet", share);
+  if (!share) return null;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={gt`Share response`}
-      onPress={() => {
-        void Haptics.selectionAsync();
-        Share.share({ message: props.text }).catch((cause: unknown) =>
-          console.error("Failed to share response.", cause),
-        );
-      }}
+      onPress={share}
       className="h-7 w-7 items-center justify-center"
       style={
         Platform.OS === "android"
@@ -842,6 +855,19 @@ function MessageAttachmentImage(props: {
         ? { uri: handoff.uri }
         : null;
 
+  const openImage = () => props.onPressPreview(withGallery({ ...previewSource, sourceIdentifier }));
+  useLiveItemControls(() =>
+    source === null
+      ? []
+      : [
+          {
+            target: "attachment:" + props.attachmentId,
+            label: props.name,
+            action: "open_attachment",
+            press: openImage,
+          },
+        ],
+  );
   if (source === null) {
     return (
       <View
@@ -869,7 +895,7 @@ function MessageAttachmentImage(props: {
         height={props.height}
         accessibilityLabel={gt`Open ${{ name: props.name }}`}
         {...handoffProps(handoff)}
-        onPress={() => props.onPressPreview(withGallery({ ...previewSource, sourceIdentifier }))}
+        onPress={openImage}
         onLoad={(size) => {
           retriedImage.current = false;
           if (handoff)
@@ -1016,6 +1042,15 @@ function MessageAttachmentFile(props: {
           sizeBytes: String(attachment.sizeBytes),
         });
   const inlineKind = inlineFilePreviewKind(attachment);
+  const disabled = props.available === false || opening || httpBaseUrl === null;
+  useLiveItemControls(() => {
+    if (disabled || videoType !== null) return [];
+    const item = { target: "attachment:" + attachment.id, label: attachment.name };
+    return [
+      { ...item, action: "open_attachment", press: openAttachment },
+      { ...item, action: "open_attachment_share_sheet", press: () => shareFile(sourceIdentifier) },
+    ];
+  });
   const transcript = useSyncExternalStore(mobileTranscripts.subscribe, () =>
     voiceMessageDuration(attachment) !== null
       ? mobileTranscripts.read(props.environmentId, attachment)
@@ -1080,7 +1115,6 @@ function MessageAttachmentFile(props: {
     );
   }
 
-  const disabled = props.available === false || opening || httpBaseUrl === null;
   return (
     <PresentationSource
       identifier={sourceIdentifier}
@@ -4353,6 +4387,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setPreview((current) => (current === null ? null : { ...current, file: null }));
   const closeVideoPreview = () =>
     setPreview((current) => (current === null ? null : { ...current, video: null }));
+  useLiveItemControls(() =>
+    expandedVideo || expandedFile
+      ? [
+          {
+            action: "close_preview",
+            target: "preview",
+            label: expandedVideo ? "video" : "file",
+            press: expandedVideo ? closeVideoPreview : closeFilePreview,
+          },
+        ]
+      : [],
+  );
   const [toast, setToast] = useState<{ message: string; until: number } | null>(null);
   const toastExpired = useDeadlinePassed(toast?.until ?? null);
   const showToast = useStableCallback((message: string) =>
@@ -6619,5 +6665,18 @@ function MessageImageGalleryScope(props: {
           ...composerImageGallery(entry.pendingMessage?.attachments ?? [], environmentId),
         ]
       : [];
-  return <FilePreviewGallery value={images}>{props.children}</FilePreviewGallery>;
+  const message = entry.type === "message" && !entry.pendingMessage ? entry.message : null;
+  const target = message
+    ? {
+        target: "message:" + message.id,
+        label: message.role + ": " + resolveUserMessagePresentation(message).text.slice(0, 100),
+      }
+    : entry.type === "sent-message"
+      ? { target: "sent:" + entry.itemId, label: entry.text.slice(0, 100) }
+      : null;
+  return (
+    <LiveMessage value={target}>
+      <FilePreviewGallery value={images}>{props.children}</FilePreviewGallery>
+    </LiveMessage>
+  );
 }

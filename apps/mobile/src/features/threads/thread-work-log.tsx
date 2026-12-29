@@ -1,4 +1,5 @@
 import { useImperativeHandle } from "react";
+import { useLiveItemControls } from "../voice-input/useLiveItemControls";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ThreadHookNoticeRow } from "../hooks/ThreadHookNoticeRow";
@@ -1198,6 +1199,29 @@ function ThreadReadWorkLogLink(props: {
   );
 }
 
+function CopyableWorkRow({
+  rowId,
+  onLongPress,
+  ...props
+}: Omit<ComponentProps<typeof WorkLogPressable>, "onLongPress"> & {
+  rowId: string;
+  onLongPress: () => void;
+}) {
+  useLiveItemControls(() =>
+    props.disabled
+      ? []
+      : [
+          {
+            action: "copy_work_item",
+            target: "row:" + rowId,
+            label: props.accessibilityLabel ?? rowId,
+            press: onLongPress,
+          },
+        ],
+  );
+  return <WorkLogPressable {...props} onLongPress={onLongPress} />;
+}
+
 const ThreadWorkLogRow = function ThreadWorkLogRow(
   props: Omit<
     ThreadWorkLogProps,
@@ -1360,7 +1384,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         : gt`Usage limit reached.`
       : row.summary;
     const errorRow = (
-      <WorkLogPressable
+      <CopyableWorkRow
+        rowId={row.id}
         accessibilityLabel={
           warning
             ? label
@@ -1418,7 +1443,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             />
           ) : null}
         </View>
-      </WorkLogPressable>
+      </CopyableWorkRow>
     );
     const verificationUrl = failureItem.failure.verificationUrl;
     return verificationUrl === undefined ? (
@@ -1585,7 +1610,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             .join("\n")
         }
       />
-      <WorkLogPressable
+      <CopyableWorkRow
+        rowId={row.id}
         trailing={
           readRef && readTitle ? (
             <ThreadReadWorkLogLink
@@ -1783,7 +1809,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             ) : null}
           </View>
         </View>
-      </WorkLogPressable>
+      </CopyableWorkRow>
       {mcpSignInOpen && mcpSignInTarget !== null ? (
         <McpSignInSheet
           environmentId={props.environmentId}

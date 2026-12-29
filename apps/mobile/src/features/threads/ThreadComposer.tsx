@@ -204,6 +204,7 @@ import {
   useGeminiLiveCall,
 } from "../voice-input/GeminiLiveComposerControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
+import { useLiveItemControls } from "../voice-input/useLiveItemControls";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { mobileTranscripts } from "../voice-input/recordingTranscripts";
 import { recordingEditorText } from "@t3tools/client-runtime/voice-input";
@@ -1107,6 +1108,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     );
   };
   const isEditorLocked = composerLocked || voiceInput.freezesEditor;
+  useLiveItemControls(() => {
+    if (isEditorLocked || !ownsActiveDraft()) return [];
+    return [
+      ...stripAttachments.map((file) => ({
+        action: "remove_draft_attachment",
+        target: "draft:" + file.id,
+        label: file.name,
+        press: () => props.onRemoveDraftImage(file.id),
+      })),
+      ...(queuedEdit
+        ? queuedEditAttachments.map((file) => ({
+            action: "remove_attachment_from_queue_edit",
+            target: "edit:" + queuedEdit.edit.runId + ":" + file.id,
+            label: file.name,
+            press: () => queuedEdit.onRemoveExistingAttachment(file.id),
+          }))
+        : []),
+    ];
+  });
   const isSubmissionLocked = composerLocked || voiceInput.blocksSubmission;
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
@@ -2247,6 +2267,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           >
             <View className="flex-row items-end">
               <ComposerAttachmentButton
+                liveComposer
                 size={usesLargeControls ? "large" : "regular"}
                 disabled={isEditorLocked}
                 supportsFiles={

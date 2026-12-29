@@ -7,6 +7,7 @@ import { Pressable, type ColorValue } from "react-native";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { isHeldPress } from "../../lib/heldPress";
+import { useLiveMessageControl } from "../voice-input/useLiveItemControls";
 
 const COPY_FEEDBACK_DURATION_MS = 1200;
 
@@ -30,6 +31,31 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
     copiedAtMs === null ? null : copiedAtMs + COPY_FEEDBACK_DURATION_MS,
   );
   const copied = copiedAtMs !== null && !feedbackEnded;
+  const copy = async () => {
+    props.onBeforeCopy?.();
+    try {
+      if (props.onCopy) await props.onCopy();
+      else if (!(await tryCopyTextWithHaptic(props.text))) {
+        Dialog.alert(gt`Could not copy`, gt`Try again.`);
+        return false;
+      }
+    } catch {
+      Dialog.alert(gt`Could not copy`, gt`Try again.`);
+      return false;
+    }
+    setCopiedAtMs(Date.now());
+    return true;
+  };
+  useLiveMessageControl(
+    "copy_message",
+    props.text.length
+      ? async () => {
+          if (!(await copy())) throw new Error("Clipboard write failed.");
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- receipt for the voice model
+          return "Copied message.";
+        }
+      : undefined,
+  );
 
   return (
     <Pressable
@@ -43,18 +69,7 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
           props.onLongPress();
           return;
         }
-        props.onBeforeCopy?.();
-        try {
-          if (props.onCopy) await props.onCopy();
-          else if (!(await tryCopyTextWithHaptic(props.text))) {
-            Dialog.alert(gt`Could not copy`, gt`Try again.`);
-            return;
-          }
-        } catch {
-          Dialog.alert(gt`Could not copy`, gt`Try again.`);
-          return;
-        }
-        setCopiedAtMs(Date.now());
+        await copy();
       }}
       style={({ pressed }) => ({
         width: props.buttonSize ?? 30,

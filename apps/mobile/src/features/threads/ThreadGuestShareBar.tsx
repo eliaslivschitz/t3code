@@ -23,6 +23,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { GUEST_PENDING_BUBBLE_CLASS_NAME, GuestMessageName } from "./guestMessageStyle";
+import { useLiveItemControls } from "../voice-input/useLiveItemControls";
 
 const NO_GUEST_SHARE_ATOM = Atom.make<ThreadGuestShare | null>(null);
 
@@ -104,6 +105,21 @@ export function ThreadGuestShareBar(props: {
     );
     return () => clearTimeout(timer);
   }, [expiresAt]);
+  const askToStop = () => {
+    if (threadRef && share && props.canOperateThread && !busy) stopSharing(threadRef, share.id);
+  };
+  useLiveItemControls(() =>
+    threadRef && share && !busy && props.canOperateThread
+      ? [
+          {
+            action: "request_stop_guest_sharing",
+            label: gt`Stop sharing`,
+            target: "guest_share:" + share.id,
+            press: askToStop,
+          },
+        ]
+      : [],
+  );
   if (threadRef === null || !share) return null;
 
   return (
@@ -120,7 +136,7 @@ export function ThreadGuestShareBar(props: {
         label={gt`Stop sharing`}
         tone="text"
         disabled={busy || !props.canOperateThread}
-        onPress={() => stopSharing(threadRef, share.id)}
+        onPress={askToStop}
       />
     </View>
   );

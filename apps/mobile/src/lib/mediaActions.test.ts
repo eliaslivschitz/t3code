@@ -1,10 +1,12 @@
 import { AuthFilesystemReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { LiveItemControl } from "@t3tools/client-runtime/voice-input";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   sessions: new Map<string, Pick<AuthSessionState, "authenticated" | "scopes">>(),
+  controls: [] as readonly LiveItemControl[],
   refresh: vi.fn(),
   download: vi.fn(),
   downloadPreview: vi.fn(),
@@ -16,7 +18,13 @@ const state = vi.hoisted(() => ({
   toast: vi.fn(),
 }));
 
+vi.mock("../features/voice-input/useLiveItemControls", () => ({
+  useLiveItemControls: (read: () => readonly LiveItemControl[]) => {
+    state.controls = read();
+  },
+}));
 vi.mock("react", () => ({
+  useId: () => "preview",
   useEffect: () => {},
   useRef: <A>(current: A) => ({ current }),
   useState: <A>(initial: A) => [initial, () => {}],
@@ -105,6 +113,7 @@ function hostSource(_tag: "workspace-file" | "media-file" = "media-file"): Media
 }
 
 beforeEach(() => {
+  state.controls = [];
   state.sessions.clear();
   state.sessions.set(environmentId, denied);
   state.refresh.mockReset().mockResolvedValue("https://host.test/image.png");
@@ -134,6 +143,20 @@ it.each(["media-file"] as const)(
     expect(media.actions.find(({ id }) => id === "open-file")?.disabled).toBe(true);
   },
 );
+
+it("offers voice the enabled media controls and rechecks the host grant on a retained share", async () => {
+  useMediaActions(hostSource());
+  expect(state.controls.map((item) => item.action)).toContain("media_copy_full_path");
+  expect(state.controls.some((item) => item.action === "open_media_share_sheet")).toBe(false);
+  state.sessions.set(environmentId, granted);
+  useMediaActions(hostSource());
+  const share = state.controls.find((item) => item.action === "open_media_share_sheet");
+  expect(share).toBeDefined();
+  state.sessions.set(environmentId, denied);
+  await share!.press();
+  expect(state.refresh).not.toHaveBeenCalled();
+  expect(state.download).not.toHaveBeenCalled();
+});
 
 it.each([false, true])("uses the media environment's grant (allowed: %s)", async (allowed) => {
   state.sessions.set(environmentId, allowed ? granted : denied);

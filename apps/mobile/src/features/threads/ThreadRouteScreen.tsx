@@ -141,6 +141,11 @@ import { threadEnvironment } from "../../state/threads";
 import { matchLiveThread, type LiveScreenAction } from "@t3tools/client-runtime/voice-input";
 import { useLiveScreenActions, useLiveConfirmation } from "../voice-input/useLiveScreenActions";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { useThreadListActions } from "../home/useThreadListActions";
+import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
+import { copyThreadReference } from "../../lib/copyThreadReference";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { useLiveThreadTools } from "../voice-input/useLiveThreadTools";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -1734,6 +1739,8 @@ function ThreadRouteContent(
       onPress: () => toggleActivity("background"),
     });
   }
+  const threadActions = useThreadListActions();
+  const rowPermissions = useAtomValue(threadRowPermissionsAtom);
   const openSideChat = useOpenLinkedThread();
   const confirmActivity = useLiveConfirmation(activity);
   useLiveScreenActions(
@@ -1743,6 +1750,63 @@ function ThreadRouteContent(
     () => {
       const actions: LiveScreenAction[] = [];
       /* oxlint-disable t3code/no-untranslated-copy -- live screen action descriptors and receipts */
+      if (selectedThread && selectedThreadListed && !selectedThreadCreation) {
+        const thread = selectedThread;
+        const ref = { environmentId: thread.environmentId, threadId: thread.id };
+        actions.push(
+          {
+            id: "request_delete_thread",
+            description:
+              "Ask the user to confirm permanent deletion of the entire current thread. Never use for an individual message.",
+            value: "exact current thread ID: " + thread.id,
+            run: (target) => {
+              if (target !== thread.id)
+                throw new Error("Choose the current thread by its exact ID.");
+              threadActions.confirmDeleteThread(thread);
+              return "Deletion requested. Only the user can confirm. Do not report deletion.";
+            },
+          },
+          {
+            id: "copy_thread",
+            description: "Copy a reference to the current thread to the clipboard",
+            run: async () => {
+              if (
+                !(await copyThreadReference(threadChipCopyTarget(ref, thread.title, undefined, m)))
+              )
+                throw new Error("Could not copy thread.");
+              return "Copied thread reference.";
+            },
+          },
+          {
+            id: "copy_thread_id",
+            description: "Copy the current thread ID to the clipboard",
+            run: async () => {
+              if (!(await tryCopyTextWithHaptic(thread.id, { target: "thread-id" })))
+                throw new Error("Could not copy ID.");
+              return "Copied thread ID.";
+            },
+          },
+        );
+        if (!lite) {
+          actions.push({
+            id: "open_rename_thread",
+            description: "Open the rename dialog for the current thread",
+            run: () => {
+              threadActions.renameThread(thread);
+              return "Requested rename dialog. The user enters the title.";
+            },
+          });
+          if (rowPermissions.get(thread.environmentId)?.canShareWithGuest)
+            actions.push({
+              id: "open_guest_sharing",
+              description: "Open guest sharing options for this thread. The user grants access.",
+              run: () => {
+                navigation.navigate("ThreadGuestShare", ref);
+                return "Requested guest sharing settings. No access granted.";
+              },
+            });
+        }
+      }
       for (const item of activityItems) {
         if (!("onPress" in item) || item.disabled || item.destructive) continue;
         const side = item.id === "thread-side-chats";

@@ -7,6 +7,7 @@ import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import { imageMimeType } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { ThreadInlineFilePreview } from "../features/threads/ThreadInlineFilePreview";
+import { useLiveItemControls } from "../features/voice-input/useLiveItemControls";
 import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -68,6 +69,21 @@ type ComposerAttachmentThumbnailProps = {
   readonly onPressDocument?: (attachment: DraftComposerFileAttachment) => void;
 };
 
+function useDraftPreview(file: ComposerAttachmentThumbnailProps["attachment"], open?: () => void) {
+  useLiveItemControls(() =>
+    open
+      ? [
+          {
+            action: "open_draft_attachment",
+            target: "draft:" + file.id,
+            label: file.name,
+            press: open,
+          },
+        ]
+      : [],
+  );
+}
+
 export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailProps) {
   const gt = useGT();
   const m = useMessages();
@@ -75,6 +91,26 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
   const { attachment } = props;
   const duration = attachment.type === "file" ? voiceMessageDuration(attachment) : null;
   const name = duration === null ? attachment.name : gt`Audio`;
+  const openAudio =
+    duration !== null && attachment.type === "file" && props.onPressDocument
+      ? () => props.onPressDocument?.(attachment)
+      : undefined;
+  useDraftPreview(attachment, openAudio);
+  const retry = () => {
+    if (props.environmentId) retryComposerAttachmentUpload(props.environmentId, attachment.id);
+  };
+  useLiveItemControls(() =>
+    upload?.status === "failed" && props.environmentId
+      ? [
+          {
+            action: "retry_upload",
+            target: "draft:" + attachment.id,
+            label: name,
+            press: retry,
+          },
+        ]
+      : [],
+  );
   return (
     <View style={duration === null ? { width: props.size, height: props.size } : undefined}>
       {duration !== null && attachment.type === "file" ? (
@@ -82,7 +118,7 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
           draft
           source={{ kind: "document", attachment }}
           voiceDuration={duration}
-          onOpen={props.onPressDocument ? () => props.onPressDocument?.(attachment) : undefined}
+          onOpen={openAudio}
         />
       ) : (
         <ComposerAttachmentContent {...props} />
@@ -110,10 +146,7 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
               : undefined
           }
           disabled={upload.status !== "failed"}
-          onPress={() =>
-            props.environmentId &&
-            retryComposerAttachmentUpload(props.environmentId, props.attachment.id)
-          }
+          onPress={retry}
           className="absolute bottom-0.5 left-0.5 flex-row items-center gap-0.5 rounded-full bg-black/70 px-1 py-0.5"
           style={duration === null ? undefined : { left: 54, bottom: 14 }}
         >
@@ -174,26 +207,27 @@ function ComposerImageAttachment(
   const style = { width: props.size, height: props.size, borderRadius: props.borderRadius };
   const previewUri = useComposerImagePreviewUri(attachment);
   const sourceIdentifier = `draft-image:${attachment.id}`;
+  const open = () =>
+    props.onPressPreview?.(
+      withGallery(
+        isFileBackedComposerAttachment(attachment)
+          ? { kind: "image", attachment, name: attachment.name, sourceIdentifier }
+          : {
+              kind: "image",
+              uri: attachment.dataUrl ?? attachment.previewUri,
+              name: attachment.name,
+              sourceIdentifier,
+            },
+      ),
+    );
+  useDraftPreview(attachment, props.onPressPreview && open);
   return (
     <PresentationSource identifier={sourceIdentifier}>
       <Pressable
         accessibilityRole="imagebutton"
         accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
         disabled={!props.onPressPreview}
-        onPress={() =>
-          props.onPressPreview?.(
-            withGallery(
-              isFileBackedComposerAttachment(attachment)
-                ? { kind: "image", attachment, name: attachment.name, sourceIdentifier }
-                : {
-                    kind: "image",
-                    uri: attachment.dataUrl ?? attachment.previewUri,
-                    name: attachment.name,
-                    sourceIdentifier,
-                  },
-            ),
-          )
-        }
+        onPress={open}
       >
         <Image
           source={previewUri === null ? undefined : { uri: previewUri }}
@@ -249,6 +283,11 @@ function ComposerFileAttachment(
   const onPressDocument = props.onPressDocument;
   const upload = useComposerAttachmentUploadState(props.environmentId, attachment.id);
   const showsUploadBadge = upload !== undefined && upload.status !== "ready";
+  const open = () =>
+    canPreview
+      ? props.onPressPreview?.({ kind: "pdf", name: attachment.name, attachment, sourceIdentifier })
+      : onPressDocument?.(attachment);
+  useDraftPreview(attachment, canPreview || onPressDocument ? open : undefined);
   return (
     <>
       <PresentationSource identifier={sourceIdentifier}>
@@ -256,16 +295,7 @@ function ComposerFileAttachment(
           accessibilityRole="button"
           accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
           disabled={!canPreview && onPressDocument === undefined}
-          onPress={() =>
-            canPreview
-              ? props.onPressPreview?.({
-                  kind: "pdf",
-                  name: attachment.name,
-                  attachment,
-                  sourceIdentifier,
-                })
-              : onPressDocument?.(attachment)
-          }
+          onPress={open}
           className={
             props.compact
               ? "items-center justify-center bg-subtle"
@@ -297,6 +327,8 @@ function ComposerVideoAttachment(props: {
 }) {
   const { attachment } = props;
   const sourceIdentifier = `draft:${attachment.id}`;
+  const open = () => props.onPressVideo(attachment, sourceIdentifier);
+  useDraftPreview(attachment, open);
   const style = { width: props.size, height: props.size, borderRadius: props.borderRadius };
   const actionsSource: MediaActionsSource = {
     name: attachment.name,
@@ -311,7 +343,7 @@ function ComposerVideoAttachment(props: {
       sourceIdentifier={sourceIdentifier}
       thumbnailSource={attachment}
       compact={props.compact}
-      onPress={() => props.onPressVideo(attachment, sourceIdentifier)}
+      onPress={open}
       actionsSource={actionsSource}
       style={style}
     />

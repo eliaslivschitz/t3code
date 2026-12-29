@@ -271,6 +271,8 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { useLiveConfirmation, useLiveScreenActions } from "../voice-input/useLiveScreenActions";
+import { createLiveItemControls } from "@t3tools/client-runtime/voice-input";
+import { LiveItemControls } from "../voice-input/useLiveItemControls";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
@@ -1885,6 +1887,45 @@ function ThreadDetailBody(
     });
   };
 
+  const [itemControls] = useState(createLiveItemControls);
+  const enableControls =
+    !props.onCloseStudio &&
+    !props.draftMode &&
+    props.canOperateThread &&
+    contentPresentationKind === "ready";
+  const openQueue = () => {
+    Keyboard.dismiss();
+    navigation.navigate("ThreadQueue", {
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+    });
+  };
+  useLiveScreenActions(props.environmentId, props.selectedThread.id, enableControls, () => [
+    ...itemControls.actions(),
+    /* oxlint-disable t3code/no-untranslated-copy -- descriptions for the voice model */
+    ...(queuedCount > 0
+      ? [{ id: "open_queue", description: "Open the current thread's queue", run: openQueue }]
+      : []),
+    ...(browserTabCount > 0
+      ? [
+          {
+            id: "open_browser_preview",
+            description: "Open this thread's browser preview",
+            run: () => openBrowserPreview(),
+          },
+        ]
+      : []),
+    ...(devicePreviewCount > 0
+      ? [
+          {
+            id: "open_device_preview",
+            description: "Open this thread's device preview",
+            run: openDevicePreview,
+          },
+        ]
+      : []),
+    /* oxlint-enable t3code/no-untranslated-copy */
+  ]);
   const confirmScroll = useLiveConfirmation({ selectedThreadKey, isAtEnd });
   const showScrollToEndButton =
     !props.onCloseStudio && !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
@@ -2054,7 +2095,7 @@ function ThreadDetailBody(
     onUseArtifactTemplate: handleUseArtifactTemplate,
   } satisfies Omit<ComponentProps<typeof ThreadFeed>, "feed">;
 
-  return (
+  const screen = (
     <View className="flex-1" onLayout={handleScreenLayout}>
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
@@ -2241,13 +2282,7 @@ function ThreadDetailBody(
                       });
                     }}
                     queuedCount={queuedCount}
-                    onOpenQueue={() => {
-                      Keyboard.dismiss();
-                      navigation.navigate("ThreadQueue", {
-                        environmentId: props.environmentId,
-                        threadId: props.selectedThread.id,
-                      });
-                    }}
+                    onOpenQueue={openQueue}
                   />
                   <ComposerPanels
                     className="w-full"
@@ -2646,4 +2681,5 @@ function ThreadDetailBody(
       ) : null}
     </View>
   );
+  return <LiveItemControls value={enableControls ? itemControls : null}>{screen}</LiveItemControls>;
 }

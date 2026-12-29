@@ -3,7 +3,8 @@ import { useEvent } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { useLiveItemControls } from "../features/voice-input/useLiveItemControls";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
@@ -320,6 +321,25 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const [playbackUri, setPlaybackUri] = useState<string | null>(props.expanded ? props.uri : null);
   // Keep an opened player mounted while signing or reconnecting temporarily has no usable URL.
   if (playbackUri === null && props.expanded && props.uri !== null) setPlaybackUri(props.uri);
+  const videoId = useId();
+  const play = () => {
+    if (props.uri !== null && !props.unavailable) {
+      props.onPlaybackStart?.();
+      setPlaybackUri(props.uri);
+    }
+  };
+  useLiveItemControls(() =>
+    playbackUri || !props.uri || props.unavailable
+      ? []
+      : [
+          {
+            action: "play_video",
+            target: "video:" + videoId,
+            label: props.name,
+            press: play,
+          },
+        ],
+  );
   const unavailableText = props.unavailableDetail
     ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
     : gt`Video unavailable`;
@@ -395,12 +415,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             }
             accessibilityState={{ disabled: props.uri === null || props.unavailable === true }}
             // Stays pressable so the long-press menu still opens on a failed or unsigned tile.
-            onPress={() => {
-              if (props.uri !== null && !props.unavailable) {
-                props.onPlaybackStart?.();
-                setPlaybackUri(props.uri);
-              }
-            }}
+            onPress={play}
             className="flex-1 items-center justify-center px-4"
           >
             {!props.unavailable ? (

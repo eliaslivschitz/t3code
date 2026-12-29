@@ -26,6 +26,7 @@ import {
 } from "./geminiLive.ts";
 import { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
 import { createLiveScreenActions } from "./liveScreenActions.ts";
+import { createLiveItemControls } from "./liveItemControls.ts";
 import {
   liveThreadItemActions,
   setThreadFolds,
@@ -362,6 +363,73 @@ it("controls only the discovered foreground thread, even when a second screen ha
   control.list();
   await control.run("show_side_chats", undefined);
   expect(run).toHaveBeenCalledOnce();
+});
+
+it("routes voice to a single current control and leaves destructive confirmation to the user", async () => {
+  const screens = createLiveScreenActions();
+  const items = createLiveItemControls();
+  const remove = vi.fn();
+  const confirm = vi.fn(() => ({ onConfirm: remove }));
+  const press = () => {
+    confirm();
+  };
+  const item = { target: "side_chat:x", label: "Twin", action: "request_delete_side_chat", press };
+  let allowed = true;
+  const unmount = items.mount(() => [item]);
+  const other = vi.fn();
+  items.mount(() => [{ ...item, target: "side_chat:y", press: other }]);
+  screens.mount({
+    environmentId: "one",
+    threadId: "t",
+    actions: () => (allowed ? items.actions() : []),
+  });
+  const ui = screens.control("one", "t");
+  expect(ui.list().map((action) => action.id)).toEqual(["list_item_controls", item.action]);
+  expect(JSON.parse(String(await ui.run("list_item_controls", undefined))).items).toHaveLength(2);
+  await expect(ui.run(item.action, "Twin")).rejects.toThrow();
+  await expect(ui.run(item.action, item.target)).resolves.toContain("unverified");
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(remove).not.toHaveBeenCalled();
+  allowed = false;
+  await expect(ui.run(item.action, item.target)).rejects.toThrow();
+  allowed = true;
+  const duplicate = items.mount(() => [item]);
+  await expect(ui.run(item.action, item.target)).rejects.toThrow();
+  duplicate();
+  unmount();
+  await expect(ui.run(item.action, item.target)).rejects.toThrow();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(other).not.toHaveBeenCalled();
+});
+
+it("shares through the mounted sheet and stops offering a fork when the provider withdraws it", async () => {
+  const items = createLiveItemControls();
+  const share = vi.fn();
+  const fork = vi.fn();
+  const message = { target: "message:1", label: "reply" };
+  let canFork = true;
+  items.mount(() => [
+    { ...message, action: "open_response_share_sheet", press: share },
+    ...(canFork ? [{ ...message, action: "fork_from_response", press: fork }] : []),
+  ]);
+  const screens = createLiveScreenActions();
+  screens.mount({ environmentId: "one", threadId: "t", actions: items.actions });
+  const ui = screens.control("one", "t");
+  const send = vi.fn();
+  const { socket } = call({ uiActions: ui, onSendMessage: send });
+  socket.receive(toolCall("list", "list_ui_actions"));
+  socket.receive(
+    toolCall("share", "run_ui_action", {
+      action: "open_response_share_sheet",
+      value: message.target,
+    }),
+  );
+  await Promise.resolve();
+  expect(share).toHaveBeenCalledOnce();
+  canFork = false;
+  await expect(ui.run("fork_from_response", message.target)).rejects.toThrow();
+  expect(fork).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it("reads committed Lite disclosures and keeps the caller's choices when an answer is streaming", async () => {
