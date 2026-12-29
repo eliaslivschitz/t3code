@@ -75,6 +75,9 @@ object UpdateMailboxExecutor {
 
     private val drainMutex = Mutex()
 
+    // Receipts the last check failed to deliver. Only drainAll touches it, under drainMutex.
+    private val failedReceiptIds = mutableSetOf<String>()
+
     @Volatile
     internal var clientFactory: () -> MailboxClient = { MailboxClient() }
 
@@ -116,6 +119,19 @@ object UpdateMailboxExecutor {
         }
     }
 
+    // Installing T3Code+ restarts it seconds after the check that fetched the package, and the server holds
+    // every later update until it hears of the install. So an install, or a receipt still to be sent, does
+    // not wait out the interval between checks on open. A receipt the last check failed to deliver does
+    // wait, so a computer that is unreachable is asked once per interval and not on every open.
+    private fun hasNewsForServer(context: Context): Boolean =
+        MailboxEnrollmentStore.listStagedApks(context).any {
+            applier.installedStagedVersion(context, it.packageName, it.versionCode) != null
+        } || MailboxEnrollmentStore.listEnrollments(context).any { enrollment ->
+            !enrollment.authRevoked &&
+                MailboxEnrollmentStore.listPendingReceipts(context, enrollment.environmentId)
+                    .any { it.receiptId !in failedReceiptIds }
+        }
+
     suspend fun drainAll(
         context: Context,
         budgetMs: Long = RUN_BUDGET_MS,
@@ -129,7 +145,9 @@ object UpdateMailboxExecutor {
             if (onOpen) {
                 if (!BbBridgeCoordinator.foreground || !appCtx.batterySaverOn()) return@withLock skipped
                 val last = MailboxEnrollmentStore.getTelemetry(appCtx).lastAttemptAtMs
-                if (last != null && startedAt - last in 0 until OPEN_CHECK_INTERVAL_MS) return@withLock skipped
+                if (last != null && startedAt - last in 0 until OPEN_CHECK_INTERVAL_MS && !hasNewsForServer(appCtx)) {
+                    return@withLock skipped
+                }
             }
             reconcileStagedApks(appCtx)
             val deadline = startedAt + budgetMs
@@ -147,6 +165,7 @@ object UpdateMailboxExecutor {
             var allListsSucceeded = true
 
             MailboxEnrollmentStore.updateTelemetry(appCtx) { it.copy(lastAttemptAtMs = startedAt) }
+            failedReceiptIds.clear()
 
             for (initialEnrollment in initialEnrollments) {
                 if (System.currentTimeMillis() >= deadline || processedJobs >= MAX_JOBS_PER_RUN) {
@@ -347,6 +366,7 @@ object UpdateMailboxExecutor {
                     if (result.httpStatus == 400 || result.httpStatus == 422) {
                         MailboxEnrollmentStore.removePendingReceipt(context, receipt.jobId)
                     } else {
+                        failedReceiptIds += pending.map { it.receiptId }
                         return FlushResult.Retry
                     }
                 }
@@ -642,7 +662,10 @@ object UpdateMailboxExecutor {
                 MailboxEnrollmentStore.markAuthRevoked(context, usedEnrollment.environmentId, usedEnrollment.mailboxToken)
                 JobProcessResult.AUTH_REVOKED
             }
-            is MailboxHttpResult.TransientFailure -> JobProcessResult.RETRY
+            is MailboxHttpResult.TransientFailure -> {
+                failedReceiptIds += receiptId
+                JobProcessResult.RETRY
+            }
         }
     }
 

@@ -187,6 +187,53 @@ class UpdateMailboxTest {
             MailboxEnrollmentStore.updateTelemetry(app) { it.copy(lastAttemptAtMs = System.currentTimeMillis() - 61_000) }
             assertEquals(1, opened())
             assertEquals(2, server.requestCount)
+
+            // Installing T3Code+ restarts it inside the interval. That open still reports the install, once,
+            // also when the reconnect read the status first and the install is already a waiting receipt.
+            val reported = mutableListOf<JSONObject>()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path.orEmpty().endsWith("/receipt")) reported.add(JSONObject(request.body.readUtf8()))
+                    return MockResponse().setBody("""{"jobs":[]}""")
+                }
+            }
+            UpdateMailboxExecutor.applier = object : MailboxArtifactApplier by DefaultMailboxArtifactApplier {
+                override fun installedStagedVersion(context: android.content.Context, packageName: String, versionCode: Long): Long? = versionCode
+                override fun deleteStagedApkFile(context: android.content.Context, stagedFileName: String) = Unit
+            }
+            fun installed(jobId: String) = MailboxEnrollmentStore.saveStagedApk(
+                app,
+                StagedPendingApk(
+                    environmentId = "env-1",
+                    jobId = jobId,
+                    target = "plus",
+                    stagedFileName = "plus-installed.apk",
+                    packageName = app.packageName,
+                    versionName = "2.6.3",
+                    versionCode = 180L,
+                    sha256 = "0".repeat(64),
+                    notificationsDisabled = false,
+                ),
+            )
+            installed("job-resumed")
+            assertEquals(1, opened())
+            assertEquals(0, opened())
+            installed("job-reconnected")
+            UpdateMailboxExecutor.reconcileStagedApks(app)
+            assertEquals(1, opened())
+            assertEquals(0, opened())
+            assertEquals(listOf("imported", "imported"), reported.map { it.getString("status") })
+            assertEquals(180L, reported.last().getJSONObject("detail").getLong("observedVersionCode"))
+
+            // A computer that does not take the receipt is asked once in the interval, not on every open.
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(503)
+            }
+            installed("job-unreachable")
+            val asked = server.requestCount
+            opened()
+            opened()
+            assertEquals(asked + 1, server.requestCount)
         } finally {
             BbBridgeCoordinator.foreground = false
             power.setIsPowerSaveMode(false)
