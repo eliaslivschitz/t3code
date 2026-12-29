@@ -26,6 +26,8 @@ export interface GitQuickAction {
   kind: "run_action" | "run_pull" | "open_pr" | "show_hint";
   action?: GitStackedAction;
   hint?: string;
+  /** Set on the hint that only a missing "origin" remote causes. */
+  missingRemote?: true;
 }
 
 export interface DefaultBranchActionDialogCopy {
@@ -65,8 +67,8 @@ export function buildMenuItems(
   const hasOpenPr = gitStatus.pr?.state === "open";
   const isBehind = gitStatus.behindCount > 0;
   const canCommit = !isBusy && hasChanges;
-  const canPush =
-    !isBusy && hasBranch && !hasChanges && !isBehind && gitStatus.aheadCount > 0 && hasOriginRemote;
+  // Push sends existing commits only, so uncommitted changes do not block it.
+  const canPush = !isBusy && hasBranch && !isBehind && gitStatus.aheadCount > 0 && hasOriginRemote;
   const canCreatePr =
     !isBusy &&
     hasBranch &&
@@ -155,10 +157,10 @@ export function resolveQuickAction(
         msg`${select(
           { kind: changeRequestKind(terminology) },
           {
-            pr: "Create and checkout a branch before pushing or opening a PR.",
-            mr: "Create and checkout a branch before pushing or opening an MR.",
-            generic: "Create and checkout a branch before pushing or opening a change request.",
-            other: part`Create and checkout a branch before pushing or opening ${{ changeRequest: terminology.shortLabelWithArticle }}.`,
+            pr: "Create and check out a branch before pushing or opening a PR.",
+            mr: "Create and check out a branch before pushing or opening an MR.",
+            generic: "Create and check out a branch before pushing or opening a change request.",
+            other: part`Create and check out a branch before pushing or opening ${{ changeRequest: terminology.shortLabelWithArticle }}.`,
           },
         )}`,
       ),
@@ -194,6 +196,7 @@ export function resolveQuickAction(
     label: resolve(msg({ context: "verb, git action" })`Push`),
     disabled: true,
     kind: "show_hint",
+    missingRemote: true,
     hint: resolve(
       msg`${select(
         { kind: changeRequestKind(terminology) },
@@ -344,10 +347,7 @@ export function getGitActionDisabledReason(
 
   if (item.id === "push") {
     if (!hasBranch) {
-      return resolve(msg("Detached HEAD: checkout a branch before pushing."));
-    }
-    if (hasChanges) {
-      return resolve(msg("Commit or stash local changes before pushing."));
+      return resolve(msg("Detached HEAD: check out a branch before pushing."));
     }
     if (isBehind) {
       return resolve(msg("Branch is behind upstream. Pull/rebase before pushing."));
@@ -369,10 +369,10 @@ export function getGitActionDisabledReason(
       msg`${select(
         { kind: changeRequestKind(terminology) },
         {
-          pr: "Detached HEAD: checkout a branch before creating a PR.",
-          mr: "Detached HEAD: checkout a branch before creating an MR.",
-          generic: "Detached HEAD: checkout a branch before creating a change request.",
-          other: part`Detached HEAD: checkout a branch before creating ${{ changeRequest: terminology.shortLabelWithArticle }}.`,
+          pr: "Detached HEAD: check out a branch before creating a PR.",
+          mr: "Detached HEAD: check out a branch before creating an MR.",
+          generic: "Detached HEAD: check out a branch before creating a change request.",
+          other: part`Detached HEAD: check out a branch before creating ${{ changeRequest: terminology.shortLabelWithArticle }}.`,
         },
       )}`,
     );

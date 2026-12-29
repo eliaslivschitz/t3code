@@ -46,6 +46,11 @@ describe("git action copy", () => {
     });
   });
 
+  it("offers Push for existing commits while the working tree is dirty", () => {
+    const dirty = status({ hasWorkingTreeChanges: true, aheadCount: 1 });
+    expect(buildMenuItems(dirty, false).find((item) => item.id === "push")?.disabled).toBe(false);
+  });
+
   it("disables push and PR actions when tracking a local branch with no remote", () => {
     const localTracking = status({ hasPrimaryRemote: false, hasUpstream: true, aheadCount: 1 });
     const items = buildMenuItems(localTracking, false, false);
