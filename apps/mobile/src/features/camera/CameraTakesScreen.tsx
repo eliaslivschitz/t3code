@@ -26,6 +26,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
+import { useAppActive } from "../../lib/appState";
 import { createAudioPlaybackSession } from "../../lib/audioSession";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -500,9 +501,10 @@ function TakeViewer(props: {
   const takeId = take.takeId;
   const projectId = take.projectId;
   const pollGeneration = useRef(0);
+  const appActive = useAppActive();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the computer finishes the edit after this screen opens, so the status is polled while it is open
   useEffect(() => {
-    if (!verified || !focused) return;
+    if (!verified || !focused || !appActive) return;
     const environmentId = cameraTakeEnvironmentId({ projectId });
     if (!environmentId) return;
     const generation = pollGeneration.current + 1;
@@ -529,7 +531,7 @@ function TakeViewer(props: {
       pollGeneration.current += 1;
       clearInterval(timer);
     };
-  }, [projectId, takeId, verified, focused]);
+  }, [projectId, takeId, verified, focused, appActive]);
 
   const [retrying, setRetrying] = useState(false);
   const retranscribe = () => {

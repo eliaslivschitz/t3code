@@ -4,6 +4,7 @@ import {
   resolvePullRequestDetailChecks,
 } from "@t3tools/client-runtime/pull-request-checks";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import { useAppActive } from "../../lib/appState";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
@@ -33,8 +34,9 @@ export function usePullRequestLiveChecks(
     connected && supported && live?.state === "open" && !(checks.isSuccess && checks.data === null);
   const intervalMs = pullRequestChecksRefreshIntervalMs(live?.checks ?? []);
   const { refresh } = checks;
+  const appActive = useAppActive();
   useFocusEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !appActive) return;
     const timer = setInterval(refresh, intervalMs);
     return () => clearInterval(timer);
   });

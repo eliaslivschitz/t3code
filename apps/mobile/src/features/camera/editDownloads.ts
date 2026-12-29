@@ -8,7 +8,7 @@ import {
   subscribeAndroidBridgeState,
 } from "../../connection/android-bridge";
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { subscribeAppActive } from "../../lib/appState";
+import { isAppActive, subscribeAppActive } from "../../lib/appState";
 import { coalescedRun } from "../../lib/coalescedRun";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -92,7 +92,10 @@ export const downloadFinishedEdits = coalescedRun(async () => {
       );
       if (working) {
         clearTimeout(recheck);
-        recheck = setTimeout(() => void downloadFinishedEdits().catch(() => undefined), RECHECK_MS);
+        recheck = setTimeout(() => {
+          // Returning to the app checks again.
+          if (isAppActive()) void downloadFinishedEdits().catch(() => undefined);
+        }, RECHECK_MS);
       }
       const next = listed.value.flatMap(({ takeId, status, revision, editedAt = 0 }) => {
         if (status !== "ready" || !revision || !own.has(takeId)) return [];
