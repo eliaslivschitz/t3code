@@ -87,6 +87,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     }
   }
   private var cursorOn = true
+  private var visibleToUser = false
   private val cursorBlink = object : Runnable {
     override fun run() {
       val currentFrame = frame ?: return
@@ -162,8 +163,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     frame = value
     cursorOn = true
     updateSelectionEndpoints()
-    removeCallbacks(cursorBlink)
-    if (value.cursorBlinking && value.cursorVisible) postDelayed(cursorBlink, 500)
+    scheduleCursorBlink()
     invalidate()
   }
 
@@ -261,6 +261,21 @@ internal class TerminalCanvasView(context: Context) : View(context) {
       }
       event.actionMasked == MotionEvent.ACTION_DOWN && grabHandleAt(event.x, event.y) -> true
       else -> gestureDetector.onTouchEvent(event) || super.onTouchEvent(event)
+    }
+  }
+
+  // The app keeps running in the background, where a blink would wake it twice a second.
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    super.onVisibilityAggregated(isVisible)
+    visibleToUser = isVisible
+    scheduleCursorBlink()
+  }
+
+  private fun scheduleCursorBlink() {
+    removeCallbacks(cursorBlink)
+    val currentFrame = frame ?: return
+    if (visibleToUser && currentFrame.cursorBlinking && currentFrame.cursorVisible) {
+      postDelayed(cursorBlink, 500)
     }
   }
 
