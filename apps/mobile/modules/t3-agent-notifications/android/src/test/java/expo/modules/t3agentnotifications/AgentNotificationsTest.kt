@@ -48,7 +48,7 @@ abstract class AgentNotificationsFixture {
     )
     AgentNotifications.clear(context)
     AgentNotifications.configure(context, "device", "user", "t3code-dev", true)
-    AgentNotifications.setThreadOnScreen("/threads/environment/thread")
+    AgentNotifications.setThreadOnScreen(context, "/threads/environment/thread")
   }
 
   protected fun update(alertId: String, active: Boolean) = mapOf(
@@ -88,6 +88,18 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   }
 
   @Test
+  fun openingAThreadRemovesOnlyItsAlert() {
+    AgentNotifications.receive(context, update("read", false))
+    AgentNotifications.setThreadOnScreen(context, "/threads/environment/other")
+    assertEquals(
+      listOf("/threads/environment/thread"),
+      AgentNotifications.threadAlertPaths(context)
+    )
+    AgentNotifications.setThreadOnScreen(context, "/threads/environment/thread")
+    assertTrue(manager.activeNotifications.isEmpty())
+  }
+
+  @Test
   fun missingLauncherDoesNotDiscardTheAlert() {
     shadowOf(context.packageManager).removeActivity(ComponentName(context, Activity::class.java))
     AgentNotifications.receive(context, update("no-launcher", false))
@@ -100,7 +112,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   @Test
   fun foregroundAlertsForThreadsThatAreNotOnScreen() {
     lifecycle.currentState = Lifecycle.State.RESUMED
-    AgentNotifications.setThreadOnScreen("/threads/environment/other")
+    AgentNotifications.setThreadOnScreen(context, "/threads/environment/other")
     AgentNotifications.receive(context, update("elsewhere", false))
     assertTrue(manager.activeNotifications.single().tag.startsWith("t3-agent-alert"))
   }

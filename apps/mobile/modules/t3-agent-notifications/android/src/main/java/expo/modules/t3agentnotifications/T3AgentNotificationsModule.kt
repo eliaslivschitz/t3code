@@ -31,7 +31,15 @@ class T3AgentNotificationsModule : Module() {
     }
 
     Function("setThreadOnScreen") { path: String? ->
-      AgentNotifications.setThreadOnScreen(path)
+      appContext.reactContext?.let { AgentNotifications.setThreadOnScreen(it, path) }
+    }
+
+    Function("threadAlertPaths") {
+      appContext.reactContext?.let { AgentNotifications.threadAlertPaths(it) } ?: emptyList<String>()
+    }
+
+    Function("cancelThreadAlerts") { path: String ->
+      appContext.reactContext?.let { AgentNotifications.cancelThreadAlerts(it, path) }
     }
 
     Function("openLiveUpdateSettings") {

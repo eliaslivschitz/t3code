@@ -6,6 +6,8 @@ interface AndroidAgentNotifications {
   configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
   clear(): void;
   setThreadOnScreen?(path: string | null): void;
+  threadAlertPaths?(): string[];
+  cancelThreadAlerts?(path: string): void;
   openLiveUpdateSettings?(): boolean;
   showShowcaseActivity?(scheme: string, data: Record<string, string>): void;
 }
@@ -44,6 +46,15 @@ export function clearAndroidAgentNotifications(): void {
 
 export function setAndroidThreadOnScreen(path: string | null): void {
   native?.setThreadOnScreen?.(path);
+}
+
+/** The threads with an alert in the shade; none on iOS or an Android app that cannot tell. */
+export function androidThreadAlertPaths(): ReadonlyArray<string> {
+  return native?.threadAlertPaths?.() ?? [];
+}
+
+export function cancelAndroidThreadAlerts(path: string): void {
+  native?.cancelThreadAlerts?.(path);
 }
 
 export function supportsAndroidLiveUpdateSettings(): boolean {

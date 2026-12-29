@@ -50,6 +50,7 @@ import {
   startIncomingShareInbox,
 } from "./features/sharing/IncomingShareProvider";
 import { installDoneThreadAppBadge } from "./features/agent-awareness/appBadgeSync";
+import { installReadThreadAlertCleanup } from "./features/agent-awareness/readThreadAlerts";
 import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
@@ -377,6 +378,7 @@ const appServiceDisposers = [
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
   installDoneThreadAppBadge(),
+  installReadThreadAlertCleanup(),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installPrivateUpdates(),

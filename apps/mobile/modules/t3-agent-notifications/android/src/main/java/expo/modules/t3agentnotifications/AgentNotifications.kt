@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
@@ -49,6 +50,7 @@ object AgentNotifications {
   private const val ACTIVITY_TAG = "t3-agent-activity"
   private const val ALERT_TAG = "t3-agent-alert"
   private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
+  private const val ALERT_PATH = "t3_alert_path"
   private const val ACTIVITY_ID = 73001
   private const val MAX_MESSAGE_AGE_MS = 10 * 60 * 1000L
   private const val RUNNING_LIFETIME_MS = 2 * 60 * 60 * 1000L
@@ -96,9 +98,23 @@ object AgentNotifications {
 
   @Volatile private var threadOnScreen: String? = null
 
-  fun setThreadOnScreen(path: String?) {
+  /** Opening a thread reads it, so its alert goes too, however the thread was opened. */
+  fun setThreadOnScreen(context: Context, path: String?) {
     threadOnScreen = path
+    if (path != null) cancelThreadAlerts(context, path)
   }
+
+  /** The threads that have an alert in the shade now. */
+  fun threadAlertPaths(context: Context): List<String> =
+    threadAlerts(context).mapNotNull { it.notification.extras.getString(ALERT_PATH) }
+
+  fun cancelThreadAlerts(context: Context, path: String) {
+    threadAlerts(context).filter { it.notification.extras.getString(ALERT_PATH) == path }
+      .forEach { manager(context).cancel(it.tag, it.id) }
+  }
+
+  private fun threadAlerts(context: Context) =
+    manager(context).activeNotifications.filter { it.tag?.startsWith(ALERT_THREAD_TAG) == true }
 
   @Synchronized
   fun dismiss(context: Context) {
@@ -199,6 +215,7 @@ object AgentNotifications {
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setAutoCancel(true)
       .setGroup(group)
+      .addExtras(Bundle().apply { putString(ALERT_PATH, data["alert_path"]) })
       .setContentIntent(
         contentIntent(context, scheme, data["alert_path"], (threadGroup ?: alertId).hashCode()),
       )

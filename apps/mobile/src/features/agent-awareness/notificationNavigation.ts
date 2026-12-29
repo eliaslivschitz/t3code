@@ -15,6 +15,11 @@ export function setAgentNotificationPathname(pathname: string): void {
   setAndroidThreadOnScreen(deepLinkOnScreen);
 }
 
+/** Reads the thread that is open again: its alert may have come while the app was away. */
+export function clearAlertOfThreadOnScreen(): void {
+  if (deepLinkOnScreen !== null) setAndroidThreadOnScreen(deepLinkOnScreen);
+}
+
 /**
  * App-lifetime notification routing: foreground presentation suppresses the
  * thread already on screen, and taps (including the cold-start tap) open the
