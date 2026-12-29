@@ -10,13 +10,10 @@ import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
-import * as Deferred from "effect/Deferred";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -33,16 +30,10 @@ import {
   readVariantCertificateFingerprint,
 } from "./lib/android-candidate-proof.ts";
 import {
-  type AndroidBridgeClient,
   callAcpMcpTool,
-  confirmDeliveryState,
   DeliveryQueueError,
-  deliveryUpdateApplies,
-  drainDeliveryQueue,
   enqueueDeliveryItem,
-  reconcileQueuedUpdate,
   getDeliveryQueueStatus,
-  makeMcpAndroidBridgeClient,
   sha256File,
 } from "./lib/android-delivery-queue.ts";
 import {
@@ -495,193 +486,6 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.live(
-  "queues Fold 8 deliveries while offline, drains on reconnect, and only promotes installed.json after confirmation",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const stateDir = yield* fs.makeTempDirectoryScoped();
-
-      yield* enqueueDeliveryItem(stateDir, {
-        jobId: `${SHA_1}:plus`,
-        sourceSha: SHA_1,
-        variant: "plus",
-        package: "com.t3tools.t3code",
-        kind: "ota",
-        artifactPath: "C:/artifacts/plus.t3update",
-        artifactSha256: ARTIFACT_SHA,
-        runtimeVersion: "rt-1",
-        updateCertificate: CERT_FP,
-        updateId: "upd-1",
-      });
-      yield* enqueueDeliveryItem(stateDir, {
-        jobId: `${SHA_1}:lite`,
-        sourceSha: SHA_1,
-        variant: "lite",
-        package: "local.t3.lite",
-        kind: "apk",
-        artifactPath: "C:/artifacts/lite.apk",
-        artifactSha256: ARTIFACT_SHA,
-        runtimeVersion: "rt-lite-1",
-        updateCertificate: CERT_FP,
-        versionCode: 24,
-      });
-
-      const calls: Array<unknown> = [];
-      let connected = false;
-      const bridge: AndroidBridgeClient = {
-        listDevices: Effect.sync(() =>
-          connected ? [{ clientId: "fold8-client", deviceName: "Fold 8", appVariant: "plus" }] : [],
-        ),
-        pushFile: (input) =>
-          Effect.sync(() => {
-            if (input.localPath.endsWith("lite.apk")) {
-              const queued = JSON.parse(
-                NodeFS.readFileSync(path.join(stateDir, "delivery-queue.json"), "utf8"),
-              ) as { items: Array<{ jobId: string; state: string }> };
-              expect(queued.items.find((item) => item.jobId === `${SHA_1}:plus`)?.state).toBe(
-                "delivered",
-              );
-            }
-            calls.push({ tool: "android_push_file", input });
-            return { ok: true };
-          }),
-        act: (input) =>
-          Effect.sync(() => {
-            calls.push({ tool: "android_act", input });
-            return { ok: true };
-          }),
-      };
-
-      // Offline: stays queued with zero bridge pushes.
-      const offlineResult = yield* drainDeliveryQueue({ stateDir, bridge });
-      expect(offlineResult).toEqual({ deviceConnected: false, delivered: [], remaining: 2 });
-      expect(calls).toHaveLength(0);
-
-      // Online: drains Plus OTA + 2-step Lite APK.
-      connected = true;
-      const onlineResult = yield* drainDeliveryQueue({ stateDir, bridge });
-      expect(onlineResult).toEqual({
-        deviceConnected: true,
-        clientId: "fold8-client",
-        delivered: [`${SHA_1}:plus`, `${SHA_1}:lite`],
-        remaining: 0,
-      });
-      expect(calls).toEqual([
-        {
-          tool: "android_push_file",
-          input: {
-            clientId: "fold8-client",
-            localPath: "C:/artifacts/plus.t3update",
-            updateTarget: "plus",
-          },
-        },
-        {
-          tool: "android_push_file",
-          input: {
-            clientId: "fold8-client",
-            localPath: "C:/artifacts/lite.apk",
-            phonePath: `cache:/t3-lite-${SHA_1.slice(0, 10)}-vc24.apk`,
-          },
-        },
-        {
-          tool: "android_act",
-          input: {
-            clientId: "fold8-client",
-            method: "installApk",
-            params: {
-              apkTarget: "lite",
-              path: `cache:/t3-lite-${SHA_1.slice(0, 10)}-vc24.apk`,
-              sha256: ARTIFACT_SHA,
-            },
-          },
-        },
-      ]);
-
-      // Delivered does not yet write installed.json.
-      expect(yield* fs.exists(path.join(stateDir, "installed.json"))).toBe(false);
-
-      // Rejects ota_activated on an APK job.
-      const badConfirm = yield* confirmDeliveryState({
-        stateDir,
-        jobId: `${SHA_1}:lite`,
-        state: "ota_activated",
-      }).pipe(Effect.flip);
-      expect(badConfirm).toBeInstanceOf(DeliveryQueueError);
-
-      const runLock = path.join(stateDir, "run.lock");
-      yield* fs.writeFileString(
-        runLock,
-        JSON.stringify({
-          pid: process.pid,
-          token: "build",
-          acquiredAt: DateTime.formatIso(yield* DateTime.now),
-        }),
-      );
-      const confirmation = yield* confirmDeliveryState({
-        stateDir,
-        jobId: `${SHA_1}:lite`,
-        state: "installed",
-      }).pipe(Effect.timeoutOption("250 millis"));
-      expect(confirmation._tag).toBe("None");
-      expect(yield* fs.exists(path.join(stateDir, "installed.json"))).toBe(false);
-      yield* fs.remove(runLock);
-      // Confirming ota_activated / installed updates queue and promotes installed.json.
-      yield* confirmDeliveryState({ stateDir, jobId: `${SHA_1}:plus`, state: "ota_activated" });
-      yield* confirmDeliveryState({ stateDir, jobId: `${SHA_1}:lite`, state: "installed" });
-
-      const status = yield* getDeliveryQueueStatus(stateDir);
-      expect(status.items.map((item) => [item.jobId, item.state])).toEqual([
-        [`${SHA_1}:plus`, "ota_activated"],
-        [`${SHA_1}:lite`, "installed"],
-      ]);
-      const receipts = JSON.parse(yield* fs.readFileString(path.join(stateDir, "installed.json")));
-      expect(receipts).toMatchObject({
-        plus: { sourceSha: SHA_1, runtime: "rt-1", installed: true, privateRouteVerified: true },
-        lite: {
-          sourceSha: SHA_1,
-          runtime: "rt-lite-1",
-          versionCode: 24,
-          artifactSha256: ARTIFACT_SHA,
-          installed: true,
-          privateRouteVerified: true,
-        },
-      });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("a busy drain lock reports the queue, and a read error stays awake", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const stateDir = yield* fs.makeTempDirectoryScoped();
-    yield* fs.writeFileString(
-      path.join(stateDir, "delivery-drain.lock"),
-      JSON.stringify({
-        pid: process.pid,
-        token: "held",
-        acquiredAt: "2099-01-01T00:00:00.000Z",
-      }),
-    );
-    const bridge: AndroidBridgeClient = {
-      listDevices: Effect.sync(() => []),
-      pushFile: () => Effect.sync(() => ({ ok: true })),
-      act: () => Effect.sync(() => ({ ok: true })),
-    };
-    yield* fs.writeFileString(path.join(stateDir, "delivery-queue.json"), "{");
-    const unreadable = yield* drainDeliveryQueue({ stateDir, bridge });
-    expect(unreadable).toEqual({ deviceConnected: false, delivered: [], remaining: 1 });
-
-    yield* fs.writeFileString(
-      path.join(stateDir, "delivery-queue.json"),
-      JSON.stringify({ version: 1, items: [] }),
-    );
-    const empty = yield* drainDeliveryQueue({ stateDir, bridge });
-    expect(empty).toEqual({ deviceConnected: false, delivered: [], remaining: 0 });
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
 it.effect("escalates failures via webhook and always persists a local failure record", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -783,7 +587,7 @@ it.effect("records the triggering attempt on a watcher failure", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("does not reconcile a re-enqueued delivery over a newer generation", () =>
+it.effect("queues a release again only when its file changed", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const stateDir = yield* fs.makeTempDirectoryScoped();
@@ -799,7 +603,7 @@ it.effect("does not reconcile a re-enqueued delivery over a newer generation", (
       updateCertificate: CERT_FP,
       updateId: "upd-1",
     };
-    const first = yield* enqueueDeliveryItem(stateDir, {
+    yield* enqueueDeliveryItem(stateDir, {
       ...base,
       artifactSha256: ARTIFACT_SHA,
     });
@@ -808,7 +612,6 @@ it.effect("does not reconcile a re-enqueued delivery over a newer generation", (
       artifactSha256: ARTIFACT_SHA,
     });
     expect(same.enqueued).toBe(false);
-    expect(same.item.enqueueId).toBe(first.item.enqueueId);
     const middle = yield* enqueueDeliveryItem(stateDir, {
       ...base,
       artifactSha256: "b".repeat(64),
@@ -819,12 +622,7 @@ it.effect("does not reconcile a re-enqueued delivery over a newer generation", (
       artifactSha256: ARTIFACT_SHA,
     });
     expect(again.enqueued).toBe(true);
-    expect(again.item.enqueueId).not.toBe(first.item.enqueueId);
-    const stale = { ...first.item, attempts: 4, lastError: "old" };
-    expect(deliveryUpdateApplies(again.item, stale)).toBe(false);
-    expect(reconcileQueuedUpdate(again.item, stale, new Set([jobId]))).toBe(again.item);
-    expect(reconcileQueuedUpdate(first.item, stale, new Set([jobId])).attempts).toBe(4);
-    expect(reconcileQueuedUpdate(first.item, stale, new Set()).attempts).toBe(first.item.attempts);
+    expect((yield* getDeliveryQueueStatus(stateDir)).items).toEqual([again.item]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -1571,18 +1369,6 @@ it.live(
         ],
       });
 
-      const bridge = yield* makeMcpAndroidBridgeClient(fakeCmd);
-      const devices = yield* bridge.listDevices;
-      expect(devices).toEqual([
-        {
-          clientId: "t3plus-fold8",
-          deviceName: "samsung SM-F971B",
-          appVariant: "plus",
-          source: "ws",
-          capabilities: ["files", "installApk"],
-        },
-      ]);
-
       const directError = yield* callAcpMcpTool(
         "android_push_file",
         { clientId: "t3plus-fold8", localPath: "C:/artifacts/plus.apk" },
@@ -1590,139 +1376,6 @@ it.live(
       ).pipe(Effect.flip);
       expect(directError).toBeInstanceOf(DeliveryQueueError);
       expect(directError.message).toContain("Target Android device is offline");
-
-      const pushError = yield* bridge
-        .pushFile({ clientId: "t3plus-fold8", localPath: "C:/artifacts/plus.apk" })
-        .pipe(Effect.flip);
-      expect(pushError).toBeInstanceOf(DeliveryQueueError);
-      expect(pushError.message).toContain("Target Android device is offline");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect(
-  "records queued_on_mailbox with deviceConnected:false for offline mailbox devices and { queued: true } push fallbacks",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const stateDir = yield* fs.makeTempDirectoryScoped();
-
-      yield* enqueueDeliveryItem(stateDir, {
-        jobId: `${SHA_1}:plus`,
-        sourceSha: SHA_1,
-        variant: "plus",
-        package: "com.t3tools.t3code",
-        kind: "ota",
-        artifactPath: "C:/artifacts/plus.t3update",
-        artifactSha256: ARTIFACT_SHA,
-        runtimeVersion: "rt-1",
-        updateCertificate: CERT_FP,
-        updateId: "upd-1",
-      });
-      yield* enqueueDeliveryItem(stateDir, {
-        jobId: `${SHA_1}:lite`,
-        sourceSha: SHA_1,
-        variant: "lite",
-        package: "local.t3.lite",
-        kind: "apk",
-        artifactPath: "C:/artifacts/lite.apk",
-        artifactSha256: ARTIFACT_SHA,
-        runtimeVersion: "rt-lite-1",
-        updateCertificate: CERT_FP,
-        versionCode: 24,
-      });
-
-      const actCalls: Array<unknown> = [];
-      const mailboxOnlyBridge: AndroidBridgeClient = {
-        listDevices: Effect.succeed([
-          {
-            clientId: "fold8-client",
-            deviceName: "Fold 8",
-            appVariant: "plus",
-            source: "mailbox",
-          },
-        ]),
-        pushFile: () => Effect.succeed({ queued: true, jobId: "mb-job-1" }),
-        act: (input) =>
-          Effect.sync(() => {
-            actCalls.push(input);
-            return { ok: true };
-          }),
-      };
-
-      const mailboxDrain = yield* drainDeliveryQueue({ stateDir, bridge: mailboxOnlyBridge });
-      expect(mailboxDrain).toEqual({
-        deviceConnected: false,
-        clientId: "fold8-client",
-        delivered: [],
-        queuedOnMailbox: [`${SHA_1}:plus`],
-        remaining: 1,
-      });
-      expect(actCalls).toHaveLength(0);
-
-      const afterMailboxDrain = yield* getDeliveryQueueStatus(stateDir);
-      expect(
-        afterMailboxDrain.items.map((item) => [item.jobId, item.state, item.mailboxJobId]),
-      ).toEqual([
-        [`${SHA_1}:plus`, "queued_on_mailbox", "mb-job-1"],
-        [`${SHA_1}:lite`, "queued", undefined],
-      ]);
-      expect(afterMailboxDrain.items[0]!.deliveredAt).toBeUndefined();
-
-      // Live WS device whose pushFile falls back to host mailbox ({ queued: true }) also records queued_on_mailbox.
-      const fallbackStateDir = yield* fs.makeTempDirectoryScoped();
-      yield* enqueueDeliveryItem(fallbackStateDir, {
-        jobId: `${SHA_2}:plus`,
-        sourceSha: SHA_2,
-        variant: "plus",
-        package: "com.t3tools.t3code",
-        kind: "apk",
-        artifactPath: "C:/artifacts/plus.apk",
-        artifactSha256: ARTIFACT_SHA,
-        runtimeVersion: "rt-2",
-        updateCertificate: CERT_FP,
-        versionCode: 43,
-      });
-      const fallbackBridge: AndroidBridgeClient = {
-        listDevices: Effect.succeed([
-          {
-            clientId: "fold8-client",
-            deviceName: "Fold 8",
-            appVariant: "plus",
-            source: "ws",
-          },
-        ]),
-        pushFile: () => Effect.succeed({ queued: true, jobId: "mb-job-2" }),
-        act: () => Effect.succeed({ ok: true }),
-      };
-
-      const fallbackDrain = yield* drainDeliveryQueue({
-        stateDir: fallbackStateDir,
-        bridge: fallbackBridge,
-      });
-      expect(fallbackDrain).toEqual({
-        deviceConnected: false,
-        clientId: "fold8-client",
-        delivered: [],
-        queuedOnMailbox: [`${SHA_2}:plus`],
-        remaining: 0,
-      });
-
-      const afterFallback = yield* getDeliveryQueueStatus(fallbackStateDir);
-      expect(afterFallback.items[0]).toMatchObject({
-        jobId: `${SHA_2}:plus`,
-        state: "queued_on_mailbox",
-        mailboxJobId: "mb-job-2",
-      });
-      expect(afterFallback.items[0]!.deliveredAt).toBeUndefined();
-
-      // Confirming installed from queued_on_mailbox still works cleanly.
-      yield* confirmDeliveryState({
-        stateDir: fallbackStateDir,
-        jobId: `${SHA_2}:plus`,
-        state: "installed",
-      });
-      const afterConfirm = yield* getDeliveryQueueStatus(fallbackStateDir);
-      expect(afterConfirm.items[0]!.state).toBe("installed");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -2096,12 +1749,6 @@ it("junctions a shortened Android build directory back to android/build", () => 
   expect(gradle).toContain("--no-daemon");
   expect(gradle).toContain("-Pkotlin.compiler.execution.strategy=in-process");
   expect(gradle).not.toContain("-Dkotlin.compiler.execution.strategy");
-  const drain = NodeFS.readFileSync(
-    NodePath.join(import.meta.dirname, "../scripts/drain-android-release-loop.ps1"),
-    "utf8",
-  );
-  expect(drain).toContain("Local\\T3Code-Android-Delivery-Drain");
-  expect(drain).toContain("taskkill.exe /PID $proc.Id /T /F");
   const watcher = NodeFS.readFileSync(
     NodePath.join(import.meta.dirname, "watch-personal-android-release.ts"),
     "utf8",
@@ -2163,36 +1810,6 @@ it("junctions a shortened Android build directory back to android/build", () => 
   expect(release.indexOf("writeBuildOutcome(options.stateDir")).toBeLessThan(
     release.lastIndexOf("Effect.ensuring"),
   );
-  expect(drain).toContain("$stdoutTask.Wait(5000)");
-  expect(drain).toContain("90 * 60 * 1000");
-  expect(drain).toContain('`"$PSCommandPath`"');
-});
-
-it("quotes a drain relaunch whose path contains spaces", () => {
-  if (HostProcess.Platform.defaultValue() !== "win32") return;
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-space-"));
-  const dir = NodePath.join(root, "t3 drain space");
-  NodeFS.mkdirSync(dir);
-  const result = NodePath.join(dir, "result.txt");
-  const script = NodePath.join(dir, "probe.ps1");
-  NodeFS.writeFileSync(
-    script,
-    `param([switch]$Detached)\n[System.IO.File]::WriteAllText('${result.replaceAll("'", "''")}', "Detached=$Detached")\n`,
-    "utf8",
-  );
-  const launch = NodePath.join(dir, "launch.ps1");
-  NodeFS.writeFileSync(
-    launch,
-    `$relaunch = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${script.replaceAll('"', '`"')}" -Detached'\nStart-Process -FilePath powershell.exe -WindowStyle Hidden -Wait -ArgumentList $relaunch | Out-Null\n`,
-    "utf8",
-  );
-  NodeChildProcess.spawnSync(
-    "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", launch],
-    { timeout: 20_000, windowsHide: true },
-  );
-  expect(NodeFS.readFileSync(result, "utf8")).toContain("Detached=True");
-  NodeFS.rmSync(root, { recursive: true, force: true });
 });
 
 it("restores an interrupted count and a recorded failure across a restart", async () => {
@@ -3228,51 +2845,6 @@ it("resets the lock-busy streak after any other outcome", async () => {
   await finish(5_000);
   expect(events.filter((event) => event.type === "lock_busy_repeated")).toHaveLength(0);
 });
-
-it.live("skips a second delivery drain while the first is still pushing", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const stateDir = yield* fs.makeTempDirectoryScoped();
-    yield* enqueueDeliveryItem(stateDir, {
-      jobId: `${SHA_1}:plus`,
-      sourceSha: SHA_1,
-      variant: "plus",
-      package: "com.t3tools.t3code",
-      kind: "apk",
-      artifactPath: "C:/artifacts/plus.apk",
-      artifactSha256: ARTIFACT_SHA,
-      runtimeVersion: "rt-1",
-      updateCertificate: CERT_FP,
-      versionCode: 24,
-    });
-    const pushing = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    let pushes = 0;
-    const bridge: AndroidBridgeClient = {
-      listDevices: Effect.succeed([
-        { clientId: "fold8-client", deviceName: "Fold 8", appVariant: "plus" },
-      ]),
-      pushFile: () =>
-        Effect.gen(function* () {
-          pushes += 1;
-          yield* Deferred.succeed(pushing, undefined);
-          yield* Deferred.await(release);
-          return { ok: true };
-        }),
-      act: () => Effect.succeed({ ok: true }),
-    };
-    const fiber = yield* drainDeliveryQueue({ stateDir, bridge }).pipe(Effect.forkScoped);
-    yield* Deferred.await(pushing);
-    const second = yield* drainDeliveryQueue({ stateDir, bridge });
-    expect(pushes).toBe(1);
-    expect(second.delivered).toEqual([]);
-    expect(second.remaining).toBe(1);
-    yield* Deferred.succeed(release, undefined);
-    const finished = yield* Fiber.join(fiber);
-    expect(finished.delivered).toEqual([`${SHA_1}:plus`]);
-    expect(pushes).toBe(1);
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
 
 it("keeps lock-busy when a dry run also lost the lock", () => {
   expect(releaseSkipReason(true, "lock-busy")).toBe("lock-busy");

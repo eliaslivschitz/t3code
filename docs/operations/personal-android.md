@@ -40,7 +40,7 @@ The worker offers the newest `.t3update` through the same mailbox path as `andro
 
 Lite APK updates require a pinned Lite installation. An APK stays unconfirmed until the phone reports an observed installation or the same signed version already installed. An expired offer can be offered again; an externally revoked offer is held. A threshold alert names the unresolved release and reason.
 
-For cutover, stop the external drain loop, disable the scheduled drain, and confirm `delivery-drain.lock` is absent. Set `T3_ANDROID_RELEASE_OBSERVATIONS` for the logon launcher and restart the watcher. Recheck that the Fold's `pendingUpdateCount` is 0 after legacy delivery stops. A non-terminal legacy APK with a different digest holds a new offer until it expires. Write the owner-only config JSON, set `T3_ANDROID_RELEASE_DELIVERY_CONFIG`, then enable the server worker with one separately approved server restart. On startup the worker revokes outstanding legacy OTA offers, meaning `.t3update` jobs it did not create itself. On rollback disable the worker, revoke and reconcile its outstanding mailbox offers, then restore a single legacy consumer. A live file transfer or already-staged installer can proceed independently.
+To set up delivery, set `T3_ANDROID_RELEASE_OBSERVATIONS` for the logon launcher and restart the watcher. Write the owner-only config JSON, set `T3_ANDROID_RELEASE_DELIVERY_CONFIG`, then enable the server worker with one separately approved server restart. The worker is the only delivery path: while it is off, releases wait in the queue and it delivers the newest one when it is back.
 
 Verify what each release changed and investigate any reported regression.
 
@@ -53,8 +53,6 @@ Stop, then merge, then start. The merge commit is the next build, so do not rest
 Stop only while it is idle. `watcher-state.json` has no `activeBuildPid`, no `run-personal-android-release` process is running, and `run.lock` is absent. Read the pid from `watcher.lock`, confirm its command line is `watch-personal-android-release`, then kill that pid.
 
 On Windows, run the watcher through the Scheduled Task `T3Code-Android-Main-Release-Watcher` (register once with `scripts/start-android-release-watcher.ps1 -InstallScheduledTask -BuildOnStart`, then start with `Start-ScheduledTask -TaskName 'T3Code-Android-Main-Release-Watcher'`). Never launch the watcher from an agent shell via `wscript`, `Start-Process`, the Startup-folder `T3Code-Android-Release-Watcher.vbs`, or `scripts/start-android-release-watcher.ps1`. T3 Code puts each Windows agent session's process tree in a Job Object (`windowsKillJob`) and terminates it when the agent process exits (Claude when the CLI exits; Codex when the app-server session closes), not when an individual shell command finishes. The job is not kill-on-close, so children survive if T3 itself crashes, but normal agent exit still reaps them.
-
-The delivery drain loop is a separate process. It can keep running across a watcher restart in legacy mode only. Stop it before enabling server delivery.
 
 Merge into local `main`:
 

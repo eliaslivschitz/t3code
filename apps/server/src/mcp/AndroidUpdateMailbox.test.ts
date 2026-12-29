@@ -991,70 +991,11 @@ describe("AndroidUpdateMailbox", () => {
                   NodeFS.rmdirSync(stuckSnapshot);
                   const sql = yield* SqlClient.SqlClient;
                   const queueFile = NodePath.join(releaseDir, "delivery-queue.json");
-                  const namedOta = NodePath.join(artifacts, "cccccccccc-lite.t3update");
-                  NodeFS.writeFileSync(namedOta, bytes);
-                  NodeFS.writeFileSync(queueFile, JSON.stringify({ version: 1, items: [] }));
-                  const legacy = yield* mailbox.enqueueUpdate({
-                    enrollmentId: cloudEnrolled.enrollmentId,
-                    localPath: namedOta,
-                    artifactKind: "t3update",
-                    updateTarget: "lite",
-                  });
-                  const manualPath = NodePath.join(artifacts, "manual.t3update");
-                  NodeFS.writeFileSync(manualPath, "manual update");
-                  const manual = yield* mailbox.enqueueUpdate({
-                    enrollmentId: cloudEnrolled.enrollmentId,
-                    localPath: manualPath,
-                    artifactKind: "t3update",
-                    updateTarget: "plus",
-                  });
-                  yield* sql`INSERT INTO android_update_mailbox_jobs(job_id,enrollment_id,client_id,artifact_kind,update_target,file_name,spool_rel_path,size_bytes,sha256,state,attempt_count,max_attempts,created_at,expires_at,updated_at) SELECT 'mismatch-ota',enrollment_id,client_id,artifact_kind,update_target,'dddddddddd-plus.t3update',spool_rel_path,size_bytes,sha256,state,attempt_count,max_attempts,created_at,expires_at,updated_at FROM android_update_mailbox_jobs WHERE job_id=${manual.job.jobId}`;
-                  yield* sql`INSERT INTO android_update_mailbox_jobs(job_id,enrollment_id,client_id,artifact_kind,update_target,file_name,spool_rel_path,size_bytes,sha256,state,attempt_count,max_attempts,created_at,expires_at,updated_at) SELECT 'bad-record-ota',enrollment_id,client_id,artifact_kind,update_target,'eeeeeeeeee-plus.t3update',spool_rel_path,size_bytes,sha256,state,attempt_count,max_attempts,created_at,expires_at,updated_at FROM android_update_mailbox_jobs WHERE job_id=${manual.job.jobId}`;
-                  NodeFS.writeFileSync(
-                    NodePath.join(reports, "d".repeat(40) + "-plus.json"),
-                    JSON.stringify({
-                      artifactSha256: "0".repeat(64),
-                      variant: "plus",
-                      action: "ota",
-                    }),
-                  );
-                  NodeFS.writeFileSync(NodePath.join(reports, "e".repeat(40) + "-plus.json"), "{");
                   NodeFS.writeFileSync(
                     NodePath.join(reports, release.sourceSha + "-lite.json"),
                     "{",
                   );
-                  NodeFS.writeFileSync(queueFile, inbox);
                   yield* worker.drain();
-                  expect(
-                    (yield* sql<{
-                      revoked_at: string | null;
-                    }>`SELECT revoked_at FROM android_update_mailbox_jobs WHERE job_id='mismatch-ota'`)[0]
-                      ?.revoked_at,
-                  ).toBeNull();
-                  expect(
-                    (yield* sql<{
-                      revoked_at: string | null;
-                    }>`SELECT revoked_at FROM android_update_mailbox_jobs WHERE job_id='bad-record-ota'`)[0]
-                      ?.revoked_at,
-                  ).toBeNull();
-                  expect(
-                    yield* sql`SELECT id FROM android_release_alert_payload WHERE id='server:android-release-alert:legacy-ota:bad-record-ota:invalid-record'`,
-                  ).toHaveLength(1);
-                  expect(
-                    (yield* sql<{
-                      revoked_at: string | null;
-                    }>`SELECT revoked_at FROM android_update_mailbox_jobs WHERE job_id=${manual.job.jobId}`)[0]
-                      ?.revoked_at,
-                  ).toBeNull();
-                  yield* mailbox.revokeJob(manual.job.jobId);
-                  yield* mailbox.revokeJob("mismatch-ota");
-                  yield* mailbox.revokeJob("bad-record-ota");
-                  expect(
-                    (yield* sql<{
-                      revoked_at: string | null;
-                    }>`SELECT revoked_at FROM android_update_mailbox_jobs WHERE job_id=${legacy.job.jobId}`)[0]
-                      ?.revoked_at,
-                  ).not.toBeNull();
                   const heartbeat = JSON.parse(
                     NodeFS.readFileSync(
                       NodePath.join(serverState, "android-release-delivery", "alert-consumer.json"),

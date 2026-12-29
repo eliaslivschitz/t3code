@@ -1089,79 +1089,8 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             yield* delayed(target, waiting.reason ?? "pending", ota, null);
         }
       });
-      let legacyOtaChecked = false;
       const drain = Effect.fn("AndroidReleaseDelivery.drain")(
         function* () {
-          if (!legacyOtaChecked) {
-            const legacyInbox = yield* readInbox(
-              NodePath.join(config.releaseDir, "delivery-queue.json"),
-            );
-            const legacyDigests = new Set(
-              legacyInbox.items
-                .filter((item) => item.kind === "ota")
-                .map((item) => item.artifactSha256),
-            );
-            const jobs = yield* sql<{
-              job_id: string;
-              sha256: string;
-              file_name: string;
-              update_target: string;
-            }>`SELECT j.job_id, j.sha256, j.file_name, j.update_target FROM android_update_mailbox_jobs j
-              JOIN android_update_mailbox_enrollments e ON j.enrollment_id=e.enrollment_id
-              WHERE e.client_id=${config.clientId} AND e.connect_proof_key_thumbprint=${config.connectProofKeyThumbprint}
-              AND j.artifact_kind='t3update' AND j.state IN ('queued','downloaded') AND j.revoked_at IS NULL`;
-            const reportsDir = NodePath.join(config.releaseDir, "releases");
-            const reportNames = yield* io(() =>
-              NodeFSP.readdir(reportsDir).catch((error: NodeJS.ErrnoException) => {
-                if (error.code === "ENOENT") return [];
-                throw error;
-              }),
-            );
-            let revoked = 0;
-            for (const job of jobs) {
-              const [ours] =
-                yield* sql`SELECT digest FROM android_release_intent WHERE digest=${job.sha256} AND target=${job.update_target + "-ota"} AND job=${job.job_id}`;
-              if (ours) continue;
-              if (legacyDigests.has(job.sha256)) {
-                yield* mailbox.revokeJob(job.job_id);
-                revoked++;
-                continue;
-              }
-              const match = /^([0-9a-f]{10})-(plus|lite)\.t3update$/.exec(job.file_name);
-              let namedRelease = match?.[2] === job.update_target;
-              if (namedRelease) {
-                const records = reportNames.filter(
-                  (name) => name.startsWith(match![1]!) && name.endsWith("-" + match![2] + ".json"),
-                );
-                for (const name of records) {
-                  const report = yield* parse(decodeRecord, NodePath.join(reportsDir, name)).pipe(
-                    Effect.option,
-                  );
-                  if (Option.isNone(report)) {
-                    namedRelease = false;
-                    yield* alert(
-                      "server:android-release-alert:legacy-ota:" + job.job_id + ":invalid-record",
-                      config.ownerThread,
-                      "Cannot verify legacy OTA release record " + name + " for " + job.file_name,
-                    );
-                    break;
-                  }
-                  if (
-                    report.value.artifactSha256 !== job.sha256 ||
-                    report.value.variant !== job.update_target ||
-                    report.value.action !== "ota"
-                  )
-                    namedRelease = false;
-                }
-              }
-              if (namedRelease) {
-                yield* mailbox.revokeJob(job.job_id);
-                revoked++;
-              }
-            }
-            legacyOtaChecked = true;
-            yield* Effect.logInfo("Revoked outstanding legacy OTA offers", { count: revoked });
-          }
           yield* revokeStale();
           const heartbeat = NodePath.join(dir, "alert-consumer.json");
           const pending = yield* sql<{
