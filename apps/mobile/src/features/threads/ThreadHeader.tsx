@@ -44,6 +44,7 @@ import {
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { StudioActionsSheet } from "./StudioActionsSheet";
+import { useLiveScreenActions } from "../voice-input/useLiveScreenActions";
 import { buildThreadHeaderActions, type ThreadMenuRow } from "./threadHeaderItems";
 
 /** The thread bar's chrome, shared by saved threads and drafts. */
@@ -161,6 +162,48 @@ export function ThreadBar(props: {
           ...(props.actions ?? []),
         ]
       : props.actions;
+  useLiveScreenActions(thread?.environmentId, thread?.id, !studio && customFor === null, () => {
+    const buttons = (chatActions ?? []).filter(
+      (action) => !action.disabled && !action.loading && !action.destructive,
+    );
+    const menuItems = titleMenu.flatMap((item) => ("items" in item ? item.items : [item]));
+    /* oxlint-disable t3code/no-untranslated-copy -- live action metadata */
+    return [
+      ...buttons.map((action) => ({
+        id:
+          "header_" +
+          (action.selected ? "hide_" : "open_") +
+          action.accessibilityLabel
+            .toLowerCase()
+            .replace(/^open /, "")
+            .replace(/[^a-z0-9]+/g, "_"),
+        description:
+          (action.selected ? "Hide " : "Open ") + action.accessibilityLabel.replace(/^Open /, ""),
+        run: () => {
+          action.onPress();
+          return "Requested thread navigation.";
+        },
+      })),
+      ...menuItems.flatMap((item) =>
+        "onPress" in item && !item.destructive && !item.disabled
+          ? [
+              {
+                id: "thread_menu_" + item.id,
+                description:
+                  (titleMenu.includes(item) ? "Thread: " : "Snooze thread: ") +
+                  item.title +
+                  (item.subtitle ? " " + item.subtitle : ""),
+                run: () => {
+                  item.onPress();
+                  return "Requested the menu action. Check thread state before reporting completion.";
+                },
+              },
+            ]
+          : [],
+      ),
+    ];
+    /* oxlint-enable t3code/no-untranslated-copy */
+  });
   const bar = (
     <AppBar
       title={props.title}

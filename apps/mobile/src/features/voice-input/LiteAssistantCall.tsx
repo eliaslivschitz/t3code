@@ -36,7 +36,6 @@ export function LiteAssistantCall(props: {
       }}
       options={() => ({
         ...props.options,
-        uiActions: undefined,
         thread: thread.title,
         threadId: thread.id,
       })}

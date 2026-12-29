@@ -270,6 +270,7 @@ import {
   type ThreadComposerProps,
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
+import { useLiveConfirmation, useLiveScreenActions } from "../voice-input/useLiveScreenActions";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
@@ -1884,8 +1885,28 @@ function ThreadDetailBody(
     });
   };
 
+  const confirmScroll = useLiveConfirmation({ selectedThreadKey, isAtEnd });
   const showScrollToEndButton =
     !props.onCloseStudio && !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+  useLiveScreenActions(
+    props.environmentId,
+    props.selectedThread.id,
+    showScrollToEndButton && props.canOperateThread,
+    () => [
+      {
+        id: "scroll_to_latest",
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- live action description
+        description: "Scroll to the end of this conversation",
+        run: async () => {
+          const confirmed = confirmScroll(
+            (next) => next.selectedThreadKey === selectedThreadKey && next.isAtEnd,
+          );
+          handleScrollToEnd();
+          await confirmed;
+        },
+      },
+    ],
+  );
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 

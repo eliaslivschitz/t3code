@@ -138,6 +138,9 @@ import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratc
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
+import { matchLiveThread, type LiveScreenAction } from "@t3tools/client-runtime/voice-input";
+import { useLiveScreenActions, useLiveConfirmation } from "../voice-input/useLiveScreenActions";
+import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useLiveThreadTools } from "../voice-input/useLiveThreadTools";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -1731,6 +1734,73 @@ function ThreadRouteContent(
       onPress: () => toggleActivity("background"),
     });
   }
+  const openSideChat = useOpenLinkedThread();
+  const confirmActivity = useLiveConfirmation(activity);
+  useLiveScreenActions(
+    selectedThread?.environmentId,
+    selectedThread?.id,
+    canShowActivity && canOperateThread && !studioOpen,
+    () => {
+      const actions: LiveScreenAction[] = [];
+      /* oxlint-disable t3code/no-untranslated-copy -- live screen action descriptors and receipts */
+      for (const item of activityItems) {
+        if (!("onPress" in item) || item.disabled || item.destructive) continue;
+        const side = item.id === "thread-side-chats";
+        if (!side && item.id !== "thread-background-work") continue;
+        if (lite && (!side || selectedThread?.lineage.sideChat)) continue;
+        const kind = side ? "side-chats" : "background";
+        const shown = activity?.kind === kind;
+        actions.push({
+          id: (shown ? "hide_" : "show_") + (side ? "side_chats" : "background_work"),
+          description:
+            (shown ? "Hide " : "Show ") +
+            (side ? "side chats" : "background tasks") +
+            " in this thread",
+          run: async () => {
+            const confirmed = confirmActivity((next) =>
+              shown ? next === null : next?.thread === routeThreadIdentity && next.kind === kind,
+            );
+            item.onPress();
+            await confirmed;
+            return shown ? "Panel closed." : "Panel opened.";
+          },
+        });
+      }
+      const visible = activity?.kind === "side-chats" ? sideChats : pendingSideChats;
+      if (visible.length) {
+        actions.push(
+          {
+            id: "list_side_chats",
+            description: "List the side chats shown in this thread",
+            run: () => JSON.stringify(visible.slice(0, 40).map((chat) => chat.title.slice(0, 120))),
+          },
+          {
+            id: "open_side_chat",
+            description: "Open one of the listed side chats",
+            value: "unique side chat title or part of it",
+            run: (value) => {
+              const chat = matchLiveThread(visible, value ?? "");
+              if (!chat || chat === "many")
+                throw new Error("Choose one visible side chat by its unique title.");
+              hideActivity();
+              openSideChat({ environmentId: chat.environmentId, threadId: chat.id });
+              return "Requested side chat navigation.";
+            },
+          },
+        );
+      }
+      if (lite && selectedThread?.lineage.sideChat && navigation.canGoBack())
+        actions.push({
+          id: "back_to_assistant",
+          description: "Return from this side chat to the assistant",
+          run: () => {
+            navigation.goBack();
+          },
+        });
+      /* oxlint-enable t3code/no-untranslated-copy */
+      return actions;
+    },
+  );
   const activityMenu: AppBarMenu | null = activityItems.length
     ? { title: gt`More actions`, icon: "ellipsis", items: activityItems }
     : null;

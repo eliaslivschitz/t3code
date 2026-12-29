@@ -117,6 +117,7 @@ export function useOpenAssistant(
           },
           false,
           false,
+          "workspace",
         ),
         thread: target.title,
         threadId: target.threadId,

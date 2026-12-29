@@ -4,6 +4,9 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation, StackActions } from "@react-navigation/native";
 import { useMessages } from "gt-react-native";
+import { use } from "react";
+import { LiteAssistantContext } from "../connection/LiteAssistantContext";
+import { liveScreenActions } from "./useLiveScreenActions";
 import { uuidv4 } from "../../lib/uuid";
 import {
   threadEnvironment,
@@ -35,6 +38,7 @@ import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab
 /** Calls from the workspace and the composer use the same commands, without selecting their thread. */
 export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspaceDetail>) {
   const m = useMessages();
+  const lite = use(LiteAssistantContext);
   const navigation = useNavigation();
   const defaultSelect = useSelectWorkspaceDetail();
   const selectDetail = select ?? defaultSelect;
@@ -75,6 +79,7 @@ export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspace
     >,
     draft: boolean,
     missingWorkspace: boolean,
+    target: "thread" | "workspace" = "thread",
   ): LiveCallOptions => {
     const liveFeed = !draft
       ? liveThreadFeed(
@@ -123,8 +128,13 @@ export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspace
         navigation.dispatch(StackActions.push("MachineDetail", { environmentId: machine })),
     });
     /* oxlint-disable t3code/no-untranslated-copy -- live model actions and receipts */
+    const screen = liveScreenActions.control(
+      selectedThread.environmentId,
+      target === "workspace" ? undefined : selectedThread.id,
+    );
     const liveUi: LiveUiControl = {
       list: () => [
+        ...screen.list(),
         ...projectActions.map(({ id, description, value }) => ({ id, description, value })),
         { id: "open_projects", description: "Open the Projects page" },
         {
@@ -204,7 +214,7 @@ export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspace
           });
           return "Started a new thread in this project.";
         }
-        throw new Error("Unknown action. Call list_ui_actions.");
+        return screen.run(id, value);
       },
     };
 
@@ -263,7 +273,7 @@ export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspace
               },
             })
           : undefined,
-      uiActions: liveUi,
+      uiActions: lite ? screen : liveUi,
       onStopThread: !draft
         ? async () => {
             const result = await interruptThreadTurn({

@@ -10,6 +10,13 @@ import { AssistantExplainBubble } from "./AssistantExplainBubble";
 import { useStartSideChat } from "./useStartSideChat";
 import { uuidv4 } from "../../lib/uuid";
 import { useChatImages } from "./useChatImages";
+import {
+  liveThreadItemActions,
+  setThreadFolds,
+  shownThreadItems,
+} from "@t3tools/client-runtime/voice-input";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
+import { useLiveScreenActions, useLiveConfirmation } from "../voice-input/useLiveScreenActions";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import {
   liveMessageAuthor,
@@ -351,7 +358,6 @@ import {
   expandRunFold,
   INITIAL_RUN_FOLDS,
   runFoldsAfterLatestRunChange,
-  toggleRunFold,
   type RunFolds,
 } from "@t3tools/client-runtime/work-log/run-folds";
 import {
@@ -2657,7 +2663,7 @@ function renderFeedEntry(
     readonly onOpenSetupDetails: () => void;
     readonly pendingFoldMessageId: string | null;
     readonly formatMessageTime: (input: string) => string;
-    readonly measuredFolds: Map<string, boolean>;
+    readonly measuredFolds: Map<string, boolean | null>;
     readonly markdownFolds: Map<string, boolean>;
     readonly liveWorkReaders: Map<string, () => string>;
     readonly copiedRowId: string | null;
@@ -4210,7 +4216,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
   const measuredFolds = useMemo(
-    () => new Map<string, boolean>(),
+    () => new Map<string, boolean | null>(),
     // oxlint-disable-next-line react/memo-dependencies -- the map starts empty again when the thread changes
     [props.environmentId, props.threadId],
   );
@@ -5293,7 +5299,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             const folded = attribution === "automation" || attribution === "agent";
             const expanded =
               expandedWorkRows[(folded ? attribution : "message") + ":" + message.id];
-            const collapsed = folded ? !expanded : measuredFolds.get(message.id);
+            const collapsed = folded
+              ? !expanded
+              : (measuredFolds.get(message.id) ??
+                (measuredFolds.has(message.id) ? false : undefined));
             const text = visibleLiveMessage(
               message.role === "assistant"
                 ? {
@@ -5943,27 +5952,23 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
     preserveDisclosurePosition(anchorKey, true);
-    setInteractionState((current) => ({
-      ...current,
-      expandedWorkGroups: {
-        ...current.expandedWorkGroups,
-        [groupId]: !(current.expandedWorkGroups[groupId] ?? false),
-      },
-    }));
+    setInteractionState((current) =>
+      setThreadFolds(
+        current,
+        [{ kind: "group", key: groupId }],
+        !current.expandedWorkGroups[groupId],
+      ),
+    );
   };
 
-  // Lone rows share their group's disclosure state so opened details survive a second call joining.
   const toggleWorkRow = (rowId: string, groupId?: string) => {
-    setInteractionState((current) => {
-      const expanded = !(current.expandedWorkRows[rowId] ?? false);
-      return {
-        ...current,
-        expandedWorkRows: { ...current.expandedWorkRows, [rowId]: expanded },
-        ...(groupId === undefined
-          ? {}
-          : { expandedWorkGroups: { ...current.expandedWorkGroups, [groupId]: expanded } }),
-      };
-    });
+    setInteractionState((current) =>
+      setThreadFolds(
+        current,
+        [{ kind: "row", key: rowId, groupId }],
+        !current.expandedWorkRows[rowId],
+      ),
+    );
   };
 
   const onToggleWorkRow = (rowId: string, anchorKey: string) => {
@@ -5990,21 +5995,66 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onToggleWorkRow(rowId, anchorKey);
   });
 
+  const readItems = useStableCallback(() =>
+    shownThreadItems(
+      basePresentedFeed.filter((entry) => !entry.pendingMessage),
+      expandedWorkRows,
+      measuredFolds,
+      workflowOpening?.messageId,
+    ),
+  );
+  const confirmFolds = useLiveConfirmation({ feedThreadKey, interactionState });
+  useLiveScreenActions(
+    props.environmentId,
+    props.threadId,
+    !!props.liveThreadRef && canOperateThread,
+    () => [
+      ...liveThreadItemActions(
+        readItems,
+        async (folds, open) => {
+          if (
+            !navigation.isFocused() ||
+            !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
+          )
+            throw new Error("The current screen is unavailable.");
+          const confirmed = confirmFolds(
+            (next) =>
+              next.feedThreadKey === feedThreadKey && next.interactionState !== interactionState,
+          );
+          setInteractionState((current) => setThreadFolds(current, folds, open));
+          await confirmed;
+        },
+        (id) => requestThreadMessageJump(feedThreadKey, id),
+      ),
+      ...(props.onOpenAgents
+        ? [
+            {
+              id: "open_agents",
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- action metadata for the voice model
+              description: "Open this thread's agents",
+              run: props.onOpenAgents,
+            },
+          ]
+        : []),
+    ],
+  );
+
   const onToggleQuestion = useStableCallback((id: MessageId, open: boolean) => {
     preserveDisclosurePosition(id);
-    setInteractionState((current) => ({
-      ...current,
-      questionChoices: new Map(current.questionChoices).set(id, !open),
-      revealedMessageId: null,
-    }));
+    setInteractionState((current) =>
+      setThreadFolds(current, [{ kind: "question", key: id }], !open),
+    );
   });
 
   const onToggleTurnFold = (runId: RunId) => {
     preserveDisclosurePosition(`run-fold:${runId}`);
-    setInteractionState((current) => ({
-      ...current,
-      runFolds: toggleRunFold(current.runFolds, runId),
-    }));
+    setInteractionState((current) =>
+      setThreadFolds(
+        current,
+        [{ kind: "work", key: runId }],
+        !current.runFolds.expandedRunIds.has(runId),
+      ),
+    );
   };
 
   const onPressPreview = useStableCallback((source: FilePreviewSource) => {

@@ -179,6 +179,8 @@ export {
   type LiveThreadReader,
 } from "./geminiLiveVisibleThread.ts";
 
+export { liveThreadItemActions, setThreadFolds, shownThreadItems } from "./liveThreadItems.ts";
+export { createLiveScreenActions, type LiveScreenAction } from "./liveScreenActions.ts";
 export { liveRunReceipt } from "./liveRunResult.ts";
 export { liveThreadFeed, type LiveThreadFeed, type LiveThreadState } from "./liveThreadFeed.ts";
 export {

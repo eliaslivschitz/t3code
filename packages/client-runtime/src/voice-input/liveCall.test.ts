@@ -1,5 +1,11 @@
 import { expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  MessageId,
+  RunId,
+} from "@t3tools/contracts/baseSchemas";
 import { LiveCallError } from "@t3tools/contracts/speech";
 import { assistantInbox } from "@t3tools/shared/assistantInbox";
 import {
@@ -19,6 +25,15 @@ import {
   type LiveCallOptions,
 } from "./geminiLive.ts";
 import { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
+import { createLiveScreenActions } from "./liveScreenActions.ts";
+import {
+  liveThreadItemActions,
+  setThreadFolds,
+  shownThreadItems,
+  type LiveThreadItem,
+} from "./liveThreadItems.ts";
+import { foldAssistantHistory, type ThreadFeedEntry } from "../work-log/threadFeed.ts";
+import { INITIAL_RUN_FOLDS } from "../work-log/runFolds.ts";
 import { liveToolArgument } from "./liveToolArguments.ts";
 import { defaultLivePreferences } from "./geminiLiveHistory.ts";
 import {
@@ -326,6 +341,146 @@ it("edits a queued message and reports a queue change that failed", async () => 
     success: false,
     error: "That message is no longer queued. Call list_queue again.",
   });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("controls only the discovered foreground thread, even when a second screen has the same ids", async () => {
+  const screens = createLiveScreenActions();
+  const control = screens.control("one");
+  const pinned = screens.control("one", "thread");
+  const run = vi.fn();
+  const actions = () => [{ id: "show_side_chats", description: "Open side chats", run }];
+  screens.mount({ environmentId: "two", threadId: "thread", actions });
+  const leave = screens.mount({ environmentId: "one", threadId: "thread", actions });
+  expect(pinned.list()).toHaveLength(1);
+  expect(control.list()).toHaveLength(1);
+  leave();
+  screens.mount({ environmentId: "one", threadId: "other", actions });
+  await expect(control.run("show_side_chats", undefined)).rejects.toThrow("list_ui_actions");
+  expect(pinned.list()).toEqual([]);
+  expect(run).not.toHaveBeenCalled();
+  control.list();
+  await control.run("show_side_chats", undefined);
+  expect(run).toHaveBeenCalledOnce();
+});
+
+it("reads committed Lite disclosures and keeps the caller's choices when an answer is streaming", async () => {
+  const threadId = ThreadId.make("demo");
+  const runId = RunId.make("r");
+  const entries: ThreadFeedEntry[] = (["user", "assistant"] as const).map((role, index) => ({
+    type: "message",
+    id: role,
+    createdAt: "2026-12-29T10:00:00Z",
+    message: {
+      id: MessageId.make(role),
+      role,
+      runId,
+      sourceThreadId: threadId,
+      visibility: "local",
+      text: role,
+      attachments: [],
+      streaming: index === 1,
+      createdBy: role === "user" ? "user" : "agent",
+      createdAt: "2026-12-29T10:00:00Z",
+      updatedAt: "2026-12-29T10:00:00Z",
+    },
+  }));
+  let state = {
+    runFolds: INITIAL_RUN_FOLDS,
+    questionChoices: new Map<MessageId, boolean>(),
+    revealedMessageId: null,
+    expandedWorkGroups: {},
+    expandedWorkRows: {},
+  };
+  const read = () =>
+    shownThreadItems(
+      foldAssistantHistory(entries, state.questionChoices, null),
+      state.expandedWorkRows,
+      new Map(),
+    );
+  const actions = liveThreadItemActions(
+    read,
+    async (folds, open) => {
+      state = setThreadFolds(state, folds, open);
+    },
+    vi.fn(),
+  );
+  expect(read().map((item) => item.id)).toEqual(["message:user", "message:assistant"]);
+  await actions.find((action) => action.id === "collapse_all")!.run();
+  expect(read().map((item) => item.id)).toEqual(["message:user"]);
+  await actions.find((action) => action.id === "expand_item")!.run("message:user");
+  expect(read()).toHaveLength(2);
+  const stale = liveThreadItemActions(read, async () => {}, vi.fn());
+  await expect(
+    stale.find((action) => action.id === "collapse_item")!.run("message:user"),
+  ).rejects.toThrow("Check list_thread_items");
+});
+
+it("folds the loaded conversation and nested work without sending a message", async () => {
+  const screens = createLiveScreenActions();
+  const first = MessageId.make("first");
+  const last = MessageId.make("last");
+  const work = RunId.make("work");
+  let state = {
+    runFolds: INITIAL_RUN_FOLDS,
+    questionChoices: new Map([
+      [first, true],
+      [last, true],
+    ]),
+    revealedMessageId: null,
+    expandedWorkGroups: {},
+    expandedWorkRows: {},
+  };
+  const items = (): LiveThreadItem[] => [
+    ...[first, last].map((key) => ({
+      id: key,
+      label: key,
+      messageId: key,
+      fold: { kind: "question" as const, key, open: state.questionChoices.get(key)! },
+    })),
+    ...(state.questionChoices.get(first)
+      ? [
+          {
+            id: work,
+            label: "Work",
+            fold: {
+              kind: "work" as const,
+              key: work,
+              open: state.runFolds.expandedRunIds.has(work),
+            },
+          },
+        ]
+      : []),
+  ];
+  const jump = vi.fn();
+  screens.mount({
+    environmentId: "env",
+    threadId: "thread",
+    actions: () =>
+      liveThreadItemActions(
+        items,
+        async (folds, open) => {
+          state = setThreadFolds(state, folds, open);
+        },
+        jump,
+      ),
+  });
+  const uiActions = screens.control("env", "thread");
+  const send = vi.fn(async () => {});
+  const { socket } = call({ onSendMessage: send, uiActions });
+  socket.receive(toolCall("show", "list_ui_actions"));
+  socket.receive(toolCall("fold", "run_ui_action", { action: "collapse_all" }));
+  await flush();
+  expect(response(socket)).toMatchObject({ success: true });
+  expect(items().map((item) => item.fold?.open)).toEqual([false, false]);
+  await uiActions.run("expand_item", first);
+  expect(items().map((item) => item.fold?.open)).toEqual([true, false, false]);
+  await uiActions.run("collapse_item", first);
+  await uiActions.run("expand_all", undefined);
+  expect(items().map((item) => item.fold?.open)).toEqual([true, true, true]);
+  await uiActions.run("jump_to_message", last);
+  expect(jump).toHaveBeenCalledWith(last);
+  await expect(uiActions.run("collapse_item", "stale")).rejects.toThrow("unavailable");
   expect(send).not.toHaveBeenCalled();
 });
 

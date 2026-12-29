@@ -55,7 +55,7 @@ export function CollapsibleUserMessageBody(props: {
   readonly typographyKey: string;
   readonly collapsible: boolean;
   readonly messageId: string;
-  readonly measuredFolds: Map<string, boolean>;
+  readonly measuredFolds: Map<string, boolean | null>;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly bubbleColor: ColorValue;
@@ -93,8 +93,8 @@ export function CollapsibleUserMessageBody(props: {
   }, [cacheKey, props.collapsible, tallEnough, widthBucket]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserve the measured fold for the call-start reader, including after list virtualization
   useLayoutEffect(() => {
-    props.measuredFolds.set(props.messageId, collapsed);
-  }, [props.measuredFolds, props.messageId, collapsed]);
+    props.measuredFolds.set(props.messageId, canCollapse ? collapsed : null);
+  }, [props.measuredFolds, props.messageId, collapsed, canCollapse]);
 
   return (
     <View>
