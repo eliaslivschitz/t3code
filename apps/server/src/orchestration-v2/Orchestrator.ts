@@ -4537,8 +4537,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  // The title model cannot hear a voice message, so a thread opened by one is named from metadata
-  // alone. Once the first reply shows what was asked, title the thread again from the conversation.
+  // The title model cannot hear a voice message, so a voice-only thread waits as "Loading…"
+  // until the first reply shows what was asked, then gets titled from the conversation.
+  const VOICE_LOADING_THREAD_TITLE = "Loading…";
+
+  const isVoiceOnlyMessage = (message: {
+    readonly text: string;
+    readonly attachments: ReadonlyArray<
+      Pick<ChatAttachment, "id" | "name" | "mimeType" | "sizeBytes">
+    >;
+    readonly context?:
+      | {
+          readonly records: ReadonlyArray<{
+            readonly kind: string;
+            readonly contextId: string;
+            readonly attachmentId?: string | undefined;
+          }>;
+        }
+      | null
+      | undefined;
+  }): boolean => {
+    if (
+      message.attachments.length === 0 ||
+      !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
+    )
+      return false;
+    // The composer puts an inline chip for each recording in the text; only those count as empty.
+    const voiceIds = new Set<string>(message.attachments.map((attachment) => attachment.id));
+    const voiceChips = new Set(
+      (message.context?.records ?? []).flatMap((record) =>
+        record.kind === "file" &&
+        typeof record.attachmentId === "string" &&
+        voiceIds.has(record.attachmentId)
+          ? [record.contextId]
+          : [],
+      ),
+    );
+    const prose = replaceComposerContextReferences(message.text, (reference) =>
+      reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
+    ).trim();
+    return prose.length === 0 || isAttachmentOnlyBootstrapPrompt(prose);
+  };
+
   const retitleVoiceThread = Effect.fn("Orchestrator.retitleVoiceThread")(function* (
     threadId: ThreadId,
     run: OrchestrationV2Run,
@@ -4553,25 +4593,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const message = messages[0];
     if (
       message === undefined ||
-      message.attachments.length === 0 ||
-      !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
-    )
-      return;
-    // The composer puts an inline chip for each recording in the text; only those count as empty.
-    const voiceIds = new Set(message.attachments.map((attachment) => attachment.id));
-    const voiceChips = new Set(
-      (message.context?.records ?? []).flatMap((record) =>
-        record.kind === "file" && "attachmentId" in record && voiceIds.has(record.attachmentId)
-          ? [record.contextId]
-          : [],
-      ),
-    );
-    const prose = replaceComposerContextReferences(message.text, (reference) =>
-      reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
-    ).trim();
-    if (
-      (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||
-      // false: title generation settled the seed; a pending request: one is on its way.
+      !isVoiceOnlyMessage(message) ||
+      // false: voice placeholder or settled seed; a pending request: one is on its way.
       // Anything else was chosen by the user or a launch and stays.
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
     )
@@ -9797,10 +9820,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (yield* onlyMaintenanceHistory)))
     ) {
       const now = yield* DateTime.now;
+      const voiceOnly = isVoiceOnlyMessage(command);
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
-        title: command.titleSeed ?? projection.thread.title,
-        titleRegeneration: { requestId: command.commandId, startedAt: now },
+        title: voiceOnly
+          ? VOICE_LOADING_THREAD_TITLE
+          : (command.titleSeed ?? projection.thread.title),
+        ...(voiceOnly
+          ? { titleRenamed: false, titleRegeneration: null }
+          : { titleRegeneration: { requestId: command.commandId, startedAt: now } }),
         updatedAt: now,
       };
       const event = yield* emit(
@@ -9813,13 +9841,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: thread,
       });
-      yield* Ref.update(effects, (existing) => [
-        ...existing,
-        pendingThreadTitleGenerationEffect(command.commandId, command.threadId, {
-          type: "initial",
-          messageId: command.messageId,
-        }),
-      ]);
+      if (!voiceOnly) {
+        yield* Ref.update(effects, (existing) => [
+          ...existing,
+          pendingThreadTitleGenerationEffect(command.commandId, command.threadId, {
+            type: "initial",
+            messageId: command.messageId,
+          }),
+        ]);
+      }
       projection = applyToProjection(projection, event);
     }
     if (isOwnerMemoryMessage(command, projection.thread)) {

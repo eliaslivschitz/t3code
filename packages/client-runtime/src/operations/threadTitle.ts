@@ -57,7 +57,11 @@ export function deriveThreadTitleSeed(input: ThreadTitleSeedInput, resolve: M = 
   }
 
   const first = input.attachments[0];
-  if (first && voiceMessageDuration(first) !== null) return resolve(msg("Voice"));
+  if (first && voiceMessageDuration(first) !== null) {
+    return input.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
+      ? resolve(msg("Loading…"))
+      : resolve(msg("Voice"));
+  }
   const attachmentName = normalizeTitleSeed(first?.name ?? "");
   if (attachmentName.length > 0) {
     return truncate(resolve(msg`File: ${{ name: attachmentName }}`));

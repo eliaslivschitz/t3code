@@ -4527,11 +4527,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });
-        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
+        const initialProjection = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(initialProjection.thread.title, "Loading…");
+        assert.isNull(initialProjection.thread.titleRegeneration);
+        assert.equal(initialProjection.thread.titleRenamed, false);
+        assert.isTrue(
+          Option.isNone(
+            yield* effectOutbox.get(
+              `effect:runtime-layer-voice-title-${name}-message:thread-title.generate`,
+            ),
+          ),
+        );
+        const run = initialProjection.runs[0];
         if (run === undefined) return yield* Effect.die(new Error("Run missing."));
         const requestId = `command:voice-thread-title:${run.id}`;
         if (settled) {
-          // The first try failed or kept the placeholder before the reply arrived.
+          // A stale completion before the reply arrives keeps the placeholder and still retitles.
           yield* orchestrator.dispatch({
             type: "thread.title.regeneration.complete",
             commandId: CommandId.make(`runtime-layer-voice-title-${name}-title-complete`),
