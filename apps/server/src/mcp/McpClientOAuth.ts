@@ -155,16 +155,18 @@ function parsePasted(text: string): URL | undefined {
 const sameIdentifier = (left: string, right: string) =>
   left.replace(/\/$/, "") === right.replace(/\/$/, "");
 
-const configuredOAuth = (server: ResolvedMcpServer) =>
+type ServerTransport = Pick<ResolvedMcpServer, "transport">;
+
+const configuredOAuth = (server: ServerTransport) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
-const configuredSecret = (server: ResolvedMcpServer) =>
+const configuredSecret = (server: ServerTransport) =>
   configuredOAuth(server)?.clientSecret?.value || undefined;
 
 /**
  * Where a client from settings may sign in: the issuer pinned in settings, else, when it has a
  * secret, only the server's own origin. Discovery alone never decides where a secret goes.
  */
-const configuredIssuerAllowed = (server: ResolvedMcpServer, issuer: string) => {
+export const configuredIssuerAllowed = (server: ServerTransport, issuer: string) => {
   const pinned = configuredOAuth(server)?.issuer;
   if (pinned !== undefined) return sameIdentifier(pinned, issuer);
   if (configuredSecret(server) === undefined || server.transport.type !== "http") return true;
@@ -177,7 +179,7 @@ const configuredIssuerAllowed = (server: ResolvedMcpServer, issuer: string) => {
  * issued, refresh tokens) came from that issuer, so the token endpoint its verified metadata
  * names is trusted: providers such as PlanetScale serve it from another host.
  */
-const tokenEndpointTrusted = (server: ResolvedMcpServer, issuer: string, endpoint: string) => {
+export const tokenEndpointTrusted = (server: ServerTransport, issuer: string, endpoint: string) => {
   const pinned = configuredOAuth(server)?.tokenEndpoint;
   // Exactly the pinned address: secrets go where the request goes, slash and all.
   if (pinned !== undefined) return URL.canParse(pinned) && new URL(pinned).href === endpoint;

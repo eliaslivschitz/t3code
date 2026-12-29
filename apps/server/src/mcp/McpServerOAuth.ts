@@ -38,6 +38,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpOAuthSecretName } from "../mcpServerSecrets.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { configuredIssuerAllowed, tokenEndpointTrusted } from "./McpClientOAuth.ts";
 import { isGloballyRoutable } from "./McpWebhookTransport.ts";
 
 const MCP_CLIENT_OAUTH_CALLBACK_ROUTE = "/oauth/mcp-client/callback";
@@ -847,6 +848,19 @@ export const makeWithFetch = Effect.fnUntraced(function* (fetchImpl: FetchLike =
     let clientSecret: string | undefined;
 
     if (transport.oauth !== undefined) {
+      if (!configuredIssuerAllowed({ transport }, metadata.issuer)) {
+        return yield* fail(
+          input.name,
+          `${input.name} wants to sign in at ${new URL(metadata.issuer).host}. If that is right, set it as the issuer in the server's OAuth settings.`,
+        );
+      }
+      const tokenEndpoint = new URL(metadata.tokenEndpoint);
+      if (!tokenEndpointTrusted({ transport }, metadata.issuer, tokenEndpoint.href)) {
+        return yield* fail(
+          input.name,
+          `${input.name} wants the client secret sent to ${tokenEndpoint.host}. If that is right, set it as the token endpoint in the server's OAuth settings.`,
+        );
+      }
       clientId = transport.oauth.clientId;
       clientSecret =
         transport.oauth.clientSecret && transport.oauth.clientSecret.value.length > 0
