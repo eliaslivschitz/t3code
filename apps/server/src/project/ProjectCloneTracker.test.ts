@@ -171,8 +171,11 @@ describe("ProjectCloneTracker", () => {
       const failed = yield* awaitPhase(tracker, projectId, "failed");
       expect(failed).toMatchObject({ phase: "failed", error: "fatal: repository not found" });
 
-      expect(yield* tracker.retry(projectId)).toBe(true);
       expect(harness.discarded).toEqual(["/workspace/t3code"]);
+
+      expect(yield* tracker.retry(projectId)).toBe(true);
+      // The folder may hold the user's own checkout by now.
+      expect(harness.discarded).toHaveLength(1);
       expect((yield* awaitPhase(tracker, projectId, "done")).phase).toBe("done");
       expect(protocols).toEqual(["ssh", "ssh"]);
     }).pipe(Effect.provide(harness.layer));
@@ -209,7 +212,8 @@ describe("ProjectCloneTracker", () => {
       expect((yield* tracker.get(projectId))?.phase).toBe("cancelled");
       expect(harness.discarded).toEqual(["/workspace/t3code"]);
       expect(yield* tracker.cancel(projectId)).toBe(false);
-      expect(yield* tracker.retry(projectId)).toBe(true);
+      yield* tracker.discard(projectId);
+      expect(harness.discarded).toHaveLength(1);
     }).pipe(Effect.provide(harness.layer));
   });
 

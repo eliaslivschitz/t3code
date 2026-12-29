@@ -238,20 +238,27 @@ export const make = Effect.gen(function* () {
   }, Effect.scoped);
 
   /**
-   * `onExit` records outcomes even on interruption; `matchCause` would be skipped.
-   * After git succeeds the rest is uninterruptible: the post-clone hook settles the
-   * project's folder before "done" is published, and a late Cancel waits, sees
-   * "done" and keeps the checkout.
+   * `onError` also runs on interruption. Git's leftovers go here only: once the clone has ended,
+   * a checkout in the folder is somebody's own, so retry and discard never delete it. After git
+   * succeeds the rest is uninterruptible, so a late Cancel waits, sees "done" and keeps the checkout.
    */
   const runClone = (projectId: ProjectId, tracked: TrackedClone) =>
     Effect.uninterruptibleMask((restore) =>
       restore(cloneWatchingForStall(projectId, tracked)).pipe(
-        Effect.onExit((exit) =>
-          Exit.isSuccess(exit)
-            ? Effect.void
-            : Cause.hasInterruptsOnly(exit.cause)
-              ? finish(projectId, "cancelled", null)
-              : finish(projectId, "failed", describeCloneFailure(exit.cause)),
+        Effect.onError((cause) =>
+          repositories.discardClone(tracked.input.destinationPath).pipe(
+            Effect.catchCause((discardCause) =>
+              Effect.logWarning("Failed to remove a partial clone", {
+                projectId,
+                cause: discardCause,
+              }),
+            ),
+            Effect.andThen(
+              Cause.hasInterruptsOnly(cause)
+                ? finish(projectId, "cancelled", null)
+                : finish(projectId, "failed", describeCloneFailure(cause)),
+            ),
+          ),
         ),
         Effect.flatMap(() =>
           tracked.hooks
@@ -396,9 +403,7 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* Fiber.interrupt(tracked.fiber!);
           const after = yield* get(projectId);
-          if (after?.phase === "done") return;
           if (after?.phase === "running") yield* finish(projectId, "cancelled", null);
-          yield* repositories.discardClone(tracked.input.destinationPath).pipe(Effect.ignore);
         }),
       );
       return true;
@@ -415,7 +420,11 @@ export const make = Effect.gen(function* () {
       ) {
         return false;
       }
-      yield* repositories.discardClone(tracked.input.destinationPath);
+      // Refuses a folder that holds files by now.
+      yield* repositories.prepareClone({
+        remoteUrl: tracked.input.cloneUrl,
+        destinationPath: tracked.input.destinationPath,
+      });
       const startedAt = yield* nowIso;
       yield* modify(projectId, (entry) => ({
         ...entry,
@@ -443,12 +452,6 @@ export const make = Effect.gen(function* () {
     const tracked = current.get(projectId);
     if (!tracked) return;
     if (tracked.fiber) yield* Fiber.interrupt(tracked.fiber);
-    // Git may have finished while the interrupt was landing; the project
-    // is going away either way, but a complete checkout is the user's.
-    const after = yield* get(projectId);
-    if (after?.phase !== "done") {
-      yield* repositories.discardClone(tracked.input.destinationPath).pipe(Effect.ignore);
-    }
     yield* clearRetention(projectId);
     yield* remove(projectId);
   });
