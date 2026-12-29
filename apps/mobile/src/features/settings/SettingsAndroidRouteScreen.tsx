@@ -455,6 +455,12 @@ export function SettingsAndroidRouteScreen() {
         </SettingsSection>
 
         <SettingsSection title={gt`Related settings`}>
+          <SettingsRow
+            icon="person.2"
+            label={gt`Sharing & access`}
+            disabled={environments.length === 0}
+            target="SettingsAccess"
+          />
           <SettingsRow icon="paintbrush" label={gt`Navigation style`} target="SettingsAppearance" />
           <SettingsRow icon="waveform" label={gt`Dictation & voice`} target="SettingsVoice" />
           <SettingsRow icon="bell.badge" label={gt`Notifications`} target="SettingsNotifications" />

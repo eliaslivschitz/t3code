@@ -20,7 +20,7 @@ On the machine running the T3 server, place `openwa.json` beside that server’s
 
 Use a key that can read the session, chats and messages. Sending also needs permission to send text. The gateway must support idempotent sends and cursor pagination.
 
-Grant paired T3 clients **Read WhatsApp** and, for clients used to send messages, **Send WhatsApp messages**. Agent access is a separate setting. List permitted thread IDs under `agentThreadIds`, or set `allowAgentReadAndDraft` to `true` to authorize agent threads throughout this environment, including threads started by schedules. Remove the grant to revoke agent access. The server rereads the binding on each operation.
+Permissions are set when a client pairs: in **Settings → Sharing & access**, create a pairing link with **Read WhatsApp** and, for clients used to send messages, **Send WhatsApp messages**. To add either one to a client that is already paired, pair it again with a new link. Agent access is a separate setting. List permitted thread IDs under `agentThreadIds`, or set `allowAgentReadAndDraft` to `true` to authorize agent threads throughout this environment, including threads started by schedules. Remove the grant to revoke agent access. The server rereads the binding on each operation.
 
 ## Check and relink the connection
 

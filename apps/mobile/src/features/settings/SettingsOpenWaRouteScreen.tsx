@@ -290,7 +290,7 @@ function EnvironmentOpenWaSections(props: {
           </Text>
           {readDenied ? (
             <Text className="text-xs text-foreground-muted">
-              {gt`Grant this client Read WhatsApp in Sharing & access on the host.`}
+              {gt`On the host, create a new pairing link with Read WhatsApp in Sharing & access, then pair this client again.`}
             </Text>
           ) : null}
         </View>

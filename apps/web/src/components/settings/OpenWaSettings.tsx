@@ -170,7 +170,7 @@ function OpenWaSettingsBody(props: { readonly environmentId: EnvironmentId }) {
       <SettingsSection {...setting("openwa-connection")}>
         <SettingsRow
           title={gt`WhatsApp access is required.`}
-          description={gt`Grant this client Read WhatsApp in Sharing & access on the host.`}
+          description={gt`On the host, create a new pairing link with Read WhatsApp in Sharing & access, then pair this client again.`}
         />
       </SettingsSection>
     );
@@ -245,7 +245,7 @@ function OpenWaSettingsBody(props: { readonly environmentId: EnvironmentId }) {
           <BindingRows status={data} />
           <SettingsRow
             title={gt`This client`}
-            description={gt`Permissions are granted per client in Sharing & access on the host.`}
+            description={gt`Permissions are set when pairing a client in Sharing & access on the host.`}
             control={
               <div className="flex flex-wrap justify-end gap-1">
                 <Badge variant="success" size="sm">
