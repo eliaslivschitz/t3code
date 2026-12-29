@@ -59,6 +59,7 @@ import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { nativeCamera } from "./nativeCamera";
 import { forgetThumbnail, useTakeThumbnail } from "./takeThumbnails";
 import { ActionButton, SpecChips, TakeEditSection } from "./TakeEditPanel";
+import { VaultTakesPanel } from "./VaultTakesPanel";
 
 type GT = ReturnType<typeof useGT>;
 
@@ -92,6 +93,7 @@ function CameraTakesScreenInner() {
   const insets = useSafeAreaInsets();
   const [takes, setTakes] = useState<ReadonlyArray<LocalCameraTake>>([]);
   const [viewing, setViewing] = useState<string | null>(null);
+  const [tab, setTab] = useState<"local" | "vault">("local");
   const [syncing, setSyncing] = useState(false);
   const [lastSync, setLastSync] = useState<ReadonlyArray<CameraUploadOutcome> | null>(null);
   const [progress, setProgress] = useState<Record<string, number>>({});
@@ -304,64 +306,95 @@ function CameraTakesScreenInner() {
         </Pressable>
       </View>
 
-      <View className="mx-3 mb-3 flex-row">
-        <ActionButton
-          icon="plus"
-          label={gt`Import video`}
-          busy={importing}
-          onPress={() => void importVideo()}
-        />
-      </View>
-      {error || failures.length > 0 ? (
-        <View
-          className="mx-3 mb-2 rounded-2xl px-3 py-2.5"
-          style={{ backgroundColor: error ? "rgba(180,20,20,0.85)" : "rgba(160,90,0,0.85)" }}
+      <View className="mx-3 mb-3 flex-row gap-2">
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: tab === "local" }}
+          onPress={() => setTab("local")}
+          className="flex-1 items-center rounded-full py-2"
+          style={{
+            backgroundColor: tab === "local" ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.08)",
+          }}
         >
-          <AppText className="text-white">
-            {error ??
-              (failures.some(
-                (outcome) => outcome.status === "waiting" && outcome.reason === "offline",
-              )
-                ? gt`Not connected to the computer. Takes stay on the phone and send when it is back.`
-                : gt`Some takes did not send: ${{ reason: failures.map((outcome) => ("reason" in outcome ? uploadReasonText(outcome.reason, gt) : "")).join(" ") }}`)}
-          </AppText>
-        </View>
-      ) : null}
+          <AppText className="text-sm font-semibold text-white">{gt`Phone`}</AppText>
+        </Pressable>
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: tab === "vault" }}
+          onPress={() => setTab("vault")}
+          className="flex-1 items-center rounded-full py-2"
+          style={{
+            backgroundColor: tab === "vault" ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.08)",
+          }}
+        >
+          <AppText className="text-sm font-semibold text-white">{gt`VPS Vault`}</AppText>
+        </Pressable>
+      </View>
 
-      {takes.length === 0 ? (
-        <View className="flex-1 items-center justify-center gap-2 p-8">
-          <AppSymbol name="camera" size={36} tintColor="rgba(255,255,255,0.4)" />
-          <AppText className="text-lg font-semibold text-white">{gt`No takes yet`}</AppText>
-          <AppText className="text-center text-white/55">
-            {gt`Takes you record land here and go to the computer on their own.`}
-          </AppText>
-        </View>
+      {tab === "vault" ? (
+        <VaultTakesPanel />
       ) : (
-        <LegendList
-          renderScrollComponent={NativeScrollView}
-          className="flex-1"
-          data={items}
-          extraData={{ progress, opening }}
-          estimatedItemSize={88}
-          getItemType={(item) => item.kind}
-          keyExtractor={(item) => item.key}
-          contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: insets.bottom + 24 }}
-          renderItem={({ item }) =>
-            item.kind === "day" ? (
-              <AppText className="pb-2 pt-4 text-sm font-semibold text-white/60">
-                {item.day}
+        <>
+          <View className="mx-3 mb-3 flex-row">
+            <ActionButton
+              icon="plus"
+              label={gt`Import video`}
+              busy={importing}
+              onPress={() => void importVideo()}
+            />
+          </View>
+          {error || failures.length > 0 ? (
+            <View
+              className="mx-3 mb-2 rounded-2xl px-3 py-2.5"
+              style={{ backgroundColor: error ? "rgba(180,20,20,0.85)" : "rgba(160,90,0,0.85)" }}
+            >
+              <AppText className="text-white">
+                {error ??
+                  (failures.some(
+                    (outcome) => outcome.status === "waiting" && outcome.reason === "offline",
+                  )
+                    ? gt`Not connected to the computer. Takes stay on the phone and send when it is back.`
+                    : gt`Some takes did not send: ${{ reason: failures.map((outcome) => ("reason" in outcome ? uploadReasonText(outcome.reason, gt) : "")).join(" ") }}`)}
               </AppText>
-            ) : (
-              <TakeRow
-                take={item.take}
-                progress={progress[item.take.takeId]}
-                opening={opening === item.take.takeId}
-                onPress={() => openTake(item.take)}
-                onLongPress={() => showOptions(item.take)}
-              />
-            )
-          }
-        />
+            </View>
+          ) : null}
+
+          {takes.length === 0 ? (
+            <View className="flex-1 items-center justify-center gap-2 p-8">
+              <AppSymbol name="camera" size={36} tintColor="rgba(255,255,255,0.4)" />
+              <AppText className="text-lg font-semibold text-white">{gt`No takes yet`}</AppText>
+              <AppText className="text-center text-white/55">
+                {gt`Takes you record land here and go to the computer on their own.`}
+              </AppText>
+            </View>
+          ) : (
+            <LegendList
+              renderScrollComponent={NativeScrollView}
+              className="flex-1"
+              data={items}
+              extraData={{ progress, opening }}
+              estimatedItemSize={88}
+              getItemType={(item) => item.kind}
+              keyExtractor={(item) => item.key}
+              contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: insets.bottom + 24 }}
+              renderItem={({ item }) =>
+                item.kind === "day" ? (
+                  <AppText className="pb-2 pt-4 text-sm font-semibold text-white/60">
+                    {item.day}
+                  </AppText>
+                ) : (
+                  <TakeRow
+                    take={item.take}
+                    progress={progress[item.take.takeId]}
+                    opening={opening === item.take.takeId}
+                    onPress={() => openTake(item.take)}
+                    onLongPress={() => showOptions(item.take)}
+                  />
+                )
+              }
+            />
+          )}
+        </>
       )}
 
       {viewed ? (

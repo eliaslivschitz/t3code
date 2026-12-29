@@ -15,6 +15,8 @@ import { ModelSelection } from "./modelSelection.ts";
 export const CAMERA_TAKE_UPLOAD_ROUTE_PREFIX = "/api/camera-takes/upload";
 /** tus 1.0 endpoint; the upload URL is this prefix plus the token from `relativeUrl`. */
 export const CAMERA_TAKE_TUS_ROUTE_PREFIX = "/api/camera-takes/tus";
+/** Signed private read/stream endpoint for vault videos (Range-capable). */
+export const CAMERA_TAKE_VAULT_STREAM_ROUTE_PREFIX = "/api/camera-takes/vault";
 /** A take can sit on the phone for a day before the PC is reachable; the client re-mints after this. */
 export const CAMERA_TAKE_UPLOAD_URL_TTL_MS = 24 * 60 * 60_000;
 const CAMERA_TAKE_MAX_BYTES = 256 * 1024 ** 3;
@@ -52,6 +54,9 @@ export const CameraTakeGroupFields = {
   clipCount: Schema.optional(NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1))),
 };
 
+export const CameraTakeUploadMode = Schema.Literals(["take", "vault"]);
+export type CameraTakeUploadMode = typeof CameraTakeUploadMode.Type;
+
 export const CameraTakeCreateUploadUrlInput = Schema.Struct({
   takeId: CameraTakeId,
   projectId: ProjectId,
@@ -65,6 +70,8 @@ export const CameraTakeCreateUploadUrlInput = Schema.Struct({
   sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)),
   capturedAt: NonNegativeInt,
   capture: CameraTakeCapture,
+  /** `vault` archives privately without opening threads or running AI edits. */
+  mode: Schema.optional(CameraTakeUploadMode),
   ...CameraTakeGroupFields,
 });
 export type CameraTakeCreateUploadUrlInput = typeof CameraTakeCreateUploadUrlInput.Type;
@@ -223,6 +230,8 @@ export const CameraTakeRecord = Schema.Struct({
   receivedAt: NonNegativeInt,
   capture: CameraTakeCapture,
   ...CameraTakeGroupFields,
+  /** Absent on older takes: normal `take` (camera roll + edit pipeline). */
+  mode: Schema.optional(CameraTakeUploadMode),
   /** The setting at the moment the take arrived. Absent on older takes: today's defaults. */
   steps: Schema.optional(CameraTakesSettings),
   /** The server that received it. Servers of one computer share the folder, and one follows it. */
@@ -336,6 +345,30 @@ export type CameraTakeListInput = typeof CameraTakeListInput.Type;
 
 /** Newest first. */
 export const CameraTakeListResult = Schema.Array(CameraTakeRun);
+
+export const CameraTakeVaultListInput = Schema.Struct({
+  limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })),
+});
+export type CameraTakeVaultListInput = typeof CameraTakeVaultListInput.Type;
+
+export const CameraTakeVaultItem = Schema.Struct({
+  takeId: CameraTakeId,
+  fileName: Schema.String,
+  folder: Schema.String,
+  sizeBytes: NonNegativeInt,
+  sha256: Schema.String,
+  capturedAt: NonNegativeInt,
+  receivedAt: NonNegativeInt,
+  durationMs: NonNegativeInt,
+  streamRelativeUrl: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(8192),
+    Schema.isPattern(/^\/api\/camera-takes\/vault\/[\w.-]+$/u),
+  ),
+});
+export type CameraTakeVaultItem = typeof CameraTakeVaultItem.Type;
+
+/** Newest first. */
+export const CameraTakeVaultListResult = Schema.Array(CameraTakeVaultItem);
 
 export const CameraTakeReadEditInput = Schema.Struct({
   takeId: CameraTakeId,

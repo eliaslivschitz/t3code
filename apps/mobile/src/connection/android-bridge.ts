@@ -258,8 +258,24 @@ export const layerAndroidBridge = Layer.effectDiscard(
               () =>
                 SubscriptionRef.get(registry.entries).pipe(
                   Effect.flatMap((entries) =>
-                    Effect.promise(() =>
-                      dispatchAndroidBridge(
+                    Effect.promise(async () => {
+                      if (event.method === "files" && event.params) {
+                        const action = (event.params as Record<string, unknown>).action;
+                        if (
+                          action === "uploadToServer" ||
+                          action === "uploadStatus" ||
+                          action === "uploadCancel"
+                        ) {
+                          const { handleVaultBridgeFilesAction } =
+                            await import("../features/camera/vaultUploadBridge");
+                          const handled = await handleVaultBridgeFilesAction(
+                            environmentId,
+                            event.params as Record<string, unknown>,
+                          );
+                          if (handled) return handled;
+                        }
+                      }
+                      return dispatchAndroidBridge(
                         event.method,
                         event.params,
                         withEnvironmentFallback(
@@ -267,8 +283,8 @@ export const layerAndroidBridge = Layer.effectDiscard(
                           environmentId,
                           entries.get(environmentId)?.target?.label,
                         ),
-                      ),
-                    ),
+                      );
+                    }),
                   ),
                   Effect.flatMap((reply) =>
                     registry

@@ -192,6 +192,8 @@ import {
   CameraTakeListResult,
   CameraTakeReadEditInput,
   CameraTakeStorageError,
+  CameraTakeVaultListInput,
+  CameraTakeVaultListResult,
 } from "./cameraTakes.ts";
 import {
   PersistChatAttachmentsError,
@@ -737,6 +739,7 @@ export const WS_METHODS = {
   cameraTakesRetranscribe: "cameraTakes.retranscribe",
   cameraTakesReadEdit: "cameraTakes.readEdit",
   cameraTakesList: "cameraTakes.list",
+  cameraTakesListVault: "cameraTakes.listVault",
   cameraTakesDeliverEdit: "cameraTakes.deliverEdit",
 
   mcpAppsCallTool: "mcpApps.callTool",
@@ -2437,6 +2440,12 @@ const WsCameraTakesListRpc = Rpc.make(WS_METHODS.cameraTakesList, {
   error: Schema.Union([CameraTakeStorageError, EnvironmentAuthorizationError]),
 });
 
+const WsCameraTakesListVaultRpc = Rpc.make(WS_METHODS.cameraTakesListVault, {
+  payload: CameraTakeVaultListInput,
+  success: CameraTakeVaultListResult,
+  error: Schema.Union([CameraTakeStorageError, EnvironmentAuthorizationError]),
+});
+
 const WsCameraTakesRetranscribeRpc = Rpc.make(WS_METHODS.cameraTakesRetranscribe, {
   payload: CameraTakeReadEditInput,
   success: CameraTakeEdit,
@@ -3867,6 +3876,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsCameraTakesCreateUploadUrlRpc,
   WsCameraTakesReadEditRpc,
   WsCameraTakesListRpc,
+  WsCameraTakesListVaultRpc,
   WsCameraTakesRetranscribeRpc,
   WsCameraTakesDeliverEditRpc,
   WsMcpAppsCallToolRpc,

@@ -35,7 +35,9 @@ const layerServer = Layer.merge(
   ServerEnvironment.layerIdentity,
 );
 
+const decodeUploadState = Schema.decodeUnknownEffect(CameraTakeUploadState);
 const mediaRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-camera-takes-"));
+const vaultRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-camera-vault-"));
 
 const layerTest = CameraTakes.layer.pipe(
   Layer.provide(layerServer),
@@ -44,7 +46,10 @@ const layerTest = CameraTakes.layer.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-camera-takes-cfg-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
   Layer.provide(
-    Layer.succeed(HostProcess.Environment, { T3_CAMERA_MEDIA_DIR: mediaRoot } as NodeJS.ProcessEnv),
+    Layer.succeed(HostProcess.Environment, {
+      T3_CAMERA_MEDIA_DIR: mediaRoot,
+      T3_CAMERA_VAULT_DIR: vaultRoot,
+    } as NodeJS.ProcessEnv),
   ),
 );
 
@@ -563,4 +568,54 @@ describe("CameraTakes", () => {
     expect(CameraTakes.safePathSegment("con.mp4", "fallback")).toBe("fallback");
     expect(CameraTakes.safePathSegment("  ...  ", "fallback")).toBe("fallback");
   });
+
+  it.effect("stores vault uploads privately without entering the live camera pipeline", () =>
+    Effect.gen(function* () {
+      const cameraTakes = yield* CameraTakes.CameraTakes;
+      const minted = yield* cameraTakes.createUploadUrl(
+        input({
+          takeId: "vault-0001-abcd",
+          projectId: ProjectId.make("vault"),
+          projectTitle: "from-fold8",
+          fileName: "Captions_test.mp4",
+          mode: "vault",
+        }),
+      );
+      const token = tokenOf(minted.relativeUrl);
+      const created = yield* cameraTakes.handleTusRequest(tusCreate(token));
+      expect(created.status).toBe(201);
+      const patched = yield* cameraTakes.handleTusRequest(tusPatch(token, 0, bytes));
+      expect(patched.status).toBe(200);
+      const body = yield* decodeUploadState(yield* Effect.promise(() => patched.json()));
+      expect(body.complete).toBe(true);
+      expect(body.sha256).toBe(sha256);
+      expect(body.path).toBeDefined();
+      expect(NodePath.dirname(body.path!)).toBe(NodePath.join(vaultRoot, "from-fold8"));
+      expect(NodeFS.existsSync(`${body.path!}.t3take.json`)).toBe(false);
+
+      // Must stay out of the normal camera roll and auto-edit resume list.
+      expect(
+        (yield* cameraTakes.list({ limit: 50 })).some((t) => t.takeId === "vault-0001-abcd"),
+      ).toBe(false);
+      expect((yield* cameraTakes.received).some((t) => t.takeId === "vault-0001-abcd")).toBe(false);
+
+      // Must appear in listVault with a signed token that resolves strictly inside vaultRoot.
+      const vaultItems = yield* cameraTakes.listVault({ limit: 50 });
+      const item = vaultItems.find((entry) => entry.takeId === "vault-0001-abcd");
+      expect(item).toMatchObject({
+        fileName: "Captions_test.mp4",
+        folder: "from-fold8",
+        sizeBytes: bytes.byteLength,
+        sha256,
+      });
+      const streamToken = tokenOf(item!.streamRelativeUrl);
+      const resolved = yield* cameraTakes.resolveVaultStreamToken(streamToken);
+      expect(resolved).toMatchObject({
+        filePath: NodeFS.realpathSync(body.path!),
+        sizeBytes: bytes.byteLength,
+        contentType: "video/mp4",
+      });
+      expect(yield* cameraTakes.resolveVaultStreamToken(`${streamToken}x`)).toBeNull();
+    }).pipe(Effect.provide(layerTest)),
+  );
 });

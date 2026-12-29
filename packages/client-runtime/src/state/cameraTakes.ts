@@ -19,6 +19,11 @@ export function createCameraTakeEnvironmentAtoms<R, E>(
       tag: WS_METHODS.cameraTakesList,
       staleTimeMs: 5_000,
     }),
+    vault: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:camera-takes:list-vault",
+      tag: WS_METHODS.cameraTakesListVault,
+      staleTimeMs: 10_000,
+    }),
     createUploadUrl: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:camera-takes:create-upload-url",
       tag: WS_METHODS.cameraTakesCreateUploadUrl,

@@ -246,6 +246,17 @@ interface T3CameraModule {
   /** A cached poster frame as a file URI; null while the take is still recording. */
   takeThumbnail(takeId: string): Promise<string | null>;
   hashTake(takeId: string): Promise<string>;
+  /** Hashes a shared-storage file in place without copying it into app storage. */
+  hashFilePath?(localPath: string): Promise<{ sha256: string; sizeBytes: number; mtimeMs: number }>;
+  /** Streams a shared-storage file directly over tus 1.0 without copying it into app storage. */
+  uploadFilePath?(
+    takeId: string,
+    localPath: string,
+    tusUrl: string,
+    sizeBytes: number,
+  ): Promise<UploadState & { status?: number; unsettled?: boolean }>;
+  /** Reads Android battery percentage and charging state directly. */
+  getBatteryState?(): Promise<{ batteryPct: number; charging: boolean; plugged: boolean }>;
   /** tus to `tusUrl`; a computer from before tus gets the chunked PUT at `putUrl`. */
   uploadTake(
     takeId: string,

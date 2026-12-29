@@ -6,6 +6,7 @@ import { type ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   CAMERA_TAKE_TUS_ROUTE_PREFIX,
   CAMERA_TAKE_UPLOAD_MAX_CHUNK_BYTES,
+  CAMERA_TAKE_VAULT_STREAM_ROUTE_PREFIX,
   CAMERA_THREAD_PREFIX,
   isCameraThread,
   CAMERA_TAKE_UPLOAD_ROUTE_PREFIX,
@@ -17,6 +18,7 @@ import {
   CameraTakeId,
   CameraTakeRecord,
   CameraTakeStorageError,
+  CameraTakeUploadMode,
   cameraThreadId,
   DEFAULT_CAMERA_TAKES_SETTINGS,
   type CameraTakeCreateUploadUrlInput,
@@ -24,6 +26,8 @@ import {
   type CameraTakeListInput,
   type CameraTakeRun,
   type CameraTakeUploadState,
+  type CameraTakeVaultItem,
+  type CameraTakeVaultListInput,
 } from "@t3tools/contracts/cameraTakes";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -90,8 +94,10 @@ class IncomingFileStore extends FileStore {
 }
 
 const MEDIA_ROOT_ENV = "T3_CAMERA_MEDIA_DIR";
+const VAULT_ROOT_ENV = "T3_CAMERA_VAULT_DIR";
 const JOURNAL_FILE = "journal.jsonl";
 const INCOMING_DIR = ".incoming";
+const VAULT_EXTENSIONS = new Set([".mp4", ".mov", ".mkv", ".m4v", ".webm", ".3gp"]);
 
 const CameraTakeUploadClaims = Schema.Struct({
   version: Schema.Literal(1),
@@ -104,10 +110,39 @@ const CameraTakeUploadClaims = Schema.Struct({
   sha256: Schema.String,
   capturedAt: Schema.Number,
   capture: CameraTakeCapture,
+  mode: Schema.optional(CameraTakeUploadMode),
   ...CameraTakeGroupFields,
   expiresAt: Schema.Number,
 });
 export type CameraTakeUploadClaims = typeof CameraTakeUploadClaims.Type;
+
+const VAULT_STREAM_TTL_MS = 6 * 60 * 60_000;
+const VaultStreamClaims = Schema.Struct({
+  version: Schema.Literal(1),
+  kind: Schema.Literal("camera-take-vault-stream"),
+  takeId: CameraTakeId,
+  expiresAt: Schema.Number,
+});
+const vaultStreamClaimsJson = Schema.fromJsonString(VaultStreamClaims);
+const decodeVaultStreamClaimsJson = Schema.decodeUnknownOption(vaultStreamClaimsJson);
+const encodeVaultStreamClaimsJson = Schema.encodeSync(vaultStreamClaimsJson);
+
+function decodeVaultStreamClaims(encodedPayload: string) {
+  try {
+    return Option.getOrNull(decodeVaultStreamClaimsJson(base64UrlDecodeUtf8(encodedPayload)));
+  } catch {
+    return null;
+  }
+}
+
+function vaultMimeTypeOf(filePath: string): string {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".mov")) return "video/quicktime";
+  if (lower.endsWith(".webm")) return "video/webm";
+  if (lower.endsWith(".mkv")) return "video/x-matroska";
+  if (lower.endsWith(".3gp")) return "video/3gpp";
+  return "video/mp4";
+}
 
 const claimsJson = Schema.fromJsonString(CameraTakeUploadClaims);
 const decodeClaimsJson = Schema.decodeUnknownOption(claimsJson);
@@ -187,6 +222,14 @@ export class CameraTakes extends Context.Service<
     readonly list: (
       input: CameraTakeListInput,
     ) => Effect.Effect<ReadonlyArray<Omit<CameraTakeRun, "instagram">>, CameraTakeStorageError>;
+    readonly listVault: (
+      input: CameraTakeVaultListInput,
+    ) => Effect.Effect<ReadonlyArray<CameraTakeVaultItem>, CameraTakeStorageError>;
+    readonly resolveVaultStreamToken: (token: string) => Effect.Effect<{
+      readonly filePath: string;
+      readonly sizeBytes: number;
+      readonly contentType: string;
+    } | null>;
     /** Where the worker stands with the steps of a take. What an agent exports does not count. */
     readonly progress: (take: CameraTakeRecord) => Effect.Effect<"working" | "done" | "failed">;
     /** Hands a take back to the worker when only its transcript is made. */
@@ -228,6 +271,7 @@ const make = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   const home = yield* HostProcess.HomeDirectory;
   const mediaRoot = env[MEDIA_ROOT_ENV]?.trim() || path.join(home, "Videos", "T3 Camera");
+  const vaultRoot = env[VAULT_ROOT_ENV]?.trim() || path.join(home, "private-content", "captions");
   const journalPath = path.join(mediaRoot, JOURNAL_FILE);
   const incomingDir = path.join(mediaRoot, INCOMING_DIR);
   // One phone uploads one chunk at a time; a single lock keeps append, verify and publish atomic.
@@ -288,8 +332,13 @@ const make = Effect.gen(function* () {
       Effect.map((hash) => hash.digest("hex")),
     );
 
-  const uniqueFinalPath = Effect.fnUntraced(function* (directory: string, fileName: string) {
-    const extension = ".mp4";
+  const uniqueFinalPath = Effect.fnUntraced(function* (
+    directory: string,
+    fileName: string,
+    preserveExtension = false,
+  ) {
+    const rawExt = path.extname(fileName).toLowerCase();
+    const extension = preserveExtension && VAULT_EXTENSIONS.has(rawExt) ? rawExt : ".mp4";
     const stem = path.basename(fileName, path.extname(fileName)) || "take";
     for (let attempt = 0; attempt < 1000; attempt++) {
       const candidate = path.join(
@@ -321,29 +370,43 @@ const make = Effect.gen(function* () {
         state: { receivedBytes: 0, complete: false },
       } satisfies CameraTakeAppendResult;
     }
-    const directory = path.join(
-      mediaRoot,
-      safePathSegment(claims.projectTitle, "Camera"),
-      localDateFolder(claims.capturedAt),
-    );
+    const isVault = claims.mode === "vault";
+    const rootDir = isVault ? vaultRoot : mediaRoot;
+    const directory = isVault
+      ? path.join(vaultRoot, safePathSegment(claims.projectTitle, "from-fold8"))
+      : path.join(
+          mediaRoot,
+          safePathSegment(claims.projectTitle, "Camera"),
+          localDateFolder(claims.capturedAt),
+        );
     yield* fileSystem.makeDirectory(directory, { recursive: true });
+    if (isVault) {
+      yield* fileSystem.chmod(vaultRoot, 0o700).pipe(Effect.ignore);
+      yield* fileSystem.chmod(directory, 0o700).pipe(Effect.ignore);
+    }
     const finalPath = yield* uniqueFinalPath(
       directory,
       safePathSegment(claims.fileName, `${claims.takeId}.mp4`),
+      isVault,
     );
-    const relative = path.relative(mediaRoot, finalPath);
+    const relative = path.relative(rootDir, finalPath);
     if (relative.startsWith("..") || path.isAbsolute(relative)) {
       return yield* Effect.die(new Error("Camera take path escaped the media folder."));
     }
     yield* fileSystem.rename(part, finalPath);
-    const steps = yield* settings.getSettings.pipe(
-      Effect.map((current) => current.cameraTakes),
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not read the camera steps. This take gets the usual ones.", {
-          cause,
-        }).pipe(Effect.as(undefined)),
-      ),
-    );
+    if (isVault) {
+      yield* fileSystem.chmod(finalPath, 0o600).pipe(Effect.ignore);
+    }
+    const steps = isVault
+      ? undefined
+      : yield* settings.getSettings.pipe(
+          Effect.map((current) => current.cameraTakes),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read the camera steps. This take gets the usual ones.", {
+              cause,
+            }).pipe(Effect.as(undefined)),
+          ),
+        );
     const record: CameraTakeRecord = {
       takeId: claims.takeId,
       projectId: claims.projectId,
@@ -355,6 +418,7 @@ const make = Effect.gen(function* () {
       capturedAt: claims.capturedAt,
       receivedAt: yield* Clock.currentTimeMillis,
       capture: claims.capture,
+      ...(isVault ? { mode: "vault" as const } : {}),
       groupId: claims.groupId,
       clipIndex: claims.clipIndex,
       clipCount: claims.clipCount,
@@ -362,9 +426,13 @@ const make = Effect.gen(function* () {
       environmentId,
     };
     const line = encodeRecordJson(record);
-    yield* fileSystem.writeFileString(`${finalPath}.t3take.json`, `${line}\n`);
+    if (!isVault) {
+      yield* fileSystem.writeFileString(`${finalPath}.t3take.json`, `${line}\n`);
+    }
     yield* appendJournal(line);
-    yield* Queue.offer(uploads, record);
+    if (!isVault) {
+      yield* Queue.offer(uploads, record);
+    }
     return {
       ok: true,
       state: {
@@ -392,6 +460,7 @@ const make = Effect.gen(function* () {
       sha256: input.sha256,
       capturedAt: input.capturedAt,
       capture: input.capture,
+      ...(input.mode === "vault" ? { mode: "vault" as const } : {}),
       groupId: input.groupId,
       clipIndex: input.clipIndex,
       clipCount: input.clipCount,
@@ -743,7 +812,9 @@ const make = Effect.gen(function* () {
     loggedStorageError,
   );
   const received = newestFirst.pipe(
-    Effect.map((records) => records.filter((record) => record.environmentId === environmentId)),
+    Effect.map((records) =>
+      records.filter((record) => record.environmentId === environmentId && record.mode !== "vault"),
+    ),
     Effect.withSpan("CameraTakes.received"),
   );
 
@@ -802,8 +873,10 @@ const make = Effect.gen(function* () {
 
   const list = Effect.fn("CameraTakes.list")(function* ({ limit, takeId }: CameraTakeListInput) {
     // Another server of this computer follows its own takes, in conversations that are only there.
+    // Vault archives stay out of the live camera-takes edit pipeline.
     const own = (yield* newestFirst).filter(
       (record) =>
+        record.mode !== "vault" &&
         (record.environmentId ?? environmentId) === environmentId &&
         (takeId === undefined || record.takeId === takeId),
     );
@@ -833,6 +906,73 @@ const make = Effect.gen(function* () {
       }, loggedStorageError),
       { concurrency: 8 },
     );
+  });
+
+  const listVault = Effect.fn("CameraTakes.listVault")(function* ({
+    limit,
+  }: CameraTakeVaultListInput) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const expiresAt = nowMs + VAULT_STREAM_TTL_MS;
+    const own = (yield* newestFirst).filter(
+      (record) =>
+        record.mode === "vault" && (record.environmentId ?? environmentId) === environmentId,
+    );
+    const items: CameraTakeVaultItem[] = [];
+    for (const record of own) {
+      if (items.length >= limit) break;
+      if (!(yield* isStored(record))) continue;
+      const encodedPayload = base64UrlEncode(
+        encodeVaultStreamClaimsJson({
+          version: 1,
+          kind: "camera-take-vault-stream",
+          takeId: record.takeId,
+          expiresAt,
+        }),
+      );
+      const signature = yield* signer
+        .sign(encodedPayload)
+        .pipe(Effect.mapError((cause) => new CameraTakeStorageError({ operation: "sign", cause })));
+      items.push({
+        takeId: record.takeId,
+        fileName: record.fileName,
+        folder: record.projectTitle,
+        sizeBytes: record.sizeBytes,
+        sha256: record.sha256,
+        capturedAt: record.capturedAt,
+        receivedAt: record.receivedAt,
+        durationMs: record.capture.durationMs,
+        streamRelativeUrl: `${CAMERA_TAKE_VAULT_STREAM_ROUTE_PREFIX}/${encodedPayload}.${signature}`,
+      });
+    }
+    return items;
+  }, loggedStorageError);
+
+  const resolveVaultStreamToken = Effect.fn("CameraTakes.resolveVaultStreamToken")(function* (
+    token: string,
+  ) {
+    const [encodedPayload, signature, unexpected] = token.split(".");
+    if (!encodedPayload || !signature || unexpected) return null;
+    const verified = yield* signer
+      .verify(encodedPayload, signature)
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!verified) return null;
+    const claims = decodeVaultStreamClaims(encodedPayload);
+    if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
+    const record = yield* recordFor(claims.takeId).pipe(Effect.orElseSucceed(() => undefined));
+    if (!record || record.mode !== "vault") return null;
+    if (!(yield* fileSystem.exists(record.path).pipe(Effect.orElseSucceed(() => false)))) {
+      return null;
+    }
+    const root = yield* fileSystem.realPath(vaultRoot).pipe(Effect.orElseSucceed(() => null));
+    const resolved = yield* fileSystem.realPath(record.path).pipe(Effect.orElseSucceed(() => null));
+    if (!root || !resolved || !isInsideDirectory(root, resolved)) return null;
+    const stat = yield* fileSystem.stat(resolved).pipe(Effect.orElseSucceed(() => null));
+    if (!stat) return null;
+    return {
+      filePath: resolved,
+      sizeBytes: Number(stat.size),
+      contentType: vaultMimeTypeOf(resolved),
+    };
   });
 
   const editedFile = Effect.fn("CameraTakes.editedFile")(function* (takeId: TakeId) {
@@ -920,6 +1060,8 @@ const make = Effect.gen(function* () {
     findTake,
     received,
     list,
+    listVault,
+    resolveVaultStreamToken,
     progress,
     requeue,
     createUploadUrl,

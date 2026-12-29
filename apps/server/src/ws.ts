@@ -5138,6 +5138,7 @@ const layerWsRpc = (
           [WS_METHODS.cameraTakesCreateUploadUrl]: (input) => cameraTakes.createUploadUrl(input),
           [WS_METHODS.cameraTakesReadEdit]: (input) => cameraThreads.read(input.takeId),
           [WS_METHODS.cameraTakesList]: (input) => cameraThreads.list(input),
+          [WS_METHODS.cameraTakesListVault]: (input) => cameraTakes.listVault(input),
           [WS_METHODS.cameraTakesRetranscribe]: (input) => cameraThreads.retranscribe(input.takeId),
           [WS_METHODS.cameraTakesDeliverEdit]: Effect.fn("CameraTakes.deliverEdit")(
             function* (input) {

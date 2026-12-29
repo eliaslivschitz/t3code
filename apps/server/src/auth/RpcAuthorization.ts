@@ -260,6 +260,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.cameraTakesCreateUploadUrl]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesReadEdit]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesList]: AuthOrchestrationReadScope,
+  [WS_METHODS.cameraTakesListVault]: AuthOrchestrationReadScope,
   [WS_METHODS.cameraTakesRetranscribe]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesDeliverEdit]: AuthOrchestrationOperateScope,
   [WS_METHODS.attachmentsDelete]: AuthOrchestrationOperateScope,

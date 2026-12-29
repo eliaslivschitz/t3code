@@ -284,6 +284,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.cameraTakesCreateUploadUrl]: "workspace",
   [WS_METHODS.cameraTakesReadEdit]: "workspace",
   [WS_METHODS.cameraTakesList]: "workspace",
+  [WS_METHODS.cameraTakesListVault]: "workspace",
   [WS_METHODS.cameraTakesRetranscribe]: "workspace",
   [WS_METHODS.cameraTakesDeliverEdit]: "workspace",
   [WS_METHODS.providerUploadFeedback]: "provider",

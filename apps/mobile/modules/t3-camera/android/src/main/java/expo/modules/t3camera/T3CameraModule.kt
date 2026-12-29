@@ -9,9 +9,14 @@ import android.net.Uri
 import android.hardware.camera2.CameraMetadata
 import android.os.Build
 import android.os.Environment
+import android.os.BatteryManager
+import android.content.Context
 import androidx.core.content.FileProvider
 import expo.modules.kotlin.functions.Coroutine
 import java.io.File
+import java.io.FileInputStream
+import java.net.URL
+import java.security.MessageDigest
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +39,20 @@ class T3CameraModule : Module() {
     "incandescent" to CameraMetadata.CONTROL_AWB_MODE_INCANDESCENT,
     "fluorescent" to CameraMetadata.CONTROL_AWB_MODE_FLUORESCENT,
   )
+
+  private fun requireSharedMediaFile(rawPath: String): File {
+    val file = File(rawPath).canonicalFile
+    val allowedRoots = listOf("/sdcard", "/storage/emulated/0", "/storage/self/primary")
+      .map { runCatching { File(it).canonicalPath }.getOrDefault(it) }
+    val path = file.path
+    check(allowedRoots.any { path == it || path.startsWith("$it/") }) {
+      "Refusing to read outside shared storage."
+    }
+    check(file.exists() && file.isFile && file.canRead() && file.length() > 0L) {
+      "File does not exist or is unreadable: $rawPath"
+    }
+    return file
+  }
 
   private fun engine(): CameraEngine {
     check(SUPPORTED) { "T3 Camera runs on the Galaxy Z Fold 8 only." }
@@ -202,6 +221,66 @@ class T3CameraModule : Module() {
 
     AsyncFunction("hashTake").Coroutine { takeId: String ->
       withContext(Dispatchers.IO) { engine().store.sha256(takeId) }
+    }
+
+    AsyncFunction("hashFilePath").Coroutine { localPath: String ->
+      withContext(Dispatchers.IO) {
+        val file = requireSharedMediaFile(localPath)
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+          val buffer = ByteArray(1 shl 20)
+          while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            digest.update(buffer, 0, read)
+          }
+        }
+        mapOf(
+          "sha256" to digest.digest().joinToString("") { "%02x".format(it) },
+          "sizeBytes" to file.length().toDouble(),
+          "mtimeMs" to file.lastModified().toDouble(),
+        )
+      }
+    }
+
+    AsyncFunction("uploadFilePath").Coroutine { takeId: String, localPath: String, tusUrl: String, sizeBytes: Double ->
+      withContext(Dispatchers.IO) {
+        val file = requireSharedMediaFile(localPath)
+        val expectedSize = sizeBytes.toLong()
+        check(file.length() == expectedSize) { "The video changed on the phone. Hash it again." }
+        val outcome = FileInputStream(file).use { input ->
+          TusTakeUpload.send(URL(tusUrl), expectedSize, input) { offset ->
+            sendEvent(
+              "onUploadProgress",
+              mapOf("takeId" to takeId, "sentBytes" to offset.toDouble(), "totalBytes" to expectedSize.toDouble()),
+            )
+          }
+        }
+        when (outcome) {
+          is TusOutcome.Settled -> jsonToMap(outcome.state)
+          TusOutcome.Unsettled -> mapOf("complete" to false, "receivedBytes" to 0.0, "unsettled" to true)
+          TusOutcome.NotTus -> mapOf("complete" to false, "receivedBytes" to 0.0, "remint" to true, "error" to "Server does not accept tus upload.")
+          is TusOutcome.Refused -> mapOf(
+            "complete" to false,
+            "receivedBytes" to 0.0,
+            "status" to outcome.status,
+            "remint" to (outcome.status == 404 || outcome.status == 422),
+            "error" to outcome.reason,
+          )
+        }
+      }
+    }
+
+    AsyncFunction("getBatteryState") {
+      val ctx = requireNotNull(appContext.reactContext)
+      val intent = ctx.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+      val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+      val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+      val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+      val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+      val pct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
+      val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL || plugged > 0
+      mapOf("batteryPct" to pct, "charging" to charging, "plugged" to (plugged > 0))
     }
 
     AsyncFunction("uploadTake").Coroutine { takeId: String, tusUrl: String, putUrl: String, sizeBytes: Double ->

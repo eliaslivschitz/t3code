@@ -320,11 +320,13 @@ export const make = Effect.gen(function* () {
     resume: Effect.gen(function* () {
       const since = (yield* Clock.currentTimeMillis) - RESUME_WINDOW_MS;
       const waiting = yield* Effect.filter(yield* takes.received, (take) =>
-        take.receivedAt >= since
-          ? Effect.succeed(true)
-          : Effect.forEach(messagesFor(take), ({ step }) => nextCommand(take.takeId, step)).pipe(
-              Effect.map((next) => next.some((commandId) => commandId !== null)),
-            ),
+        take.mode === "vault"
+          ? Effect.succeed(false)
+          : take.receivedAt >= since
+            ? Effect.succeed(true)
+            : Effect.forEach(messagesFor(take), ({ step }) => nextCommand(take.takeId, step)).pipe(
+                Effect.map((next) => next.some((commandId) => commandId !== null)),
+              ),
       );
       yield* Effect.forEach(
         waiting,
