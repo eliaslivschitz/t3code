@@ -196,6 +196,7 @@ vi.mock("../state/server", async () => {
 });
 vi.mock("../state/session", () => ({
   readEnvironmentScope: () => true,
+  useEnvironmentScopeDenied: () => false,
   usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: "https://example.com" } }),
 }));
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
