@@ -27,7 +27,13 @@ import * as ConnectionStorage from "../../connection/storage";
 import { MobileSecureStorage } from "../../persistence/mobile-secure-storage";
 import { assistantInbox } from "@t3tools/shared/assistantInbox";
 import { liteEnvironmentId, liteThreadId, previousLiteThreadId } from "./lite";
-import { decodeLiteRequest } from "./litePair";
+import {
+  createLiteVoiceSync,
+  sharedVoiceSettings,
+  applyVoiceSettings,
+  liteVoiceRequest,
+  decodeLiteRequest,
+} from "./litePair";
 import { ensureLiteSession, registerLitePairingLink } from "./litePairClient";
 import { issueLiteGrant } from "./litePairHost";
 
@@ -201,6 +207,89 @@ function launch(storage: Map<string, string>, fetch: typeof globalThis.fetch, li
 }
 
 describe("the Lite session handoff", () => {
+  it("ignores late replies on a newer Lite choice or a different session", async () => {
+    const prefs = {
+      voice: "marin",
+      language: "",
+      captions: true,
+      patience: "balanced" as const,
+      interruptible: true,
+      instructions: "",
+      proactiveVideo: false,
+    };
+    const book = { selectProvider: vi.fn(), savePreferences: vi.fn(), preferences: () => prefs };
+    const delayed = Promise.withResolvers<string>();
+    const requested = Promise.withResolvers<void>();
+    const sync = createLiteVoiceSync(async (raw) => {
+      const request = decodeLiteRequest(raw);
+      if (request.operation !== "assistant-preferences-v1") throw new Error("unexpected handoff");
+      if (request.select) return JSON.stringify(sharedVoiceSettings(request.select, prefs));
+      requested.resolve();
+      return delayed.promise;
+    });
+    let current = true;
+    const active = () => current;
+    const read = sync("first", active, book);
+    await requested.promise;
+    const write = sync("first", active, book, "openai");
+    delayed.resolve(JSON.stringify(sharedVoiceSettings("gemini", prefs)));
+    await Promise.all([read, write]);
+    expect(book.selectProvider.mock.calls).toEqual([["openai"]]);
+    const stale = sync("first", active, book);
+    current = false;
+    await stale;
+    expect(book.savePreferences).toHaveBeenCalledOnce();
+  });
+
+  it("shares personal voice choices in either direction without exporting private settings", () => {
+    const request = decodeLiteRequest(liteVoiceRequest("openai"));
+    expect(request).toEqual({
+      ...assistantInbox,
+      operation: "assistant-preferences-v1",
+      select: "openai",
+    });
+    expect(decodeLiteRequest(liteVoiceRequest())).not.toHaveProperty("select");
+    for (const key of ["environmentId", "projectId", "threadId", "select"]) {
+      expect(() => decodeLiteRequest(JSON.stringify({ ...request, [key]: "other" }))).toThrow();
+    }
+    const prefs = {
+      voice: "marin",
+      language: "he",
+      captions: false,
+      patience: "patient" as const,
+      interruptible: false,
+      instructions: "private",
+      proactiveVideo: true,
+    };
+    const reply = sharedVoiceSettings("openai", prefs);
+    expect(reply).not.toHaveProperty("instructions");
+    expect(reply).not.toHaveProperty("proactiveVideo");
+    const book = {
+      selectProvider: vi.fn(),
+      savePreferences: vi.fn(),
+      preferences: () => ({
+        ...prefs,
+        instructions: "local",
+        proactiveVideo: false,
+        voice: "cedar",
+        captions: true,
+      }),
+    };
+    expect(() =>
+      applyVoiceSettings(book, JSON.stringify({ ...reply, threadId: previousLiteThreadId })),
+    ).toThrow();
+    expect(book.selectProvider).not.toHaveBeenCalled();
+    applyVoiceSettings(
+      book,
+      JSON.stringify({ ...reply, instructions: "other", proactiveVideo: true }),
+    );
+    expect(book.selectProvider).toHaveBeenCalledWith("openai");
+    expect(book.savePreferences).toHaveBeenCalledWith(
+      { ...prefs, instructions: "local", proactiveVideo: false },
+      "openai",
+    );
+  });
+
   it("opens the same personal inbox as Plus and keeps the old conversation distinct", () => {
     expect(liteEnvironmentId).toBe(assistantInbox.environmentId);
     expect(liteThreadId).toBe(assistantInbox.threadId);

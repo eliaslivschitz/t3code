@@ -1,4 +1,5 @@
 import {
+  assistantCallOptions,
   isLiveKeyFailure,
   liveCaptionPlaceholder,
   liveCaptionStatus,
@@ -28,6 +29,7 @@ import {
   type Ref,
 } from "react";
 import {
+  Alert,
   AppState,
   Keyboard,
   Linking,
@@ -58,9 +60,9 @@ import {
   type GeminiLiveSnapshot,
   type LiveCallOwner,
 } from "./geminiLiveMobileSession";
-import { mobileLiveNotebook } from "./geminiLiveNotebook";
-import { mobileAssistantPipelines } from "./assistantPipeline";
-import { LiveCallOrb, useLiveCallErrorText } from "./LiveCallPill";
+import { liteAssistantBook, mobileLiveNotebook } from "./geminiLiveNotebook";
+import { mobileAssistantPipelines, openMobileAssistantInput } from "./assistantPipeline";
+import { AssistantWave, LiveCallOrb, useLiveCallErrorText } from "./LiveCallPill";
 import { isLiveDuplexAudioAvailable } from "./liveDuplexAudio";
 import {
   PopupChoiceRow,
@@ -347,6 +349,7 @@ function GeminiLiveButtonPopup(props: {
 /** Phone button beside the dictation mic: start, cancel while connecting, or hang up. */
 export function GeminiLiveComposerControl(props: {
   readonly floating?: boolean;
+  readonly onPersonalProvider?: ((provider: LiveProvider) => void) | undefined;
   readonly call: GeminiLiveCall;
   readonly owner: LiveCallOwner;
   /** Read when a call starts, so it stays with this thread after the composer moves on. */
@@ -362,7 +365,7 @@ export function GeminiLiveComposerControl(props: {
     environmentSession.preparedConnectionValueAtom(props.owner.environmentId),
   );
   const { session, snapshot, flipCamera } = props.call;
-  const book = mobileLiveNotebook();
+  const book = props.onPersonalProvider ? liteAssistantBook : mobileLiveNotebook();
   const selectedProvider = useSyncExternalStore(book.subscribeCalls, book.provider);
   const idle = snapshot.phase === "idle";
   const provider = idle ? selectedProvider : (snapshot.call?.provider ?? "gemini");
@@ -371,13 +374,40 @@ export function GeminiLiveComposerControl(props: {
   const name = liveProviderNames[provider];
   const available = Option.isSome(prepared) && isLiveDuplexAudioAvailable();
   function start(options: LiveCallOptions) {
+    let selected: LiveCallOptions & { provider: LiveProvider } = {
+      provider,
+      preferences: book.preferences(provider),
+    };
+    if (props.onPersonalProvider) {
+      try {
+        // Keep Lite's thread tools and prompt when selecting the local assistant input.
+        selected = assistantCallOptions(
+          { assistantScreen: "T3 Lite" },
+          book,
+          mobileAssistantPipelines,
+          openMobileAssistantInput,
+        );
+      } catch {
+        Alert.alert(
+          gt`Assistant pipeline`,
+          gt`Check the selected assistant pipeline before calling.`,
+        );
+        return;
+      }
+    }
+    const callName = liveProviderNames[selected.provider];
     void session.start(
       props.owner,
-      { ...options, provider, preferences: book.preferences(provider), onRecord: book.saveCall },
-      { title: gt`${{ name }} call`, text: props.owner.title, hangUp: gt`Hang up` },
+      {
+        ...selected,
+        ...options,
+        assistantScreen: options.assistantScreen,
+        onRecord: book.saveCall,
+      },
+      { title: gt`${{ name: callName }} call`, text: props.owner.title, hangUp: gt`Hang up` },
     );
   }
-  if (idle && !available) return null;
+  if (snapshot.presentation !== "chat" || (idle && !available)) return null;
   const openPopup = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
     phoneButtonRef.current?.measureInWindow((x, y, width, height) => {
@@ -421,6 +451,8 @@ export function GeminiLiveComposerControl(props: {
       >
         {snapshot.phase === "active" && snapshot.call ? (
           <LiveCallOrb phase={snapshot.phase} levels={snapshot.call.levels} />
+        ) : props.floating ? (
+          <AssistantWave size={25} />
         ) : undefined}
       </LiveIconButton>
       {popupAnchor ? (
@@ -431,7 +463,10 @@ export function GeminiLiveComposerControl(props: {
           camera={camera}
           screen={screen}
           session={session}
-          onSelectProvider={book.selectProvider}
+          onSelectProvider={(next) => {
+            book.selectProvider(next);
+            props.onPersonalProvider?.(next);
+          }}
           onFlipCamera={flipCamera}
           onClose={() => setPopupAnchor(null)}
         />
@@ -587,7 +622,9 @@ export function GeminiLiveCallPanel(props: {
     );
   const camera = snapshot.visual === "camera";
   const captions = snapshot.phase === "idle" ? null : call.captions;
-  if (!errorRow && !captions && !camera) return null;
+  const assistant = call.owner.assistant && snapshot.phase !== "idle";
+  if (assistant && snapshot.presentation !== "chat") return null;
+  if (!assistant && !errorRow && !captions && !camera) return null;
   return (
     <View className="flex-row">
       <View className="min-w-0 flex-1">
@@ -596,6 +633,20 @@ export function GeminiLiveCallPanel(props: {
             <LiveCaptionsRow captions={captions} provider={liveProviderNames[call.provider]} />
           ))}
       </View>
+      {assistant ? (
+        <>
+          <LiveIconButton
+            icon={snapshot.muted ? "mic.slash" : "mic"}
+            accessibilityLabel={snapshot.muted ? gt`Unmute microphone` : gt`Mute microphone`}
+            onPress={session.toggleMute}
+          />
+          <LiveIconButton
+            icon="arrow.up.left.and.arrow.down.right"
+            accessibilityLabel={gt`Expand call`}
+            onPress={() => session.present("full")}
+          />
+        </>
+      ) : null}
       {camera ? (
         <View className="py-2 pr-3">
           <GeminiLiveCameraPreview session={session} facing={facing} onFlip={flipCamera} />

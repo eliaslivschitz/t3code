@@ -1,12 +1,14 @@
 import {
   liveCallFailureText,
+  liveCaptionStatus,
+  liveCaptionStatusText,
   liveProviderNames,
   type LiveLevels,
-  type LiveCaptionsStore,
 } from "@t3tools/client-runtime/voice-input";
+import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { useGT, useMessages } from "gt-react-native";
-import { useState, useSyncExternalStore } from "react";
-import { Platform, Pressable, useWindowDimensions, View } from "react-native";
+import { useSyncExternalStore } from "react";
+import { Modal, ScrollView, Platform, Pressable, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -18,6 +20,7 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { cn } from "../../lib/cn";
 import {
   liveCallSession,
+  type GeminiLiveSnapshot,
   type GeminiLiveError,
   type GeminiLivePhase,
   type LiveCall,
@@ -27,31 +30,53 @@ const MAX_WIDTH = 280;
 const IOS_BOTTOM_CHROME_CLEARANCE = 64;
 const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 
-/** The face of a call: a spinner until its line is up, then a shape that swells with each voice. */
+export function AssistantWave({
+  size,
+  user = 0,
+  model = 0,
+}: {
+  readonly size: number;
+  readonly user?: number;
+  readonly model?: number;
+}) {
+  const reduced = useReducedMotion();
+  const level = reduced ? 0 : Math.max(user, model);
+  return (
+    <View
+      className="flex-row items-center justify-center"
+      style={{ width: size, height: size, gap: size * 0.08 }}
+    >
+      {[0.28, 0.57, 0.94, 0.7, 0.38].map((height, index) => (
+        <Animated.View
+          key={height}
+          className="rounded-full bg-primary-foreground"
+          style={{
+            width: size * 0.12,
+            height: size,
+            transform: [
+              { scaleY: height + level * (index % 2 === 0 ? 1 - height : -height * 0.55) },
+            ],
+            transitionProperty: "transform",
+            transitionDuration: reduced ? 0 : 110,
+          }}
+        />
+      ))}
+    </View>
+  );
+}
+
 export function LiveCallOrb(props: {
   readonly phase: GeminiLivePhase;
   readonly levels: LiveLevels;
 }) {
   const { levels } = props;
   const { user, model } = useSyncExternalStore(levels.subscribe, levels.get);
-  const reducedMotion = useReducedMotion();
   if (props.phase === "connecting")
     return <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />;
-  const speaking = user > model ? "#387deb" : model > 0 ? "#a260e2" : null;
   return (
-    <Animated.View
-      className="size-4 bg-icon"
-      style={{
-        borderTopLeftRadius: 7,
-        borderTopRightRadius: 10,
-        borderBottomRightRadius: 7,
-        borderBottomLeftRadius: 9,
-        ...(speaking && { backgroundColor: speaking }),
-        transform: [{ scale: 1 + 0.45 * Math.max(user, model) }],
-        transitionProperty: "transform",
-        transitionDuration: reducedMotion ? 0 : 120,
-      }}
-    />
+    <View className="size-7 items-center justify-center rounded-full bg-primary">
+      <AssistantWave size={17} user={user} model={model} />
+    </View>
   );
 }
 
@@ -94,7 +119,7 @@ function PillButton(props: {
     <Pressable
       accessibilityLabel={props.label}
       accessibilityRole="button"
-      className="size-[30px] shrink-0 items-center justify-center active:opacity-70"
+      className="size-10 shrink-0 items-center justify-center active:opacity-70"
       hitSlop={{ top: 6, bottom: 6 }}
       onPress={props.onPress}
     >
@@ -108,24 +133,111 @@ function PillButton(props: {
   );
 }
 
-function AssistantCaptions({ store }: { readonly store: LiveCaptionsStore }) {
-  const { text } = useSyncExternalStore(store.subscribe, store.get);
-  if (!text) return null;
+function AssistantActivity({
+  call,
+  phase,
+  muted,
+}: Pick<GeminiLiveSnapshot, "phase" | "muted"> & { readonly call: LiveCall }) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const captions = useSyncExternalStore(call.activity.subscribe, call.activity.get);
+  const { user, model } = useSyncExternalStore(call.levels.subscribe, call.levels.get);
+  const { height } = useWindowDimensions();
+  const compact = height < 600;
+  const direction = textDirection(captions.text);
+  const state = liveCaptionStatus(captions);
+  const detail = liveCaptionStatusText(state, resolve);
+  const status =
+    captions.held || state?.kind === "reconnecting"
+      ? detail
+      : phase === "connecting"
+        ? gt`Connecting...`
+        : model > 0
+          ? gt`Speaking`
+          : muted
+            ? gt`Microphone muted`
+            : user > 0.15
+              ? gt`Listening`
+              : state?.kind === "working" || captions.speaker === "user"
+                ? gt`Thinking`
+                : gt`Listening`;
   return (
-    <Text
-      numberOfLines={3}
-      className="text-sm text-foreground"
-      style={{ writingDirection: "auto" }}
+    <View className="w-full max-w-md items-center gap-4 px-5">
+      {compact ? (
+        <View className="size-16 items-center justify-center rounded-full bg-primary">
+          <AssistantWave size={42} user={user} model={model} />
+        </View>
+      ) : (
+        <View className="size-48 items-center justify-center rounded-full bg-primary/10">
+          <View className="size-40 items-center justify-center rounded-full bg-primary/20">
+            <View
+              className="size-32 items-center justify-center rounded-full bg-primary"
+              style={model > 0 ? { backgroundColor: "#7741cb" } : undefined}
+            >
+              <AssistantWave size={78} user={user} model={model} />
+            </View>
+          </View>
+        </View>
+      )}
+      <Text className="text-center text-2xl font-semibold text-foreground">{status}</Text>
+      {detail && detail !== status ? (
+        <Text className="text-center text-sm text-foreground-muted">{detail}</Text>
+      ) : null}
+      {captions.text ? (
+        <View className="w-full gap-1 rounded-3xl bg-card p-5">
+          <Text className="text-xs font-medium text-foreground-muted">
+            {captions.speaker === "user" ? gt`You` : liveProviderNames[call.provider]}
+          </Text>
+          <Text
+            className="text-lg text-foreground"
+            style={{ direction, writingDirection: direction ?? "auto" }}
+          >
+            {withTextDirectionMark(captions.text)}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function CallButton(props: {
+  readonly label: string;
+  readonly icon: AppSymbolName;
+  readonly onPress: () => void;
+  readonly end?: boolean;
+  readonly caption?: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      onPress={props.onPress}
+      className="items-center gap-1 active:opacity-70"
     >
-      {text}
-    </Text>
+      <View
+        className={cn(
+          "size-14 items-center justify-center rounded-full",
+          props.end ? "bg-danger" : "bg-subtle-strong",
+        )}
+      >
+        <SymbolView
+          name={props.icon}
+          size={24}
+          tintColorClassName={props.end ? "accent-danger-foreground" : "accent-icon"}
+          type="monochrome"
+        />
+      </View>
+      {props.caption ? (
+        <Text className="text-center text-xs text-foreground">{props.caption}</Text>
+      ) : null}
+    </Pressable>
   );
 }
 
 /** While the composer a call began in is off screen: the call, the way back to it, and hang up. */
 export function LiveCallPill() {
   const session = liveCallSession();
-  const { phase, visual, error, call } = useSyncExternalStore(
+  const { phase, visual, error, call, presentation, muted } = useSyncExternalStore(
     session.subscribe,
     session.getSnapshot,
   );
@@ -134,10 +246,82 @@ export function LiveCallPill() {
   const { fabClearance } = useAndroidControlSizing();
   const gt = useGT();
   const errorText = useLiveCallErrorText();
-  const [expanded, setExpanded] = useState(false);
   if (!call) return null;
   const provider = liveProviderNames[call.provider];
   const failed = phase === "idle" && error !== null;
+  const showChat = () => session.present("chat");
+  if (presentation === "full") {
+    const minimize = () => session.present("bubble");
+    return (
+      <Modal animationType="fade" onRequestClose={minimize} statusBarTranslucent>
+        <View
+          className="flex-1 bg-screen"
+          style={{
+            paddingTop: insets.top + 8,
+            paddingBottom: Math.max(16, insets.bottom),
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+          }}
+        >
+          <View className="flex-row items-center gap-3 px-4">
+            <CallButton label={gt`Minimize call`} icon="chevron.down" onPress={minimize} />
+            <View className="flex-1 items-center">
+              <Text className="text-base font-semibold text-foreground" numberOfLines={1}>
+                {call.owner.title}
+              </Text>
+              <Text className="text-sm text-foreground-muted" numberOfLines={1}>
+                {provider}
+              </Text>
+            </View>
+            <CallButton
+              label={gt`Open thread`}
+              icon="bubble.left.and.bubble.right"
+              onPress={showChat}
+            />
+          </View>
+          <ScrollView
+            contentContainerStyle={{
+              flexGrow: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              paddingVertical: 18,
+            }}
+          >
+            <AssistantActivity call={call} phase={phase} muted={muted} />
+            {error && (
+              <Text accessibilityRole="alert" className="p-3 text-danger-foreground">
+                {errorText(error, call)}
+              </Text>
+            )}
+          </ScrollView>
+          <View className="flex-row flex-wrap items-center justify-center gap-4">
+            <CallButton
+              label={muted ? gt`Unmute microphone` : gt`Mute microphone`}
+              icon={muted ? "mic.slash" : "mic"}
+              caption={muted ? gt`Unmute` : gt`Mute`}
+              onPress={session.toggleMute}
+            />
+            <CallButton
+              caption={gt`End`}
+              label={gt`End call`}
+              icon="phone.down.fill"
+              end
+              onPress={session.hangUp}
+            />
+            <CallButton
+              label={visual === "screen" ? gt`Stop sharing screen` : gt`Share T3 screen`}
+              caption={visual === "screen" ? gt`Stop sharing` : gt`Share screen`}
+              icon={visual === "screen" ? "eye" : "iphone"}
+              onPress={() => {
+                session.toggleScreenShare();
+                if (visual !== "screen") minimize();
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
+    );
+  }
   return (
     <View pointerEvents="box-none" className="absolute inset-0">
       <Animated.View
@@ -154,12 +338,11 @@ export function LiveCallPill() {
         }}
       >
         <Pressable
-          accessibilityState={call.owner.assistant ? { expanded } : undefined}
           accessibilityLabel={
             failed
               ? errorText(error, call)
               : call.owner.assistant
-                ? gt`T3 Assistant`
+                ? gt`Expand call`
                 : `${gt`Back to the ${{ provider }} call`}: ${call.owner.title}`
           }
           accessibilityRole="button"
@@ -171,8 +354,8 @@ export function LiveCallPill() {
                   session.dismissError();
                   openStudioAt({ feature: "assistant", at: "select" });
                 }
-              : call.owner.assistant
-                ? () => setExpanded((visible) => !visible)
+              : call.owner.assistant && !failed
+                ? () => session.present("full")
                 : call.owner.open
           }
         >
@@ -194,23 +377,20 @@ export function LiveCallPill() {
                 <Text className="text-xs text-foreground" numberOfLines={1}>
                   {call.owner.title}
                 </Text>
-                {call.owner.assistant && expanded ? (
-                  <>
-                    <Text className="text-xs text-foreground-muted">{provider}</Text>
-                    {call.captions && <AssistantCaptions store={call.captions} />}
-                  </>
-                ) : null}
+                {muted && (
+                  <Text className="text-xs text-foreground-muted">{gt`Microphone muted`}</Text>
+                )}
               </View>
             </>
           )}
         </Pressable>
-        {call.owner.assistant && expanded && !failed ? (
+        {call.owner.assistant && !failed ? (
           <PillButton
             label={gt`Open thread`}
             icon="bubble.left.and.bubble.right"
             size={17}
             tint="accent-icon"
-            onPress={call.owner.open}
+            onPress={showChat}
           />
         ) : null}
         {visual === "screen" ? (

@@ -1,3 +1,4 @@
+import { assistantInbox } from "@t3tools/shared/assistantInbox";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { missingWorkspacePath } from "@t3tools/contracts/orchestrationV2";
@@ -22,7 +23,8 @@ import {
 import { useRef, useSyncExternalStore } from "react";
 import { useGT, useMessages } from "gt-react-native";
 import { Alert, AppState, Pressable, type ViewStyle } from "react-native";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { AssistantWave } from "./LiveCallPill";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects } from "../../state/projects";
@@ -125,7 +127,12 @@ export function useOpenAssistant(
         onOpenAssistantThread: openAssistantThread,
       });
     if (!options) return;
-    const book = mobileLiveNotebook();
+    const book = mobileLiveNotebook(
+      target.environmentId === assistantInbox.environmentId &&
+        target.threadId === assistantInbox.threadId &&
+        target.projectId === assistantInbox.projectId &&
+        target.kind !== "project",
+    );
     let selected;
     try {
       selected = assistantCallOptions(
@@ -152,7 +159,7 @@ export function useOpenAssistant(
     const title = target.kind === "project" ? target.projectTitle : gt`T3 Assistant`;
     void liveCallSession().start(
       {
-        key: `assistant:${target.environmentId}:${target.threadId}`,
+        key: scopedThreadKey(target.environmentId, target.threadId),
         assistant: true,
         title,
         environmentId: target.environmentId,
@@ -167,7 +174,8 @@ export function useOpenAssistant(
     if (AppState.currentState !== "active" || openingRef.current) return;
     const session = liveCallSession().getSnapshot();
     if (session.phase !== "idle" && session.call) {
-      if (!session.call.owner.assistant) session.call.owner.open();
+      if (session.call.owner.assistant) liveCallSession().present("full");
+      else session.call.owner.open();
       return;
     }
     const { session: mic, hexLiveSession } = appAtomRegistry.get(voiceInputAtom);
@@ -264,21 +272,16 @@ export function AssistantButton(props: {
       delayLongPress={QUICK_DICTATION_HOLD_MS}
       onLongPress={() => dictate(dictateIntent)}
       onPress={open}
-      className="absolute items-center justify-center border border-primary/20 bg-update shadow-md shadow-black/10 active:scale-95 active:opacity-80"
+      className="absolute items-center justify-center bg-primary shadow-md shadow-black/10 active:scale-95 active:opacity-80"
       style={{
         width: props.size,
         height: props.size,
-        borderRadius: Math.round(props.size * 0.3),
+        borderRadius: props.size / 2,
         borderCurve: "continuous",
         ...props.style,
       }}
     >
-      <SymbolView
-        name="robot"
-        size={Math.round(props.size * 0.56)}
-        tintColorClassName="accent-update-foreground"
-        type="monochrome"
-      />
+      <AssistantWave size={props.size * 0.53} />
     </Pressable>
   );
 }

@@ -187,6 +187,34 @@ afterEach(() => {
 });
 
 describe("GeminiLiveMobileSession", () => {
+  it("keeps the same assistant call and mute across full screen, bubble and chat", async () => {
+    const harness = setup();
+    const { session } = harness;
+    const open = vi.fn();
+    const socket = await connect(harness, { ...owner, assistant: true, open });
+    const call = session.getSnapshot().call;
+    expect(session.getSnapshot().presentation).toBe("full");
+    session.toggleMute();
+    session.present("bubble");
+    harness.emitFrame("AAAAAA==");
+    expect(socket.realtime("audio")).toEqual([]);
+    session.present("chat");
+    expect(open).toHaveBeenCalledOnce();
+    expect(await session.startCamera()).toBe(true);
+    session.present("full");
+    expect(session.getSnapshot()).toMatchObject({
+      presentation: "full",
+      muted: true,
+      visual: "none",
+    });
+    expect(session.getSnapshot().call).toBe(call);
+    session.toggleMute();
+    harness.emitFrame("AAAAAA==");
+    expect(socket.realtime("audio")).toEqual(["AAAAAA=="]);
+    session.hangUp();
+    expect(session.getSnapshot()).toEqual(NO_LIVE_CALL);
+  });
+
   it("routes ChatGPT calls through native duplex audio and image capture", async () => {
     vi.useFakeTimers();
     const started = Promise.withResolvers<void>();

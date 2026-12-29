@@ -44,6 +44,12 @@ interface LiteConnectionModule {
   requestConnection(request: string): Promise<string>;
 }
 
+export async function requestFromPlus(request: string) {
+  const mod = requireOptionalNativeModule<LiteConnectionModule>("T3LiteConnection");
+  if (!mod) throw new LiteConnectionError({ code: "plus_missing" });
+  return mod.requestConnection(request);
+}
+
 interface SavedLiteSession {
   readonly routeId: string;
   readonly credentialId: string;
@@ -226,9 +232,7 @@ const requestLiteHandoff = Effect.fn("mobile.requestLiteHandoff")(function* (
 ) {
   const grant = yield* Effect.tryPromise({
     try: async () => {
-      const mod = requireOptionalNativeModule<LiteConnectionModule>("T3LiteConnection");
-      if (!mod) throw new LiteConnectionError({ code: "plus_missing" });
-      const raw = await mod.requestConnection(liteHandoffRequest);
+      const raw = await requestFromPlus(liteHandoffRequest);
       return decodeLiteGrant(raw);
     },
     catch: (cause) => new LiteConnectionError({ code: liteConnectionErrorKey(cause) }),

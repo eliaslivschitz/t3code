@@ -81,7 +81,10 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   const voice = useGlobalVoiceInput();
   const resolveMessage = useMessages();
   const session = liveCallSession();
-  const { call, phase } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const { call, phase, presentation } = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+  );
   const quick = useQuickDictation();
   // Once Review or the draft's own composer shows the recording, that composer controls it.
   const quickShown =
@@ -92,7 +95,8 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
     !isFloatingDictation(voice.ownerKey) &&
     resolveVoiceComposerPresentation(voice.state, resolveMessage).statusLabel !== null &&
     !voice.ownerFocused;
-  const liveCall = call !== null && !voice.focusedOwners.has(LIVE_CALL_PRESENTER);
+  const liveCall =
+    call !== null && (presentation !== "chat" || !voice.focusedOwners.has(LIVE_CALL_PRESENTER));
   // Only one of the two can hold the microphone. An error left by the other one waits.
   const pill =
     liveCall && (phase !== "idle" || !dictation) ? (

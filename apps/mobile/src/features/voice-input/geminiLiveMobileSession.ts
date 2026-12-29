@@ -87,12 +87,15 @@ export type LiveCall = {
   readonly provider: LiveProvider;
   /** The machine that hosts the thread and holds the key. */
   readonly machine: string;
+  readonly activity: LiveCaptionsStore;
   /** Null when captions are off. */
   readonly captions: LiveCaptionsStore | null;
   readonly levels: LiveLevels;
 };
 
 export type GeminiLiveSnapshot = {
+  readonly presentation: "full" | "bubble" | "chat";
+  readonly muted: boolean;
   readonly phase: GeminiLivePhase;
   readonly visual: GeminiLiveVisual;
   readonly error: GeminiLiveError | null;
@@ -161,6 +164,8 @@ type Run = {
 };
 
 export const NO_LIVE_CALL: GeminiLiveSnapshot = {
+  presentation: "chat",
+  muted: false,
   phase: "idle",
   visual: "none",
   error: null,
@@ -218,12 +223,14 @@ export class GeminiLiveMobileSession {
     this.hangUp();
     const { environmentId } = owner;
     const provider = options.provider ?? "gemini";
+    const activity = createLiveCaptionsStore();
     const call: LiveCall = {
+      activity,
       owner,
       provider,
       machine: this.deps.machineName(environmentId),
       // Its own store, so a spoken chunk re-renders the caption row and not the composer.
-      captions: options.preferences?.captions === false ? null : createLiveCaptionsStore(),
+      captions: options.preferences?.captions === false ? null : activity,
       levels: createLiveLevels(),
     };
     if (!this.deps.isAvailable()) {
@@ -246,7 +253,12 @@ export class GeminiLiveMobileSession {
       externalUi: 0,
     };
     this.run = run;
-    this.publish({ ...NO_LIVE_CALL, phase: "connecting", call });
+    this.publish({
+      ...NO_LIVE_CALL,
+      phase: "connecting",
+      presentation: owner.assistant ? "full" : "chat",
+      call,
+    });
     run.undo.push(
       this.deps.subscribeAppState((state) => {
         if (state === "active") this.keepRunning(run, notification);
@@ -300,7 +312,7 @@ export class GeminiLiveMobileSession {
       onLevel: call.levels.set,
       onEvent: (event) => {
         if (!this.isCurrent(run)) return;
-        call.captions?.apply(event);
+        if (event.type !== "caption" || call.captions) call.activity.apply(event);
         if (event.type !== "connection") return;
         run.connected = event.state === "live";
         this.showPhase(run);
@@ -325,7 +337,7 @@ export class GeminiLiveMobileSession {
     run.protocol = protocol;
     run.undo.push(
       this.deps.subscribeAudioFrames((pcmBase64) => {
-        protocol.sendAudioBase64(pcmBase64);
+        if (!this.snapshot.muted) protocol.sendAudioBase64(pcmBase64);
         run.playback.tick();
         this.deps.runDueTimers();
       }),
@@ -368,8 +380,22 @@ export class GeminiLiveMobileSession {
     run.token = null;
     // Releasing the live session awaits the native duplex stop through its onRelease.
     if (token) void this.deps.releaseAudioSession(token).catch(() => {});
-    this.publish(error === null ? NO_LIVE_CALL : { phase: "idle", visual: "none", error });
+    this.publish(
+      error === null ? NO_LIVE_CALL : { ...NO_LIVE_CALL, call: this.snapshot.call, error },
+    );
   }
+
+  readonly present = (presentation: GeminiLiveSnapshot["presentation"]): void => {
+    const owner = this.snapshot.call?.owner;
+    if (!this.run || !owner?.assistant) return;
+    if (presentation !== "chat") this.stopCamera();
+    this.publish({ presentation });
+    if (presentation === "chat") owner.open();
+  };
+
+  readonly toggleMute = (): void => {
+    if (this.run) this.publish({ muted: !this.snapshot.muted });
+  };
 
   /** Hangs up an active call or cancels one that is connecting. */
   readonly hangUp = (): void => {
@@ -401,7 +427,7 @@ export class GeminiLiveMobileSession {
     } catch {
       granted = false;
     }
-    if (!this.isCurrent(run)) return false;
+    if (!this.isCurrent(run) || this.snapshot.presentation !== "chat") return false;
     if (!granted) {
       this.publish({ error: "camera_denied" });
       return false;

@@ -23,7 +23,7 @@ import type { GeminiLiveVoice } from "@t3tools/contracts/environmentHttp";
 import { usePreparedConnection } from "../../state/session";
 import { runSpeech } from "../voice-input/voiceDestination";
 import { mobileAssistantPipelines } from "../voice-input/assistantPipeline";
-import { mobileLiveNotebook } from "../voice-input/geminiLiveNotebook";
+import { mobileLiveNotebook, selectLiveDefault } from "../voice-input/geminiLiveNotebook";
 import { hasStudio } from "../studio/openStudio";
 import { LegendList } from "@legendapp/list/react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -47,9 +47,9 @@ import { type EditedLiveKey, LiveKeySheet, LiveVoiceKeys, useLiveKeys } from "./
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 
 export function GeminiLiveSettings() {
-  const book = mobileLiveNotebook();
+  const book = mobileLiveNotebook(true);
   const provider = useSyncExternalStore(book.subscribeCalls, book.provider);
-  return <ProviderSettings key={provider} provider={provider} select={book.selectProvider} />;
+  return <ProviderSettings key={provider} provider={provider} select={selectLiveDefault} />;
 }
 
 function ProviderSettings({
