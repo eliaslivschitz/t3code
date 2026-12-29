@@ -5976,10 +5976,7 @@ function isOverloadedResult(result: SDKResultMessage): boolean {
 function terminalStatusFromResult(
   message: SDKResultMessage,
   failureHint?: string,
-): Extract<
-  OrchestrationV2ProviderTurn["status"],
-  "completed" | "interrupted" | "failed" | "cancelled"
-> {
+): Extract<OrchestrationV2ProviderTurn["status"], "completed" | "interrupted" | "failed"> {
   // Explicit abort reasons override success envelopes with is_error=false.
   if (
     message.terminal_reason === "aborted_tools" ||
@@ -5996,13 +5993,8 @@ function terminalStatusFromResult(
       ? "failed"
       : "completed";
   }
-  const errorText = message.errors.join("\n").toLowerCase();
-  if (errorText.includes("interrupt")) {
-    return "interrupted";
-  }
-  if (errorText.includes("cancel")) {
-    return "cancelled";
-  }
+  // `errors` can quote any tool or network failure, so its wording never means a stop. A stop the
+  // user asked for is in `interruptedTurns`, which callers check first.
   return "failed";
 }
 

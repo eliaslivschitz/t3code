@@ -7657,6 +7657,18 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       expectedClass: "provider_error" as const,
       expectedCode: "api_error_529",
     },
+    {
+      name: "an error whose text only mentions a cancelled, interrupted request",
+      isError: true,
+      result: "",
+      subtype: "error_during_execution" as const,
+      errors: ["The upstream request was cancelled: connection interrupted"],
+      apiErrorStatus: undefined,
+      terminalReason: undefined,
+      expected: "Claude Code: The upstream request was cancelled: connection interrupted",
+      expectedClass: "provider_error" as const,
+      expectedCode: "error_during_execution",
+    },
   ])("reports terminal API failure for $name", (row) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness(
@@ -7673,6 +7685,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           ...(row.terminalReason === undefined ? {} : { terminalReason: row.terminalReason }),
           ...(row.apiErrorStatus === undefined ? {} : { apiErrorStatus: row.apiErrorStatus }),
           ...("errors" in row ? { errors: row.errors } : {}),
+          ...("subtype" in row ? { subtype: row.subtype } : {}),
         }),
       );
       const terminal = yield* h.awaitTerminal(1);
