@@ -85,6 +85,7 @@ let recorder: Recorder | null = null;
 const recorderWaiters = new Set<() => void>();
 let sendRequest: { readonly draftId: DraftId; readonly at: number } | null = null;
 const sendRequestListeners = new Set<() => void>();
+const quickNewThreadDrafts = new Set<string>();
 
 const threadRef = (delivery: Pick<QuickDictationDelivery, "environmentId" | "threadId">) =>
   scopeThreadRef(delivery.environmentId, delivery.threadId);
@@ -197,6 +198,7 @@ export function recoverQuickDictations() {
 }
 
 function discard({ kind, ownerKey }: QuickDictationDelivery) {
+  quickNewThreadDrafts.delete(ownerKey);
   const draftId = DraftId.make(ownerKey);
   if (kind === "new-thread" && composerDraftHasUserContent(readDraft(ownerKey))) {
     discardComposerDraft(draftId);
@@ -422,6 +424,7 @@ export const quickDictation: QuickDictation = createQuickDictation({
     if (destination.kind === "assistant" || !router)
       return dictatedMessageDraftId(threadRef(destination), randomUUID());
     const draftId = newDraftId();
+    quickNewThreadDrafts.add(draftId);
     // Allocated now, so a later navigation changes neither its project nor its model.
     void createNewThreadHandler(router)(
       scopeProjectRef(destination.environmentId, destination.projectId),
@@ -539,6 +542,11 @@ const subscribeSendRequest = (listener: () => void) => {
   sendRequestListeners.add(listener);
   return () => sendRequestListeners.delete(listener);
 };
+
+/** True for drafts started by holding the web New thread button. */
+export function isQuickDictationDraft(draftId: DraftId | null): boolean {
+  return draftId !== null && quickNewThreadDrafts.has(draftId);
+}
 
 /** True while the pill's Send waits for this draft's composer to come on screen. */
 export function useDraftSendRequested(draftId: DraftId | null): boolean {

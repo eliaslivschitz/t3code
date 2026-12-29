@@ -582,6 +582,7 @@ export interface MagicComposerFinalSendInput<E = unknown> {
   readonly source: "user" | "agent";
   readonly hasAttachments?: boolean;
   readonly requestKind?: NonNullable<MagicComposerAssessInput["intent"]>["requestKind"];
+  readonly entryPoint?: NonNullable<MagicComposerAssessInput["intent"]>["entryPoint"];
   readonly guest?: boolean;
   readonly unsupportedTarget?: boolean;
   readonly projectId?: ProjectId;
@@ -653,6 +654,7 @@ export function magicComposerFinalSendContextKey(input: MagicComposerFinalSendIn
     input.canAssess,
     input.hasAttachments,
     input.requestKind,
+    input.entryPoint,
     input.guest,
     input.unsupportedTarget,
     input.source,
@@ -1395,6 +1397,7 @@ export function createMagicComposerFinalSendController(): MagicComposerFinalSend
         ...(input.creationSource !== undefined ? { creationSource: input.creationSource } : {}),
         ...(input.hasAttachments !== undefined ? { hasAttachments: input.hasAttachments } : {}),
         ...(input.requestKind !== undefined ? { requestKind: input.requestKind } : {}),
+        ...(input.entryPoint !== undefined ? { entryPoint: input.entryPoint } : {}),
       },
     };
 

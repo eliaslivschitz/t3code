@@ -475,6 +475,10 @@ export type MagicComposerEnvMode = typeof MagicComposerEnvMode.Type;
 export const MagicComposerCreationSource = Schema.Literals(["web", "mobile"]);
 export type MagicComposerCreationSource = typeof MagicComposerCreationSource.Type;
 
+/** Entry point when a message started from a quick-dictation button instead of a composer. */
+export const MagicComposerEntryPoint = Schema.Literals(["quick-new-thread", "quick-assistant"]);
+export type MagicComposerEntryPoint = typeof MagicComposerEntryPoint.Type;
+
 /** Server-issued reference; prepared IDs are random and scoped to this environment/action version. */
 export const MagicComposerPreparedActionRef = Schema.Struct({
   actionId: ActionId,
@@ -556,6 +560,7 @@ export const MagicComposerAssessInput = Schema.Struct({
       requestKind: Schema.optionalKey(
         Schema.Literals(["new", "continuation", "known-target", "parent-report"]),
       ),
+      entryPoint: Schema.optionalKey(MagicComposerEntryPoint),
     }),
   ),
 });
@@ -910,6 +915,7 @@ export const MagicComposerComposeInput = Schema.Struct({
   text: NonBlankString,
   clientRequestId: Schema.optionalKey(ActionId),
   consultOnly: Schema.optionalKey(Schema.Boolean),
+  entryPoint: Schema.optionalKey(MagicComposerEntryPoint),
 });
 export type MagicComposerComposeInput = typeof MagicComposerComposeInput.Type;
 

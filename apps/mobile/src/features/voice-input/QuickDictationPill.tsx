@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useSyncExternalStore } from "react";
-import { AccessibilityInfo, Linking, Platform, Pressable, View } from "react-native";
+import { AccessibilityInfo, Linking, Platform, Pressable, ScrollView, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -17,6 +17,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { useComposerDraft } from "../../state/use-composer-drafts";
+import { magicRewriteNote } from "@t3tools/client-runtime/state/magic-composer";
+import { magicComposerSessionDisplay } from "../../state/magicComposer";
+import { MagicRouteCard } from "../threads/MagicRouteCard";
 import { NewTaskFlowProvider, useNewTaskFlow } from "../threads/new-task-flow-provider";
 import { CompactVoiceWaveform } from "./ComposerDictationControl";
 import {
@@ -27,6 +30,17 @@ import {
   recoverQuickDictations,
   subscribeQuickDictationModelLabel,
 } from "./quickDictation";
+import {
+  confirmQuickDictationMagic,
+  confirmQuickDictationMagicIndependent,
+  getQuickDictationMagicState,
+  refreshQuickDictationMagicStatus,
+  retryQuickDictationMagic,
+  retryQuickDictationMagicAssessment,
+  sendQuickDictationMagicHere,
+  subscribeQuickDictationMagic,
+  undoQuickDictationMagic,
+} from "./quickDictationMagic";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 
 const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
@@ -205,7 +219,29 @@ function PillText(props: { readonly snapshot: QuickDictationSnapshot }) {
 /** The one recording a held New thread or Assistant button started, wherever the user goes. */
 export function QuickDictationPill() {
   const snapshot = useQuickDictation();
+  const m = useMessages();
+  const magicState = useSyncExternalStore(
+    subscribeQuickDictationMagic,
+    getQuickDictationMagicState,
+  );
   const { phase, delivery, error, sent } = snapshot;
+  const activeMagic =
+    magicState && delivery && magicState.delivery.ownerKey === delivery.ownerKey
+      ? magicState
+      : null;
+  const magicSnap = activeMagic?.snapshot;
+  const magicDisplay = magicSnap ? magicComposerSessionDisplay(magicSnap) : null;
+  const magicReview = magicSnap?.outcome?._tag === "review" ? magicSnap.outcome : undefined;
+  const magicAutoHolding = magicSnap?.status === "holding" && magicSnap.undoUntil !== undefined;
+  const magicMixed =
+    magicReview !== undefined &&
+    magicReview.tasks.some((task) => task.relation === "independent") &&
+    magicReview.tasks.some((task) => task.relation !== "independent");
+  const magicHasRemainder =
+    magicSnap !== undefined &&
+    (magicSnap.remainingText.length > 0 ||
+      (magicSnap.delivery?.unsentText.length ?? 0) > 0 ||
+      (magicSnap.delivery?.unresolvedText.length ?? 0) > 0);
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const { fabClearance } = useAndroidControlSizing();
@@ -242,7 +278,53 @@ export function QuickDictationPill() {
         )}
       >
         {delivery ? <PillDestination delivery={delivery} /> : null}
-        {sent && !delivery ? (
+        {activeMagic && magicSnap && magicDisplay ? (
+          <View className="gap-1 px-1 pb-1">
+            <ScrollView className="max-h-56" nestedScrollEnabled>
+              <MagicRouteCard
+                tasks={magicReview?.tasks ?? []}
+                auto={magicAutoHolding}
+                status={magicSnap.status}
+                busy={magicSnap.status === "sending" || magicSnap.status === "assessing"}
+                needsConfirmation={magicReview?.needsConfirmation ?? true}
+                canRoute={
+                  magicReview !== undefined &&
+                  magicSnap.status === "review" &&
+                  magicReview.assessment?.prepared !== undefined &&
+                  magicReview.tasks.length > 0
+                }
+                hasRemainder={magicHasRemainder}
+                rewrite={magicRewriteNote(magicReview?.assessment, m)}
+                reason={magicDisplay.reason}
+                undoAction={magicDisplay.undoAction}
+                onRoute={confirmQuickDictationMagic}
+                onIndependent={magicMixed ? confirmQuickDictationMagicIndependent : undefined}
+                onUndo={magicDisplay.actions.undo ? undoQuickDictationMagic : undefined}
+                onSendHere={magicDisplay.actions.sendHere ? sendQuickDictationMagicHere : undefined}
+                onCancel={magicDisplay.actions.cancel ? quickDictation.cancel : undefined}
+                onRetryAssessment={
+                  magicDisplay.actions.retryAssessment
+                    ? retryQuickDictationMagicAssessment
+                    : undefined
+                }
+                onRetrySendHere={
+                  magicDisplay.actions.retrySendHere ? sendQuickDictationMagicHere : undefined
+                }
+                onRetry={magicDisplay.actions.retryNotSent ? retryQuickDictationMagic : undefined}
+                onRefresh={
+                  magicDisplay.actions.refreshStatus ? refreshQuickDictationMagicStatus : undefined
+                }
+              />
+            </ScrollView>
+            <View className="flex-row items-center justify-end gap-1">
+              <PillButton
+                icon="square.and.pencil"
+                label={gt`Review before sending`}
+                onPress={quickDictation.review}
+              />
+            </View>
+          </View>
+        ) : sent && !delivery ? (
           <View className="flex-row items-center gap-1">
             <PillButton icon="xmark" label={gt`Dismiss`} onPress={quickDictation.dismissSent} />
             <SymbolView

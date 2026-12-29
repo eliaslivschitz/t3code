@@ -9,6 +9,7 @@ import {
 import {
   MAGIC_COMPOSER_MODEL_RANKING_LIMIT,
   type MagicComposerDestination,
+  type MagicComposerEntryPoint,
   type MagicComposerModelRecommendation,
   type MagicComposerNamedChoice,
   type MagicComposerRotationEntry,
@@ -89,6 +90,7 @@ export interface RouteContext {
   readonly allowedDestinations?: ReadonlyArray<MagicComposerDestination["_tag"]>;
   readonly includeWorkspaceChoice?: boolean;
   readonly requestKind?: "new" | "continuation" | "known-target" | "parent-report";
+  readonly entryPoint?: MagicComposerEntryPoint;
   readonly hasAttachments?: boolean;
 }
 
@@ -407,6 +409,7 @@ function buildState(text: string, tasks: ReadonlyArray<DraftTask>, ctx: RouteCon
   for (const [title, body] of sections) {
     if (body.trim() !== "") lines.push(`${title}:`, body.trim(), "");
   }
+  if (ctx.entryPoint !== undefined) lines.push(`Entry point: ${ctx.entryPoint}.`, "");
   if (ctx.requestKind !== undefined) lines.push(`Request kind: ${ctx.requestKind}.`, "");
   if (ctx.hasAttachments === true) lines.push("The draft includes attachments.", "");
   return lines.join("\n");

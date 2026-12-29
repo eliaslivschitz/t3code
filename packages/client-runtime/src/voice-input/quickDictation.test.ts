@@ -19,7 +19,11 @@ const flush = async () => {
 
 afterEach(() => vi.restoreAllMocks());
 
-function setup(options?: { readonly announcesNewThread?: boolean }) {
+function setup(options?: {
+  readonly announcesNewThread?: boolean;
+  readonly beforeDeliver?: (delivery: QuickDictationDelivery) => Promise<"proceed" | "hold">;
+  readonly onRelease?: (delivery: QuickDictationDelivery) => void;
+}) {
   const drafts = new Map<string, string>();
   const listeners = new Set<() => void>();
   let recorder: { ownerKey: string | null; state: VoiceInputState } = {
@@ -58,6 +62,8 @@ function setup(options?: { readonly announcesNewThread?: boolean }) {
   }
   const quick = createQuickDictation({
     announcesNewThread: options?.announcesNewThread,
+    beforeDeliver: options?.beforeDeliver,
+    onRelease: options?.onRelease,
     resolve: (intent) =>
       refusal ?? {
         kind: intent.kind,
@@ -285,6 +291,46 @@ describe("quick dictation", () => {
     t.quick.send();
     await flush();
     expect(t.calls.deliver).not.toHaveBeenCalled();
+    expect(t.phase()).toBe("idle");
+  });
+
+  it("holds a draft in ready when beforeDeliver returns hold, and finishes via finishDelivered", async () => {
+    const beforeDeliver = vi.fn<() => Promise<"proceed" | "hold">>(async () => "hold");
+    const onRelease = vi.fn<(delivery: QuickDictationDelivery) => void>();
+    const t = setup({ announcesNewThread: true, beforeDeliver, onRelease });
+    t.quick.start(NEW_THREAD);
+    await flush();
+    t.report("recording");
+    t.quick.stop();
+    t.finish("Split these two tasks");
+    t.quick.send();
+    await flush();
+    expect(beforeDeliver).toHaveBeenCalledTimes(1);
+    expect(t.calls.deliver).not.toHaveBeenCalled();
+    expect(t.phase()).toBe("ready");
+    const routedThreadId = ThreadId.make("routed-thread");
+    t.quick.finishDelivered(t.ownerKey(), { threadId: routedThreadId });
+    expect(t.phase()).toBe("idle");
+    expect(t.quick.getSnapshot().sent?.threadId).toBe(routedThreadId);
+    expect(t.calls.delivered).toHaveBeenCalledTimes(1);
+    expect(onRelease).not.toHaveBeenCalled();
+  });
+
+  it("notifies onRelease when a held draft is cancelled", async () => {
+    const onRelease = vi.fn<(delivery: QuickDictationDelivery) => void>();
+    const t = setup({
+      beforeDeliver: async () => "hold",
+      onRelease,
+    });
+    t.quick.start(NEW_THREAD);
+    await flush();
+    t.report("recording");
+    t.quick.stop();
+    t.finish("Route this");
+    t.quick.send();
+    await flush();
+    t.quick.cancel();
+    expect(onRelease).toHaveBeenCalledTimes(1);
     expect(t.phase()).toBe("idle");
   });
 });

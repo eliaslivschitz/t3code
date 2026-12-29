@@ -871,6 +871,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         ...(input.intent?.requestKind !== undefined
           ? { requestKind: input.intent.requestKind }
           : {}),
+        ...(input.intent?.entryPoint !== undefined ? { entryPoint: input.intent.entryPoint } : {}),
         ...(input.intent?.hasAttachments === true ? { hasAttachments: true as const } : {}),
       };
       if (explicitProject && routeBaseContext.projects.length === 0) {
@@ -1372,6 +1373,9 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           agentRunner
             .runStage({
               originalText: text,
+              ...(input.intent?.entryPoint !== undefined
+                ? { entryPoint: input.intent.entryPoint }
+                : {}),
               tasks,
               splits,
               destinations: [...plan.destinations].map(([key, destination]) => ({

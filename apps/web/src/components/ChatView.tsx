@@ -302,7 +302,11 @@ import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
-import { takeDraftSendRequest, useDraftSendRequested } from "../speech/quickDictation";
+import {
+  isQuickDictationDraft,
+  takeDraftSendRequest,
+  useDraftSendRequested,
+} from "../speech/quickDictation";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
@@ -4122,6 +4126,7 @@ export default function ChatView(props: ChatViewProps) {
     hasNonPromptContent: composerHasNonPromptContent,
     guest: serverProjection?.thread.guestShare !== undefined,
     unsupportedTarget: !isServerThread && !isLocalDraftThread,
+    ...(isQuickDictationDraft(draftId) ? { entryPoint: "quick-new-thread" as const } : {}),
     ...(isLocalDraftThread && draftThread?.envMode ? { envMode: draftThread.envMode } : {}),
     workspaceExplicit: draftThread?.workspaceExplicit === true,
     automaticEnvironmentSelection: automaticEnvironment,

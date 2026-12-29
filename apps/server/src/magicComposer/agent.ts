@@ -1,5 +1,6 @@
 import type {
   MagicComposerDestination,
+  MagicComposerEntryPoint,
   MagicComposerNamedChoice,
   MagicComposerRouteTask,
 } from "@t3tools/contracts/magicComposer";
@@ -35,6 +36,7 @@ export interface MagicComposerAgentDestinationChoice {
 
 export interface MagicComposerAgentStageInput {
   readonly originalText: string;
+  readonly entryPoint?: MagicComposerEntryPoint;
   readonly tasks: ReadonlyArray<DraftTask>;
   /** Without it the tasks stay as they are, and the agent only says where each one goes. */
   readonly splits: boolean;
@@ -268,6 +270,7 @@ const interpretTasks = (
 const buildPrompt = (input: MagicComposerAgentStageInput): string => {
   const lines = [
     `${input.splits ? "Split and route" : "Route"} the original message. Return JSON only.`,
+    ...(input.entryPoint !== undefined ? [`Entry point: ${input.entryPoint}.`] : []),
     `Original message (${input.originalText.length} UTF-16 code units):`,
     input.originalText,
     "",

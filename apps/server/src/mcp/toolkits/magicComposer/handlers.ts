@@ -433,6 +433,7 @@ const consult = Effect.fn("MagicComposer.consult")(function* (input: MagicCompos
           source: "agent",
           runtimeMode: caller.runtimeMode,
           interactionMode: caller.interactionMode,
+          ...(input.entryPoint !== undefined ? { entryPoint: input.entryPoint } : {}),
         },
       },
       deliveryCallerOf(scope, caller),
@@ -507,6 +508,7 @@ const compose = Effect.fn("MagicComposer.compose")(function* (input: MagicCompos
     source: "agent" as const,
     runtimeMode: caller.runtimeMode,
     interactionMode: caller.interactionMode,
+    ...(input.entryPoint !== undefined ? { entryPoint: input.entryPoint } : {}),
   };
   const assessment = yield* (yield* MagicComposer.MagicComposer)
     .assess(

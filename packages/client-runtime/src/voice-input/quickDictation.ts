@@ -86,6 +86,12 @@ export type QuickDictationDependencies = {
   readonly review: (delivery: QuickDictationDelivery) => void;
   /** Hands the draft to the client's send path. Repeating it with the same ids must be safe. */
   readonly deliver: (delivery: QuickDictationDelivery) => Promise<void>;
+  /** Optionally intercepts Send before deliver; return "hold" to keep the draft open for review. */
+  readonly beforeDeliver?:
+    | ((delivery: QuickDictationDelivery) => Promise<"proceed" | "hold">)
+    | undefined;
+  /** Called when a draft leaves the pill via cancel or review. */
+  readonly onRelease?: ((delivery: QuickDictationDelivery) => void) | undefined;
   readonly delivered: (delivery: QuickDictationDelivery) => void;
   /** Set when deliver submits a new thread itself instead of opening its composer. */
   readonly announcesNewThread?: boolean | undefined;
@@ -264,6 +270,21 @@ export function createQuickDictation(dependencies: QuickDictationDependencies) {
       return;
     }
     publish({ ...snapshot, phase: "sending", sendRequested: false, error: null });
+    if (dependencies.beforeDeliver) {
+      let decision: "proceed" | "hold";
+      try {
+        decision = await dependencies.beforeDeliver(active.delivery);
+      } catch (cause) {
+        if (run === active)
+          publish({ ...snapshot, phase: "error", error: { reason: "delivery", cause } });
+        return;
+      }
+      if (run !== active) return;
+      if (decision === "hold") {
+        publish({ ...snapshot, phase: "ready", sendRequested: false, error: null });
+        return;
+      }
+    }
     try {
       await dependencies.deliver(active.delivery);
     } catch (cause) {
@@ -351,6 +372,7 @@ export function createQuickDictation(dependencies: QuickDictationDependencies) {
       if (!active || snapshot.phase === "sending") return;
       release();
       capture.cancel(active.delivery.ownerKey);
+      dependencies.onRelease?.(active.delivery);
       dependencies.discardDraft(active.delivery);
       publish(IDLE);
     },
@@ -359,11 +381,29 @@ export function createQuickDictation(dependencies: QuickDictationDependencies) {
       if (!active || (snapshot.phase !== "ready" && snapshot.phase !== "error")) return;
       release();
       capture.cancel(active.delivery.ownerKey);
+      dependencies.onRelease?.(active.delivery);
       publish(IDLE);
       dependencies.review(active.delivery);
     },
     dismissSent() {
       if (snapshot.sent) publish({ ...snapshot, sent: null });
+    },
+    /** Completes a held draft after an external router (such as Magic Composer) delivered it. */
+    finishDelivered(
+      ownerKey: string,
+      override?: Partial<
+        Pick<QuickDictationDestination, "environmentId" | "projectId" | "threadId" | "projectTitle">
+      >,
+    ) {
+      const active = run;
+      if (!active || active.delivery.ownerKey !== ownerKey) return;
+      const sent = override ? { ...active.delivery, ...override } : active.delivery;
+      release();
+      dependencies.discardDraft(active.delivery);
+      publish(
+        sent.kind === "assistant" || dependencies.announcesNewThread ? { ...IDLE, sent } : IDLE,
+      );
+      dependencies.delivered(sent);
     },
   };
   return quickDictation;

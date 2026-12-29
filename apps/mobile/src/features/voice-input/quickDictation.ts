@@ -68,6 +68,7 @@ import {
   resolveMobileProjectDevAssistantModelSelection,
 } from "./projectAssistant";
 import { attachVoiceRecording } from "./rawAudio";
+import { beforeDeliverQuickDictation, clearQuickDictationMagic } from "./quickDictationMagic";
 import { hasEnvironmentVoiceCapture } from "./voiceDestination";
 import {
   liveAvailableAtom,
@@ -729,6 +730,19 @@ export const quickDictation: QuickDictation = createQuickDictation({
       openQuickDictationThread(delivery),
     );
   },
+  beforeDeliver: async (delivery) => {
+    if (delivery.kind !== "new-thread") return "proceed";
+    if (readEnvironmentScopeDenied(delivery.environmentId, AuthOrchestrationOperateScope))
+      return "proceed";
+    const ready = await waitForFlow(delivery);
+    return beforeDeliverQuickDictation({
+      delivery,
+      flow: ready,
+      onFinish: (override) => quickDictation.finishDelivered(delivery.ownerKey, override),
+      onBypassSend: () => quickDictation.send(),
+    });
+  },
+  onRelease: (delivery) => clearQuickDictationMagic(delivery.ownerKey),
   deliver,
   delivered: () => undefined,
   capture: {

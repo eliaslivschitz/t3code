@@ -82,6 +82,7 @@ export function useMagicComposerGate(input: {
     }>
   >;
   readonly selectionKey?: string;
+  readonly entryPoint?: MagicComposerSessionInput["entryPoint"];
   readonly planDestinations?: MagicComposerSessionInput["planDestinations"];
   readonly readPromptText: () => string;
   readonly text: string;
@@ -428,6 +429,7 @@ export function useMagicComposerGate(input: {
     runtimeMode: input.runtimeMode,
     interactionMode: input.interactionMode,
     creationSource: "web",
+    ...(input.entryPoint !== undefined ? { entryPoint: input.entryPoint } : {}),
     ...(input.automaticEnvironmentSelection !== undefined
       ? { automaticEnvironmentSelection: input.automaticEnvironmentSelection }
       : {}),
