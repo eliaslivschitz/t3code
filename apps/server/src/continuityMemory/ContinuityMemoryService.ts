@@ -52,7 +52,6 @@ const SYNC_BATCH = 32;
 const MAX_SYNC_PASSES = 50;
 const MAX_DIAGNOSTIC_EVENTS = 25;
 const MAX_DIAGNOSTIC_ACTIVE_ITEMS = 12;
-const MAX_LOCAL_ITEMS_PER_TURN = 500;
 const SAFE_MEMORY_ID_PREFIX_RE = /^mem_[0-9a-f-]{4,}$/i;
 
 export type MemoryTurnStatus = "injected" | "no_match" | "partial_failure" | "disabled";
@@ -162,6 +161,7 @@ interface MemoryItemRow {
   readonly project_id: string | null;
   readonly status: string;
   readonly created_at: string;
+  readonly origin_ref: string;
 }
 
 interface SyncRow {
@@ -194,6 +194,7 @@ const mapRow = (row: MemoryItemRow): LocalMemoryItem => ({
       ? row.status
       : "active",
   createdAt: row.created_at,
+  savedByAgent: !row.origin_ref.startsWith("t3:message:"),
 });
 
 export interface ContinuityMemoryOptions {
@@ -305,10 +306,9 @@ export const makeLayer = (
         });
 
       const listAllLocalItems = sql<MemoryItemRow>`
-        SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at
+        SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at, origin_ref
         FROM memory_items
         ORDER BY created_at DESC
-        LIMIT ${MAX_LOCAL_ITEMS_PER_TURN}
       `.pipe(
         Effect.map((rows) => rows.map(mapRow)),
         Effect.mapError(
@@ -325,7 +325,7 @@ export const makeLayer = (
         "ContinuityMemoryService.listActive",
       )(function* () {
         const rows = yield* sql<MemoryItemRow>`
-          SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at
+          SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at, origin_ref
           FROM memory_items
           WHERE status = 'active'
           ORDER BY created_at DESC
@@ -618,7 +618,7 @@ export const makeLayer = (
               // Idempotency guard for message-derived extractions
               if (input.originRef.startsWith("t3:message:")) {
                 const dup = yield* sql<MemoryItemRow>`
-                  SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at
+                  SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at, origin_ref
                   FROM memory_items
                   WHERE origin_ref = ${input.originRef} AND text_key = ${textKey}
                   LIMIT 1
@@ -632,7 +632,7 @@ export const makeLayer = (
 
               if (sourceRef !== null) {
                 const existing = yield* sql<MemoryItemRow>`
-                  SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at
+                  SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at, origin_ref
                   FROM memory_items
                   WHERE (source_ref = ${sourceRef} OR id = ${sourceRef}) AND status = 'active'
                   ORDER BY version DESC
@@ -718,7 +718,7 @@ export const makeLayer = (
           .withTransaction(
             Effect.gen(function* () {
               const exact = yield* sql<MemoryItemRow>`
-                SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at
+                SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at, origin_ref
                 FROM memory_items
                 WHERE id = ${key} OR source_ref = ${key}
                 ORDER BY version DESC
@@ -728,7 +728,7 @@ export const makeLayer = (
               if (row === undefined && SAFE_MEMORY_ID_PREFIX_RE.test(key)) {
                 // Allow unambiguous mem_<hex> prefixes (shown in injected memory tags) without LIKE wildcards.
                 const prefixed = yield* sql<MemoryItemRow>`
-                  SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at
+                  SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at, origin_ref
                   FROM memory_items
                   WHERE instr(id, ${key}) = 1
                   ORDER BY version DESC
@@ -1045,7 +1045,9 @@ export const makeLayer = (
           currentProjectId,
         });
 
-        const formatted = formatMemoryContextBlock(fused.slice(0, choices.maxItems ?? undefined));
+        const formatted = formatMemoryContextBlock(fused, {
+          maxItems: choices.maxItems ?? undefined,
+        });
         const injectedIds = formatted.included.map((i) => i.id ?? i.sourceRef ?? i.key);
         const status: MemoryTurnStatus =
           failedBackends.length > 0 || timedOutExtraction
@@ -1133,7 +1135,7 @@ export const makeLayer = (
           currentProjectId: input.projectId,
         });
         const { maxItems } = choicesOf(currentSettings);
-        return formatMemoryContextBlock(fused.slice(0, maxItems ?? undefined)).text;
+        return formatMemoryContextBlock(fused, { maxItems: maxItems ?? undefined }).text;
       });
 
       const extract: ContinuityMemoryServiceShape["extract"] = Effect.fn(

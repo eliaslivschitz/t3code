@@ -11,6 +11,8 @@ export interface LocalMemoryItem {
   readonly projectId: string | null;
   readonly status: "active" | "superseded" | "forgotten";
   readonly createdAt: string;
+  /** An agent saved it with the memory tool; the others come from the owner's own messages. */
+  readonly savedByAgent?: boolean | undefined;
 }
 
 export interface RecallCandidate {
@@ -34,6 +36,7 @@ export interface FusedMemoryItem {
   readonly backends: ReadonlyArray<"local" | MemoryBackendId>;
   readonly score: number;
   readonly pinned: boolean;
+  readonly savedByAgent?: boolean | undefined;
 }
 
 export const MEMORY_CONTEXT_MAX_BYTES = 3_200;
@@ -75,75 +78,88 @@ export const tokenizeForMatch = (text: string): ReadonlySet<string> => {
   return new Set(tokens);
 };
 
-const localRelevanceScore = (
-  item: LocalMemoryItem,
+/**
+ * The owner's own standing preferences apply everywhere. One that an agent saved for its project
+ * stands only there; elsewhere it has to match the message, like a decision.
+ */
+const isStandingPreference = (item: LocalMemoryItem, currentProjectId: string | null): boolean =>
+  item.kind === "preference" &&
+  (item.savedByAgent !== true || item.projectId === null || item.projectId === currentProjectId);
+
+/**
+ * Scores items by the words they share with the message. A word that many memories hold says
+ * little, so rare words weigh more, and a long item does not win by its length alone.
+ */
+const relevanceScorer = (
+  activeLocal: ReadonlyArray<LocalMemoryItem>,
   queryTokens: ReadonlySet<string>,
   currentProjectId: string | null,
-): number => {
-  const itemTokens = tokenizeForMatch(item.text);
-  let overlap = 0;
-  for (const token of queryTokens) {
-    if (itemTokens.has(token)) {
-      overlap += 1;
-      continue;
-    }
-    // Simple Hebrew prefix tolerance (ה/ו/ב/ל/מ/ש/כ)
-    if (token.length >= 3 && itemTokens.has(token.slice(1))) {
-      overlap += 0.8;
-    }
+) => {
+  const tokensOf = new Map(activeLocal.map((item) => [item, tokenizeForMatch(item.text)]));
+  const holders = new Map<string, number>();
+  for (const tokens of tokensOf.values()) {
+    for (const token of tokens) holders.set(token, (holders.get(token) ?? 0) + 1);
   }
-  const projectBoost = currentProjectId !== null && item.projectId === currentProjectId ? 0.25 : 0;
-  return overlap + projectBoost;
+  const weight = (token: string) => Math.log(1 + activeLocal.length / (holders.get(token) ?? 1));
+  return (item: LocalMemoryItem): number => {
+    const itemTokens = tokensOf.get(item) ?? new Set<string>();
+    let overlap = 0;
+    for (const token of queryTokens) {
+      if (itemTokens.has(token)) {
+        overlap += weight(token);
+        continue;
+      }
+      // Simple Hebrew prefix tolerance (ה/ו/ב/ל/מ/ש/כ)
+      const stem = token.slice(1);
+      if (token.length >= 3 && itemTokens.has(stem)) overlap += 0.8 * weight(stem);
+    }
+    const projectBoost =
+      currentProjectId !== null && item.projectId === currentProjectId ? 0.25 : 0;
+    return overlap / Math.sqrt(Math.max(1, itemTokens.size)) + projectBoost;
+  };
 };
 
-/** Build local recall candidates: all active standing preferences pinned + top relevant decisions/notes. */
+/** Build local recall candidates: standing preferences pinned + top relevant other memories. */
 export const selectLocalRecallCandidates = (input: {
   readonly activeLocal: ReadonlyArray<LocalMemoryItem>;
   readonly queryTokens: ReadonlySet<string>;
   readonly currentProjectId: string | null;
 }): ReadonlyArray<RecallCandidate> => {
-  const localCandidates: RecallCandidate[] = [];
-  let localRank = 1;
-  for (const pref of input.activeLocal) {
-    if (pref.kind !== "preference") continue;
-    localCandidates.push({
-      backend: "local",
-      sourceRef: pref.sourceRef,
-      version: pref.version,
-      kind: pref.kind,
-      text: pref.text,
-      rank: localRank++,
-      projectId: pref.projectId,
-      pinned: true,
-    });
+  const scoreOf = relevanceScorer(input.activeLocal, input.queryTokens, input.currentProjectId);
+  const standing: Array<{ item: LocalMemoryItem; score: number }> = [];
+  const others: Array<{ item: LocalMemoryItem; score: number }> = [];
+  for (const item of input.activeLocal) {
+    const entry = { item, score: scoreOf(item) };
+    if (isStandingPreference(item, input.currentProjectId)) standing.push(entry);
+    else if (entry.score > 0 || input.queryTokens.size === 0) others.push(entry);
   }
-  const otherLocal = input.activeLocal
-    .filter((item) => item.kind !== "preference")
-    .map((item) => ({
-      item,
-      score: localRelevanceScore(item, input.queryTokens, input.currentProjectId),
-    }))
-    .filter((entry) => entry.score > 0 || input.queryTokens.size === 0)
-    .sort((a, b) => b.score - a.score);
-  for (const entry of otherLocal.slice(0, 8)) {
-    localCandidates.push({
+  const byScore = (entries: typeof standing) => entries.toSorted((a, b) => b.score - a.score);
+  // How to answer shares no words with the message, so the newest preferences count beside the
+  // ones that match it. `activeLocal` is newest first.
+  const matchRank = new Map(byScore(standing).map((entry, index) => [entry.item, index + 1]));
+  const standingByBoth = standing.map(({ item }, index) => ({
+    item,
+    score: 1 / (RRF_K + index + 1) + 1 / (RRF_K + (matchRank.get(item) ?? standing.length)),
+  }));
+  const candidates = (entries: typeof standing, pinned: boolean) =>
+    byScore(entries).map(({ item }, index): RecallCandidate => ({
       backend: "local",
-      sourceRef: entry.item.sourceRef,
-      version: entry.item.version,
-      kind: entry.item.kind,
-      text: entry.item.text,
-      rank: localRank++,
-      projectId: entry.item.projectId,
-    });
-  }
-  return localCandidates;
+      sourceRef: item.sourceRef,
+      version: item.version,
+      kind: item.kind,
+      text: item.text,
+      rank: index + 1,
+      projectId: item.projectId,
+      pinned,
+    }));
+  return [...candidates(standingByBoth, true), ...candidates(others, false).slice(0, 8)];
 };
 
 /**
  * Fuse local, Honcho, and Lobu hits with RRF + authoritative local-head filtering.
  * - Drops stale versions and forgotten tombstones (by sourceRef or normalized textKey).
  * - Deduplicates equal `(sourceRef, version)` across Honcho, Lobu, and local.
- * - Pins active owner preferences at the top so they apply even in an empty new thread.
+ * - Pins standing preferences at the top so they apply even in an empty new thread.
  */
 export const fuseMemoryCandidates = (input: {
   readonly candidates: ReadonlyArray<RecallCandidate>;
@@ -178,6 +194,7 @@ export const fuseMemoryCandidates = (input: {
       backends: Set<"local" | MemoryBackendId>;
       score: number;
       pinned: boolean;
+      savedByAgent: boolean;
       seenFromBackend: Set<string>;
     }
   >();
@@ -192,17 +209,23 @@ export const fuseMemoryCandidates = (input: {
     let canonicalKind: MemoryKind = cand.kind ?? "note";
     let canonicalId: string | null = null;
     let pinned = cand.pinned === true;
+    let savedByAgent = false;
+    const useLocal = (item: LocalMemoryItem) => {
+      canonicalSource = item.sourceRef;
+      canonicalVersion = item.version;
+      canonicalText = item.text;
+      canonicalKind = item.kind;
+      canonicalId = item.id;
+      savedByAgent = item.savedByAgent === true;
+      if (isStandingPreference(item, input.currentProjectId)) pinned = true;
+    };
 
     if (canonicalSource !== null) {
       if (forgottenSources.has(canonicalSource)) continue;
       const localActive = activeBySource.get(canonicalSource);
       if (localActive !== undefined) {
         if (canonicalVersion !== null && canonicalVersion < localActive.version) continue;
-        canonicalVersion = localActive.version;
-        canonicalText = localActive.text;
-        canonicalKind = localActive.kind;
-        canonicalId = localActive.id;
-        if (localActive.kind === "preference") pinned = true;
+        useLocal(localActive);
       }
     }
 
@@ -214,12 +237,7 @@ export const fuseMemoryCandidates = (input: {
     if (canonicalSource === null) {
       for (const localActive of activeBySource.values()) {
         if (localActive.textKey === textKey) {
-          canonicalSource = localActive.sourceRef;
-          canonicalVersion = localActive.version;
-          canonicalText = localActive.text;
-          canonicalKind = localActive.kind;
-          canonicalId = localActive.id;
-          if (localActive.kind === "preference") pinned = true;
+          useLocal(localActive);
           break;
         }
       }
@@ -246,6 +264,7 @@ export const fuseMemoryCandidates = (input: {
         backends: new Set([cand.backend]),
         score: rrfDelta + projectBonus + kindBonus,
         pinned,
+        savedByAgent,
         seenFromBackend: new Set([cand.backend]),
       });
     } else {
@@ -269,6 +288,7 @@ export const fuseMemoryCandidates = (input: {
       backends: [...v.backends],
       score: v.score,
       pinned: v.pinned,
+      savedByAgent: v.savedByAgent,
     }))
     .sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
@@ -289,7 +309,11 @@ const MAX_SINGLE_ITEM_BYTES = 480;
  */
 export const formatMemoryContextBlock = (
   items: ReadonlyArray<FusedMemoryItem>,
-  options: { readonly maxBytes?: number; readonly maxTokens?: number } = {},
+  options: {
+    readonly maxBytes?: number;
+    readonly maxTokens?: number;
+    readonly maxItems?: number | undefined;
+  } = {},
 ): {
   readonly text: string;
   readonly included: ReadonlyArray<FusedMemoryItem>;
@@ -301,45 +325,55 @@ export const formatMemoryContextBlock = (
     options.maxTokens ?? MEMORY_CONTEXT_MAX_TOKENS,
     MEMORY_CONTEXT_MAX_TOKENS,
   );
+  const maxItems = options.maxItems ?? items.length;
   // Note: estimateMemoryTokens = ceil(utf8Bytes / 4), so maxTokens*4 bounds UTF-8 bytes too.
   const effectiveMaxBytes = Math.min(maxBytes, maxTokens * 4);
+  const headerBytes = Buffer.byteLength(CONTEXT_HEADER, "utf8");
 
-  const lines: string[] = [CONTEXT_HEADER];
-  const included: FusedMemoryItem[] = [];
-  let currentText = CONTEXT_HEADER;
+  const lineOf = (item: FusedMemoryItem, maxTextBytes = Number.POSITIVE_INFINITY) => {
+    const label = item.savedByAgent === true ? `${item.kind} saved by an agent` : item.kind;
+    const tag = item.id !== null ? `[${label} #${item.id.slice(0, 8)}]` : `[${label}]`;
+    const text = truncateUtf8Safe(item.text.replace(/\s+/g, " ").trim(), maxTextBytes);
+    return `- ${tag} ${text}`;
+  };
+  const lines = new Map<FusedMemoryItem, string>();
+  let bytes = headerBytes;
+  const take = (
+    candidates: ReadonlyArray<FusedMemoryItem>,
+    byteLimit: number,
+    itemLimit: number,
+  ) => {
+    for (const item of candidates) {
+      if (lines.size >= itemLimit) return;
+      if (lines.has(item)) continue;
+      const line = lineOf(
+        item,
+        items.length > 1 && !item.pinned ? MAX_SINGLE_ITEM_BYTES : undefined,
+      );
+      const lineBytes = Buffer.byteLength(line, "utf8") + 1;
+      if (bytes + lineBytes > byteLimit) continue;
+      lines.set(item, line);
+      bytes += lineBytes;
+    }
+  };
+  // Standing preferences alone can fill the block, so they start with half of it; what the
+  // memories that match the message leave free goes back to them.
+  const pinned = items.filter((item) => item.pinned);
+  const matching = items.filter((item) => !item.pinned);
+  take(pinned, (headerBytes + effectiveMaxBytes) / 2, Math.ceil(maxItems / 2));
+  take(matching, effectiveMaxBytes, maxItems);
+  take(pinned, effectiveMaxBytes, maxItems);
 
-  for (const item of items) {
-    const tag = item.id !== null ? `[${item.kind} #${item.id.slice(0, 8)}]` : `[${item.kind}]`;
-    const normalizedText = item.text.replace(/\s+/g, " ").trim();
-    const boundedText =
-      items.length > 1 && !item.pinned
-        ? truncateUtf8Safe(normalizedText, MAX_SINGLE_ITEM_BYTES)
-        : normalizedText;
-    const candidateLine = `- ${tag} ${boundedText}`;
-    const nextText = `${currentText}\n${candidateLine}`;
-    if (
-      Buffer.byteLength(nextText, "utf8") <= effectiveMaxBytes &&
-      estimateMemoryTokens(nextText) <= maxTokens
-    ) {
-      lines.push(candidateLine);
-      included.push(item);
-      currentText = nextText;
-      continue;
-    }
-    // If nothing has been included yet, fit a code-point-safe truncated first item.
-    if (included.length === 0) {
-      const prefix = `${currentText}\n- ${tag} `;
-      const remaining = effectiveMaxBytes - Buffer.byteLength(prefix, "utf8");
-      if (remaining > 24) {
-        const clipped = truncateUtf8Safe(normalizedText, remaining);
-        const line = `- ${tag} ${clipped}`;
-        lines.push(line);
-        included.push(item);
-        currentText = `${currentText}\n${line}`;
-      }
-    }
-    break;
+  // If nothing fits whole, clip the first item on a code point.
+  const first = items[0];
+  if (lines.size === 0 && first !== undefined && maxItems > 0) {
+    const tagBytes = Buffer.byteLength(lineOf(first, 0), "utf8") + 1;
+    const remaining = effectiveMaxBytes - headerBytes - tagBytes;
+    if (remaining > 24) lines.set(first, lineOf(first, remaining));
   }
+
+  const included = items.filter((item) => lines.has(item));
+  const currentText = [CONTEXT_HEADER, ...included.map((item) => lines.get(item))].join("\n");
 
   if (included.length === 0) return { text: "", included: [], bytes: 0 };
   return {

@@ -120,6 +120,48 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
     }).pipe(Effect.provide(makeHarness({ choices: { agentsMayWrite: false, recall: "first" } }))),
   );
 
+  it.effect("recalls an old matching decision behind hundreds of newer memories", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+      const projectId = ProjectId.make("proj_a");
+      yield* mem.remember({
+        text: "גיבויים נשמרים בכספת הכחולה",
+        kind: "decision",
+        originRef: "t3:message:old",
+        projectId,
+      });
+      yield* mem.remember({
+        text: "Agent rule for another project",
+        kind: "preference",
+        originRef: "t3:mcp:thr_other",
+        projectId: ProjectId.make("proj_b"),
+      });
+      // Enough long preferences to fill the block, and more rows than one read used to return.
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
+        INSERT INTO memory_items (
+          id, source_ref, version, supersedes_id, kind, text, text_key, project_id, status, origin_ref, created_at
+        )
+        SELECT 'mem_bulk' || i, 't3:memory:bulk' || i, 1, NULL,
+          CASE WHEN i <= 40 THEN 'preference' ELSE 'note' END,
+          'Unrelated standing text number ' || i || ' ' || hex(zeroblob(60)),
+          'bulk ' || i, NULL, 'active', 't3:message:bulk' || i, '2999-01-01T00:00:00.000Z'
+        FROM n
+      `;
+
+      const turn = yield* mem.contextForTurn({
+        threadId: ThreadId.make("thr_1"),
+        text: "איפה נשמרים הגיבויים?",
+        waitForExtraction: false,
+      });
+      expect(turn.entry?.text).toContain("בכספת הכחולה");
+      expect(turn.entry?.text).toContain("Unrelated standing text");
+      expect(turn.entry?.text).not.toContain("Agent rule for another project");
+    }).pipe(Effect.provide(makeHarness({ enabled: true }))),
+  );
+
   it.effect("isolates guest-shared threads and guest-attributed messages from owner memory", () =>
     Effect.gen(function* () {
       yield* runMigrations();
