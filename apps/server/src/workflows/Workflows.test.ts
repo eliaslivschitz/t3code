@@ -23,7 +23,6 @@ import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Clock from "effect/Clock";
 import { BranchAssignment, planBranches, scheduleBranches } from "./api.ts";
 import { branchLoad } from "./branchLoad.ts";
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
@@ -4036,7 +4035,9 @@ it.effect(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`CREATE TABLE IF NOT EXISTS jobs (seenAt INTEGER)`;
-          if (busy) yield* sql`INSERT INTO jobs VALUES (${yield* Clock.currentTimeMillis})`;
+          // A live job keeps renewing its heartbeat. This one must not age: `boot` runs the clock as
+          // fast as it can, so on a slow machine "now" is over 90 s old before the round reads it.
+          if (busy) yield* sql`INSERT INTO jobs VALUES (${Number.MAX_SAFE_INTEGER})`;
           else yield* sql`DELETE FROM jobs`;
         }).pipe(Effect.provide(queue));
       const busy = yield* branchLoad.pipe(
