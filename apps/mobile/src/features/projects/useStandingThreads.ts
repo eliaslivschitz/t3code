@@ -4,7 +4,7 @@ import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { useLocale, useMessages } from "gt-react-native";
 
 import { environmentThreadShells } from "../../state/threads";
-import { describeSchedule } from "../settings/SettingsScheduledTasksRouteScreen";
+import { describeSchedule } from "../settings/scheduledTaskPresentation";
 
 /**
  * The project page's standing threads, with how and when each one's scheduled task runs.
