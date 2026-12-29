@@ -898,7 +898,7 @@ export function useThreadComposerState(input: {
               attachments: prepared.attachments,
               draftAttachments: attachments,
               titleSeed: deriveThreadTitleSeed(
-                { text: sideChatCommand.prompt, attachments },
+                { text: sideChatCommand.prompt, attachments, context: draft.context },
                 resolve,
               ),
             },

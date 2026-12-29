@@ -44,7 +44,11 @@ export function buildProjectThreadStartTurnInput(
   resolve: MessageResolver = mSource,
 ) {
   const title = deriveThreadTitleSeed(
-    { text: spec.titleText ?? spec.text, attachments: spec.uploadedAttachments },
+    {
+      text: spec.titleText ?? spec.text,
+      attachments: spec.uploadedAttachments,
+      context: spec.context,
+    },
     resolve,
   );
   const isWorktree = spec.workspaceMode === "worktree";

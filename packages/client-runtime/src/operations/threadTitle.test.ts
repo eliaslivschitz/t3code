@@ -43,4 +43,44 @@ describe("deriveThreadTitleSeed", () => {
       deriveThreadTitleSeed({ text: "Summarize this memo", attachments: [recordingM4a] }),
     ).toBe("Summarize this memo");
   });
+
+  it("ignores inline voice chips when computing Loading… seed", () => {
+    const context = {
+      records: [
+        {
+          kind: "file" as const,
+          contextId: "file_voice_1",
+          attachmentId: "att-voice-1",
+        },
+        {
+          kind: "file" as const,
+          contextId: "file_doc_1",
+          attachmentId: "att-doc-1",
+        },
+      ],
+    };
+    const voiceWithId = { ...recordingM4a, id: "att-voice-1" };
+    const docWithId = { ...documentFile, id: "att-doc-1" };
+    expect(
+      deriveThreadTitleSeed({
+        text: "[Voice](t3-context://v1/file/file_voice_1)",
+        attachments: [voiceWithId],
+        context,
+      }),
+    ).toBe("Loading…");
+    expect(
+      deriveThreadTitleSeed({
+        text: "[Voice](t3-context://v1/file/file_voice_1) please summarize",
+        attachments: [voiceWithId],
+        context,
+      }),
+    ).toBe("please summarize");
+    expect(
+      deriveThreadTitleSeed({
+        text: "[spec.pdf](t3-context://v1/file/file_doc_1)",
+        attachments: [voiceWithId, docWithId],
+        context,
+      }),
+    ).toBe("spec.pdf");
+  });
 });

@@ -1113,7 +1113,11 @@ export function createThreadOutboxDelivery(): {
         },
         modelSelection: sendSettings.modelSelection,
         titleSeed: deriveThreadTitleSeed(
-          { text: queuedMessage.text, attachments: queuedMessage.attachments },
+          {
+            text: queuedMessage.text,
+            attachments: queuedMessage.attachments,
+            context: queuedMessage.context,
+          },
           m,
         ),
         runtimeMode: sendSettings.runtimeMode,

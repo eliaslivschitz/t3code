@@ -2,6 +2,8 @@ import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-i
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { fileContextReference } from "../lib/composerContextRecords";
 import { mSource, getMessages, msg, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import type { AssetCreateUrlInput, AssetCreateUrlResult } from "@t3tools/contracts/assets";
@@ -1702,7 +1704,13 @@ export function deriveComposerSendTitle(
   resolve: MessageResolver = mSource,
 ) {
   const terminalLabels = terminalContextDisplayLabels(snapshot.terminalContexts, resolve);
+  const voiceChipIds = new Set(
+    snapshot.files.flatMap((file) =>
+      voiceMessageDuration(file) !== null ? [fileContextReference(file).contextId] : [],
+    ),
+  );
   const text = replaceComposerContextReferences(snapshot.messageText, (reference) => {
+    if (reference.kind === "file" && voiceChipIds.has(reference.contextId)) return "";
     const label = terminalLabels.get(reference.contextId);
     return reference.kind === "terminal" && label !== undefined
       ? formatInlineContextReference({ ...reference, label })
