@@ -117,6 +117,96 @@ export function ThreadActionsPane(props: {
 
   const sections = [
     {
+      id: "thread",
+      title: gt`Thread`,
+      items: [
+        context && !props.studio?.shown
+          ? {
+              id: "thread-pipeline",
+              title: gt`Thread pipeline`,
+              icon: "arrow.triangle.branch",
+              selected: expanded,
+              onPress: () => expand(expanded ? null : context.id),
+            }
+          : props.studio
+            ? {
+                id: "thread-studio",
+                title: props.studio.shown ? gt`Show chat` : gt`Studio`,
+                icon: "waveform",
+                selected: props.studio.shown,
+                onPress: props.studio.onPress,
+              }
+            : null,
+        thread !== null && settingsPlacement !== null
+          ? {
+              id: "thread-settings-placement",
+              title:
+                settingsPlacement === "list"
+                  ? gt`Move to Settings threads`
+                  : gt`Return to thread list`,
+              icon: settingsPlacement === "list" ? "gearshape" : "arrow.uturn.backward",
+              disabled: !canOperate,
+              onPress: () =>
+                void setThreadSettings(thread, settingsPlacement === "list" ? {} : null),
+            }
+          : null,
+        props.onOpenAgents
+          ? {
+              id: "thread-agents",
+              title: gt`Agents`,
+              icon: "person.2",
+              onPress: props.onOpenAgents,
+            }
+          : null,
+        props.sideChats
+          ? {
+              id: "thread-side-chats",
+              title: messages(msg("Side chats")),
+              icon: "bubble.left.and.bubble.right",
+              selected: props.sideChats.shown,
+              onPress: props.sideChats.onToggle,
+            }
+          : null,
+        props.backgroundWork
+          ? {
+              id: "thread-background-work",
+              title: gt`Background work`,
+              icon: "terminal",
+              selected: props.backgroundWork.shown,
+              onPress: props.backgroundWork.onToggle,
+            }
+          : null,
+        props.mergeBack
+          ? {
+              id: "thread-merge-back",
+              title: props.mergeBack.targetTitle
+                ? gt`Merge back to ${{ title: props.mergeBack.targetTitle }}`
+                : gt`Merge back to source`,
+              icon: PullRequestGlyph.merged,
+              subtitle: gt`Bring this thread's latest turn into its source`,
+              disabled: !canOperate,
+              onPress: props.mergeBack.onPress,
+            }
+          : null,
+      ].filter((item) => item !== null),
+    },
+    ...(props.onOpenConnections
+      ? [
+          {
+            id: "connection",
+            title: gt`Connection`,
+            items: [
+              {
+                id: "tailscale",
+                title: "Tailscale",
+                icon: "link",
+                onPress: props.onOpenConnections,
+              },
+            ],
+          },
+        ]
+      : []),
+    {
       id: "workspace",
       title: gt`Workspace`,
       items: [
@@ -152,96 +242,6 @@ export function ThreadActionsPane(props: {
                     ...terminalItems.filter((item) => item.id !== "terminal-new"),
                   ]
                 : terminalItems,
-          },
-        ]
-      : []),
-    {
-      id: "thread",
-      title: gt`Thread`,
-      items: [
-        props.onOpenAgents
-          ? {
-              id: "thread-agents",
-              title: gt`Agents`,
-              icon: "person.2",
-              onPress: props.onOpenAgents,
-            }
-          : null,
-        context && !props.studio?.shown
-          ? {
-              id: "thread-pipeline",
-              title: gt`Thread pipeline`,
-              icon: "arrow.triangle.branch",
-              selected: expanded,
-              onPress: () => expand(expanded ? null : context.id),
-            }
-          : props.studio
-            ? {
-                id: "thread-studio",
-                title: props.studio.shown ? gt`Show chat` : gt`Studio`,
-                icon: "waveform",
-                selected: props.studio.shown,
-                onPress: props.studio.onPress,
-              }
-            : null,
-        props.sideChats
-          ? {
-              id: "thread-side-chats",
-              title: messages(msg("Side chats")),
-              icon: "bubble.left.and.bubble.right",
-              selected: props.sideChats.shown,
-              onPress: props.sideChats.onToggle,
-            }
-          : null,
-        props.backgroundWork
-          ? {
-              id: "thread-background-work",
-              title: gt`Background work`,
-              icon: "terminal",
-              selected: props.backgroundWork.shown,
-              onPress: props.backgroundWork.onToggle,
-            }
-          : null,
-        props.mergeBack
-          ? {
-              id: "thread-merge-back",
-              title: props.mergeBack.targetTitle
-                ? gt`Merge back to ${{ title: props.mergeBack.targetTitle }}`
-                : gt`Merge back to source`,
-              icon: PullRequestGlyph.merged,
-              subtitle: gt`Bring this thread's latest turn into its source`,
-              disabled: !canOperate,
-              onPress: props.mergeBack.onPress,
-            }
-          : null,
-        thread !== null && settingsPlacement !== null
-          ? {
-              id: "thread-settings-placement",
-              title:
-                settingsPlacement === "list"
-                  ? gt`Move to Settings threads`
-                  : gt`Return to thread list`,
-              icon: settingsPlacement === "list" ? "gearshape" : "arrow.uturn.backward",
-              disabled: !canOperate,
-              onPress: () =>
-                void setThreadSettings(thread, settingsPlacement === "list" ? {} : null),
-            }
-          : null,
-      ].filter((item) => item !== null),
-    },
-    ...(props.onOpenConnections
-      ? [
-          {
-            id: "connection",
-            title: gt`Connection`,
-            items: [
-              {
-                id: "tailscale",
-                title: "Tailscale",
-                icon: "link",
-                onPress: props.onOpenConnections,
-              },
-            ],
           },
         ]
       : []),

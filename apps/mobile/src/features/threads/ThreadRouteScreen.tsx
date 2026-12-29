@@ -114,7 +114,7 @@ import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./T
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
-import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
+import { ThreadAgentsSheet } from "./ThreadAgentsSheet";
 import { ThreadBeadsPane } from "../beads/ThreadBeadsPane";
 import { ThreadActionsPane } from "./ThreadActionsPane";
 import { useOpenOnThreadPage } from "./useOpenOnThreadPage";
@@ -1250,7 +1250,7 @@ function ThreadRouteContent(
         cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
         worktreePath={selectedThreadWorktreePath}
         onOpenFiles={selectedThreadCwd !== null ? handleOpenFilesFromActions : null}
-        onOpenAgents={hasSubagents ? handleOpenAgentsInspector : null}
+        onOpenAgents={handleOpenAgentsInspector}
         studio={
           canShowStudio
             ? {
@@ -1708,9 +1708,6 @@ function ThreadRouteContent(
     setActivity((current) =>
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
-  const hasSubagents = useThreadHasSubagents(
-    props.inspectorPresentation ? null : selectedThreadDetailRef,
-  );
   const activityItems: AppBarMenuItem[] = [];
   if (canShowSideChats) {
     activityItems.push({
