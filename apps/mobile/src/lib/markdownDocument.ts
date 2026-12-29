@@ -888,6 +888,25 @@ function firstLeafOffset(node: MarkdownNode): number | undefined {
   return firstLeafOffset(node.children[0]!);
 }
 
+/**
+ * Keeps inline code left to right inside a right-to-left line, as the web does; without it the
+ * edges of `--flag` and `/srv/apps` swap sides. The isolates sit outside the backticks, so code
+ * that is tapped or copied stays clean. A reference's label is its key and cannot change.
+ */
+function inlineCodeIsolates(node: MarkdownNode): MarkdownEdit[] {
+  if (node.type === "linkReference") return [];
+  if (node.type === "inlineCode") {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) return [];
+    return [
+      { start, end: start, content: "\u2066" },
+      { start: end, end, content: "\u2069" },
+    ];
+  }
+  return "children" in node ? node.children.flatMap(inlineCodeIsolates) : [];
+}
+
 function stripTrailingUnescapedPipe(text: string): string {
   if (!text.endsWith("|")) return text;
   let backslashes = 0;
@@ -904,7 +923,7 @@ function tableCellSource(
   const start = cell.position?.start.offset;
   const end = cell.position?.end.offset;
   if (start === undefined || end === undefined) return "";
-  let raw = source.slice(start, end);
+  const edits: MarkdownEdit[] = [];
   const firstOffset = firstLeafOffset(cell);
   const first = renderedText(cell).match(/\p{L}/u)?.[0];
   if (
@@ -914,9 +933,16 @@ function tableCellSource(
     firstOffset >= start &&
     firstOffset <= end
   ) {
-    const at = firstOffset - start;
-    raw = raw.slice(0, at) + DIRECTION_MARK[direction] + raw.slice(at);
+    edits.push({ start: firstOffset, end: firstOffset, content: DIRECTION_MARK[direction] });
   }
+  if (direction === "rtl") edits.push(...inlineCodeIsolates(cell));
+  let raw = "";
+  let offset = start;
+  for (const edit of edits) {
+    raw += source.slice(offset, edit.start) + edit.content;
+    offset = edit.end;
+  }
+  raw += source.slice(offset, end);
   if (raw.startsWith("|")) raw = raw.slice(1);
   if (isLast) raw = stripTrailingUnescapedPipe(raw);
   return raw.trim();
@@ -986,6 +1012,12 @@ function rewriteRtlTable(
   return true;
 }
 
+/** Commands and names can outnumber the words of a table whose Hebrew header reads right to left. */
+const hasRtlHeader = (node: MarkdownNode): boolean =>
+  node.type === "table" &&
+  node.children[0] !== undefined &&
+  textDirection(proseText(node.children[0], true)) === "rtl";
+
 /**
  * The native renderer gives each paragraph the direction of its first letter, so an Arabic
  * line that opens with an English name renders left to right. Like the web's
@@ -1009,15 +1041,18 @@ export function markdownWithTextDirection(
   const root = math && mayContainMath(markdown) ? parseMarkdownWithMath(markdown) : parse(markdown);
   for (const block of root.children) {
     if (block.type === "code" || block.type === "html") continue;
-    const direction =
-      textDirection(proseText(block, true)) ?? textDirection(proseText(block, false));
+    const direction = hasRtlHeader(block)
+      ? "rtl"
+      : (textDirection(proseText(block, true)) ?? textDirection(proseText(block, false)));
     if (!direction) continue;
     const mark = (node: MarkdownNode, currentDirection: "ltr" | "rtl") => {
       if (node.type === "table") {
         const tableDirection =
           node === block
             ? currentDirection
-            : (textDirection(proseText(node, true)) ?? textDirection(proseText(node, false)));
+            : hasRtlHeader(node)
+              ? "rtl"
+              : (textDirection(proseText(node, true)) ?? textDirection(proseText(node, false)));
         if (tableDirection === "rtl") {
           if (rewriteRtlTable(node, source, reverseRtlTables, edits)) return;
         } else if (tableDirection) {
@@ -1031,6 +1066,7 @@ export function markdownWithTextDirection(
         if (offset !== undefined && first && textDirection(first) !== currentDirection) {
           edits.push({ start: offset, end: offset, content: DIRECTION_MARK[currentDirection] });
         }
+        if (currentDirection === "rtl") edits.push(...inlineCodeIsolates(node));
         return;
       }
       if ("children" in node) node.children.forEach((child) => mark(child, currentDirection));

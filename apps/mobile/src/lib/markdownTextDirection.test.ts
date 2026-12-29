@@ -28,6 +28,15 @@ describe("markdownWithTextDirection", () => {
     );
   });
 
+  it("isolates inline code in Hebrew text, except in a reference label", () => {
+    const definition = "\n\n[`api`]: https://t3.codes";
+    expect(
+      markdownWithTextDirection(`להריץ **\`--flag\`** בתיקייה, ראו [\`api\`]${definition}`),
+    ).toBe(`להריץ **\u2066\`--flag\`\u2069** בתיקייה, ראו [\`api\`]${definition}`);
+    const english = "Run `--flag` in `/srv/apps`, says שלום";
+    expect(markdownWithTextDirection(english)).toBe(english);
+  });
+
   it("keeps inline math out of the count only when math renders", () => {
     const list = "- المتغيرات: $a$، $b$، $c$\n- القيم: $x$، $y$، $z$";
     expect(markdownWithTextDirection("المتغيرات $a$، $b$، $c$", true)).toBe(
@@ -50,7 +59,7 @@ describe("markdownWithTextDirection", () => {
       [
         "| הערה | כמות | שם |",
         "| :--- | :---: | ---: |",
-        `| ${RLM}\`api\` | 2 | דני |`,
+        `| ${RLM}\u2066\`api\`\u2069 | 2 | דני |`,
         "|  |  | שרה |",
       ].join("\n"),
     );
@@ -58,7 +67,7 @@ describe("markdownWithTextDirection", () => {
       [
         "| שם | כמות | הערה |",
         "| ---: | :---: | :--- |",
-        `| דני | 2 | ${RLM}\`api\` |`,
+        `| דני | 2 | ${RLM}\u2066\`api\`\u2069 |`,
         "| שרה |  |  |",
       ].join("\n"),
     );
