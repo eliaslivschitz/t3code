@@ -1,3 +1,4 @@
+import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useRef, type ComponentProps } from "react";
@@ -72,14 +73,18 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
 
   return (
     <div ref={containerRef} className="chat-markdown-table-container">
-      <ScrollArea
-        radius="none"
-        chainVerticalScroll
-        scrollFade="horizontal"
-        className="w-full max-w-full"
-      >
-        <table {...props}>{children}</table>
-      </ScrollArea>
+      {/* A wide right-to-left table opens at its first column, and its fades and scrollbar follow. */}
+      <DirectionProvider direction={props.dir === "rtl" ? "rtl" : "ltr"}>
+        <ScrollArea
+          dir={props.dir}
+          radius="none"
+          chainVerticalScroll
+          scrollFade="horizontal"
+          className="w-full max-w-full"
+        >
+          <table {...props}>{children}</table>
+        </ScrollArea>
+      </DirectionProvider>
       {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}
       <div className="mt-0.5 -mx-1 flex items-center justify-end select-none">
         <Menu>

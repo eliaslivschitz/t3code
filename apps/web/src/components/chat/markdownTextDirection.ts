@@ -75,9 +75,18 @@ function blockTextDirections(tree: HastNode) {
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
     // A block whose letters are all inside inline math, like `$x$`, takes the formula's direction.
-    const dir = directionOf(block, true) ?? directionOf(block, false);
+    const dir = hasRtlHeader(block)
+      ? "rtl"
+      : (directionOf(block, true) ?? directionOf(block, false));
     if (dir) block.properties = { ...block.properties, dir };
   }
+}
+
+/** Commands and names can outnumber the words of a table whose Hebrew header reads right to left. */
+function hasRtlHeader(block: HastNode): boolean {
+  if (block.tagName !== "table") return false;
+  const header = block.children?.find((child) => child.tagName === "thead");
+  return header !== undefined && directionOf(header, true) === "rtl";
 }
 
 /** "rtl" when any prose letter is right-to-left; otherwise what textDirection would say. */
