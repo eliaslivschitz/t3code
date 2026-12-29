@@ -1,5 +1,11 @@
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { THREAD_PAGE_STATE_SUFFIX } from "@t3tools/shared/threadPage";
+import {
+  THREAD_PAGE_MEDIA_SUFFIX,
+  THREAD_PAGE_STATE_SUFFIX,
+  isThreadPageAttachmentId,
+  parseThreadPageMediaManifest,
+  threadPageAttachmentPrefix,
+} from "@t3tools/shared/threadPage";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -124,18 +130,46 @@ export const layer = Layer.effect(
                     relativePath: `${attachmentId}.${extension}`,
                   })
                 : null);
-            return path === null
-              ? Effect.void
-              : removeAttachmentFiles(fileSystem, path).pipe(
-                  // Only a thread page has one; removing a file that is not there is a no-op.
-                  Effect.andThen(
-                    fileSystem.remove(`${path}${THREAD_PAGE_STATE_SUFFIX}`, { force: true }),
-                  ),
-                  Effect.mapError(
-                    (cause) =>
-                      new ResourceCleanupError({ operation: "attachment", attachmentId, cause }),
-                  ),
+            if (path === null) return Effect.void;
+            const cleanupManagedMedia = Effect.gen(function* () {
+              if (!isThreadPageAttachmentId(attachmentId)) return;
+              const prefix = threadPageAttachmentPrefix(attachmentId);
+              const manifestPath = `${path}${THREAD_PAGE_MEDIA_SUFFIX}`;
+              const raw = yield* fileSystem
+                .readFileString(manifestPath)
+                .pipe(Effect.orElseSucceed(() => undefined));
+              if (raw !== undefined && prefix !== null) {
+                const lowerPrefix = `${prefix.toLowerCase()}-`;
+                const ids = parseThreadPageMediaManifest(raw).filter((id) =>
+                  id.toLowerCase().startsWith(lowerPrefix),
                 );
+                yield* Effect.forEach(
+                  ids,
+                  (mediaId) => {
+                    const mediaPath = resolveAttachmentPathById({
+                      attachmentsDir: config.attachmentsDir,
+                      attachmentId: mediaId,
+                    });
+                    return mediaPath === null
+                      ? Effect.void
+                      : removeAttachmentFiles(fileSystem, mediaPath);
+                  },
+                  { discard: true, concurrency: 4 },
+                );
+              }
+              yield* fileSystem.remove(manifestPath, { force: true });
+            });
+            return cleanupManagedMedia.pipe(
+              Effect.andThen(removeAttachmentFiles(fileSystem, path)),
+              // Only a thread page has one; removing a file that is not there is a no-op.
+              Effect.andThen(
+                fileSystem.remove(`${path}${THREAD_PAGE_STATE_SUFFIX}`, { force: true }),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new ResourceCleanupError({ operation: "attachment", attachmentId, cause }),
+              ),
+            );
           },
           { discard: true, concurrency: 4 },
         );

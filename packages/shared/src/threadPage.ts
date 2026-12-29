@@ -89,6 +89,13 @@ export function isThreadPageAttachmentId(attachmentId: string): boolean {
   return attachmentId.toLowerCase().endsWith(THREAD_PAGE_ID_SUFFIX);
 }
 
+/** Stable thread prefix shared by a thread's page id and its managed media attachment ids. */
+export function threadPageAttachmentPrefix(pageAttachmentId: string): string | null {
+  if (!isThreadPageAttachmentId(pageAttachmentId)) return null;
+  const prefix = pageAttachmentId.slice(0, -THREAD_PAGE_ID_SUFFIX.length);
+  return prefix.length > 0 ? prefix : null;
+}
+
 export const THREAD_PAGE_SCRIPTS_ELEMENT_ID = "t3-thread-scripts";
 const MAX_THREAD_SCRIPTS = 20;
 const THREAD_SCRIPTS_BLOCK = new RegExp(
@@ -149,6 +156,23 @@ export const THREAD_PAGE_ITEMS_GUIDE = `Mark every item, finding, decision or qu
 
 /** The reactions file beside a thread page's `.html`, removed wherever the page is. */
 export const THREAD_PAGE_STATE_SUFFIX = ".reactions.json";
+
+/** Manifest of managed on-demand media attachments owned by a thread page, removed with it. */
+export const THREAD_PAGE_MEDIA_SUFFIX = ".media.json";
+
+const ThreadPageMediaManifest = Schema.fromJsonString(Schema.Array(Schema.String));
+const decodeThreadPageMediaManifest = Schema.decodeUnknownOption(ThreadPageMediaManifest);
+const encodeThreadPageMediaManifest = Schema.encodeSync(ThreadPageMediaManifest);
+
+export function parseThreadPageMediaManifest(raw: string | undefined): ReadonlyArray<string> {
+  if (raw === undefined) return [];
+  const decoded = decodeThreadPageMediaManifest(raw);
+  return decoded._tag === "Some" ? decoded.value.filter((id) => id.length > 0) : [];
+}
+
+export function formatThreadPageMediaManifest(ids: ReadonlyArray<string>): string {
+  return encodeThreadPageMediaManifest(ids);
+}
 
 export interface ThreadPageItemDeclaration {
   readonly id: string;

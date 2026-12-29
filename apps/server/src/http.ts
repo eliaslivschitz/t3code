@@ -21,9 +21,11 @@ import {
 } from "@t3tools/shared/htmlRender";
 import {
   THREAD_PAGE_MEDIA_SCHEME,
+  THREAD_PAGE_MEDIA_SUFFIX,
   THREAD_PAGE_MEDIA_URI_PATTERN,
   THREAD_PAGE_REACTIONS_SCRIPT,
   isThreadPageAttachmentId,
+  threadPageAttachmentPrefix,
 } from "@t3tools/shared/threadPage";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
@@ -366,23 +368,35 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     const fs = yield* FileSystem.FileSystem;
     const info = yield* fs.stat(asset.path);
     const modifiedAt = Option.getOrUndefined(info.mtime);
+    const hasMediaManifest =
+      isThreadPage &&
+      asset.resolveThreadPageMediaUrl !== undefined &&
+      info.size > BigInt(2 * 1024 * 1024)
+        ? yield* fs
+            .exists(`${asset.path}${THREAD_PAGE_MEDIA_SUFFIX}`)
+            .pipe(Effect.orElseSucceed(() => false))
+        : false;
     if (
       isThreadPage &&
       asset.resolveThreadPageMediaUrl !== undefined &&
-      info.size <= BigInt(2 * 1024 * 1024)
+      info.size <= BigInt(26 * 1024 * 1024) &&
+      (info.size <= BigInt(2 * 1024 * 1024) || hasMediaManifest)
     ) {
       const rawHtml = yield* fs.readFileString(asset.path);
       if (rawHtml.includes(THREAD_PAGE_MEDIA_SCHEME)) {
         // Only resolve managed media attachments belonging to this exact thread's prefix.
         const pageBaseId = asset.path.replace(/^.*[\\/]/, "").replace(/\.html$/i, "");
-        const threadPrefix = pageBaseId.replace(/-00000000-0000-4000-8000-746872656164-html$/i, "");
-        const ids = [
-          ...new Set(
-            [...rawHtml.matchAll(THREAD_PAGE_MEDIA_URI_PATTERN)]
-              .map((match) => match[1] ?? "")
-              .filter((id) => id.toLowerCase().startsWith(`${threadPrefix.toLowerCase()}-`)),
-          ),
-        ];
+        const threadPrefix = threadPageAttachmentPrefix(pageBaseId);
+        const ids =
+          threadPrefix === null
+            ? []
+            : [
+                ...new Set(
+                  [...rawHtml.matchAll(THREAD_PAGE_MEDIA_URI_PATTERN)]
+                    .map((match) => match[1] ?? "")
+                    .filter((id) => id.toLowerCase().startsWith(`${threadPrefix.toLowerCase()}-`)),
+                ),
+              ];
         const urls = new Map<string, string>();
         for (const id of ids) {
           const signed = yield* asset.resolveThreadPageMediaUrl(id);

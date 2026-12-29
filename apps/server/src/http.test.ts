@@ -38,7 +38,7 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
-import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
+import { THREAD_PAGE_MEDIA_SUFFIX, threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
@@ -179,6 +179,33 @@ describe("workspace page preview responses", () => {
         );
       expect(yield* cacheControl(page)).toBe("private, no-cache");
       expect(yield* cacheControl(render)).toBe("private, max-age=3600");
+    }).pipe(Effect.provide(layerFileResponse)),
+  );
+
+  it.effect("rewrites managed media URLs on thread pages larger than 2 MiB", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-large-media-page-" });
+      const pageId = threadPageAttachmentId("thread-1")!;
+      const mediaId = "thread-1-11111111-2222-4333-8444-555555555555-mp4";
+      const page = path.join(directory, `${pageId}.html`);
+      const padding = "x".repeat(2_200_000);
+      yield* fs.writeFileString(
+        page,
+        `<!doctype html><main><!--${padding}--><video src="t3-page-media://${mediaId}"></video></main>`,
+      );
+      yield* fs.writeFileString(`${page}${THREAD_PAGE_MEDIA_SUFFIX}`, JSON.stringify([mediaId]));
+      const response = yield* assetFileResponse({
+        path: page,
+        resolveThreadPageMediaUrl: (id) =>
+          Effect.succeed(id === mediaId ? `/api/assets/${id}?sig=fresh` : undefined),
+      });
+      const web = HttpServerResponse.toWeb(response);
+      expect(web.headers.get("cache-control")).toBe("private, no-store");
+      const body = yield* Effect.promise(() => web.text());
+      expect(body).toContain(`/api/assets/${mediaId}?sig=fresh`);
+      expect(body).not.toContain(`t3-page-media://${mediaId}`);
     }).pipe(Effect.provide(layerFileResponse)),
   );
 });

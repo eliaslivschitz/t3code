@@ -583,6 +583,26 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         yield* fileSystem.writeFileString(`${filePath}.txt`, "orphaned extraction");
         yield* cleanup.cleanupAttachments([attachmentId]);
         assert.isFalse(yield* fileSystem.exists(`${filePath}.txt`));
+
+        // Deleting a thread page also removes managed media listed in its manifest, not unrelated thread attachments.
+        const pageId = "thread-1-00000000-0000-4000-8000-746872656164-html";
+        const pagePath = path.join(config.attachmentsDir, `${pageId}.html`);
+        const managedMediaId = "thread-1-11111111-2222-4333-8444-555555555555-mp4";
+        const unrelatedChatId = "thread-1-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee-mp4";
+        const managedMediaPath = path.join(config.attachmentsDir, `${managedMediaId}.mp4`);
+        const unrelatedChatPath = path.join(config.attachmentsDir, `${unrelatedChatId}.mp4`);
+        yield* fileSystem.writeFileString(pagePath, "<!doctype html>");
+        yield* fileSystem.writeFileString(
+          `${pagePath}.media.json`,
+          JSON.stringify([managedMediaId]),
+        );
+        yield* fileSystem.writeFileString(managedMediaPath, "managed");
+        yield* fileSystem.writeFileString(unrelatedChatPath, "chat-upload");
+        yield* cleanup.cleanupAttachments([pageId]);
+        assert.isFalse(yield* fileSystem.exists(pagePath));
+        assert.isFalse(yield* fileSystem.exists(`${pagePath}.media.json`));
+        assert.isFalse(yield* fileSystem.exists(managedMediaPath));
+        assert.isTrue(yield* fileSystem.exists(unrelatedChatPath));
       }),
   );
 

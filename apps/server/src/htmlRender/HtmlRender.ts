@@ -36,12 +36,20 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { openMediaFile } from "../assets/MediaFile.ts";
 import { extractedTextPath, resolveAttachmentRelativePath } from "../attachmentPaths.ts";
-import { createAttachmentId, removeAttachmentFiles } from "../attachmentStore.ts";
+import {
+  createAttachmentId,
+  removeAttachmentFiles,
+  resolveAttachmentPathById,
+} from "../attachmentStore.ts";
 import {
   THREAD_PAGE_MEDIA_SCHEME,
+  THREAD_PAGE_MEDIA_SUFFIX,
+  THREAD_PAGE_MEDIA_URI_PATTERN,
   THREAD_PAGE_STATE_SUFFIX,
+  formatThreadPageMediaManifest,
+  parseThreadPageMediaManifest,
   threadPageAttachmentId,
-  toSafeThreadAttachmentSegment,
+  threadPageAttachmentPrefix,
 } from "@t3tools/shared/threadPage";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
@@ -585,11 +593,24 @@ const managedMediaAttachmentId = (
   digestHex: string,
   ext: string,
 ): string | null => {
-  const segment = toSafeThreadAttachmentSegment(threadId);
+  const pageId = threadPageAttachmentId(threadId);
+  const segment = pageId === null ? null : threadPageAttachmentPrefix(pageId);
   if (segment === null) return null;
   const h = digestHex.slice(0, 32);
   const uuid = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
   return `${segment}-${uuid}-${ext.toLowerCase()}`;
+};
+
+const extractManagedMediaIds = (html: string, threadPrefix: string | null): Array<string> => {
+  if (threadPrefix === null || !html.includes(THREAD_PAGE_MEDIA_SCHEME)) return [];
+  const lowerPrefix = `${threadPrefix.toLowerCase()}-`;
+  return [
+    ...new Set(
+      [...html.matchAll(THREAD_PAGE_MEDIA_URI_PATTERN)]
+        .map((match) => match[1] ?? "")
+        .filter((id) => id.toLowerCase().startsWith(lowerPrefix)),
+    ),
+  ];
 };
 
 const findManagedMedia = (html: string) => {
@@ -1210,7 +1231,25 @@ const make = Effect.gen(function* () {
         const revision = threadPageRevision(source);
         const hasLocalRefs =
           findLocalImages(source).length > 0 || findManagedMedia(source).length > 0;
-        if (existingSource === source && !hasLocalRefs) {
+        const renderedUpToDate =
+          existingSource === source && !hasLocalRefs
+            ? yield* Effect.gen(function* () {
+                const [sourceStat, renderedStat] = yield* Effect.all([
+                  fileSystem.stat(`${filePath}.txt`),
+                  fileSystem.stat(filePath),
+                ]);
+                const sourceMtime = Option.getOrUndefined(sourceStat.mtime)?.getTime();
+                const renderedMtime = Option.getOrUndefined(renderedStat.mtime)?.getTime();
+                return (
+                  renderedStat.type === "File" &&
+                  renderedStat.size > BigInt(0) &&
+                  (sourceMtime === undefined ||
+                    renderedMtime === undefined ||
+                    renderedMtime >= sourceMtime)
+                );
+              }).pipe(Effect.orElseSucceed(() => false))
+            : false;
+        if (existingSource === source && !hasLocalRefs && renderedUpToDate) {
           return {
             attachmentId,
             revision,
@@ -1218,6 +1257,10 @@ const make = Effect.gen(function* () {
             ...(validation.diagnostics.length === 0 ? {} : { diagnostics: validation.diagnostics }),
           };
         }
+        const mediaManifestPath = `${filePath}${THREAD_PAGE_MEDIA_SUFFIX}`;
+        const previousMediaIds = parseThreadPageMediaManifest(
+          yield* readSidecar(mediaManifestPath),
+        );
         const compiled = yield* compileThreadPage(source);
         const mediaProcessed =
           validation.version === "v2"
@@ -1228,11 +1271,44 @@ const make = Effect.gen(function* () {
           requireV2: false,
           compiledBytes: Buffer.byteLength(html),
         });
+        const threadPrefix = threadPageAttachmentPrefix(attachmentId);
+        const nextMediaIds = extractManagedMediaIds(html, threadPrefix);
         // Source first: if the page swap then fails, the next write rebuilds it from the source.
         yield* replaceFile(input.threadId, `${filePath}.txt`, source).pipe(
           Effect.andThen(replaceFile(input.threadId, filePath, html)),
+          Effect.andThen(
+            nextMediaIds.length > 0
+              ? replaceFile(
+                  input.threadId,
+                  mediaManifestPath,
+                  formatThreadPageMediaManifest(nextMediaIds),
+                )
+              : fileSystem
+                  .remove(mediaManifestPath, { force: true })
+                  .pipe(Effect.mapError((cause) => new HtmlRenderStoreError({ cause }))),
+          ),
           Effect.uninterruptible,
         );
+        if (previousMediaIds.length > 0 && threadPrefix !== null) {
+          const retained = new Set(nextMediaIds);
+          const lowerPrefix = `${threadPrefix.toLowerCase()}-`;
+          const staleIds = previousMediaIds.filter(
+            (id) => !retained.has(id) && id.toLowerCase().startsWith(lowerPrefix),
+          );
+          yield* Effect.forEach(
+            staleIds,
+            (staleId) => {
+              const stalePath = resolveAttachmentPathById({
+                attachmentsDir: config.attachmentsDir,
+                attachmentId: staleId,
+              });
+              return stalePath === null
+                ? Effect.void
+                : removeAttachmentFiles(fileSystem, stalePath).pipe(Effect.ignore);
+            },
+            { discard: true, concurrency: 4 },
+          );
+        }
         return {
           attachmentId,
           revision,
