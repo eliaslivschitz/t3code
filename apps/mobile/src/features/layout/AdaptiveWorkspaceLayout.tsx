@@ -227,6 +227,9 @@ function AdaptiveWorkspaceLayoutContent(
     workspaceUsesColumns(state.selectedTab),
   );
   const threadsTabSelected = useWorkspaceTabsSelector((state) => state.selectedTab === "threads");
+  const notificationsTabSelected = useWorkspaceTabsSelector(
+    (state) => state.selectedTab === "notifications",
+  );
   // Settings and Usage occupy the workspace rather than a list/detail pair.
   const androidSettingsOpen = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
   const whatsAppConversation = useWorkspaceTabsSelector(
@@ -292,12 +295,12 @@ function AdaptiveWorkspaceLayoutContent(
     setSidebarPathname(pathname);
     if (Platform.OS === "android" && pathname === "/") setPrimarySidebarPreferredVisible(true);
   }
-  // The projects pane beside the thread list can take the whole width, as a thread can.
+  // The projects pane beside the thread or notifications list can take the whole width, as a thread can.
   const projectPaneOpen =
     Platform.OS === "android" &&
     baseLayout.usesSplitView &&
     pathname === "/" &&
-    threadsTabSelected === true &&
+    (threadsTabSelected === true || notificationsTabSelected === true) &&
     !androidSettingsOpen;
   const sidebarHideable = !primarySidebarPinned || projectPaneOpen;
   const showPrimarySidebar = !workspacePage && (!sidebarHideable || preferredSidebarVisible);
@@ -318,7 +321,7 @@ function AdaptiveWorkspaceLayoutContent(
   const { projects, drilled } = useProjectPane();
   useProjectPaneFold({
     usesSplitView: baseLayout.usesSplitView,
-    threadsTabSelected: threadsTabSelected !== false,
+    threadsTabSelected: threadsTabSelected !== false || notificationsTabSelected === true,
   });
   const alignedLayout = useMemo(
     () =>

@@ -1,5 +1,10 @@
+import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab";
+import { QuickDictationFeedScreen } from "../../notifications/QuickDictationFeedScreen";
+import { openSettings } from "../../settings/settings-navigation";
+import { useWorkspaceState } from "../../../state/workspace";
+import { WorkspaceListEmptyDetail } from "./WorkspaceListEmptyDetail";
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
@@ -46,6 +51,8 @@ export function WorkspaceRootScreen() {
 
 function WorkspaceRoot() {
   const gt = useGT();
+  const navigation = useNavigation();
+  const { state: catalogState } = useWorkspaceState();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { layout, startNewTask, workspacePageWidth } = useAdaptiveWorkspaceLayout();
   const controls = useWorkspaceTabControls()!;
@@ -87,6 +94,16 @@ function WorkspaceRoot() {
   const renderPane = (tab: WorkspaceTab) =>
     tab === "threads" ? (
       <HomeRouteScreen />
+    ) : tab === "notifications" ? (
+      layout.usesSplitView ? (
+        <WorkspaceListEmptyDetail
+          hasConnections={catalogState.hasConnections}
+          onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
+          onStartNewTask={startNewTask}
+        />
+      ) : (
+        <QuickDictationFeedScreen />
+      )
     ) : isWorkspacePageTab(tab) ? (
       <WorkspacePageFrame width={tab === "whatsapp" ? null : (workspacePageWidth ?? null)}>
         <WorkspaceExtraTab tab={tab} />

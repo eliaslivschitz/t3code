@@ -3,6 +3,7 @@ import {
   buildQuickDictationFeed,
   type QuickDictationFeedSort,
 } from "@t3tools/client-runtime/state/quick-dictation-feed";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isQuickDictationThread } from "@t3tools/contracts/threadTags";
 import { useMemo } from "react";
 
@@ -15,6 +16,8 @@ import { environmentThreadShells } from "../../state/threads";
 export function useQuickDictationFeed(options?: {
   readonly sort?: QuickDictationFeedSort;
   readonly categoryKey?: string;
+  readonly selectedEnvironmentId?: EnvironmentId | null;
+  readonly selectedProjectKeys?: ReadonlySet<string> | null;
 }) {
   const nowMs = useNowMinuteMs();
   const threads = useAtomValue(environmentThreadShells.allThreadShellsAtom);
@@ -63,8 +66,19 @@ export function useQuickDictationFeed(options?: {
         pending,
         sort: options?.sort,
         categoryKey: options?.categoryKey,
+        selectedEnvironmentId: options?.selectedEnvironmentId,
+        selectedProjectKeys: options?.selectedProjectKeys,
       }),
-    [threads, nowMs, projectLabels, pending, options?.sort, options?.categoryKey],
+    [
+      threads,
+      nowMs,
+      projectLabels,
+      pending,
+      options?.sort,
+      options?.categoryKey,
+      options?.selectedEnvironmentId,
+      options?.selectedProjectKeys,
+    ],
   );
 }
 

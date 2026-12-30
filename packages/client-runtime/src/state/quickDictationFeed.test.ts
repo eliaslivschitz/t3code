@@ -191,4 +191,32 @@ describe("quickDictationFeed", () => {
     expect(feed.unreadCount).toBe(2);
     expect(feed.items).toHaveLength(4);
   });
+
+  it("filters items and categories by selected project keys while keeping global unreadCount", () => {
+    const unread = {
+      lastVisitedAt: "2026-12-29T07:00:05.000Z",
+      latestRun: {
+        runId: "run-u" as never,
+        status: "completed" as const,
+        assistantMessageId: null,
+        requestedAt: "2026-12-29T07:00:00.000Z",
+        startedAt: "2026-12-29T07:00:01.000Z",
+        completedAt: "2026-12-29T09:00:00.000Z",
+      },
+      tags: [QUICK_DICTATION_SOURCE_TAG],
+    };
+    const feed = buildQuickDictationFeed({
+      nowMs: Date.parse("2026-12-29T10:00:00.000Z"),
+      threads: [
+        makeThread("a1", { ...unread, projectId: projectA }),
+        makeThread("b1", { ...unread, projectId: projectB }),
+      ],
+      projectLabels,
+      selectedProjectKeys: new Set([`${envId}:${projectA}`]),
+    });
+    expect(feed.items.map((item) => item.key)).toEqual([`${envId}:a1`]);
+    expect(feed.categories.find((c) => c.key === "all")?.count).toBe(1);
+    expect(feed.categories.find((c) => c.key === "unread")?.count).toBe(1);
+    expect(feed.unreadCount).toBe(2);
+  });
 });

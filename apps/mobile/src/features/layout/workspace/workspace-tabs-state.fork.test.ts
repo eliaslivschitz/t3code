@@ -64,6 +64,7 @@ describe("workspace root navigation", () => {
     expect(workspaceUsesColumns("beads")).toBe(false);
     expect(workspaceUsesColumns("usage", true)).toBe(true);
     expect(workspaceUsesColumns("threads")).toBe(true);
+    expect(workspaceUsesColumns("notifications")).toBe(true);
     expect(workspaceUsesColumns("pullRequests")).toBe(true);
   });
 

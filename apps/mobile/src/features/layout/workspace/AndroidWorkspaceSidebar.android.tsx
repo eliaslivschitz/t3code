@@ -12,6 +12,7 @@ import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
 import { ListSearchToolbar } from "./ListSearchToolbar.android";
 import { IssuesScreen } from "../../issues/IssuesScreen";
+import { QuickDictationFeedScreen } from "../../notifications/QuickDictationFeedScreen";
 import { selectedIssueKey } from "../../issues/issueParams";
 import { selectedPullRequestKey } from "../../pull-requests/pullRequestSelection";
 import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab";
@@ -54,6 +55,10 @@ export function AndroidWorkspaceSidebar() {
           renderTab={(tab) =>
             tab === "threads" ? (
               <WorkspaceThreadSidebar />
+            ) : tab === "notifications" ? (
+              <WorkspaceTabsContext value={context}>
+                <QuickDictationFeedScreen sidebar />
+              </WorkspaceTabsContext>
             ) : isWorkspacePageTab(tab) ? (
               <View className="flex-1 bg-screen" />
             ) : tab === "issues" ? (

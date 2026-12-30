@@ -120,6 +120,8 @@ export function buildQuickDictationFeed(input: {
   }>;
   readonly sort?: QuickDictationFeedSort;
   readonly categoryKey?: string;
+  readonly selectedEnvironmentId?: EnvironmentId | null;
+  readonly selectedProjectKeys?: ReadonlySet<string> | null;
 }): {
   readonly items: ReadonlyArray<QuickDictationFeedEntry>;
   readonly allItems: ReadonlyArray<QuickDictationFeedItem>;
@@ -186,13 +188,32 @@ export function buildQuickDictationFeed(input: {
   }
 
   const unreadCount = allItems.reduce((sum, item) => sum + (item.isUnread ? 1 : 0), 0);
+  const matchesScope = (entry: {
+    readonly environmentId: EnvironmentId;
+    readonly projectKey: string;
+  }): boolean => {
+    if (
+      input.selectedEnvironmentId != null &&
+      entry.environmentId !== input.selectedEnvironmentId
+    ) {
+      return false;
+    }
+    if (input.selectedProjectKeys != null && !input.selectedProjectKeys.has(entry.projectKey)) {
+      return false;
+    }
+    return true;
+  };
+  const scopedItems = allItems.filter((item) =>
+    matchesScope({ environmentId: item.thread.environmentId, projectKey: item.projectKey }),
+  );
+  const scopedPending = pendingItems.filter(matchesScope);
 
   const topicCounts = new Map<string, { label: string; count: number }>();
   const projectCounts = new Map<
     string,
     { environmentId: EnvironmentId; projectId: ProjectId; label: string; count: number }
   >();
-  for (const item of allItems) {
+  for (const item of scopedItems) {
     if (item.topic !== null && item.topicKey !== null) {
       const existing = topicCounts.get(item.topicKey);
       if (existing) existing.count += 1;
@@ -209,7 +230,7 @@ export function buildQuickDictationFeed(input: {
       });
     }
   }
-  for (const pending of pendingItems) {
+  for (const pending of scopedPending) {
     const existingProject = projectCounts.get(pending.projectKey);
     if (existingProject) existingProject.count += 1;
     else {
@@ -222,11 +243,12 @@ export function buildQuickDictationFeed(input: {
     }
   }
 
-  const totalCount = allItems.length + pendingItems.length;
+  const scopedUnreadCount = scopedItems.reduce((sum, item) => sum + (item.isUnread ? 1 : 0), 0);
+  const totalCount = scopedItems.length + scopedPending.length;
   const categories: QuickDictationFeedCategory[] = [
     { kind: "all", key: "all", count: totalCount },
-    ...(unreadCount > 0
-      ? [{ kind: "unread" as const, key: "unread" as const, count: unreadCount }]
+    ...(scopedUnreadCount > 0
+      ? [{ kind: "unread" as const, key: "unread" as const, count: scopedUnreadCount }]
       : []),
     ...[...topicCounts.entries()]
       .sort((a, b) => b[1].count - a[1].count || a[1].label.localeCompare(b[1].label))
@@ -271,7 +293,7 @@ export function buildQuickDictationFeed(input: {
   const entryUnreadRank = (entry: QuickDictationFeedEntry) =>
     entry.kind === "thread" ? (entry.isUnread ? 0 : 1) : 1;
 
-  const items = [...pendingItems, ...allItems].filter(matchesCategory).sort((a, b) => {
+  const items = [...scopedPending, ...scopedItems].filter(matchesCategory).sort((a, b) => {
     if (sort === "unread") {
       const rankDiff = entryUnreadRank(a) - entryUnreadRank(b);
       if (rankDiff !== 0) return rankDiff;

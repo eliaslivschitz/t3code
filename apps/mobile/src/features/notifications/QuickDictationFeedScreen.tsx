@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type {
   QuickDictationFeedCategory,
   QuickDictationFeedEntry,
@@ -7,8 +8,8 @@ import type {
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useGT, useMessages } from "gt-react-native";
+import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View, type ScrollViewProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -18,7 +19,15 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { RelativeTime } from "../../components/RelativeTime";
 import { cn } from "../../lib/cn";
 import { rootNavigationRef } from "../../lib/rootNavigation";
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
+import { useProjects } from "../../state/entities";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
+import { useWorkspaceState } from "../../state/workspace";
+import { ThreadListFilters } from "../home/ThreadListFilters";
+import { homeListFilterEnvironments } from "../home/home-list-filter-menu";
+import { useHomeListOptions } from "../home/home-list-options";
+import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
 import { openThreadAction } from "../threads/thread-inspector-navigation";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -38,8 +47,10 @@ function renderFeedScrollView(props: ScrollViewProps) {
   );
 }
 
-export function QuickDictationFeedScreen() {
+export function QuickDictationFeedScreen(props: { readonly sidebar?: boolean }) {
+  const sidebar = Boolean(props.sidebar);
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const workspace = useWorkspaceTabControls();
@@ -47,11 +58,73 @@ export function QuickDictationFeedScreen() {
   const [sort, setSort] = useState<QuickDictationFeedSort>("created");
   const [categoryKey, setCategoryKey] = useState<string>("all");
 
+  const projects = useProjects();
+  const { environments: workspaceEnvironments } = useWorkspaceState();
+  const machines = useAtomValue(
+    threadListEnvironmentsAtom,
+    (state) => state.machineByEnvironmentId,
+  );
+  const environments = useMemo(
+    () => homeListFilterEnvironments(workspaceEnvironments, machines),
+    [workspaceEnvironments, machines],
+  );
+  const availableEnvironmentIds = useMemo(
+    () => new Set(environments.map((environment) => environment.environmentId)),
+    [environments],
+  );
+  const {
+    options: listOptions,
+    setSelectedEnvironmentId,
+    setSelectedProjectKey,
+  } = useHomeListOptions(availableEnvironmentIds);
+  const selectedEnvironmentId = sidebar ? listOptions.selectedEnvironmentId : null;
+  const projectScopes = useMemo(
+    () =>
+      buildHomeProjectScopes(
+        {
+          projects,
+          environmentId: selectedEnvironmentId,
+          projectGroupingMode: listOptions.projectGroupingMode,
+        },
+        m,
+      ),
+    [listOptions.projectGroupingMode, projects, selectedEnvironmentId, m],
+  );
+  const selectedProjectScope = sidebar
+    ? resolveHomeProjectFilterScope(projectScopes, projects, listOptions)
+    : null;
+  const selectedProjectKey = selectedProjectScope?.key ?? null;
+  const selectedProjectKeys = useMemo(
+    () =>
+      selectedProjectScope
+        ? new Set(
+            selectedProjectScope.projectRefs.map((ref) =>
+              scopedProjectKey(ref.environmentId, ref.projectId),
+            ),
+          )
+        : null,
+    [selectedProjectScope],
+  );
+  const projectFilterOptions = useMemo(
+    () => projectScopes.map((scope) => ({ key: scope.key, label: scope.title })),
+    [projectScopes],
+  );
+  const filteredByScope =
+    sidebar && (selectedEnvironmentId !== null || selectedProjectKey !== null);
+
   const {
     items,
-    categories,
+    categories: allCategories,
     activeCategoryKey: resolvedCategoryKey,
-  } = useQuickDictationFeed({ sort, categoryKey });
+  } = useQuickDictationFeed({
+    sort,
+    categoryKey,
+    selectedEnvironmentId,
+    selectedProjectKeys,
+  });
+  const categories = sidebar
+    ? allCategories.filter((category) => category.kind !== "project")
+    : allCategories;
 
   const cycleSort = () => {
     const index = SORT_ORDER.indexOf(sort);
@@ -121,8 +194,9 @@ export function QuickDictationFeedScreen() {
   const bottomPadding = Math.max(insets.bottom, workspace?.bottomClearance ?? 24) + 20;
 
   return (
-    <View className="flex-1 bg-screen">
+    <View className={sidebar ? "flex-1 bg-header" : "flex-1 bg-screen"}>
       <AppBar
+        embedded={sidebar}
         title={gt`Notifications`}
         trailing={
           <Pressable
@@ -140,6 +214,20 @@ export function QuickDictationFeedScreen() {
           </Pressable>
         }
       />
+
+      {filteredByScope ? (
+        <View>
+          <ThreadListFilters
+            gutter={0}
+            environments={environments}
+            projects={projectFilterOptions}
+            selectedEnvironmentId={selectedEnvironmentId}
+            selectedProjectKey={selectedProjectKey}
+            onEnvironmentChange={setSelectedEnvironmentId}
+            onProjectChange={setSelectedProjectKey}
+          />
+        </View>
+      ) : null}
 
       {categories.length > 1 ? (
         <View className="border-b border-border/60 py-2">
@@ -199,8 +287,14 @@ export function QuickDictationFeedScreen() {
         ItemSeparatorComponent={FeedItemSeparator}
         ListEmptyComponent={
           <EmptyState
-            title={gt`No quick dictations yet`}
-            detail={gt`Hold the New thread button to dictate. Each request stays here chronologically with its reply status.`}
+            title={
+              filteredByScope ? gt`No notifications in this project` : gt`No quick dictations yet`
+            }
+            detail={
+              filteredByScope
+                ? gt`Select All projects or clear the filter to see notifications from every project.`
+                : gt`Hold the New thread button to dictate. Each request stays here chronologically with its reply status.`
+            }
           />
         }
         renderItem={({ item }) => {
