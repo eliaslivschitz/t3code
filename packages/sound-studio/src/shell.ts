@@ -60,6 +60,8 @@ export interface Bar {
 export interface Panel {
   /** What its sheet is called on a narrow screen. */
   readonly title?: string;
+  /** Keep the shared panel accessible directly on the canvas in an embedded Studio. */
+  readonly shortcut?: boolean;
   /** The panel lives in the collapsible results drawer on wide screens and in a sheet on narrow ones. */
   mount(tabs: HTMLElement, pane: HTMLElement): void;
   render(): void;
@@ -451,7 +453,9 @@ export class Shell {
   }
 
   private mountResults() {
-    const closeBtn = iconButton("סגירת תוצאות", "close", () => this.toggleResults(false));
+    const closeBtn = iconButton(`סגירת ${this.panelTitle}`, "close", () =>
+      this.toggleResults(false),
+    );
     const head = h("div", { class: "results-head" }, h("h2", {}, this.panelTitle), closeBtn);
     const tabs = h("div", { id: "tabs", role: "tablist" });
     const pane = h("div", { id: "pane" });
@@ -462,6 +466,7 @@ export class Shell {
 
   /** Tells the app whether there is something here that going back would close first. */
   private cover() {
+    $("peek").setAttribute("aria-expanded", String(this.reading || this.resultsOpen));
     this.server?.covered(
       !$("sheet").hidden ||
         Boolean(this.hostBrowser?.isOpen) ||
@@ -821,7 +826,8 @@ export class Shell {
         ]);
       }),
     );
-    $("peek").setAttribute("aria-label", `פתיחת ${this.panelTitle}`);
+    $("peek").classList.toggle("panel-shortcut", !!desk.panel.shortcut);
+    $("peek").setAttribute("aria-label", this.panelTitle);
     this.runningElsewhere();
   }
 
@@ -1217,11 +1223,14 @@ export class Shell {
       pane = h("div", { id: "pane" });
     $("results").replaceChildren();
     this.sheet(this.panelTitle, [], true, () => {
+      // Only one set of tab and panel IDs can be mounted at a time.
+      $("sheet").replaceChildren();
       this.mountResults();
     });
     const body = $("sheet").querySelector<HTMLElement>(".body")!;
     body.replaceWith(h("div", { class: "hold" }, tabs, pane));
     this.reading = true;
+    this.cover();
     this.mountPanel(tabs, pane);
   }
 
@@ -1364,6 +1373,6 @@ export class Shell {
     $("peek").classList.toggle("live", live ?? false);
     this.peekText.textContent = text || this.panelTitle;
     $("peek").title = text || rest;
-    this.peekText.classList.toggle("dim", !text);
+    this.peekText.classList.toggle("dim", !text && !this.desk.panel.shortcut);
   }
 }

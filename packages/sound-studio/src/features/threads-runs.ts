@@ -1,5 +1,5 @@
 import type { StudioTopics } from "@t3tools/client-runtime/studio/protocol";
-import { button, complain, fill, h, toast } from "../dom.ts";
+import { button, complain, fill, h, icon, toast } from "../dom.ts";
 import type { Tab } from "../pipe-panel.ts";
 import type { PipeDesk, Run } from "../pipe.ts";
 import { cardOf, DONE, ENDS, linksOf, MOMENTS, ruleCards } from "./threads-rules.ts";
@@ -349,43 +349,66 @@ export const RUNS: Tab = {
       fill(
         list,
         runs === undefined
-          ? h("p", { class: "empty" }, "טוען")
+          ? h("p", { class: "empty" }, "טוען הרצות של כללים…")
           : runs.length
-            ? runs.map((run) => {
-                const [status, look] = STATUS[run.status];
-                return h(
-                  "button",
-                  { type: "button", class: "item", onclick: () => show(desk, run) },
-                  h(
-                    "span",
-                    { class: "grow" },
-                    h("strong", { dir: "auto" }, run.ruleName),
+            ? [
+                h(
+                  "p",
+                  { class: "dim small about" },
+                  "בחירת הרצה תציג את המסלול שלה בקנבס. התשובות זמינות בכרטיס הפעולה.",
+                ),
+                runs.map((run) => {
+                  const [status, look] = STATUS[run.status],
+                    detail = did(run);
+                  return h(
+                    "button",
+                    { type: "button", class: "item", onclick: () => show(desk, run) },
                     h(
-                      "small",
-                      {},
-                      [
-                        run.step ? `פעולה ${run.step + 1}` : undefined,
-                        see.threads.get(run.threadId)?.title,
-                        when(run),
-                        see.nameOf(run.env),
-                      ]
-                        .filter(Boolean)
-                        .join(" · "),
+                      "span",
+                      { class: "grow" },
+                      h(
+                        "span",
+                        { class: "run-heading" },
+                        h("strong", { dir: "auto" }, run.ruleName),
+                        h(
+                          "span",
+                          { class: "run-status " + (live(run) ? "running" : look) },
+                          status,
+                        ),
+                      ),
+                      h(
+                        "small",
+                        {},
+                        [
+                          run.step ? `פעולה ${run.step + 1}` : undefined,
+                          see.threads.get(run.threadId)?.title,
+                          when(run),
+                          see.nameOf(run.env),
+                        ]
+                          .filter(Boolean)
+                          .join(" · "),
+                      ),
+                      detail !== status &&
+                        h(
+                          "small",
+                          {
+                            class: look === "failed" ? "bad" : look === "slow" ? "warn" : "",
+                            dir: "auto",
+                          },
+                          detail,
+                        ),
                     ),
-                    h(
-                      "small",
-                      {
-                        class: look === "failed" ? "bad" : look === "slow" ? "warn" : "",
-                        dir: "auto",
-                      },
-                      run.status === "skipped" && run.reason
-                        ? `${status}: ${said(run.reason)}`
-                        : did(run),
-                    ),
-                  ),
-                );
-              })
-            : h("p", { class: "empty" }, "עוד לא רץ כאן אף כלל"),
+                    icon("next"),
+                  );
+                }),
+              ]
+            : h(
+                "div",
+                { class: "empty" },
+                icon("hook"),
+                h("strong", {}, "אין עדיין הרצות"),
+                h("small", {}, "כשכלל יופעל, יוצגו כאן השיחה, זמן ההרצה והתוצאה."),
+              ),
       );
     /** Asks once for the names of the chats that the runs belong to. */
     const name = (all: readonly HookRun[]) => {
@@ -397,16 +420,7 @@ export const RUNS: Tab = {
       void see.findThreads(wanted).then(draw);
     };
     return {
-      el: h(
-        "div",
-        {},
-        h(
-          "p",
-          { class: "dim small about" },
-          "הפעמים האחרונות שכלל רץ. לחיצה מראה על הקנבס מה קרה, ובכרטיס של הפעולה יש את התשובות.",
-        ),
-        list,
-      ),
+      el: list,
       follow: () => {
         draw();
         return server.watchEach(

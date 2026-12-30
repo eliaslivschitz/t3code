@@ -1764,7 +1764,7 @@ p {
   #controls:has(.second:not([hidden]), .runs:not([hidden])) .which > .i,
   #controls:has(.second:not([hidden]), .runs:not([hidden])) #go:not(.stop) span,
   #controls:has(.runs:not([hidden])) .runs span,
-  #monitor:has(#facts:not([hidden])) .words,
+  #monitor:has(#facts:not([hidden])) #peek:not(.panel-shortcut) .words,
   #monitor:has(#facts:not([hidden])) .i:last-child {
     display: none;
   }
@@ -1874,8 +1874,25 @@ p {
   #facts .state:enabled {
     min-height: var(--touch);
   }
-  #peek:not(.live),
-  #monitor:has(#facts[hidden]):not(:has(#peek.live)),
+  #peek.panel-shortcut {
+    min-height: var(--touch);
+    font-size: 13px;
+    color: var(--primary-ink);
+  }
+  #peek.panel-shortcut:not(.live) {
+    flex: none;
+  }
+  #peek.panel-shortcut[aria-expanded="true"] {
+    background: var(--selection-surface);
+  }
+  #peek.panel-shortcut[aria-expanded="true"] .i:last-child {
+    transform: rotate(180deg);
+  }
+  #monitor:has(.panel-shortcut) #facts:not([hidden]) {
+    border-inline-start: 1px solid var(--border);
+  }
+  #peek:not(.live, .panel-shortcut),
+  #monitor:has(#facts[hidden]):not(:has(#peek.live, #peek.panel-shortcut)),
   #top,
   #tools,
   #go {
@@ -2033,11 +2050,68 @@ small.warn,
   flex-direction: column;
   height: 100%;
 }
-.pipe-state:not(:has(> .pipe-summary)) {
-  padding: 4px 14px 16px;
-  height: auto;
+.save-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0 15px;
+  background: var(--accent);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+.save-status .i {
+  color: var(--primary-ink);
+}
+.save-status small {
+  display: block;
+  color: var(--muted-foreground);
+}
+.panel-about {
+  margin: 14px 0;
+  font-size: 14px;
+}
+.panel-about summary {
+  cursor: pointer;
+}
+
+.test-hint {
+  flex-basis: 100%;
+  color: color-mix(in srgb, var(--foreground) 28%, var(--muted-foreground));
+}
+.panel-ok {
+  color: var(--success);
+  font-weight: 600;
+}
+.run-heading strong {
+  overflow-wrap: anywhere;
+}
+.run-heading {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.run-status {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 12px;
+  background: var(--accent);
+  font-size: 12px;
+}
+.run-status.failed {
+  background: var(--destructive-surface);
+  color: var(--destructive);
+}
+.run-status.slow {
+  background: var(--warning-surface);
+  color: var(--warning);
+}
+.run-status.running {
+  background: var(--selection-surface);
+  color: var(--primary-ink);
 }
 .pipe-summary {
+  flex: 1;
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
@@ -2080,6 +2154,8 @@ small.warn,
   display: none;
 }
 .draft-actions .b {
+  flex: 1;
+  min-height: var(--touch);
   white-space: normal;
 }
 .perf dl {
@@ -2426,6 +2502,26 @@ input[type="range"] {
   font-weight: 650;
   border-color: var(--primary);
 }
+#tabs.pipe-tabs {
+  margin: 6px 12px 8px;
+  padding: 4px;
+  border: 0;
+  border-radius: 12px;
+  gap: 4px;
+  background: var(--accent);
+}
+#tabs.pipe-tabs button {
+  padding-inline: 10px;
+  border: 0;
+  border-radius: 9px;
+  font-size: 14px;
+  color: var(--foreground);
+}
+#tabs.pipe-tabs button[aria-selected="true"] {
+  color: color-mix(in srgb, var(--foreground) 16%, var(--primary-ink));
+  background: var(--card);
+  box-shadow: var(--shadow-soft);
+}
 #pane {
   overflow: auto;
   flex: 1;
@@ -2619,6 +2715,18 @@ input[type="range"] {
   #bar .second {
     max-width: none;
     white-space: nowrap;
+  }
+}
+#sheet.tall:has(.pipe-tabs) {
+  inset: auto 0 var(--bar);
+  margin-block: 0;
+  border-radius: 20px 20px 0 0;
+  height: min(76%, 600px);
+  max-height: calc(100% - var(--bar) - var(--head) - 8px);
+}
+@media (max-height: 580px) {
+  #sheet.tall:has(.pipe-tabs) {
+    height: 100%;
   }
 }
 #app.closed #tools .add {
