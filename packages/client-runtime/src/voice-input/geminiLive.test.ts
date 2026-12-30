@@ -306,53 +306,74 @@ it("refuses a selected pipeline without its processor before opening a provider 
 it.each(["gemini", "openai"] as const)(
   "sends only local words to %s and captions a silent reply",
   (provider) => {
-    const openAssistantInput = vi.fn<OpenAssistantInput>(() => ({ push: vi.fn(), close: vi.fn() }));
-    const onEvent = vi.fn();
-    const { session, socket, onAudio, onClose } = start({
-      live: {
-        provider,
-        onEvent,
-        assistantPipeline: { ...pipeline, mode: "text", speak: false },
-        openAssistantInput,
-      },
-    });
-    const [filter] = openAssistantInput.mock.calls[0]!;
-    session.sendAudioBase64("AQIDBA==");
-    filter.onText("hello");
-    socket.open();
-    expect(socket.sent[0]).toContain("Short answers");
-    expect(socket.sent[0]).not.toContain("private-voice");
-    if (provider === "openai") {
-      expect(JSON.parse(socket.sent[0]!).session.output_modalities).toEqual(["text"]);
-      socket.receive({ type: "session.updated" });
-      expect(socket.sent.slice(1).map((row) => JSON.parse(row))).toEqual([
-        {
-          type: "conversation.item.create",
-          item: { type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] },
-        },
-        { type: "response.create" },
-      ]);
-      socket.receive({ type: "response.output_text.delta", delta: "hi", item_id: "a" });
-    } else {
-      socket.receive({ setupComplete: {} });
-      expect(socket.sent.slice(1).map((row) => JSON.parse(row))).toEqual([
-        { realtimeInput: { text: "hello" } },
-      ]);
-      socket.receive({
-        serverContent: {
-          outputTranscription: { text: "hi" },
-          modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm", data: "AQIDBA==" } }] },
+    vi.useFakeTimers();
+    try {
+      const openAssistantInput = vi.fn<OpenAssistantInput>(() => ({
+        push: vi.fn(),
+        close: vi.fn(),
+      }));
+      const onEvent = vi.fn();
+      const onRecord = vi.fn();
+      const { session, socket, onAudio, onClose } = start({
+        live: {
+          provider,
+          onEvent,
+          onRecord,
+          assistantPipeline: { ...pipeline, mode: "text", speak: false },
+          openAssistantInput,
         },
       });
+      const [filter] = openAssistantInput.mock.calls[0]!;
+      session.sendAudioBase64("AQIDBA==");
+      filter.onText("hello");
+      socket.open();
+      expect(socket.sent[0]).toContain("Short answers");
+      expect(socket.sent[0]).not.toContain("private-voice");
+      if (provider === "openai") {
+        expect(JSON.parse(socket.sent[0]!).session.output_modalities).toEqual(["text"]);
+        socket.receive({ type: "session.updated" });
+        expect(socket.sent).toHaveLength(1);
+        vi.advanceTimersByTime(TEXT_PIPELINE_COALESCE_MS);
+        expect(socket.sent.slice(1).map((row) => JSON.parse(row))).toEqual([
+          {
+            type: "conversation.item.create",
+            item: {
+              type: "message",
+              role: "user",
+              content: [{ type: "input_text", text: "hello" }],
+            },
+          },
+          { type: "response.create" },
+        ]);
+        socket.receive({ type: "response.output_text.delta", delta: "hi", item_id: "a" });
+      } else {
+        socket.receive({ setupComplete: {} });
+        expect(socket.sent).toHaveLength(1);
+        vi.advanceTimersByTime(TEXT_PIPELINE_COALESCE_MS);
+        expect(socket.sent.slice(1).map((row) => JSON.parse(row))).toEqual([
+          { realtimeInput: { text: "hello" } },
+        ]);
+        socket.receive({
+          serverContent: {
+            outputTranscription: { text: "hi" },
+            modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm", data: "AQIDBA==" } }] },
+          },
+        });
+      }
+      expect(onEvent).toHaveBeenCalledWith({ type: "caption", speaker: "user", text: "hello" });
+      expect(onEvent).toHaveBeenCalledWith({ type: "caption", speaker: "model", text: "hi" });
+      expect(onAudio).not.toHaveBeenCalled();
+      const before = socket.sent.length;
+      filter.onAudio("AQIDBA==");
+      expect(onClose).toHaveBeenCalledExactlyOnceWith("pipeline");
+      expect(socket.sent).toHaveLength(before);
+      // Silent replies must not record played-audio latency metrics.
+      expect(onRecord.mock.calls[0]?.[0].timings?.firstAudioMs).toBeUndefined();
+      expect(onRecord.mock.calls[0]?.[0].timings?.turnEndToFirstAudioMs).toBeUndefined();
+      session.close();
+    } finally {
+      vi.useRealTimers();
     }
-    expect(onEvent).toHaveBeenCalledWith({ type: "caption", speaker: "user", text: "hello" });
-    expect(onEvent).toHaveBeenCalledWith({ type: "caption", speaker: "model", text: "hi" });
-    expect(onAudio).not.toHaveBeenCalled();
-    const before = socket.sent.length;
-    filter.onAudio("AQIDBA==");
-    expect(onClose).toHaveBeenCalledExactlyOnceWith("pipeline");
-    expect(socket.sent).toHaveLength(before);
-    session.close();
   },
 );
 
@@ -1147,22 +1168,35 @@ it("plays a wait cue while ask_thread is pending, then stops it for model audio,
   }
 });
 
-it("suppresses unprompted assistant audio and captions until the caller speaks and records timing receipts", () => {
+it("suppresses unprompted assistant audio, captions, and acting tools until the caller speaks", async () => {
   let time = 1_000;
   const onRecord = vi.fn();
   const onEvent = vi.fn();
+  const onSendMessage = vi.fn(async () => {});
   const { session, socket, onAudio } = start({
     now: () => time,
     live: {
       assistantScreen: "Home/threads",
       visibleThread: ["user: earlier"],
+      onSendMessage,
       onEvent,
       onRecord,
+      mintToken: async () => ({ token: "reconnected" }),
     },
   });
   time += 120;
   ready(session, socket);
-  // Model attempts to greet before any caller speech or update note.
+  // Model attempts to act before any caller speech.
+  socket.receive({
+    toolCall: {
+      functionCalls: [{ id: "premature", name: "send_thread_message", args: { text: "hi" } }],
+    },
+  });
+  expect(onSendMessage).not.toHaveBeenCalled();
+  expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response.success).toBe(
+    false,
+  );
+  // Model attempts to greet before any caller speech; held until turnComplete discards it.
   socket.receive({
     serverContent: {
       outputTranscription: { text: "Hi, how can I help?" },
@@ -1176,6 +1210,22 @@ it("suppresses unprompted assistant audio and captions until the caller speaks a
   expect(onEvent.mock.calls.some(([e]) => e.type === "caption" && e.speaker === "model")).toBe(
     false,
   );
+  // Reconnecting before the caller speaks must not bypass the gate.
+  socket.onclose?.({ code: 1006 });
+  await Promise.resolve();
+  const next = FakeSocket.last!;
+  expect(next).not.toBe(socket);
+  ready(session, next);
+  next.receive({
+    serverContent: {
+      outputTranscription: { text: "Welcome back!" },
+      modelTurn: {
+        parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: encodePcm16Base64(pcm) } }],
+      },
+      turnComplete: true,
+    },
+  });
+  expect(onAudio).not.toHaveBeenCalled();
   // Caller speaks and finishes a turn.
   const loud = new Int16Array(640).fill(8_000);
   const quiet = new Int16Array(640);
@@ -1189,7 +1239,7 @@ it("suppresses unprompted assistant audio and captions until the caller speaks a
     session.sendAudioPcm16(quiet);
   }
   time += 320;
-  socket.receive({
+  next.receive({
     serverContent: {
       outputTranscription: { text: "Got it." },
       modelTurn: {
@@ -1203,10 +1253,143 @@ it("suppresses unprompted assistant audio and captions until the caller speaks a
   expect(onRecord).toHaveBeenCalledOnce();
   expect(onRecord.mock.calls[0]![0].timings).toMatchObject({
     connectMs: 120,
-    suppressedEarlyAudioChunks: 1,
+    suppressedEarlyAudioChunks: 2,
     turnEndToFirstAudioMs: [320],
   });
   expect(onRecord.mock.calls[0]![0].timings.firstAudioMs).toBeGreaterThan(120);
+});
+
+it("releases a held Gemini reply when user transcript arrives after audio without local loudness", () => {
+  const onEvent = vi.fn();
+  const onRecord = vi.fn();
+  const { session, socket, onAudio } = start({
+    live: { assistantScreen: "Home/threads", onEvent, onRecord },
+  });
+  ready(session, socket);
+  // Soft-spoken caller stayed under local loudness threshold; model audio arrives before transcript.
+  socket.receive({
+    serverContent: {
+      outputTranscription: { text: "I heard you." },
+      modelTurn: {
+        parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: encodePcm16Base64(pcm) } }],
+      },
+    },
+  });
+  expect(onAudio).not.toHaveBeenCalled();
+  // Now inputTranscription arrives -> held reply releases in user-then-model order.
+  socket.receive({ serverContent: { inputTranscription: { text: "כן" } } });
+  expect(onAudio).toHaveBeenCalledOnce();
+  const captions = onEvent.mock.calls
+    .filter(([e]) => e.type === "caption")
+    .map(([e]) => ({ speaker: e.speaker, text: e.text }));
+  expect(captions).toEqual([
+    { speaker: "user", text: "כן" },
+    { speaker: "model", text: "I heard you." },
+  ]);
+  session.close();
+  expect(onRecord.mock.calls[0]![0].timings?.suppressedEarlyAudioChunks).toBeUndefined();
+});
+
+it("discards the entire tail of an unprompted greeting when the caller starts speaking mid-greeting", () => {
+  let time = 1_000;
+  const onRecord = vi.fn();
+  const { session, socket, onAudio } = start({
+    now: () => time,
+    live: {
+      provider: "openai",
+      assistantScreen: "Home/threads",
+      preferences: { ...defaultLivePreferences, interruptible: false },
+      onRecord,
+    },
+  });
+  socket.open();
+  socket.receive({ type: "session.updated" });
+  socket.receive({ type: "response.output_audio.delta", item_id: "greet", delta: "AQI=" });
+  expect(onAudio).not.toHaveBeenCalled();
+  // Caller starts talking mid-greeting; tail of "greet" must stay suppressed until turnComplete.
+  socket.receive({ type: "input_audio_buffer.speech_started" });
+  socket.receive({ type: "response.output_audio.delta", item_id: "greet", delta: "AQI=" });
+  expect(onAudio).not.toHaveBeenCalled();
+  socket.receive({ type: "response.done", response: { status: "completed" } });
+  // Next turn is a real reply to the caller.
+  time += 300;
+  socket.receive({ type: "input_audio_buffer.speech_stopped" });
+  time += 200;
+  socket.receive({ type: "response.output_audio.delta", item_id: "reply", delta: "AQI=" });
+  expect(onAudio).toHaveBeenCalledOnce();
+  session.close();
+  expect(onRecord.mock.calls[0]![0].timings).toMatchObject({
+    suppressedEarlyAudioChunks: 2,
+    turnEndToFirstAudioMs: [200],
+  });
+});
+
+it("uses server speech_stopped (not local silence) for OpenAI patient-mode latency with real PCM frames", () => {
+  let time = 1_000;
+  const onRecord = vi.fn();
+  const { session, socket, onAudio } = start({
+    now: () => time,
+    live: {
+      provider: "openai",
+      assistantScreen: "Home/threads",
+      preferences: { ...defaultLivePreferences, patience: "patient" },
+      onRecord,
+    },
+  });
+  socket.open();
+  socket.receive({ type: "session.updated" });
+  const loud = new Int16Array(640).fill(8_000);
+  const quiet = new Int16Array(640);
+  for (let i = 0; i < 6; i++) {
+    time += 40;
+    session.sendAudioPcm16(loud);
+  }
+  time += 100;
+  socket.receive({ type: "input_audio_buffer.speech_stopped" });
+  // Local patient silence (1600ms) has not elapsed yet.
+  for (let i = 0; i < 42; i++) {
+    time += 40;
+    session.sendAudioPcm16(quiet);
+  }
+  socket.receive({ type: "response.output_audio.delta", item_id: "reply", delta: "AQI=" });
+  expect(onAudio).toHaveBeenCalledOnce();
+  session.close();
+  expect(onRecord.mock.calls[0]![0].timings?.turnEndToFirstAudioMs).toEqual([1680]);
+});
+
+it("preserves pending text on hang-up within the coalesce window and enforces remaining window after connect", () => {
+  vi.useFakeTimers();
+  try {
+    const onRecord = vi.fn();
+    const openAssistantInput = vi.fn<OpenAssistantInput>(() => ({
+      push: vi.fn(),
+      close: vi.fn(),
+    }));
+    const { session, socket } = start({
+      live: {
+        provider: "gemini",
+        assistantScreen: "T3 Lite",
+        assistantPipeline: { ...pipeline, mode: "text", speak: false },
+        openAssistantInput,
+        onRecord,
+      },
+    });
+    const [filter] = openAssistantInput.mock.calls[0]!;
+    filter.onText("first part");
+    vi.advanceTimersByTime(100);
+    socket.open();
+    socket.receive({ setupComplete: {} });
+    // Only 100ms elapsed; must still wait the remaining 350ms.
+    expect(socket.sent).toHaveLength(1);
+    vi.advanceTimersByTime(100);
+    filter.onText("second part");
+    session.close();
+    expect(onRecord.mock.calls[0]![0].transcript).toEqual([
+      { speaker: "user", text: "first part second part\n" },
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it.each(["gemini", "openai"] as const)(

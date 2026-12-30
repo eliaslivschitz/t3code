@@ -283,10 +283,13 @@ export class GeminiLiveMobileSession {
       }
       if (!this.isCurrent(run)) return;
       run.undo.push(this.deps.keepAwake());
-      // Overlap token minting and WebSocket setup with native audio focus/device/AEC setup.
+      // Queue native preparation before connect so Android installs the WS ping builder first,
+      // while overlapping token minting and socket setup with audio focus/device/AEC setup.
+      const preparing = this.deps.prepareAudio();
+      preparing.catch(() => {});
       this.connect(run, call, { ...options, provider });
       if (!this.isCurrent(run)) return;
-      if (!(await this.deps.prepareAudio())) {
+      if (!(await preparing)) {
         this.end(run, "audio_busy");
         return;
       }
@@ -308,6 +311,9 @@ export class GeminiLiveMobileSession {
     const { signal } = run.abort;
     const protocol = this.deps.createProtocolSession({
       ...options,
+      waitForCallerSpeech:
+        options.waitForCallerSpeech ??
+        (options.assistantScreen !== undefined || call.owner.assistant === true),
       ...this.deps.requests(
         options,
         () => (this.snapshot.call ?? call).owner.environmentId,
@@ -316,18 +322,17 @@ export class GeminiLiveMobileSession {
       signal,
       ...(options.onRecord
         ? {
-            onRecord: (record) =>
+            onRecord: (record) => {
+              // Skip saving calls where native audio never started (e.g. audio_busy during overlap).
+              if (run.audioReadyMs === undefined) return;
               options.onRecord!({
                 ...record,
-                ...(run.audioReadyMs !== undefined
-                  ? {
-                      timings: {
-                        ...record.timings,
-                        tapToAudioReadyMs: run.audioReadyMs,
-                      },
-                    }
-                  : {}),
-              }),
+                timings: {
+                  ...record.timings,
+                  tapToAudioReadyMs: run.audioReadyMs,
+                },
+              });
+            },
           }
         : {}),
       onLevel: call.levels.set,
@@ -359,6 +364,7 @@ export class GeminiLiveMobileSession {
     run.undo.push(
       this.deps.subscribeAudioFrames((pcmBase64) => {
         if (!this.snapshot.muted) protocol.sendAudioBase64(pcmBase64);
+        else protocol.tick();
         run.playback.tick();
         this.deps.runDueTimers();
       }),

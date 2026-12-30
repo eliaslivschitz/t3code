@@ -401,7 +401,11 @@ export function GeminiLiveComposerControl(props: {
       {
         ...selected,
         ...options,
-        assistantScreen: options.assistantScreen,
+        ...(options.assistantScreen !== undefined
+          ? { assistantScreen: options.assistantScreen }
+          : selected.assistantScreen !== undefined
+            ? { assistantScreen: selected.assistantScreen }
+            : {}),
         onRecord: book.saveCall,
       },
       { title: gt`${{ name: callName }} call`, text: props.owner.title, hangUp: gt`Hang up` },

@@ -602,17 +602,60 @@ describe("GeminiLiveMobileSession", () => {
     expect(onRecord.mock.calls[0]![0].timings.tapToAudioReadyMs).toBeGreaterThanOrEqual(0);
   });
 
-  it("aborts the overlapped socket if prepareAudio reports audio_busy", async () => {
+  it("aborts the overlapped socket if prepareAudio reports audio_busy without saving a successful call record", async () => {
     const prepare = Promise.withResolvers<boolean>();
+    const onRecord = vi.fn();
     const harness = setup({ prepareAudio: vi.fn(() => prepare.promise) });
 
+    const starting = harness.session.start(owner, { onRecord }, notification);
+    await vi.waitFor(() => expect(FakeSocket.last).not.toBeNull());
+    const socket = answer();
+    prepare.resolve(false);
+    await starting;
+    expect(socket.readyState).toBe(3);
+    expect(onRecord).not.toHaveBeenCalled();
+    expect(harness.session.getSnapshot()).toMatchObject({ phase: "idle", error: "audio_busy" });
+    expect(harness.deps.releaseAudioSession).toHaveBeenCalledWith(harness.token);
+  });
+
+  it("defaults waitForCallerSpeech on for assistant owners even without assistantScreen and ticks when muted", async () => {
+    const createProtocolSession = vi.fn((options) =>
+      createGeminiLiveProtocolSession({ ...options, WebSocket: FakeSocket }),
+    );
+    const harness = setup({ createProtocolSession });
+    const socket = await connect(harness, { ...owner, assistant: true });
+    expect(createProtocolSession.mock.calls[0]![0].waitForCallerSpeech).toBe(true);
+    harness.session.toggleMute();
+    harness.emitFrame("AAAAAA==");
+    expect(socket.realtime("audio")).toEqual([]);
+    harness.session.hangUp();
+  });
+
+  it("closes an abandoned connecting socket once it finishes opening (Android RN WebSocket race)", async () => {
+    let closeCalls = 0;
+    class DeferredCloseSocket extends FakeSocket {
+      override close() {
+        closeCalls += 1;
+        // Android React Native ignores close() before onopen fires.
+        if (this.readyState === 1) this.readyState = 3;
+      }
+    }
+    const prepare = Promise.withResolvers<boolean>();
+    const harness = setup({
+      prepareAudio: vi.fn(() => prepare.promise),
+      createProtocolSession: vi.fn((options) =>
+        createGeminiLiveProtocolSession({ ...options, WebSocket: DeferredCloseSocket }),
+      ),
+    });
     const starting = harness.session.start(owner, {}, notification);
     await vi.waitFor(() => expect(FakeSocket.last).not.toBeNull());
     const socket = FakeSocket.last!;
     prepare.resolve(false);
     await starting;
+    expect(socket.readyState).toBe(0);
+    // Once Android finishes the handshake, the retained close-only onopen closes it.
+    socket.open();
+    expect(closeCalls).toBeGreaterThanOrEqual(2);
     expect(socket.readyState).toBe(3);
-    expect(harness.session.getSnapshot()).toMatchObject({ phase: "idle", error: "audio_busy" });
-    expect(harness.deps.releaseAudioSession).toHaveBeenCalledWith(harness.token);
   });
 });

@@ -77,7 +77,19 @@ export function createLiveConnection(hooks: LiveConnectionHooks) {
     const previous = socket;
     socket = undefined;
     if (!previous) return;
-    previous.onopen = previous.onmessage = previous.onerror = previous.onclose = null;
+    // Android React Native ignores close() before onopen fires; keep a close-only handler so an
+    // abandoned handshake shuts itself down once it finishes opening.
+    const wasConnecting = previous.readyState === 0;
+    previous.onopen = wasConnecting
+      ? () => {
+          try {
+            previous.close();
+          } catch {
+            // The socket can already be closing when the peer drops it.
+          }
+        }
+      : null;
+    previous.onmessage = previous.onerror = previous.onclose = null;
     try {
       previous.close();
     } catch {
