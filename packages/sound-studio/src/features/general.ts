@@ -858,7 +858,6 @@ export const general: Pipe = {
     playWhileEditing: true,
     run(desk) {
       desk.look(tryGeneral(desk.board.graph));
-      desk.openTab("verify");
     },
   },
   says(node) {

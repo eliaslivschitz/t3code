@@ -1764,7 +1764,7 @@ p {
   #controls:has(.second:not([hidden]), .runs:not([hidden])) .which > .i,
   #controls:has(.second:not([hidden]), .runs:not([hidden])) #go:not(.stop) span,
   #controls:has(.runs:not([hidden])) .runs span,
-  #monitor:has(#facts:not([hidden])) #peek:not(.panel-shortcut) .words,
+  #monitor:has(#facts:not([hidden])) .words,
   #monitor:has(#facts:not([hidden])) .i:last-child {
     display: none;
   }
@@ -1874,25 +1874,8 @@ p {
   #facts .state:enabled {
     min-height: var(--touch);
   }
-  #peek.panel-shortcut {
-    min-height: var(--touch);
-    font-size: 13px;
-    color: var(--primary-ink);
-  }
-  #peek.panel-shortcut:not(.live) {
-    flex: none;
-  }
-  #peek.panel-shortcut[aria-expanded="true"] {
-    background: var(--selection-surface);
-  }
-  #peek.panel-shortcut[aria-expanded="true"] .i:last-child {
-    transform: rotate(180deg);
-  }
-  #monitor:has(.panel-shortcut) #facts:not([hidden]) {
-    border-inline-start: 1px solid var(--border);
-  }
-  #peek:not(.live, .panel-shortcut),
-  #monitor:has(#facts[hidden]):not(:has(#peek.live, #peek.panel-shortcut)),
+  #peek:not(.live),
+  #monitor:has(#facts[hidden]):not(:has(#peek.live)),
   #top,
   #tools,
   #go {
@@ -2042,45 +2025,18 @@ small.warn,
 .about {
   margin: 8px 0 4px;
 }
-#pane:has(> .pipe-state) {
+#monitor:has(#peek[hidden]):has(#facts[hidden]) {
+  display: none;
+}
+#sheet > .body:has(> .pipe-state) {
+  display: flex;
   padding: 0;
 }
 .pipe-state {
   display: flex;
   flex-direction: column;
-  height: 100%;
-}
-.save-status {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 10px 0 15px;
-  background: var(--accent);
-  border-radius: var(--radius);
-  padding: 14px;
-}
-.save-status .i {
-  color: var(--primary-ink);
-}
-.save-status small {
-  display: block;
-  color: var(--muted-foreground);
-}
-.panel-about {
-  margin: 14px 0;
-  font-size: 14px;
-}
-.panel-about summary {
-  cursor: pointer;
-}
-
-.test-hint {
-  flex-basis: 100%;
-  color: color-mix(in srgb, var(--foreground) 28%, var(--muted-foreground));
-}
-.panel-ok {
-  color: var(--success);
-  font-weight: 600;
+  width: 100%;
+  min-height: 0;
 }
 .run-heading strong {
   overflow-wrap: anywhere;
@@ -2111,7 +2067,7 @@ small.warn,
   color: var(--primary-ink);
 }
 .pipe-summary {
-  flex: 1;
+  flex: 1 1 auto;
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;

@@ -44,7 +44,8 @@ export function StudioActionsSheet(props: {
     props.onClose();
     action();
   };
-  const tools = studio.tools ?? [];
+  const about = studio.tools?.find((tool) => tool.id === "about");
+  const tools = studio.tools?.filter((tool) => tool.id !== "runs" && tool.id !== "about") ?? [];
 
   return (
     <Sheet title={gt`Studio actions`} onClose={props.onClose}>
@@ -67,6 +68,13 @@ export function StudioActionsSheet(props: {
             label={gt`Tidy cards`}
             onPress={() => runAndClose(studio.tidy)}
           />
+          {about ? (
+            <ListActionRow
+              icon="doc.text"
+              label={about.title}
+              onPress={() => runAndClose(() => studio.openTool(about.id))}
+            />
+          ) : null}
         </ListSection>
 
         {tools.length > 0 ? (

@@ -58,241 +58,94 @@ export const line = (
       );
 };
 
-/** A local rehearsal. No settings, tasks, recordings or project commands leave the page. */
-const CHECK: Tab = {
-  id: "verify",
-  title: "בדיקות",
-  open(desk) {
-    const result = h("div", { class: "story", role: "status" }),
-      live = h("div", { class: "story" }),
-      controls = h("div", { class: "actions draft-actions" }),
-      summary = h("div", { class: "pipe-summary" }, result, live),
-      el = h("div", { class: "pipe-state" }, summary, controls);
-    let tested: typeof desk.reading | undefined;
-    const test = () => {
-      tested = desk.reading;
-      summary.scrollTop = 0;
-      try {
-        const { missing, problems, changed } = desk.testSave();
-        fill(
-          result,
-          h("h3", {}, "תוצאת הבדיקה"),
-          !missing &&
-            !problems.length &&
-            !changed.length &&
-            h("p", { class: "panel-ok" }, "הבדיקה עברה. הטיוטה נפתחה מחדש ללא שינוי."),
-          missing > 0 &&
-            h("p", { class: "bad" }, `כרטיסים או חיבורים שלא עברו את הבדיקה · ${missing}`),
-          changed.map((path) =>
-            h("small", { class: "warn" }, "הערך משתנה בפתיחה מחדש · ", h("bdi", {}, path)),
-          ),
-          problems.map((n) => line(desk, n, { look: "bad" })),
-        );
-      } catch (e) {
-        fill(
-          result,
-          h("p", { class: "bad" }, e instanceof Error ? e.message : "לא ניתן לפתוח את הטיוטה"),
-        );
-      }
-    };
-    return {
-      el,
-      update() {
-        const { base, board, reading, sourcesNow, run, saveAction } = desk;
-        if (tested !== reading) result.replaceChildren();
-        fill(
-          live,
-          h("h3", {}, "עדכון אחרון ממקורות הנתונים"),
-          !sourcesNow.size && h("small", {}, "אין מקור מחובר לקנבס הזה"),
-          [...sourcesNow].map(([s, status]) =>
-            line(
-              desk,
-              {
-                text:
-                  status.error ??
-                  (status.at
-                    ? new Date(status.at).toLocaleTimeString("he-IL")
-                    : s.late
-                      ? "ממתין · אופציונלי"
-                      : "ממתין לנתונים"),
-              },
-              { title: SOURCE[s.from], look: status.error ? "bad" : "" },
-            ),
-          ),
-          saveAction.blocked && h("small", { class: "warn" }, saveAction.blocked),
-          run && h("strong", {}, run.title),
-          base &&
-            h(
-              "h3",
-              {},
-              `${board.graph.nodes.length} כרטיסים · ${board.graph.wires.length} חיבורים`,
-            ),
-          reading.problems.map((n) => line(desk, n, { look: "bad" })),
-          board.graph.nodes.map((node) => {
-            const info =
-              desk.capture?.meter(node.id) ??
-              run?.says.get(node.id)?.[0] ??
-              desk.still(node.id) ??
-              desk.lacks(node);
-            return info
-              ? line(desk, { node: node.id, text: info }, { title: desk.nameOf(node) })
-              : undefined;
-          }),
-        );
-        const blocked =
-          desk.waits ??
-          (desk.capture
-            ? "אפשר לבדוק אחרי שההקלטה תסתיים"
-            : reading.problems.length
-              ? "צריך לתקן את הבעיות לפני הבדיקה"
-              : !board.graph.nodes.length
-                ? "צריך להוסיף כרטיס לבדיקה"
-                : undefined);
-        fill(
-          controls,
-          h(
-            "small",
-            { class: "test-hint" },
-            blocked ?? "הדמיה של שמירה ופתיחה מחדש, בלי לשמור או להפעיל פעולות.",
-          ),
-          base &&
-            button("בדיקת טיוטה", "check", test, {
-              class: "b main",
-              disabled: blocked !== undefined,
+/** Only reached from the current change or warning on the canvas. */
+function changesView(desk: PipeDesk) {
+  const summary = h("div", { class: "pipe-summary" }),
+    actions = h("div", { class: "actions draft-actions" }),
+    el = h("div", { class: "pipe-state" }, summary, actions),
+    list = (title: string, notes: readonly Note[], look: string) =>
+      notes.length
+        ? [
+            h("h3", {}, title),
+            notes.map((n) => {
+              const name = n.node !== undefined && desk.board.node(n.node) ? n.node : undefined;
+              return line(desk, n, {
+                look,
+                ...(name === undefined ? {} : { title: desk.face.title(name) }),
+              });
             }),
-        );
-      },
-    };
-  },
-};
-
-/** How the pipeline stands: what is wrong, what is worth knowing, and what saving would change. */
-const STATE: Tab = {
-  id: "state",
-  title: "שינויים",
-  open: (desk) => {
-    const summary = h("div", { class: "pipe-summary" }),
-      actions = h("div", { class: "actions draft-actions" }),
-      el = h("div", { class: "pipe-state" }, summary, actions),
-      list = (title: string, notes: readonly Note[], look: string) =>
-        notes.length
+          ]
+        : undefined;
+  return {
+    el,
+    update: () => {
+      const { base, changes, reading } = desk,
+        save = desk.dirty && !desk.capture ? desk.saveAction : undefined,
+        changed =
+          base && changes.length && !reading.problems.length
+            ? differences(desk, base, reading.values)
+            : [];
+      fill(
+        summary,
+        [...desk.sourcesNow].map(
+          ([source, status]) =>
+            status.error &&
+            line(desk, { text: status.error }, { title: SOURCE[source.from], look: "bad" }),
+        ),
+        list("מה צריך לתקן", reading.problems, "bad"),
+        save?.blocked && !reading.problems.length && h("small", { class: "warn" }, save.blocked),
+        changed.length
           ? [
-              h("h3", {}, title),
-              notes.map((n) => {
-                const name = n.node !== undefined && desk.board.node(n.node) ? n.node : undefined;
-                return line(desk, n, {
-                  look,
-                  ...(name === undefined ? {} : { title: desk.face.title(name) }),
-                });
-              }),
-            ]
-          : undefined;
-    return {
-      el,
-      update: () => {
-        const { base, changes, reading, pipe, server } = desk,
-          save = desk.dirty && !desk.capture ? desk.saveAction : undefined,
-          changed =
-            base && changes.length && !reading.problems.length
-              ? differences(desk, base, reading.values)
-              : [];
-        fill(
-          summary,
-          h(
-            "div",
-            { class: "save-status", role: "status" },
-            icon(desk.dirty ? "edit" : base ? "check" : "cloud"),
-            h(
-              "span",
-              { class: "grow" },
+              h("h3", {}, "מה ישתנה אחרי השמירה"),
               h(
-                "strong",
-                {},
-                save?.saving
-                  ? "שומר שינויים…"
-                  : reading.problems.length
-                    ? "צריך לתקן לפני שמירה"
-                    : desk.dirty
-                      ? "יש שינויים שלא נשמרו"
-                      : (desk.waits ?? "אין שינויים לשמירה"),
-              ),
-              h("small", {}, desk.docTitle ?? pipe.title),
-            ),
-          ),
-          list("מה צריך לתקן", reading.problems, "bad"),
-          save?.blocked && !reading.problems.length && h("small", { class: "warn" }, save.blocked),
-          changed.length
-            ? [
-                h("h3", {}, "מה ישתנה אחרי השמירה"),
-                h(
-                  "div",
-                  { class: "changes" },
-                  changed.map((d) =>
-                    line(desk, d, {
-                      title: d.title,
-                      look: d.added !== undefined ? "added" : d.removed ? "removed" : "",
-                    }),
-                  ),
-                ),
-              ]
-            : undefined,
-          list("כדאי לדעת", reading.warnings, "warn"),
-          h(
-            "details",
-            { class: "panel-about" },
-            h("summary", {}, "על הקנבס"),
-            h("p", { class: "dim small about" }, pipe.about),
-          ),
-          desk.canSetStart &&
-            button(
-              desk.startHere ? "בפתיחה הבאה לחזור לקנבס האחרון" : "לפתוח את הקנבס הזה כברירת מחדל",
-              "boards",
-              () => void desk.toggleStart().catch(complain),
-              { class: "b quiet" },
-            ),
-          pipe.settings !== undefined && server.has("app.open")
-            ? h(
                 "div",
-                { class: "actions" },
-                button(
-                  "לעמוד ההגדרות",
-                  "tune",
-                  () =>
-                    void server
-                      .ask("app.open", { to: "settings", page: pipe.settings! })
-                      .catch(complain),
-                  { class: "b" },
+                { class: "changes" },
+                changed.map((d) =>
+                  line(desk, d, {
+                    title: d.title,
+                    look: d.added !== undefined ? "added" : d.removed ? "removed" : "",
+                  }),
                 ),
-              )
-            : undefined,
-        );
-        fill(
-          actions,
-          save && [
-            !reading.problems.length &&
-              button(
-                save.saving ? "שומר" : save.label,
-                "check",
-                () => void desk.save().catch(complain),
-                {
-                  class: "b main",
-                  disabled: !save.ready,
-                },
               ),
-            button("לבטל שינויים", "undo", () => desk.discard(), {
+            ]
+          : undefined,
+        list("כדאי לדעת", reading.warnings, "warn"),
+      );
+      fill(
+        actions,
+        save && [
+          !reading.problems.length &&
+            button(
+              save.saving ? "שומר" : save.label,
+              "check",
+              () => void desk.save().catch(complain),
+              {
+                class: "b main",
+                disabled: !save.ready,
+              },
+            ),
+          button(
+            "לבטל שינויים",
+            "undo",
+            () => {
+              void desk.shell.close();
+              desk.discard();
+            },
+            {
               class: "b",
               disabled: save.saving,
-            }),
-          ],
-        );
-      },
-    };
-  },
-};
+            },
+          ),
+        ],
+      );
+    },
+  };
+}
 
 export class PipePanel implements Panel {
   readonly title: string;
-  readonly shortcut: boolean;
+  readonly empty: boolean;
+  private changes: ReturnType<typeof changesView> | undefined;
   private readonly desk: PipeDesk;
   private readonly tabs: readonly Tab[];
   private readonly views = new Map<string, TabView>();
@@ -303,30 +156,83 @@ export class PipePanel implements Panel {
 
   constructor(desk: PipeDesk) {
     this.desk = desk;
-    this.shortcut = !desk.pipe.monitor;
-    this.title = desk.pipe.tabs.some((t) => t.id === "runs") ? "מצב והרצות" : "כלי הקנבס";
-    // Both are about settings, and a canvas that is only followed has none.
-    this.tabs = desk.pipe.monitor ? desk.pipe.tabs : [STATE, ...desk.pipe.tabs, CHECK];
-    this.open = this.tabs[0]!.id;
+    this.tabs = desk.pipe.tabs;
+    this.empty = this.tabs.length === 0;
+    this.title =
+      this.tabs.length === 1
+        ? this.tabs[0]!.id === "runs"
+          ? "היסטוריית הרצות"
+          : this.tabs[0]!.title
+        : desk.pipe.title;
+    this.open = this.tabs[0]?.id ?? "";
   }
   get titles() {
     return this.tabs.map((t) => t.title).join(" · ");
   }
   tabsMeta(): readonly StudioToolAction[] {
-    // Shared tabs live together on the canvas. Keep direct shortcuts for feature-specific tools.
-    return this.desk.pipe.tabs
-      .filter((t) => !this.shortcut || t.id !== "runs")
-      .map((t) => ({
+    return [
+      ...this.tabs.map((t) => ({
         id: t.id,
-        title: t.title,
-        icon: "time",
-      }));
+        title: t.id === "runs" ? "היסטוריית הרצות" : t.title,
+        icon: t.id === "try" ? "launch" : t.id === "launch" ? "words" : "time",
+      })),
+      ...(this.desk.pipe.monitor ? [] : [{ id: "about", title: "על הקנבס", icon: "text" }]),
+    ];
+  }
+  inspect() {
+    const { desk } = this;
+    const warnings = desk.reading.warnings;
+    const only = warnings.length === 1 ? warnings[0]?.node : undefined;
+    if (!desk.dirty && only && desk.board.node(only) && !desk.sourceFailed) {
+      desk.goTo(only);
+      return;
+    }
+    const view = changesView(desk);
+    desk.shell.sheet(desk.dirty ? "שינויים בטיוטה" : "לתשומת לבך", view.el, false, () => {
+      this.changes = undefined;
+    });
+    this.changes = view;
+    view.update();
+  }
+  about() {
+    const { desk } = this,
+      { pipe, server } = desk;
+    desk.shell.sheet(pipe.title, [
+      h("p", { class: "about" }, pipe.about),
+      h(
+        "div",
+        { class: "actions" },
+        desk.canSetStart &&
+          button(
+            desk.startHere ? "בפתיחה הבאה לחזור לקנבס האחרון" : "לפתוח את הקנבס הזה כברירת מחדל",
+            "boards",
+            () => {
+              void desk
+                .toggleStart()
+                .then(() => desk.shell.close())
+                .catch(complain);
+            },
+            { class: "b quiet" },
+          ),
+        pipe.settings !== undefined &&
+          server.has("app.open") &&
+          button(
+            "לעמוד ההגדרות",
+            "tune",
+            () =>
+              void server.ask("app.open", { to: "settings", page: pipe.settings! }).catch(complain),
+            { class: "b" },
+          ),
+      ),
+    ]);
   }
   mount(head: HTMLElement, pane: HTMLElement) {
     this.head = head;
     head.classList.add("pipe-tabs");
+    head.hidden = this.tabs.length < 2;
     head.setAttribute("aria-label", this.title);
-    pane.setAttribute("role", "tabpanel");
+    if (head.hidden) pane.setAttribute("aria-label", this.title);
+    else pane.setAttribute("role", "tabpanel");
     this.pane = pane;
     fill(
       head,
@@ -345,7 +251,7 @@ export class PipePanel implements Panel {
         ),
       ),
     );
-    this.show(this.open);
+    if (pane.offsetParent) this.show(this.open);
   }
   show(id: string) {
     const tab = this.tabs.find((t) => t.id === id);
@@ -353,7 +259,7 @@ export class PipePanel implements Panel {
     this.open = id;
     const { head, pane } = this;
     if (!head || !pane) return;
-    pane.setAttribute("aria-labelledby", "tab-" + id);
+    if (!head.hidden) pane.setAttribute("aria-labelledby", "tab-" + id);
     for (const b of head.querySelectorAll<HTMLElement>("[data-tab]")) {
       const selected = b.dataset.tab === id;
       b.setAttribute("aria-selected", String(selected));
@@ -371,19 +277,18 @@ export class PipePanel implements Panel {
   }
   render() {
     this.views.get(this.open)?.update?.();
-  }
-  private nextMeter = 0;
-  tick() {
-    if (this.open !== CHECK.id || !this.desk.capture || !this.pane?.offsetParent) return;
-    const now = performance.now();
-    if (now < this.nextMeter) return;
-    this.nextMeter = now + 250;
-    this.render();
+    if (this.changes) {
+      if (!this.desk.dirty && !this.desk.bar().inspect) void this.desk.shell.close();
+      else this.changes.update();
+    }
   }
   /** Follows live things only while someone can see them. */
   redraw() {
     this.hidden();
-    if (this.pane?.offsetParent) this.stop = this.views.get(this.open)?.follow?.();
+    if (!this.pane?.offsetParent) return;
+    // A newly visible drawer may not have mounted its first tool yet.
+    if (!this.pane.firstElementChild) return this.show(this.open);
+    this.stop = this.views.get(this.open)?.follow?.();
   }
   hidden() {
     this.stop?.();

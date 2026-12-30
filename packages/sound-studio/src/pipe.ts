@@ -63,6 +63,8 @@ export interface Reading {
 export interface Run {
   readonly title: string;
   readonly path: ReadonlySet<string>;
+  /** Reopen this run’s details from the canvas. */
+  details?(): void;
   /** Whether it took a wire between two of its cards. Without it, all of them. */
   took?(wire: Wire): boolean;
   tone?(part: string | Wire): string | undefined;
@@ -527,7 +529,7 @@ export class PipeDesk extends PipeEdit implements Desk {
           },
           (no) => {
             this.sourcesNow.set(source, { at: Date.now(), error: no.message });
-            if (source.late) return this.panel.render();
+            if (source.late) return this.refresh();
             this.trouble = no;
             this.refresh();
           },
@@ -771,7 +773,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     this.panel.render();
   }
 
-  async save() {
+  async save(confirmed?: typeof this.reading) {
     const { problems } = this.reading;
     if (problems.length) {
       toast(problems[0]!.text);
@@ -779,6 +781,46 @@ export class PipeDesk extends PipeEdit implements Desk {
       return;
     }
     if (this.saving || !this.base || !this.changes.length) return;
+    if (confirmed !== this.reading) {
+      let checked;
+      try {
+        checked = this.testSave();
+      } catch (error) {
+        complain(error);
+        return;
+      }
+      const { missing, problems: reopened, changed } = checked;
+      if (missing || reopened.length) {
+        this.shell.sheet("הטיוטה לא נשמרה", [
+          missing > 0 && h("p", {}, "בפתיחה מחדש יאבדו כרטיסים או חיבורים · " + missing),
+          reopened.map((n) => line(this, n, { look: "bad" })),
+          button("חזרה לעריכה", "edit", () => void this.shell.close()),
+        ]);
+        return;
+      }
+      // Some editors normalize settings on read. Compare only paths we will actually write.
+      const affected = changed.filter((path) =>
+        this.changes.some((change) => change.path === path),
+      );
+      if (affected.length) {
+        const { reading, turn } = this;
+        this.shell.sheet("יש ערכים שמשתנים בפתיחה מחדש", [
+          affected.map((path) => h("p", { dir: "auto" }, path)),
+          h(
+            "div",
+            { class: "actions" },
+            button("חזרה לעריכה", "edit", () => void this.shell.close()),
+            button("לשמור בכל זאת", "check", () => {
+              void this.shell.close();
+              if (turn === this.turn && reading === this.reading)
+                void this.save(reading).catch(complain);
+              else toast("הטיוטה השתנתה. צריך לשמור שוב");
+            }),
+          ),
+        ]);
+        return;
+      }
+    }
     this.saving = true;
     this.refresh();
     const { turn } = this,
@@ -990,6 +1032,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     return this.panel.tabsMeta();
   }
   openTool(id: string) {
+    if (id === "about") return this.panel.about();
     this.openTab(id);
   }
 
@@ -1321,6 +1364,10 @@ export class PipeDesk extends PipeEdit implements Desk {
     const amiss = this.trouble?.message ?? this.away;
     return amiss === undefined ? [this.run?.title ?? "טוען", ""] : [amiss, "warn"];
   }
+  get sourceFailed() {
+    for (const status of this.sourcesNow.values()) if (status.error) return true;
+    return false;
+  }
   get saveAction() {
     const away = this.away;
     const blocked = away
@@ -1350,12 +1397,15 @@ export class PipeDesk extends PipeEdit implements Desk {
       if (this.saving) return ["שומר", ""];
       if (idle) return ["", ""];
       if (this.gone) return ["צריך לבחור איפה לשנות", "warn"];
-      if (!this.base) return [this.trouble?.message ?? away ?? "טוען", away ? "warn" : ""];
+      if (!this.base && !this.sourceFailed)
+        return [this.trouble?.message ?? away ?? "טוען", away || this.trouble ? "warn" : ""];
       if (problems.length)
         return [
           problems.length > 1 ? `${problems.length} דברים לתקן לפני השמירה` : problems[0]!.text,
           "bad",
         ];
+      if (this.sourceFailed)
+        return [this.dirty ? "בעיה במקור הנתונים · שינויים בטיוטה" : "בעיה במקור הנתונים", "bad"];
       if (this.changes.length) {
         if (saveAction.blocked) return [saveAction.blocked, "warn"];
         if (this.clashes.length) return ["חלק מזה השתנה בינתיים גם במקום אחר", "warn"];
@@ -1369,8 +1419,11 @@ export class PipeDesk extends PipeEdit implements Desk {
       { label: saveLabel, ready } = saveAction;
     return {
       inspect:
-        !idle && !this.saving && this.base && (tone || this.dirty)
-          ? () => this.openTab("state")
+        !idle &&
+        !this.saving &&
+        !this.gone &&
+        (this.sourceFailed || (this.base && (tone || this.dirty)))
+          ? () => this.panel.inspect()
           : undefined,
       go: stopping
         ? { label: "עצירת התצוגה", icon: "stop", look: "stop" }
@@ -1415,12 +1468,13 @@ export class PipeDesk extends PipeEdit implements Desk {
       return this.main.run(this);
     if (this.gone) this.shell.browse("scope");
     else if (!this.sources.length) this.shell.choose();
-    else if (this.dirty) void this.save();
+    else if (this.dirty) void this.save().catch(complain);
     else this.main?.run(this);
   }
   second() {
     if (this.capture) return this.capture.cancel();
-    if (this.main?.stopping?.(this) || this.main?.playWhileEditing) return void this.save();
+    if (this.main?.stopping?.(this) || this.main?.playWhileEditing)
+      return void this.save().catch(complain);
     if (this.dirty && this.main?.draft) this.main.run(this);
     else if (this.dirty) this.discard();
   }
@@ -1504,7 +1558,11 @@ class PipeFace implements Face {
     const { run, pipe } = this.desk;
     // A canvas that is only followed has nothing else to show.
     if (!run || pipe.monitor) return undefined;
-    return { text: run.title, close: () => this.desk.look(undefined) };
+    return {
+      text: run.title,
+      close: () => this.desk.look(undefined),
+      ...(run.details ? { details: run.details } : {}),
+    };
   }
   get none() {
     return this.desk.none;

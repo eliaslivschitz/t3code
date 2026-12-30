@@ -45,7 +45,7 @@ export interface Face {
   /** Switched off, so its wires carry nothing. */
   idle?(id: string): boolean;
   /** Said above the canvas until it is closed, such as which run is shown. */
-  readonly banner?: { readonly text: string; close(): void } | undefined;
+  readonly banner?: { readonly text: string; details?(): void; close(): void } | undefined;
   /** Said in the middle of a canvas that has no cards yet. */
   readonly none?: string | undefined;
 }
@@ -939,7 +939,9 @@ export class CanvasView {
     else if (banner)
       fill(
         el,
-        h("span", {}, banner.text),
+        banner.details
+          ? button(banner.text, "page", banner.details, { class: "b quiet" })
+          : h("span", {}, banner.text),
         iconButton("סגירה", "close", () => banner.close()),
       );
   }

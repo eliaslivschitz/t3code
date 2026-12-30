@@ -138,6 +138,7 @@ export function ThreadBar(props: {
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
   const studio = props.studio?.controls;
+  const history = studio?.tools?.find((tool) => tool.id === "runs");
   const choosesPipeline = studio?.pipelines?.length !== 0;
   if (!studio && studioSheetOpen) setStudioSheetOpen(false);
   const archiveStudio = (chat: EnvironmentThreadShell) =>
@@ -294,9 +295,9 @@ export function ThreadBar(props: {
                 destructive: studio.stopping || studio.icon === "record",
               },
               {
-                accessibilityLabel: gt`Show chat`,
-                icon: "bubble.left.and.bubble.right" as const,
-                onPress: props.studio!.close,
+                accessibilityLabel: history?.title ?? gt`Show chat`,
+                icon: history ? "clock" : "bubble.left.and.bubble.right",
+                onPress: history ? () => studio.openTool(history.id) : props.studio!.close,
                 separateBackground: false,
                 pinned: true,
               },

@@ -14,6 +14,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CircleIcon,
+  HistoryIcon,
   EllipsisIcon,
   FileTextIcon,
   LayoutGridIcon,
@@ -97,12 +98,15 @@ export function ThreadStudioToolbar() {
         ? CheckIcon
         : PlayIcon;
   const label = `${controls.picker} · ${controls.title}`;
-  const tools = controls.tools ?? [];
+  const history = controls.tools?.find((tool) => tool.id === "runs");
+  const tools = controls.tools?.filter((tool) => tool.id !== "runs") ?? [];
   const everyday = [
     { label: gt`Undo`, icon: Undo2Icon, run: controls.undo, disabled: !controls.canUndo },
     { label: gt`Redo`, icon: Redo2Icon, run: controls.redo, disabled: !controls.canRedo },
     { label: gt`Fit to screen`, icon: Maximize2Icon, run: controls.fit, disabled: false },
-    { label: gt`Results`, icon: PanelLeftIcon, run: controls.results, disabled: false },
+    ...(!history && (tools.length === 0 || tools.some((t) => t.id !== "about"))
+      ? [{ label: gt`Results`, icon: PanelLeftIcon, run: controls.results, disabled: false }]
+      : []),
   ];
   return (
     <div
@@ -153,6 +157,17 @@ export function ThreadStudioToolbar() {
             </Button>
           ))
         : null}
+      {history ? (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={history.title}
+          title={history.title}
+          onClick={() => controls.openTool(history.id)}
+        >
+          <HistoryIcon className="size-4" />
+        </Button>
+      ) : null}
       <Menu>
         <MenuTrigger
           render={

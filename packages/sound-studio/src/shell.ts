@@ -60,12 +60,12 @@ export interface Bar {
 export interface Panel {
   /** What its sheet is called on a narrow screen. */
   readonly title?: string;
-  /** Keep the shared panel accessible directly on the canvas in an embedded Studio. */
-  readonly shortcut?: boolean;
+  /** A pipeline without any dedicated tools has no results drawer. */
+  readonly empty?: boolean;
   /** The panel lives in the collapsible results drawer on wide screens and in a sheet on narrow ones. */
   mount(tabs: HTMLElement, pane: HTMLElement): void;
   render(): void;
-  tick(): void;
+  tick?(): void;
   /** Called when a covered panel is back in view. */
   redraw(): void;
   /** Called when it is covered, or replaced by the panel of another feature. */
@@ -421,6 +421,7 @@ export class Shell {
     }
     this.feature = feature;
     this.desk = desk;
+    if (desk.panel.empty) this.resultsOpen = false;
     if (!feature.alone) {
       this.last = feature.id;
       this.chosen(feature.id);
@@ -497,6 +498,7 @@ export class Shell {
   }
 
   toggleResults(open: boolean) {
+    if (open && this.desk.panel.empty) return;
     if (this.narrow.matches) {
       if (open && !this.reading) this.read();
       else if (!open) void this.close();
@@ -748,6 +750,7 @@ export class Shell {
   /** The top line: which feature this is, and what can be done with it. */
   private head() {
     const { feature, desk, server } = this;
+    const history = desk.tools?.().find((t) => t.id === "runs");
     fill(
       $("top"),
       server?.has("app.leave")
@@ -773,8 +776,9 @@ export class Shell {
             ),
           ),
       this.runs,
+      history && iconButton(history.title, "turn", () => desk.openTool?.(history.id)),
       iconButton("פעולות בקנבס", "more", () => {
-        const tools = desk.tools?.() ?? [];
+        const tools = desk.tools?.().filter((t) => t.id !== "runs") ?? [];
         this.sheet("פעולות בקנבס", [
           h(
             "div",
@@ -826,7 +830,7 @@ export class Shell {
         ]);
       }),
     );
-    $("peek").classList.toggle("panel-shortcut", !!desk.panel.shortcut);
+    $("peek").hidden = !!desk.panel.empty || !!history;
     $("peek").setAttribute("aria-label", this.panelTitle);
     this.runningElsewhere();
   }
@@ -1367,12 +1371,12 @@ export class Shell {
       // A narrow bar hides the words, and the button still has to say what it is.
       this.which.closest("button")?.setAttribute("aria-label", `בחירת קנבס · ${title}`);
     }
-    this.desk.panel.tick();
+    this.desk.panel.tick?.();
     this.drawBar();
     const { text, rest, live } = this.desk.peek();
     $("peek").classList.toggle("live", live ?? false);
     this.peekText.textContent = text || this.panelTitle;
     $("peek").title = text || rest;
-    this.peekText.classList.toggle("dim", !text && !this.desk.panel.shortcut);
+    this.peekText.classList.toggle("dim", !text);
   }
 }
