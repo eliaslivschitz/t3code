@@ -604,6 +604,7 @@ export function createGeminiLiveProtocolSession(
   // Turn-scoped gate: hold an early model turn until we know whether it answered soft caller speech
   // (transcript arrived first) or was an unprompted greeting (discard entire turn including its tail).
   let discardingEarlyTurn = false;
+  let discardingBatch = false;
   let heldEarlyAudio: GeminiLiveAudioFrame[] = [];
   let heldEarlyCaptions: string[] = [];
   let suppressedEarlyAudioChunks = 0;
@@ -726,10 +727,11 @@ export function createGeminiLiveProtocolSession(
     if (settled || paused || !queuedResults.length) return;
     // Wait for the caller's first words on assistant calls and for any pending text chunk window.
     if (gateClosed() || pendingText.length > 0) {
-      if (pendingText.length > 0) {
-        const wait = Math.min(1_000, Math.max(50, lastTextAt + TEXT_PIPELINE_COALESCE_MS - now()));
-        cancelFlush = timers.after(wait, flushResults);
-      }
+      const wait =
+        pendingText.length > 0
+          ? Math.min(1_000, Math.max(50, lastTextAt + TEXT_PIPELINE_COALESCE_MS - now()))
+          : 1_000;
+      cancelFlush = timers.after(wait, flushResults);
       return;
     }
     const quietAt = Math.max(
@@ -1006,6 +1008,8 @@ export function createGeminiLiveProtocolSession(
     if (typeof data !== "string" && !(data instanceof ArrayBuffer) && !(data instanceof Uint8Array))
       return;
     const from = drops.length;
+    const wasDiscarding = discardingEarlyTurn;
+    discardingBatch = wasDiscarding;
     try {
       const messages = wire
         ? wire.parse(JSON.parse(decodeUtf8Payload(data)))
@@ -1016,6 +1020,8 @@ export function createGeminiLiveProtocolSession(
       }
     } catch (error) {
       connection.lost(error instanceof Error ? error.message : "Unreadable message");
+    } finally {
+      discardingBatch = false;
     }
   }
 
@@ -1052,6 +1058,7 @@ export function createGeminiLiveProtocolSession(
       }
       case "speechStarted":
         markCallerSpoken("speech");
+        if (discardingEarlyTurn) discardingBatch = true;
         return;
       case "speechStopped":
         markCallerSpoken("speech");
@@ -1078,6 +1085,12 @@ export function createGeminiLiveProtocolSession(
         if (spoke) settle();
         return rotate();
       case "interrupted":
+        if (discardingBatch) {
+          modelTurn = false;
+          newPart = true;
+          waitCue.interrupt();
+          return;
+        }
         if (discardingEarlyTurn) {
           discardingEarlyTurn = false;
           modelTurn = false;
@@ -1209,15 +1222,17 @@ export function createGeminiLiveProtocolSession(
 
   function handleTool(message: ToolCall) {
     const acts = ACTING_TOOLS.has(message.name);
-    if (acts && gateClosed()) {
-      answerTool(message, {
+    if (acts && (gateClosed() || discardingEarlyTurn || discardingBatch)) {
+      const rejection: ToolResponse = {
         success: false,
         // oxlint-disable-next-line t3code/no-untranslated-copy -- model-facing tool response
         error: "Wait for the caller to speak before taking an action.",
-      });
+      };
+      answers.set(message.id, rejection);
+      answerTool(message, rejection);
       return;
     }
-    if (!gateClosed()) waitCue.start(message.id);
+    if (!gateClosed() && !discardingEarlyTurn && !discardingBatch) waitCue.start(message.id);
     const calledFrom = drops.length;
     const respond = (response: ToolResponse) => {
       if (settled || answers.has(message.id)) return false;

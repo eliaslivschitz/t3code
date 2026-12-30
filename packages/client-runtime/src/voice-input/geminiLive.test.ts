@@ -1392,6 +1392,128 @@ it("preserves pending text on hang-up within the coalesce window and enforces re
   }
 });
 
+it("blocks acting tools from a discarded greeting turn and replays early rejections after resume", async () => {
+  const onSendMessage = vi.fn(async () => {});
+  const { session, socket } = start({
+    live: {
+      assistantScreen: "Home/threads",
+      onSendMessage,
+      mintToken: async () => ({ token: "resumed" }),
+    },
+  });
+  ready(session, socket);
+  // Reject an early acting tool before caller speaks, then resume and replay the same tool ID.
+  socket.receive({
+    sessionResumptionUpdate: { newHandle: "h1", resumable: true },
+    toolCall: {
+      functionCalls: [{ id: "early-id", name: "send_thread_message", args: { text: "hi" } }],
+    },
+  });
+  expect(onSendMessage).not.toHaveBeenCalled();
+  socket.onclose?.({ code: 1006 });
+  await Promise.resolve();
+  const resumed = FakeSocket.last!;
+  ready(session, resumed);
+  resumed.receive({
+    toolCall: {
+      functionCalls: [{ id: "early-id", name: "send_thread_message", args: { text: "hi" } }],
+    },
+  });
+  expect(JSON.parse(resumed.sent.at(-1)!).toolResponse.functionResponses[0]).toMatchObject({
+    id: "early-id",
+    response: { success: false },
+  });
+  // Now start an OpenAI-style discarded greeting with caption-only before audio + tool in response.done.
+  const openaiSend = vi.fn(async () => {});
+  const openai = start({
+    live: {
+      provider: "openai",
+      assistantScreen: "Home/threads",
+      onSendMessage: openaiSend,
+    },
+  });
+  openai.socket.open();
+  openai.socket.receive({ type: "session.updated" });
+  openai.socket.receive({
+    type: "response.output_audio_transcript.delta",
+    item_id: "greet-cap",
+    delta: "Hello!",
+  });
+  // Caller starts speaking (interruptible: true); caption item must stay blocked for subsequent audio AND tools.
+  openai.socket.receive({ type: "input_audio_buffer.speech_started" });
+  openai.socket.receive({
+    type: "response.output_audio.delta",
+    item_id: "greet-cap",
+    delta: "AQI=",
+  });
+  expect(openai.onAudio).not.toHaveBeenCalled();
+  openai.socket.receive({
+    type: "response.done",
+    response: {
+      status: "completed",
+      output: [
+        {
+          type: "function_call",
+          call_id: "greet-tool",
+          name: "send_thread_message",
+          arguments: '{"text":"should not run"}',
+        },
+      ],
+    },
+  });
+  expect(openaiSend).not.toHaveBeenCalled();
+  session.close();
+  openai.session.close();
+});
+
+it("delivers T3 updates deferred before first speech once the caller speaks and goes quiet", () => {
+  vi.useFakeTimers();
+  try {
+    let time = 1_000;
+    let listener: ((state: import("./liveThreadFeed.ts").LiveThreadState) => void) | undefined;
+    const baseState: import("./liveThreadFeed.ts").LiveThreadState = {
+      status: "running",
+      runId: "r1",
+      userMessageId: "m1",
+      runningFor: 2,
+      step: null,
+      waitingFor: null,
+      waitingId: null,
+      reply: null,
+      queued: 0,
+    };
+    const { session, socket } = start({
+      now: () => time,
+      live: {
+        assistantScreen: "Home/threads",
+        threadFeed: {
+          read: () => baseState,
+          rows: () => ["user: hello"],
+          queue: () => [],
+          subscribe: (fn) => {
+            listener = fn;
+          },
+        },
+      },
+    });
+    ready(session, socket);
+    listener?.({ ...baseState, status: "completed", reply: "Build green." });
+    expect(socket.sent).toHaveLength(1);
+    // Caller speaks, then stays quiet past ANSWER_FIRST_MS.
+    const loud = new Int16Array(640).fill(8_000);
+    for (let i = 0; i < 6; i++) {
+      time += 40;
+      session.sendAudioPcm16(loud);
+    }
+    time += 9_000;
+    vi.advanceTimersByTime(1_000);
+    expect(socket.sent.slice(1).join("")).toContain("Build green.");
+    session.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each(["gemini", "openai"] as const)(
   "coalesces rapid text-mode pipeline chunks on %s before starting a reply",
   (provider) => {
@@ -1461,6 +1583,7 @@ it("tracks OpenAI Realtime turn latency from speech_stopped to first audio chunk
   socket.receive({ type: "response.output_audio.delta", item_id: "early", delta: "AQI=" });
   expect(onAudio).not.toHaveBeenCalled();
   socket.receive({ type: "input_audio_buffer.speech_started" });
+  socket.receive({ type: "response.done", response: { status: "cancelled" } });
   time += 500;
   socket.receive({ type: "input_audio_buffer.speech_stopped" });
   time += 410;

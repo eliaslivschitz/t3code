@@ -99,6 +99,7 @@ export function createOpenAIRealtimeWire(
 ) {
   const pendingTools = new Set<string>();
   let playbackItem = "";
+  let modelItem = "";
   let trailingByte: number | undefined;
   let itemStart = 0;
   let itemDuration = 0;
@@ -141,6 +142,7 @@ export function createOpenAIRealtimeWire(
       case "response.output_audio.delta": {
         if (typeof event.delta !== "string" || typeof event.item_id !== "string") return [];
         if (event.item_id === interruptedItem) return [];
+        modelItem = event.item_id;
         if (playbackItem !== event.item_id) {
           playbackItem = event.item_id;
           trailingByte = undefined;
@@ -176,8 +178,9 @@ export function createOpenAIRealtimeWire(
             }),
           );
         }
-        interruptedItem = playbackItem || interruptedItem;
+        interruptedItem = playbackItem || modelItem || interruptedItem;
         playbackItem = "";
+        modelItem = "";
         return [{ type: "speechStarted" }, { type: "interrupted" }];
       }
       case "input_audio_buffer.speech_stopped":
@@ -205,14 +208,15 @@ export function createOpenAIRealtimeWire(
         ];
       case "response.output_text.delta":
       case "response.output_audio_transcript.delta":
-        return typeof event.delta === "string" && event.item_id !== interruptedItem
-          ? [{ type: "transcript", speaker: "model", text: event.delta }]
-          : [];
+        if (typeof event.delta !== "string" || event.item_id === interruptedItem) return [];
+        if (typeof event.item_id === "string") modelItem = event.item_id;
+        return [{ type: "transcript", speaker: "model", text: event.delta }];
       case "response.output_text.done":
       case "response.output_audio_transcript.done":
         return [{ type: "transcript", speaker: "model", text: "\n" }];
       case "response.done": {
         responseActive = false;
+        modelItem = "";
         const response = event.response;
         if (!isRecord(response)) return [];
         const events: GeminiLiveInboundEvent[] = [];
