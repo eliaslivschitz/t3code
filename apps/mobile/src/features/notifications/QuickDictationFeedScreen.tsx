@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type {
   QuickDictationFeedCategory,
   QuickDictationFeedEntry,
@@ -8,32 +9,82 @@ import type {
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
-import { useGT, useMessages } from "gt-react-native";
-import { useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, View, type ScrollViewProps } from "react-native";
+import { msg, useGT, useMessages, type Msg } from "gt-react-native";
+import { use, useMemo, useState } from "react";
+import {
+  I18nManager,
+  Platform,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+  type ScrollViewProps,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { RelativeTime } from "../../components/RelativeTime";
+import { StatusPill, type StatusTone } from "../../components/StatusPill";
 import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText } from "../../components/ui/AppText";
+import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { RelativeTime } from "../../components/RelativeTime";
+import { Menu } from "../../components/ui/Menu";
+import { useContentTopInset } from "../../components/ui/useBarInset";
+import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
+import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useProjects } from "../../state/entities";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { useWorkspaceState } from "../../state/workspace";
+import { FabTopContext } from "../home/FabScrollContext";
 import { ThreadListFilters } from "../home/ThreadListFilters";
 import { homeListFilterEnvironments } from "../home/home-list-filter-menu";
 import { useHomeListOptions } from "../home/home-list-options";
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
 import { openThreadAction } from "../threads/thread-inspector-navigation";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useQuickDictationFeed } from "./useQuickDictationFeed";
 
-const SORT_ORDER: readonly QuickDictationFeedSort[] = ["created", "updated", "unread"];
+const SORT_OPTIONS: ReadonlyArray<{
+  readonly id: QuickDictationFeedSort;
+  readonly label: string | Msg;
+}> = [
+  { id: "created", label: msg({ context: "sort order, newest created first" })`Created` },
+  { id: "updated", label: msg("Latest activity") },
+  { id: "unread", label: msg("Unread first") },
+];
+
+/** Below this width, in unscaled text, the sort label would crowd out the filter chips. */
+const SORT_LABEL_MIN_WIDTH = 360;
+
+type FeedCardStatus = QuickDictationFeedStatus | "sending";
+
+const STATUS_LABELS: Record<FeedCardStatus, string | Msg> = {
+  "unseen-reply": msg({ context: "notification status, the agent answered" })`Replied`,
+  attention: msg("Needs you"),
+  working: msg("Working…"),
+  sending: msg("Sending…"),
+  failed: msg({ context: "notification status" })`Failed`,
+  read: msg({ context: "notification status, already seen" })`Read`,
+};
+
+const UPDATE_TONE = { pillClassName: "bg-update", textClassName: "text-update-foreground" };
+
+const STATUS_TONES: Record<FeedCardStatus, Omit<StatusTone, "label">> = {
+  "unseen-reply": UPDATE_TONE,
+  attention: { pillClassName: "bg-warning", textClassName: "text-warning-foreground" },
+  working: UPDATE_TONE,
+  sending: UPDATE_TONE,
+  failed: { pillClassName: "bg-danger", textClassName: "text-danger-foreground" },
+  read: { pillClassName: "bg-subtle", textClassName: "text-foreground-muted" },
+};
+
+const NATURAL_DIRECTION = { writingDirection: "auto" } as const;
 
 function FeedItemSeparator() {
   return <View className="h-2.5" />;
@@ -47,6 +98,104 @@ function renderFeedScrollView(props: ScrollViewProps) {
   );
 }
 
+function FeedCard(props: {
+  readonly summary: string;
+  readonly status: FeedCardStatus;
+  readonly unread: boolean;
+  readonly topic: string | null;
+  readonly projectLabel: string;
+  readonly timestamp: string;
+  readonly nowMs: number;
+  readonly onPress?: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const direction = textDirection(props.summary);
+  // Rows and `textAlign` already mirror on a right-to-left phone.
+  const mirrored = (direction === "rtl") !== I18nManager.isRTL;
+  const row = mirrored ? "flex-row-reverse" : "flex-row";
+  const statusLabel = m(STATUS_LABELS[props.status]);
+  const accessibilityLabel = [
+    props.unread ? gt`Unread` : null,
+    props.summary,
+    statusLabel,
+    props.topic,
+    props.projectLabel,
+    formatRelativeTimeLabel(props.timestamp, m, props.nowMs),
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const className = cn(
+    "gap-2 rounded-2xl border bg-card p-3.5",
+    props.unread ? "border-primary/35" : "border-border",
+  );
+  const content = (
+    <>
+      <View className={cn("items-start gap-2", row)}>
+        {props.unread ? (
+          <View className="mt-2 size-2 shrink-0 rounded-full bg-primary-text" />
+        ) : null}
+        <AppText
+          textRole="body"
+          className={cn("flex-1", props.unread ? "font-t3-semibold" : "font-t3-medium")}
+          numberOfLines={2}
+          style={{ writingDirection: direction, textAlign: mirrored ? "right" : "left" }}
+        >
+          {withTextDirectionMark(props.summary, direction)}
+        </AppText>
+      </View>
+      <View className={cn("items-center gap-2", row)}>
+        <View className={cn("min-w-0 flex-1 items-center gap-2", row)}>
+          <View className="shrink-0">
+            <StatusPill size="compact" label={statusLabel} {...STATUS_TONES[props.status]} />
+          </View>
+          {props.topic ? (
+            <>
+              <AppText
+                textRole="label"
+                className="shrink text-foreground-muted"
+                numberOfLines={1}
+                style={NATURAL_DIRECTION}
+              >
+                {props.topic}
+              </AppText>
+              <AppText textRole="label" className="shrink-0 text-foreground-muted">
+                ·
+              </AppText>
+            </>
+          ) : null}
+          <AppText
+            textRole="label"
+            className="shrink text-foreground-muted"
+            numberOfLines={1}
+            style={NATURAL_DIRECTION}
+          >
+            {props.projectLabel}
+          </AppText>
+        </View>
+        <AppText textRole="caption" className="shrink-0 tabular-nums text-foreground-muted">
+          <RelativeTime timestamp={props.timestamp} />
+        </AppText>
+      </View>
+    </>
+  );
+  return props.onPress ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityHint={gt`Opens thread`}
+      className={cn(className, "active:bg-subtle")}
+      onPress={props.onPress}
+    >
+      {content}
+    </Pressable>
+  ) : (
+    <View accessible accessibilityLabel={accessibilityLabel} className={className}>
+      {content}
+    </View>
+  );
+}
+
 export function QuickDictationFeedScreen(props: { readonly sidebar?: boolean }) {
   const sidebar = Boolean(props.sidebar);
   const gt = useGT();
@@ -54,12 +203,16 @@ export function QuickDictationFeedScreen(props: { readonly sidebar?: boolean }) 
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const workspace = useWorkspaceTabControls();
-  const { themeVariables: colors } = useAppearancePreferences();
+  const fabTop = use(FabTopContext);
+  const contentTopInset = useContentTopInset();
+  const { layout, dictateNewThread } = useAdaptiveWorkspaceLayout();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const nowMs = useNowMinuteMs();
   const [sort, setSort] = useState<QuickDictationFeedSort>("created");
   const [categoryKey, setCategoryKey] = useState<string>("all");
 
   const projects = useProjects();
-  const { environments: workspaceEnvironments } = useWorkspaceState();
+  const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const machines = useAtomValue(
     threadListEnvironmentsAtom,
     (state) => state.machineByEnvironmentId,
@@ -126,55 +279,51 @@ export function QuickDictationFeedScreen(props: { readonly sidebar?: boolean }) 
     ? allCategories.filter((category) => category.kind !== "project")
     : allCategories;
 
-  const cycleSort = () => {
-    const index = SORT_ORDER.indexOf(sort);
-    setSort(SORT_ORDER[(index + 1) % SORT_ORDER.length] ?? "created");
-  };
+  const columnMetrics = useNativeColumnLayoutMetrics();
+  const sortLabel = m(SORT_OPTIONS.find((option) => option.id === sort)!.label);
+  const paneWidth = sidebar
+    ? (layout.listPaneWidth ?? windowWidth)
+    : (columnMetrics?.width ?? windowWidth);
+  const showsSortLabel = paneWidth >= SORT_LABEL_MIN_WIDTH * fontScale;
+  const sortAccessibilityLabel = gt`Sort notifications, current order: ${{ sortLabel }}`;
+  const initialLoading =
+    items.length === 0 &&
+    (catalogState.isLoadingConnections ||
+      catalogState.hasPendingInitialShellSnapshot === true ||
+      (!catalogState.hasLoadedShellSnapshot && catalogState.hasPendingShellSnapshot));
 
-  const sortLabel =
-    sort === "created" ? gt`Created` : sort === "updated" ? gt`Latest reply` : gt`Unread first`;
-
-  const categoryLabel = (category: QuickDictationFeedCategory) => {
-    if (category.kind === "all") return gt`All`;
-    if (category.kind === "unread") return gt`Unread`;
-    return category.label;
-  };
-
-  const statusMeta = (
-    status: QuickDictationFeedStatus,
-  ): { readonly label: string; readonly className: string; readonly textClassName: string } => {
-    switch (status) {
-      case "unseen-reply":
+  const categoryChip = (category: QuickDictationFeedCategory) => {
+    const { count } = category;
+    switch (category.kind) {
+      case "all":
         return {
-          label: gt`Replied · Unread`,
-          className: "bg-success/15",
-          textClassName: "text-success",
+          label: gt({ context: "filter, every notification" })`All`,
+          accessibilityLabel: gt`All notifications, ${{ count }}`,
         };
-      case "attention":
+      case "unread":
         return {
-          label: gt`Needs you`,
-          className: "bg-warning/20",
-          textClassName: "text-warning",
+          label: gt`Unread`,
+          accessibilityLabel: gt`Unread notifications, ${{ count }}`,
         };
-      case "working":
+      case "topic":
         return {
-          label: gt`Working…`,
-          className: "bg-secondary",
-          textClassName: "text-muted-foreground",
+          label: category.label,
+          icon: "tag" as const,
+          accessibilityLabel: gt`Topic ${{ label: category.label }}, ${{ count }}`,
         };
-      case "failed":
+      case "project":
         return {
-          label: gt`Failed`,
-          className: "bg-destructive/15",
-          textClassName: "text-destructive",
-        };
-      case "read":
-        return {
-          label: gt`Read`,
-          className: "bg-secondary",
-          textClassName: "text-muted-foreground",
+          label: category.label,
+          icon: "folder" as const,
+          accessibilityLabel: gt`Project ${{ label: category.label }}, ${{ count }}`,
         };
     }
+  };
+
+  const clearFilters = () => {
+    setSelectedEnvironmentId(null);
+    setSelectedProjectKey(null);
+    setCategoryKey("all");
   };
 
   const openEntry = (entry: QuickDictationFeedEntry) => {
@@ -191,29 +340,18 @@ export function QuickDictationFeedScreen(props: { readonly sidebar?: boolean }) 
     }
   };
 
-  const bottomPadding = Math.max(insets.bottom, workspace?.bottomClearance ?? 24) + 20;
+  // Clear both the dock row and the Assistant button floating above it.
+  const bottomPadding =
+    Platform.OS === "ios"
+      ? Math.max(insets.bottom, 24, workspace?.bottomClearance ?? 0)
+      : Math.max(insets.bottom, 16, workspace?.bottomClearance ?? 0, (fabTop ?? 0) + 12);
 
   return (
-    <View className={sidebar ? "flex-1 bg-header" : "flex-1 bg-screen"}>
-      <AppBar
-        embedded={sidebar}
-        title={gt`Notifications`}
-        trailing={
-          <Pressable
-            onPress={cycleSort}
-            accessibilityRole="button"
-            accessibilityLabel={gt`Change sort order`}
-            className="flex-row items-center gap-1 rounded-full bg-secondary px-3 py-1.5"
-          >
-            <SymbolView
-              name="arrow.up.arrow.down"
-              size={14}
-              tintColor={colors["--color-foreground"]}
-            />
-            <Text className="text-xs font-semibold text-foreground">{sortLabel}</Text>
-          </Pressable>
-        }
-      />
+    <View
+      className={sidebar ? "flex-1 bg-header" : "flex-1 bg-screen"}
+      style={{ paddingTop: contentTopInset }}
+    >
+      <AppBar embedded={sidebar} title={gt`Notifications`} />
 
       {filteredByScope ? (
         <View>
@@ -229,54 +367,66 @@ export function QuickDictationFeedScreen(props: { readonly sidebar?: boolean }) 
         </View>
       ) : null}
 
-      {categories.length > 1 ? (
-        <View className="border-b border-border/60 py-2">
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerClassName="gap-2 px-4"
-          >
-            {categories.map((category) => {
-              const selected = category.key === resolvedCategoryKey;
-              return (
-                <Pressable
+      <View className="flex-row items-center border-b border-border">
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          className="flex-1"
+          contentContainerClassName="min-h-[48px] items-center gap-2 px-4"
+        >
+          {categories.length > 1
+            ? categories.map((category) => (
+                <Chip
                   key={category.key}
+                  {...categoryChip(category)}
+                  detail={String(category.count)}
+                  selected={category.key === resolvedCategoryKey}
                   onPress={() => setCategoryKey(category.key)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  className={cn(
-                    "flex-row items-center gap-1.5 rounded-full border px-3 py-1.5",
-                    selected ? "border-primary bg-primary" : "border-border bg-card",
-                  )}
-                >
-                  <Text
-                    className={cn(
-                      "text-xs font-semibold",
-                      selected ? "text-primary-foreground" : "text-foreground",
-                    )}
-                    style={{ writingDirection: "auto" }}
-                  >
-                    {categoryLabel(category)}
-                  </Text>
-                  <Text
-                    className={cn(
-                      "text-[11px]",
-                      selected ? "text-primary-foreground/80" : "text-muted-foreground",
-                    )}
-                  >
-                    {category.count}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      ) : null}
+                />
+              ))
+            : null}
+        </ScrollView>
+        <Menu
+          title={gt`Sort by`}
+          accessibilityLabel={sortAccessibilityLabel}
+          className="shrink-0 active:opacity-70"
+          actions={SORT_OPTIONS.map((option) => ({
+            id: option.id,
+            title: m(option.label),
+            state: option.id === sort ? ("on" as const) : ("off" as const),
+          }))}
+          onPressAction={({ nativeEvent }) => {
+            const option = SORT_OPTIONS.find((candidate) => candidate.id === nativeEvent.event);
+            if (option) setSort(option.id);
+          }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={sortAccessibilityLabel}
+            className="min-h-[48px] min-w-[48px] flex-row items-center justify-center gap-1.5 px-4"
+          >
+            <SymbolView
+              name="arrow.up.arrow.down"
+              size={16}
+              tintColorClassName={sidebar ? "accent-header-foreground" : "accent-foreground"}
+            />
+            {showsSortLabel ? (
+              <AppText
+                textRole="footnote"
+                className={cn("font-t3-medium", sidebar && "text-header-foreground")}
+                numberOfLines={1}
+              >
+                {sortLabel}
+              </AppText>
+            ) : null}
+          </Pressable>
+        </Menu>
+      </View>
 
       <LegendList
         data={items}
         keyExtractor={(item) => item.key}
-        extraData={sort}
+        extraData={`${sort}:${nowMs}`}
         renderScrollComponent={renderFeedScrollView}
         contentContainerStyle={{
           paddingHorizontal: 16,
@@ -286,125 +436,61 @@ export function QuickDictationFeedScreen(props: { readonly sidebar?: boolean }) 
         }}
         ItemSeparatorComponent={FeedItemSeparator}
         ListEmptyComponent={
-          <EmptyState
-            title={
-              filteredByScope ? gt`No notifications in this project` : gt`No quick dictations yet`
-            }
-            detail={
-              filteredByScope
-                ? gt`Select All projects or clear the filter to see notifications from every project.`
-                : gt`Hold the New thread button to dictate. Each request stays here chronologically with its reply status.`
-            }
-          />
+          initialLoading ? (
+            <EmptyState
+              title={gt`Loading notifications…`}
+              detail={gt`Syncing your latest quick dictations.`}
+            />
+          ) : filteredByScope ? (
+            <EmptyState
+              title={
+                selectedEnvironmentId === null
+                  ? gt`No notifications in this project`
+                  : selectedProjectKey === null
+                    ? gt`No notifications in this environment`
+                    : gt`No notifications for this project and environment`
+              }
+              detail={gt`Clear the filters to see notifications from every project and environment.`}
+              actionLabel={gt`Clear filters`}
+              onAction={clearFilters}
+            />
+          ) : (
+            <EmptyState
+              title={gt`No quick dictations yet`}
+              detail={gt`Dictate a request to start a thread. Each one stays here with its reply status.`}
+              actionLabel={catalogState.hasConnections ? gt`Start dictation` : undefined}
+              onAction={catalogState.hasConnections ? dictateNewThread : undefined}
+            />
+          )
         }
-        renderItem={({ item }) => {
-          const summary =
-            item.kind === "pending" ? item.summary || gt`Voice request` : item.summary;
-          const direction = textDirection(summary);
-          const rtl = direction === "rtl";
-          const summaryStyle = {
-            writingDirection: direction,
-            textAlign: rtl ? "right" : "left",
-          } as const;
-          const metadata = cn(
-            "flex-row flex-wrap items-center justify-between gap-2",
-            rtl && "flex-row-reverse",
-          );
-          if (item.kind === "pending") {
-            return (
-              <View className="gap-2 rounded-2xl border border-border bg-card p-3.5 opacity-85">
-                <Text
-                  className="text-sm font-medium leading-5 text-foreground"
-                  numberOfLines={2}
-                  style={summaryStyle}
-                >
-                  {withTextDirectionMark(summary, direction)}
-                </Text>
-                <View className={metadata}>
-                  <View className="flex-row flex-wrap items-center gap-1.5">
-                    <View className="rounded-full bg-secondary px-2 py-0.5">
-                      <Text className="text-[11px] font-semibold text-muted-foreground">
-                        {gt`Sending…`}
-                      </Text>
-                    </View>
-                    <View className="rounded-full bg-secondary px-2 py-0.5">
-                      <Text
-                        className="text-[11px] text-muted-foreground"
-                        style={{ writingDirection: "auto" }}
-                      >
-                        {item.projectLabel}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text className="text-[11px] text-muted-foreground">
-                    <RelativeTime timestamp={item.createdAt} />
-                  </Text>
-                </View>
-              </View>
-            );
-          }
-
-          const badge = statusMeta(item.status);
-          const displayIso = sort === "updated" ? item.thread.updatedAt : item.thread.createdAt;
-          return (
-            <Pressable
+        renderItem={({ item }) =>
+          item.kind === "pending" ? (
+            <FeedCard
+              summary={item.summary || gt`Voice request`}
+              status="sending"
+              unread={false}
+              topic={null}
+              projectLabel={item.projectLabel}
+              timestamp={item.createdAt}
+              nowMs={nowMs}
+            />
+          ) : (
+            <FeedCard
+              summary={item.summary}
+              status={item.status}
+              unread={item.isUnread}
+              topic={item.topic}
+              projectLabel={item.projectLabel}
+              timestamp={
+                sort === "updated"
+                  ? new Date(item.updatedAtMs).toISOString()
+                  : item.thread.createdAt
+              }
+              nowMs={nowMs}
               onPress={() => openEntry(item)}
-              accessibilityRole="button"
-              className={cn(
-                "gap-2 rounded-2xl border bg-card p-3.5",
-                item.isUnread ? "border-primary/60" : "border-border opacity-85",
-              )}
-            >
-              <View className={cn("flex-row items-start gap-2", rtl && "flex-row-reverse")}>
-                {item.isUnread ? (
-                  <View className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary" />
-                ) : null}
-                <Text
-                  className={cn(
-                    "flex-1 text-sm leading-5",
-                    item.isUnread
-                      ? "font-semibold text-foreground"
-                      : "font-medium text-muted-foreground",
-                  )}
-                  numberOfLines={2}
-                  style={summaryStyle}
-                >
-                  {withTextDirectionMark(summary, direction)}
-                </Text>
-              </View>
-              <View className={metadata}>
-                <View className="flex-row flex-wrap items-center gap-1.5">
-                  <View className={cn("rounded-full px-2 py-0.5", badge.className)}>
-                    <Text className={cn("text-[11px] font-semibold", badge.textClassName)}>
-                      {badge.label}
-                    </Text>
-                  </View>
-                  {item.topic ? (
-                    <View className="rounded-full bg-secondary px-2 py-0.5">
-                      <Text
-                        className="text-[11px] text-foreground"
-                        style={{ writingDirection: "auto" }}
-                      >
-                        {item.topic}
-                      </Text>
-                    </View>
-                  ) : null}
-                  <View className="rounded-full bg-secondary/70 px-2 py-0.5">
-                    <Text
-                      className="text-[11px] text-muted-foreground"
-                      style={{ writingDirection: "auto" }}
-                    >
-                      {item.projectLabel}
-                    </Text>
-                  </View>
-                </View>
-                <Text className="text-[11px] text-muted-foreground">
-                  <RelativeTime timestamp={displayIso} />
-                </Text>
-              </View>
-            </Pressable>
-          );
-        }}
+            />
+          )
+        }
       />
     </View>
   );

@@ -100,8 +100,8 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     active && (floatingTabsEnabled || fabActive) && workspace
       ? { ...workspace, bottomClearance }
       : workspace;
-  // Floating navigation already reports its row, FAB included, through bottomClearance.
-  const fabTop = fabActive && !floatingTabsEnabled ? assistantBottom + assistantSize : undefined;
+  // Include the floating Assistant button sitting above the navigation row.
+  const fabTop = fabActive ? assistantBottom + assistantSize : undefined;
   const contentInsets =
     active && props.reserveSafeAreaBottom
       ? floatingTabsEnabled
