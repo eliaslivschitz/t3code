@@ -138,11 +138,13 @@
     "reviewGuideInstructions": { "value": "", "locked": true },
     "reviewGuideModelSelection": { "value": null, "locked": true },
     "reviewGuidesEnabled": { "value": false, "locked": true },
+    "savedPrompts": { "value": [], "locked": true },
     "secretProviders": { "value": {}, "locked": true },
     "sidebarAutoSettleAfterDays": { "value": 7, "locked": true },
     "sidebarAutoSettleKeepPullRequests": { "value": false, "locked": true },
     "sidebarAutoSettleOnMerge": { "value": true, "locked": true },
     "simlockDeviceHosts": { "value": [], "locked": true },
+    "skillLibrarySyncRole": { "value": "primary", "locked": true },
     "skillsEnabled": { "value": false, "locked": true },
     "snoozeLimitedThreads": { "value": false, "locked": true },
     "snoozePresets": {
