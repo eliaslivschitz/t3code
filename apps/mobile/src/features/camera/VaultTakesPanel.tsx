@@ -13,10 +13,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
-import { getAndroidBridgeSnapshot } from "../../connection/android-bridge";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
 import { formatBytes, formatTakeDuration } from "./cameraFormat";
 
@@ -30,21 +30,36 @@ interface VaultRow extends CameraTakeVaultItem {
   readonly streamUrl: string;
 }
 
-async function fetchVaultRows(): Promise<ReadonlyArray<VaultRow>> {
-  const { connectedEnvironmentIds } = getAndroidBridgeSnapshot();
+interface VaultListing {
+  readonly rows: ReadonlyArray<VaultRow>;
+  /** Computers that did not answer, so their videos are missing from `rows`. */
+  readonly unread: ReadonlyArray<string>;
+}
+
+async function fetchVault(): Promise<VaultListing> {
   const collected: VaultRow[] = [];
-  for (const environmentId of connectedEnvironmentIds) {
+  const unread: string[] = [];
+  for (const [environmentId, { entry, connection: route }] of appAtomRegistry.get(
+    environmentPresentations.presentationsAtom,
+  )) {
+    if (!entry.enabled) continue;
     const connection = appAtomRegistry.get(
       environmentSession.preparedConnectionValueAtom(environmentId),
     );
-    if (Option.isNone(connection)) continue;
+    if (route.phase !== "connected" || Option.isNone(connection)) {
+      unread.push(entry.target.label);
+      continue;
+    }
     const result = await runAtomCommand(
       appAtomRegistry,
       listVaultCommand,
       { environmentId, input: { limit: 200 } },
       { reportFailure: false, reportDefect: false },
     );
-    if (result._tag !== "Success") continue;
+    if (result._tag !== "Success") {
+      unread.push(entry.target.label);
+      continue;
+    }
     for (const item of result.value) {
       const streamUrl = resolveAssetUrl(connection.value.httpBaseUrl, item.streamRelativeUrl);
       if (!streamUrl) continue;
@@ -52,7 +67,7 @@ async function fetchVaultRows(): Promise<ReadonlyArray<VaultRow>> {
     }
   }
   collected.sort((a, b) => b.capturedAt - a.capturedAt);
-  return collected;
+  return { rows: collected, unread };
 }
 
 export function VaultTakesPanel() {
@@ -62,7 +77,7 @@ export function VaultTakesPanel() {
 
 function VaultTakesContent({ onRetry }: { readonly onRetry: () => void }) {
   const gt = useGT();
-  const [rows, setRows] = useState<ReadonlyArray<VaultRow>>([]);
+  const [{ rows, unread }, setListing] = useState<VaultListing>({ rows: [], unread: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState<VaultRow | null>(null);
@@ -70,10 +85,10 @@ function VaultTakesContent({ onRetry }: { readonly onRetry: () => void }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads private VPS vault listing from connected servers on mount
   useEffect(() => {
     let active = true;
-    void fetchVaultRows().then(
+    void fetchVault().then(
       (next) => {
         if (!active) return;
-        setRows(next);
+        setListing(next);
         setLoading(false);
       },
       (cause: unknown) => {
@@ -116,6 +131,26 @@ function VaultTakesContent({ onRetry }: { readonly onRetry: () => void }) {
     );
   }
 
+  const unreadNotice =
+    unread.length === 0 ? null : (
+      <View className="items-center gap-3 px-6 py-3">
+        <AppText className="text-center text-white/70">
+          {gt`Couldn't read the vault on ${{ servers: unread.join(", ") }}. Check the connection and this phone's access, then try again.`}
+        </AppText>
+        <Pressable
+          accessibilityRole="button"
+          onPress={retry}
+          className="rounded-full bg-white/10 px-5 py-2.5 active:opacity-70"
+        >
+          <AppText className="font-semibold text-white">{gt`Retry`}</AppText>
+        </Pressable>
+      </View>
+    );
+
+  if (rows.length === 0 && unreadNotice) {
+    return <View className="flex-1 items-center justify-center">{unreadNotice}</View>;
+  }
+
   if (rows.length === 0) {
     return (
       <View className="flex-1 items-center justify-center gap-2 p-8">
@@ -133,6 +168,7 @@ function VaultTakesContent({ onRetry }: { readonly onRetry: () => void }) {
       renderScrollComponent={NativeScrollView}
       className="flex-1"
       data={[...rows]}
+      ListHeaderComponent={unreadNotice}
       estimatedItemSize={72}
       keyExtractor={(item) => `${item.environmentId}:${item.takeId}`}
       contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 24, gap: 8 }}
