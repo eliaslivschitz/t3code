@@ -163,6 +163,8 @@ Read the matching doc before changing code in that area; code review enforces th
 
 ## Fork notes
 
+- Elias must approve each new or changed GitHub Actions workflow before upload, and each run or rerun separately. Never approve for him. Only allow reviewed workflow files through the pre-push hook. Require manual dispatch from main and the protected owner-approval environment on every job. Ordinary code pushes continue as usual.
+
 - Agents never set `T3CODE_DEV_SHARED_HOME`: it runs dev on `~/.t3/userdata`, the live install.
 - New user-facing features ship on Web/Desktop and Mobile in the same change by default. Native Kotlin/Swift code is in scope, not a reason to defer mobile. Prefer shared bundled DOM WebViews (`project-dashboard-dom`, `openwa-personal.html`) for content-heavy read or embedded views, and native views for composer, voice, camera, and gestures.
 - No feature gets its own way to deliver an update. `vp run update-route <word or folder>` prints how a feature reaches each device, and [update-route.md](docs/operations/update-route.md) has the rules and the exceptions.
