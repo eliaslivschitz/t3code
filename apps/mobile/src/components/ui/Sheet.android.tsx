@@ -40,8 +40,26 @@ export function Sheet(props: SheetProps) {
     >
       <BottomSheetContext value>
         <RoutedFormSheetContext value={false}>
-          {/* Android FormSheet does not bound flex children. */}
-          <View collapsable={false} className="absolute inset-0 bg-header">
+          {/* Android FormSheet does not bound flex children, and Material sheet drags follow the
+              first nested-scrolling view, so the content renders before the Compose header. */}
+          <View collapsable={false} className="absolute inset-0 flex-col-reverse bg-header">
+            <ScreenContent avoidsKeyboard={confirm !== undefined || page?.confirm !== undefined}>
+              <SheetOpenContext value={isOpen}>
+                {/* Stays mounted under a page, so the form keeps its scroll position. */}
+                <View collapsable={false} className={page ? "hidden" : "flex-1"}>
+                  {props.children}
+                </View>
+                {pages.map((entry) => (
+                  <View
+                    key={entry.key}
+                    collapsable={false}
+                    className={entry === page ? "flex-1" : "hidden"}
+                  >
+                    {entry.children}
+                  </View>
+                ))}
+              </SheetOpenContext>
+            </ScreenContent>
             {page ? (
               <AppBar
                 sheet
@@ -60,23 +78,6 @@ export function Sheet(props: SheetProps) {
                   : { onBack: close })}
               />
             )}
-            <ScreenContent avoidsKeyboard={confirm !== undefined || page?.confirm !== undefined}>
-              <SheetOpenContext value={isOpen}>
-                {/* Stays mounted under a page, so the form keeps its scroll position. */}
-                <View collapsable={false} className={page ? "hidden" : "flex-1"}>
-                  {props.children}
-                </View>
-                {pages.map((entry) => (
-                  <View
-                    key={entry.key}
-                    collapsable={false}
-                    className={entry === page ? "flex-1" : "hidden"}
-                  >
-                    {entry.children}
-                  </View>
-                ))}
-              </SheetOpenContext>
-            </ScreenContent>
             <View
               pointerEvents="none"
               className="absolute top-1 h-1 w-8 self-center rounded-full bg-header-foreground/40"

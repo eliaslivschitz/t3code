@@ -164,8 +164,103 @@ export interface StudioToolbar {
   readonly tools?: readonly StudioToolAction[] | undefined;
 }
 
+export type StudioBrowserFilter = "all" | "templates" | "saved" | "drafts" | "scope";
+export type StudioBrowserKind = "document" | "draft" | "preset" | "saved" | "new";
+export type StudioBrowserOperation = "open" | "replace" | "create" | "append" | "restore";
+
+export interface StudioBrowserChoice {
+  readonly key: string;
+  readonly kind: StudioBrowserKind;
+  readonly operation: StudioBrowserOperation;
+  readonly title: string;
+  readonly note: string;
+  readonly active?: boolean | undefined;
+  readonly disabledReason?: string | undefined;
+  readonly size?: string | undefined;
+  readonly names?: readonly (readonly string[])[] | undefined;
+  readonly effect?: string | undefined;
+  readonly hasHere?: boolean | undefined;
+  readonly removeLabel?: string | undefined;
+}
+
+export interface StudioBrowserFeature {
+  readonly id: string;
+  readonly group: string;
+  readonly icon: string;
+  readonly title: string;
+  readonly note: string;
+  readonly active: boolean;
+  readonly elsewhere?: boolean | undefined;
+  readonly status?: string | undefined;
+}
+
+export interface StudioBrowserOther {
+  readonly key: string;
+  readonly featureId: string;
+  readonly group: string;
+  readonly icon: string;
+  readonly title: string;
+  readonly note: string;
+}
+
+export interface StudioBrowserState {
+  readonly open: boolean;
+  readonly revision: number;
+  readonly featureId: string;
+  readonly featureTitle: string;
+  readonly featureIcon: string;
+  readonly filter: StudioBrowserFilter;
+  readonly filters: readonly { readonly id: StudioBrowserFilter; readonly label: string }[];
+  readonly scope: boolean;
+  readonly documentsTitle?: string | undefined;
+  readonly loading: boolean;
+  readonly waits?: string | undefined;
+  readonly held?: string | undefined;
+  readonly unsaved?: boolean | undefined;
+  readonly canSave: boolean;
+  readonly features: readonly StudioBrowserFeature[];
+  readonly choices: readonly StudioBrowserChoice[];
+  readonly others: readonly StudioBrowserOther[];
+  readonly confirm?:
+    | {
+        readonly key: string;
+        readonly here?: boolean | undefined;
+        readonly reason: string;
+      }
+    | undefined;
+  readonly saving?: boolean | undefined;
+  readonly saveError?: string | undefined;
+  readonly notice?:
+    | {
+        readonly text: string;
+        readonly tone?: "info" | "warn" | "bad" | undefined;
+      }
+    | undefined;
+}
+
+export type StudioBrowserCommand =
+  | { readonly op: "close" }
+  | { readonly op: "feature"; readonly featureId: string }
+  | { readonly op: "filter"; readonly filter: StudioBrowserFilter }
+  | {
+      readonly op: "commit";
+      readonly key: string;
+      readonly here?: boolean | undefined;
+      readonly confirm?: boolean | undefined;
+    }
+  | { readonly op: "cancelConfirm" }
+  | {
+      readonly op: "save";
+      readonly name: string;
+      readonly key?: string | undefined;
+      readonly here?: boolean | undefined;
+    }
+  | { readonly op: "remove"; readonly key: string }
+  | { readonly op: "openPlace"; readonly key: string };
+
 export type FromStudio =
   | ({ readonly t: "toolbar" } & StudioToolbar)
+  | ({ readonly t: "browser" } & StudioBrowserState)
   /** `page` is new for every load of the page, which says hello again until it is answered. */
   | { readonly t: "hello"; readonly v: number; readonly page: string }
   | {
@@ -189,6 +284,10 @@ export type ToStudio =
       readonly revision: number;
       readonly tool?: string | undefined;
     }
+  | {
+      readonly t: "browser";
+      readonly command: StudioBrowserCommand;
+    }
   /** Answers `hello`. A later one means that the app started over: watches must be opened again. */
   | {
       readonly t: "ready";
@@ -204,6 +303,7 @@ export type ToStudio =
       /** The same page asked twice before it was answered, and nothing started over. */
       readonly again?: true;
       readonly toolbar?: true;
+      readonly browser?: true;
     }
   | { readonly t: "answer"; readonly id: number; readonly ok: true; readonly data: unknown }
   | {

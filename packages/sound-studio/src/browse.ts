@@ -1,3 +1,8 @@
+import type {
+  StudioBrowserChoice,
+  StudioBrowserCommand,
+  StudioBrowserState,
+} from "@t3tools/client-runtime/studio/protocol";
 import { fits, type BoardNode, type Graph } from "./board.ts";
 import { $, button, complain, fill, h, icon, iconButton, toast } from "./dom.ts";
 import { picture, rowsOf, sizeOf } from "./picture.ts";
@@ -912,5 +917,443 @@ export class CanvasBrowser {
               : button("שמירת עותק", "copy", () => this.openName(), { class: "b" }),
           ),
     );
+  }
+}
+
+/**
+ * Headless canvas browser for host shells (mobile Sheet / web Dialog): keeps choice resolution,
+ * previews, unsaved-change confirmation and saving in one place while rendering outside the canvas.
+ */
+export class HostCanvasBrowser {
+  private readonly shell: Shell;
+  private readonly emit: (state: StudioBrowserState) => void;
+  private featureId: string;
+  private desk: Desk | undefined;
+  private fallback:
+    | { readonly featureId: string; readonly filter: Filter; readonly desk: Desk }
+    | undefined;
+  private filter: Filter;
+  private pending:
+    | { readonly choice: CanvasChoice; readonly run: Run; readonly here: boolean }
+    | undefined;
+  private saving = false;
+  private saveError = "";
+  private notice: { readonly text: string; readonly tone: "info" | "warn" | "bad" } | undefined;
+  private choices: readonly CanvasChoice[] = [];
+  private drawn = "";
+  private revision = 0;
+  private browserRevision = 0;
+  private closed = false;
+  private unfollow = () => {};
+  private readonly timer: ReturnType<typeof setInterval>;
+
+  constructor(shell: Shell, filter: Filter, emit: (state: StudioBrowserState) => void) {
+    this.shell = shell;
+    this.emit = emit;
+    this.filter = filter;
+    this.featureId = shell.feature.id;
+    this.follow(shell.desk);
+    this.timer = setInterval(() => {
+      if (!this.closed && this.signature() !== this.drawn) this.publish();
+    }, 250);
+    this.publish();
+  }
+
+  get isOpen() {
+    return !this.closed;
+  }
+
+  close(notify = true) {
+    if (this.closed) return;
+    this.closed = true;
+    clearInterval(this.timer);
+    this.unfollow();
+    if (this.shell.hostBrowser === this) this.shell.hostBrowser = undefined;
+    if (notify) this.emit(this.emptyState(false));
+  }
+
+  handle(command: StudioBrowserCommand) {
+    if (this.closed) return;
+    switch (command.op) {
+      case "close":
+        this.close();
+        return;
+      case "feature":
+        void this.visit(command.featureId);
+        return;
+      case "filter":
+        this.filter = command.filter;
+        this.pending = undefined;
+        this.saveError = "";
+        this.notice = undefined;
+        this.publish();
+        return;
+      case "cancelConfirm":
+        this.pending = undefined;
+        this.saveError = "";
+        this.notice = undefined;
+        this.publish();
+        return;
+      case "commit": {
+        const choice = this.choices.find((c) => c.key === command.key);
+        if (!choice) return;
+        const run = command.here && choice.here ? choice.here : choice.run;
+        const op = command.here && choice.here ? "replace" : choice.operation;
+        this.commit(choice, run, op, command.here === true, command.confirm === true);
+        return;
+      }
+      case "save":
+        void this.save(command.name, command.key, command.here);
+        return;
+      case "remove": {
+        const choice = this.choices.find((c) => c.key === command.key);
+        if (!choice?.remove) return;
+        if (choice.kind === "saved" && this.desk) {
+          const savedId = choice.key.slice("saved:".length);
+          this.notice = undefined;
+          void this.desk.drop(savedId).catch((error) => {
+            const text =
+              error instanceof Error && error.message ? error.message : "המחיקה לא הצליחה";
+            if (!this.closed) this.showNotice(text, "bad");
+            else toast(text);
+          });
+          return;
+        }
+        choice.remove.run();
+        return;
+      }
+      case "openPlace": {
+        const entry = this.shell.navigationEntries().find((e) => e.key === command.key);
+        if (!entry) return;
+        this.leave(entry.run);
+        return;
+      }
+    }
+  }
+
+  private follow(desk: Desk) {
+    this.unfollow();
+    this.desk = desk;
+    this.fallback = { featureId: this.featureId, filter: this.filter, desk };
+    this.unfollow = desk.board.onChange((part) => {
+      if (part !== "graph") return;
+      this.revision++;
+      this.publish();
+    });
+  }
+
+  private get here() {
+    return this.shell.feature.id === this.featureId;
+  }
+
+  private async visit(id: string) {
+    const feature = this.shell
+      .groups()
+      .flatMap((g) => g.features)
+      .find((f) => f.id === id);
+    if (!feature) return;
+    if (feature.elsewhere) {
+      this.leave(feature.run);
+      return;
+    }
+    this.featureId = id;
+    this.filter = "all";
+    this.pending = undefined;
+    this.saveError = "";
+    this.notice = undefined;
+    this.unfollow();
+    this.unfollow = () => {};
+    if (id === this.shell.feature.id) {
+      this.follow(this.shell.desk);
+      this.publish();
+      return;
+    }
+    this.desk = undefined;
+    this.publish();
+    try {
+      const desk = await this.shell.deskOf(id);
+      if (this.closed || this.featureId !== id) return;
+      this.follow(desk);
+    } catch (e) {
+      if (this.closed || this.featureId !== id) return;
+      const restore = this.fallback;
+      if (restore) {
+        this.featureId = restore.featureId;
+        this.filter = restore.filter;
+        this.follow(restore.desk);
+      }
+      const text = e instanceof Error && e.message ? e.message : "פתיחת התחום לא הצליחה";
+      this.notice = { text, tone: "bad" };
+    }
+    if (!this.closed) this.publish();
+  }
+
+  private read() {
+    const { desk, shell } = this,
+      feature = shell.places().find((f) => f.id === this.featureId);
+    this.choices =
+      desk && feature
+        ? choicesOf(desk, feature, this.here, (graph, savedId, label) =>
+            shell.load(graph, savedId, label),
+          )
+        : [];
+    return this.choices;
+  }
+
+  private signature() {
+    const { desk } = this,
+      documents = desk?.documents?.();
+    return JSON.stringify([
+      this.featureId,
+      this.filter,
+      this.read().map((c) => [c.key, c.title, c.note, c.active, c.disabledReason]),
+      documents?.waits,
+      desk?.unsaved,
+      desk?.holding?.(false),
+      this.pending?.choice.key,
+      this.pending?.here,
+      this.saving,
+      this.saveError,
+      this.notice,
+      this.revision,
+    ]);
+  }
+
+  private loses(choice: CanvasChoice) {
+    const { desk } = this;
+    if (!desk) return undefined;
+    if (desk.unsaved) return "שינויים שלא נשמרו";
+    const graph = choice.kind === "saved" ? choice.preview?.() : undefined;
+    return graph && !fits(desk.board.kit, graph)
+      ? "הקנבס נשמר בגרסה אחרת, ומה שכבר לא קיים יושמט ממנו"
+      : undefined;
+  }
+
+  private showNotice(text: string, tone: "info" | "warn" | "bad") {
+    this.notice = { text, tone };
+    this.publish();
+  }
+
+  private commit(
+    choice: CanvasChoice,
+    run: Run,
+    operation: Operation,
+    here: boolean,
+    confirmed: boolean,
+  ) {
+    const { desk, shell } = this;
+    if (!desk || this.saving) return;
+    if (choice.active) return void this.close();
+    if (choice.disabledReason !== undefined) return this.showNotice(choice.disabledReason, "warn");
+    const held =
+      (this.here ? undefined : shell.desk.holding?.(true)) ??
+      (choice.key === CURRENT ? undefined : desk.holding?.(false));
+    if (held !== undefined) return this.showNotice(held, "warn");
+    this.notice = undefined;
+    const reason = this.loses(choice);
+    if ((operation === "replace" || operation === "restore") && !confirmed && reason) {
+      this.pending = { choice, run, here };
+      this.saveError = "";
+      this.publish();
+      return;
+    }
+    this.apply(run);
+  }
+
+  private apply(run: Run, featureId = this.featureId, desk = this.desk) {
+    const { shell } = this;
+    if (!desk) return;
+    this.close();
+    void shell
+      .open(featureId)
+      .then(() => (shell.desk === desk ? run() : undefined))
+      .catch(complain);
+  }
+
+  private leave(run: () => void) {
+    const held = this.shell.desk.holding?.(true);
+    if (held !== undefined) return this.showNotice(held, "warn");
+    this.close();
+    run();
+  }
+
+  private async save(rawName: string, key?: string, here?: boolean) {
+    const { desk, pending, featureId } = this;
+    if (!desk || this.saving) return;
+    const name = rawName.trim() || `קנבס ${desk.saved.length + 1}`;
+    this.saving = true;
+    this.saveError = "";
+    this.notice = undefined;
+    this.publish();
+    const saved = await desk.saveAs(name).catch(() => undefined);
+    const sameContext = !this.closed && this.desk === desk && this.featureId === featureId;
+    this.saving = false;
+    if (!saved?.ok) {
+      const reason = saved?.reason ?? "השמירה לא הצליחה";
+      if (sameContext) {
+        this.saveError = reason;
+        this.publish();
+      } else if (!this.closed) {
+        this.showNotice(reason, "bad");
+      } else {
+        toast(reason);
+      }
+      return;
+    }
+    const savedText = `"${name}" נשמר${saved.note ? `. ${saved.note}` : ""}`;
+    if (!sameContext) {
+      if (!this.closed) this.showNotice(savedText, "info");
+      else toast(savedText);
+      return;
+    }
+    if (
+      key &&
+      pending &&
+      this.pending === pending &&
+      pending.choice.key === key &&
+      pending.here === (here === true)
+    ) {
+      toast(savedText);
+      this.apply(pending.run, featureId, desk);
+      return;
+    }
+    this.pending = undefined;
+    this.notice = { text: savedText, tone: "info" };
+    this.publish();
+  }
+
+  private serializeChoice(choice: CanvasChoice): StudioBrowserChoice {
+    let size: string | undefined;
+    let names: string[][] | undefined;
+    try {
+      const graph = choice.preview?.();
+      if (graph?.nodes.length && this.desk) {
+        const { nodes, branches } = sizeOf(graph);
+        size = `${nodes === 1 ? "צומת אחד" : `${nodes} צמתים`}${branches ? ` · ${branches} ענפים` : ""}`;
+        const { defs } = this.desk.board.kit;
+        const nameOf = (node: BoardNode) => this.desk!.nameOf?.(node) ?? defs.get(node.type)!.title;
+        names = rowsOf(graph)
+          .map((row) => row.filter((n) => defs.has(n.type)).map(nameOf))
+          .filter((row) => row.length > 0);
+      }
+    } catch {
+      // Leave preview empty if the template cannot be constructed on this device.
+    }
+    const effect = choice.active ? undefined : EFFECT[choice.operation];
+    return {
+      key: choice.key,
+      kind: choice.kind,
+      operation: choice.operation,
+      title: choice.title,
+      note: choice.note,
+      ...(choice.active ? { active: true } : {}),
+      ...(choice.disabledReason ? { disabledReason: choice.disabledReason } : {}),
+      ...(size ? { size } : {}),
+      ...(names?.length ? { names } : {}),
+      ...(effect ? { effect } : {}),
+      ...(choice.here ? { hasHere: true } : {}),
+      ...(choice.remove ? { removeLabel: choice.remove.label } : {}),
+    };
+  }
+
+  private emptyState(open: boolean): StudioBrowserState {
+    const feature = this.shell.places().find((f) => f.id === this.featureId);
+    return {
+      open,
+      revision: ++this.browserRevision,
+      featureId: this.featureId,
+      featureTitle: feature?.title ?? this.shell.feature.title,
+      featureIcon: feature?.icon ?? this.shell.feature.icon,
+      filter: this.filter,
+      filters: [],
+      scope: false,
+      loading: false,
+      canSave: false,
+      features: [],
+      choices: [],
+      others: [],
+    };
+  }
+
+  private publish() {
+    this.drawn = this.signature();
+    const { desk, shell } = this;
+    const scope = desk?.documents?.()?.scope === true;
+    const documents = desk?.documents?.();
+    const feature = shell.places().find((f) => f.id === this.featureId);
+    const available = FILTERS.filter(
+      ([id]) => id === "all" || this.choices.some((c) => belongs(c, id, scope)),
+    );
+    if (desk && !available.some(([id]) => id === this.filter)) this.filter = "all";
+    const held = desk?.holding?.(false);
+    if (this.pending) {
+      const target = this.choices.find(
+        (c) =>
+          c.key === this.pending!.choice.key &&
+          belongs(c, this.filter, scope) &&
+          c.disabledReason === undefined,
+      );
+      if (!target) {
+        this.pending = undefined;
+        this.saveError = "";
+      }
+    }
+    const confirmReason = this.pending ? this.loses(this.pending.choice) : undefined;
+    if (this.pending && !confirmReason) {
+      this.pending = undefined;
+      this.saveError = "";
+    }
+    this.emit({
+      open: true,
+      revision: ++this.browserRevision,
+      featureId: this.featureId,
+      featureTitle: feature?.title ?? "",
+      featureIcon: feature?.icon ?? "boards",
+      filter: this.filter,
+      filters: available.map(([id, label]) => ({ id, label })),
+      scope,
+      ...(documents?.title ? { documentsTitle: documents.title } : {}),
+      loading: !desk,
+      ...(documents?.waits ? { waits: documents.waits } : {}),
+      ...(held ? { held } : {}),
+      ...(desk?.unsaved ? { unsaved: true } : {}),
+      canSave: !!desk && desk.board.graph.nodes.length > 0,
+      features: shell.groups().flatMap(({ title: group, features }) =>
+        features.map((f) => ({
+          id: f.id,
+          group,
+          icon: f.icon,
+          title: f.title,
+          note: f.note,
+          active: f.id === this.featureId,
+          ...(f.elsewhere ? { elsewhere: true } : {}),
+          ...(f.status ? { status: f.status } : {}),
+        })),
+      ),
+      choices: this.choices.map((c) => this.serializeChoice(c)),
+      others: shell
+        .navigationEntries()
+        .filter((e) => e.featureId !== this.featureId)
+        .map((e) => ({
+          key: e.key,
+          featureId: e.featureId,
+          group: e.groupTitle,
+          icon: e.icon,
+          title: e.title,
+          note: e.note,
+        })),
+      ...(this.pending && confirmReason
+        ? {
+            confirm: {
+              key: this.pending.choice.key,
+              ...(this.pending.here ? { here: true } : {}),
+              reason: confirmReason,
+            },
+          }
+        : {}),
+      ...(this.saving ? { saving: true } : {}),
+      ...(this.saveError ? { saveError: this.saveError } : {}),
+      ...(this.notice ? { notice: this.notice } : {}),
+    });
   }
 }

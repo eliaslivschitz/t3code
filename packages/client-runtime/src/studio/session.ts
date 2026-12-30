@@ -32,6 +32,8 @@ import {
 import { magicOps, magicTopics } from "./magicHandlers.ts";
 import { memoryOps, memoryTopics } from "./memoryHandlers.ts";
 import type {
+  StudioBrowserCommand,
+  StudioBrowserState,
   StudioOps,
   StudioPlace,
   StudioToolbar,
@@ -103,6 +105,84 @@ const StudioToolActionSchema = Schema.Struct({
   icon: Schema.optionalKey(Schema.String),
 });
 
+const StudioBrowserFilterSchema = Schema.Literals(["all", "templates", "saved", "drafts", "scope"]);
+
+const StudioBrowserChoiceSchema = Schema.Struct({
+  key: Schema.String,
+  kind: Schema.Literals(["document", "draft", "preset", "saved", "new"]),
+  operation: Schema.Literals(["open", "replace", "create", "append", "restore"]),
+  title: Schema.String,
+  note: Schema.String,
+  active: Schema.optionalKey(Schema.Boolean),
+  disabledReason: Schema.optionalKey(Schema.String),
+  size: Schema.optionalKey(Schema.String),
+  names: Schema.optionalKey(Schema.Array(Schema.Array(Schema.String))),
+  effect: Schema.optionalKey(Schema.String),
+  hasHere: Schema.optionalKey(Schema.Boolean),
+  removeLabel: Schema.optionalKey(Schema.String),
+});
+
+const StudioBrowserFeatureSchema = Schema.Struct({
+  id: Schema.String,
+  group: Schema.String,
+  icon: Schema.String,
+  title: Schema.String,
+  note: Schema.String,
+  active: Schema.Boolean,
+  elsewhere: Schema.optionalKey(Schema.Boolean),
+  status: Schema.optionalKey(Schema.String),
+});
+
+const StudioBrowserOtherSchema = Schema.Struct({
+  key: Schema.String,
+  featureId: Schema.String,
+  group: Schema.String,
+  icon: Schema.String,
+  title: Schema.String,
+  note: Schema.String,
+});
+
+const StudioBrowserMessageSchema = Schema.Struct({
+  t: Schema.Literal("browser"),
+  open: Schema.Boolean,
+  revision: Schema.Int,
+  featureId: Schema.String,
+  featureTitle: Schema.String,
+  featureIcon: Schema.String,
+  filter: StudioBrowserFilterSchema,
+  filters: Schema.Array(
+    Schema.Struct({
+      id: StudioBrowserFilterSchema,
+      label: Schema.String,
+    }),
+  ),
+  scope: Schema.Boolean,
+  documentsTitle: Schema.optionalKey(Schema.String),
+  loading: Schema.Boolean,
+  waits: Schema.optionalKey(Schema.String),
+  held: Schema.optionalKey(Schema.String),
+  unsaved: Schema.optionalKey(Schema.Boolean),
+  canSave: Schema.Boolean,
+  features: Schema.Array(StudioBrowserFeatureSchema),
+  choices: Schema.Array(StudioBrowserChoiceSchema),
+  others: Schema.Array(StudioBrowserOtherSchema),
+  confirm: Schema.optionalKey(
+    Schema.Struct({
+      key: Schema.String,
+      here: Schema.optionalKey(Schema.Boolean),
+      reason: Schema.String,
+    }),
+  ),
+  saving: Schema.optionalKey(Schema.Boolean),
+  saveError: Schema.optionalKey(Schema.String),
+  notice: Schema.optionalKey(
+    Schema.Struct({
+      text: Schema.String,
+      tone: Schema.optionalKey(Schema.Literals(["info", "warn", "bad"])),
+    }),
+  ),
+});
+
 const Message = Schema.Union([
   Schema.Struct({ t: Schema.Literal("hello"), v: Schema.Int, page: Schema.String }),
   Schema.Struct({
@@ -113,6 +193,7 @@ const Message = Schema.Union([
     input: Schema.optionalKey(Schema.Unknown),
   }),
   Schema.Struct({ t: Schema.Literal("stop"), id: Schema.Int }),
+  StudioBrowserMessageSchema,
   Schema.Struct({
     t: Schema.Literal("toolbar"),
     revision: Schema.Int,
@@ -167,6 +248,8 @@ function messageOf(cause: Cause.Cause<unknown>) {
 }
 
 export interface ThreadStudioControls extends StudioToolbar {
+  readonly browser?: StudioBrowserState | null | undefined;
+  readonly sendBrowser?: ((command: StudioBrowserCommand) => void) | undefined;
   readonly choose: () => void;
   readonly go: () => void;
   readonly undo: () => void;
@@ -208,7 +291,44 @@ export function openStudioSession(
     covered = false,
     met = false,
     page: string | undefined,
-    first = place;
+    first = place,
+    lastToolbar: StudioToolbar | undefined,
+    lastBrowser: StudioBrowserState | null = null;
+
+  const emitControls = () => {
+    if (!lastToolbar || !publish) return;
+    const owner = page;
+    const revision = lastToolbar.revision;
+    const invoke = (action: StudioToolbarAction, tool?: string) => {
+      if (!closed && active && page === owner)
+        send({
+          t: "toolbar",
+          action,
+          revision,
+          ...(tool !== undefined ? { tool } : {}),
+        });
+    };
+    const sendBrowser = (command: StudioBrowserCommand) => {
+      if (!closed && active && page === owner) send({ t: "browser", command });
+    };
+    publish({
+      ...lastToolbar,
+      browser: lastBrowser,
+      sendBrowser,
+      choose: () => invoke("choose"),
+      go: () => invoke("go"),
+      undo: () => invoke("undo"),
+      redo: () => invoke("redo"),
+      fit: () => invoke("fit"),
+      tidy: () => invoke("tidy"),
+      add: () => invoke("add"),
+      boards: () => invoke("boards"),
+      results: () => invoke("results"),
+      openTool: (tool) => invoke("tool", tool),
+      focusNode: () => invoke("focus"),
+      unfocusNode: () => invoke("unfocus"),
+    });
+  };
 
   const input = (handler: { readonly decode: (raw: unknown) => unknown }, raw: unknown) => {
     try {
@@ -339,6 +459,8 @@ export function openStudioSession(
           // The page loaded again: whatever the last one waited for is gone.
           forget();
           covered = false;
+          lastToolbar = undefined;
+          lastBrowser = null;
           publish?.(null);
           met = true;
           ({ page } = message);
@@ -350,39 +472,22 @@ export function openStudioSession(
           topics: offered(topics),
           env: host.preferredEnvironment(),
           sound: host.sound,
-          ...(publish ? { toolbar: true } : {}),
+          ...(publish ? { toolbar: true, browser: true } : {}),
           ...(first ? { place: first } : {}),
           ...(again ? { again } : {}),
         });
         first = undefined;
         if (!active) send({ t: "active", active: false });
       } else if (message.t === "toolbar") {
-        const owner = page;
-        const invoke = (action: StudioToolbarAction, tool?: string) => {
-          if (!closed && active && page === owner)
-            send({
-              t: "toolbar",
-              action,
-              revision: message.revision,
-              ...(tool !== undefined ? { tool } : {}),
-            });
-        };
-        if (met)
-          publish?.({
-            ...message,
-            choose: () => invoke("choose"),
-            go: () => invoke("go"),
-            undo: () => invoke("undo"),
-            redo: () => invoke("redo"),
-            fit: () => invoke("fit"),
-            tidy: () => invoke("tidy"),
-            add: () => invoke("add"),
-            boards: () => invoke("boards"),
-            results: () => invoke("results"),
-            openTool: (tool) => invoke("tool", tool),
-            focusNode: () => invoke("focus"),
-            unfocusNode: () => invoke("unfocus"),
-          });
+        if (met) {
+          lastToolbar = message;
+          emitControls();
+        }
+      } else if (message.t === "browser") {
+        if (met) {
+          lastBrowser = message.open ? message : null;
+          emitControls();
+        }
       } else if (message.t === "covered") covered = message.covered;
       else if (message.t === "ask") void ask(message);
       else watch(message);

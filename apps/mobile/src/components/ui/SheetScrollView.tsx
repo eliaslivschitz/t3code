@@ -10,6 +10,7 @@ export function SheetScrollView(
   return (
     <NativeScrollView
       {...props}
+      nestedScrollEnabled={props.nestedScrollEnabled ?? true}
       contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
       contentContainerStyle={[
         props.contentContainerStyle,

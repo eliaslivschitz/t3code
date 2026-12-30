@@ -15,7 +15,7 @@ import {
   type Near,
   type NodeDef,
 } from "./board.ts";
-import { CanvasBrowser, type Documents, type Filter } from "./browse.ts";
+import { CanvasBrowser, HostCanvasBrowser, type Documents, type Filter } from "./browse.ts";
 import { CanvasView, type CanvasActions, type Face } from "./canvas.ts";
 import { $, button, complain, fill, h, icon, iconButton, toast } from "./dom.ts";
 import { branches } from "./expand.ts";
@@ -241,6 +241,8 @@ export class Shell {
   private from: Element | null = null;
   /** Open while a person chooses a canvas. */
   browser: CanvasBrowser | undefined;
+  /** Open while the host shell renders the canvas browser outside the canvas. */
+  hostBrowser: HostCanvasBrowser | undefined;
   private readonly which = h("span", { dir: "auto" });
   /** The open sheet is the results, which stay open while a recording starts or stops. */
   private reading = false;
@@ -461,7 +463,10 @@ export class Shell {
   /** Tells the app whether there is something here that going back would close first. */
   private cover() {
     this.server?.covered(
-      !$("sheet").hidden || this.canvas?.expandedId !== undefined || this.resultsOpen,
+      !$("sheet").hidden ||
+        Boolean(this.hostBrowser?.isOpen) ||
+        this.canvas?.expandedId !== undefined ||
+        this.resultsOpen,
     );
   }
 
@@ -543,7 +548,7 @@ export class Shell {
     const resize = () => {
       const narrow = this.narrow.matches,
         results = this.reading || this.resultsOpen;
-      if (!this.reading || !narrow) void this.close();
+      if (!this.reading || !narrow) void this.close(true);
       this.resultsOpen = results && !narrow;
       this.syncResultsDrawer();
       if (results && narrow && !this.reading) this.read();
@@ -566,6 +571,14 @@ export class Shell {
     if (!this.server) return;
     this.server.onPlace = (place) => void this.visit(place).catch(complain);
     this.server.onBack = () => this.back();
+    this.server.onBrowser = ({ command }) => {
+      if (command.op === "close") {
+        this.hostBrowser?.close();
+        this.cover();
+        return;
+      }
+      this.hostBrowser?.handle(command);
+    };
     this.server.onToolbar = ({ action, tool }) => {
       if (!document.documentElement.classList.contains("thread")) return;
       switch (action) {
@@ -635,6 +648,11 @@ export class Shell {
 
   /** The back button of the device. Answers false when nothing was open, so back means leaving. */
   back() {
+    if (this.hostBrowser?.isOpen) {
+      this.hostBrowser.close();
+      this.cover();
+      return true;
+    }
     if (!$("sheet").hidden) {
       void this.close();
       return true;
@@ -684,7 +702,11 @@ export class Shell {
     }
   }
 
-  close(): void | Promise<void> {
+  close(keepHostBrowser = false): void | Promise<void> {
+    if (!keepHostBrowser && this.hostBrowser?.isOpen) {
+      this.hostBrowser.close();
+      this.cover();
+    }
     if ($("sheet").hidden) return;
     $("sheet").hidden = true;
     $("scrim").hidden = true;
@@ -920,6 +942,15 @@ export class Shell {
   /** The one place to choose a canvas. */
   browse(filter: Filter) {
     if (this.feature.alone) return;
+    if (this.server?.hasBrowser) {
+      void this.close();
+      this.hostBrowser = new HostCanvasBrowser(this, filter, (state) => {
+        this.server?.publishBrowser({ t: "browser", ...state });
+        this.cover();
+      });
+      this.cover();
+      return;
+    }
     this.browser = new CanvasBrowser(this, filter);
   }
   choose() {

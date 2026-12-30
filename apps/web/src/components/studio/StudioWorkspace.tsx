@@ -29,6 +29,7 @@ import {
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { observeResize } from "../../lib/observeResize";
+import { StudioBrowserDialog } from "./StudioBrowserDialog";
 
 const StudioPage = lazy(async () => ({
   default: (await import("./StudioPage")).StudioPage,
@@ -278,6 +279,9 @@ export function StudioWorkspace({ visible, children }: { visible: boolean; child
       <ActiveChat value={chat}>
         <Toolbar value={embedded ? controls : null}>{children}</Toolbar>
       </ActiveChat>
+      {embedded && controls?.browser?.open && controls.sendBrowser ? (
+        <StudioBrowserDialog state={controls.browser} send={controls.sendBrowser} />
+      ) : null}
     </StudioSlot>
   );
 }

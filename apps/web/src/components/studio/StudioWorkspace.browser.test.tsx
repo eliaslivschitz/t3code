@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import "~/index.css";
 
 import { render } from "../../../test/render";
 // Preload the lazy StudioPage chunk before the test starts so Suspense resolves immediately.
@@ -92,13 +94,26 @@ it("keeps standalone /studio off the host toolbar and exposes desktop undo/redo 
   await expect.element(undoButton).toBeEnabled();
   await expect.element(redoButton).toBeDisabled();
 
-  // The title is the one way to the canvases, and it opens the browser of the page itself.
+  // The title is the one way to the canvases, and in embedded mode it opens the shell dialog
+  // outside the iframe rather than a sheet trapped inside the canvas.
   expect(screen.getByRole("button", { name: "Templates and saved" }).elements()).toEqual([]);
   await screen.getByRole("button", { name: /·/ }).click();
   await vi.waitFor(() => {
-    expect(doc().querySelector("#sheet.browser .browse-mini")).not.toBeNull();
+    expect(document.querySelector('[data-slot="dialog-popup"]')).not.toBeNull();
   });
-  doc().querySelector<HTMLButtonElement>("#sheet header button")!.click();
+  // Verify the dialog closes via the real Close button in the portal (outside the iframe).
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog).toBeVisible();
+  expect(doc().getElementById("sheet")!.hidden).toBe(true);
+  // Narrow viewports must still expose inline actions inside the list (the desktop preview pane hides below md).
+  await page.viewport(390, 844);
+  const inlineAction = dialog.getByRole("button", { name: /Open now|Use template|Open/ }).first();
+  await expect.element(inlineAction).toBeVisible();
+  await page.viewport(1280, 720);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-slot="dialog-popup"]')).toBeNull();
+  });
 
   // A narrow pane inside a wide window keeps the main actions, and the rest move to the menu.
   await screen.rerender(<Harness visible={false} embedded width={360} />);

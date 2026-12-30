@@ -44,6 +44,7 @@ import {
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { StudioActionsSheet } from "./StudioActionsSheet";
+import { StudioBrowserSheet } from "./StudioBrowserSheet";
 import { useLiveScreenActions } from "../voice-input/useLiveScreenActions";
 import { buildThreadHeaderActions, type ThreadMenuRow } from "./threadHeaderItems";
 
@@ -313,6 +314,10 @@ export function ThreadBar(props: {
       hideBottomBorder
     />
   );
+  const studioBrowser =
+    studio?.browser?.open && studio.sendBrowser ? (
+      <StudioBrowserSheet state={studio.browser} send={studio.sendBrowser} />
+    ) : null;
   const studioSheet =
     studio && studioSheetOpen ? (
       <StudioActionsSheet
@@ -325,10 +330,11 @@ export function ThreadBar(props: {
       />
     ) : null;
   if (!thread || !customFor || customFor !== snoozeKey) {
-    return studioSheet ? (
+    return studioSheet || studioBrowser ? (
       <>
         {bar}
         {studioSheet}
+        {studioBrowser}
       </>
     ) : (
       bar
@@ -338,6 +344,7 @@ export function ThreadBar(props: {
     <>
       {bar}
       {studioSheet}
+      {studioBrowser}
       <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 1 }}>
         <CustomSnoozeSheet
           onClose={() => setCustomFor(null)}

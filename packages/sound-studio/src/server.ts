@@ -85,11 +85,21 @@ class Link {
   onPlace: ((place: StudioPlace) => void) | undefined;
   onBack: (() => void) | undefined;
   onToolbar: ((message: Extract<ToStudio, { t: "toolbar" }>) => void) | undefined;
+  onBrowser: ((message: Extract<ToStudio, { t: "browser" }>) => void) | undefined;
   private controls: Extract<FromStudio, { t: "toolbar" }> | undefined;
+  private browserState: Extract<FromStudio, { t: "browser" }> | undefined;
   private toolbar: boolean;
+  private browser: boolean;
+  get hasBrowser() {
+    return this.browser;
+  }
   publish(controls: Extract<FromStudio, { t: "toolbar" }>) {
     this.controls = controls;
     if (this.toolbar) this.send(controls);
+  }
+  publishBrowser(state: Extract<FromStudio, { t: "browser" }>) {
+    this.browserState = state;
+    if (this.browser) this.send(state);
   }
   active = true;
   onActive: ((active: boolean) => void) | undefined;
@@ -104,6 +114,7 @@ class Link {
     this.send = send;
     this.sound = ready.sound;
     this.toolbar = !!ready.toolbar;
+    this.browser = !!ready.browser;
     globalThis.document?.documentElement?.toggleAttribute?.("data-toolbar", this.toolbar);
     if (this.toolbar) globalThis.document?.documentElement?.classList?.add("thread");
     this.offers = new Set([...ready.ops, ...ready.topics]);
@@ -138,6 +149,8 @@ class Link {
     else if (message.t === "toolbar") {
       if (this.active && this.toolbar && message.revision === this.controls?.revision)
         this.onToolbar?.(message);
+    } else if (message.t === "browser") {
+      if (this.browser) this.onBrowser?.(message);
     } else if (message.t === "back") this.onBack?.();
     else if (message.t === "active") {
       this.active = message.active;
@@ -152,9 +165,11 @@ class Link {
       this.waiting.clear();
       for (const w of this.watching.values()) w.start();
       this.toolbar = !!message.toolbar;
+      this.browser = !!message.browser;
       globalThis.document?.documentElement?.toggleAttribute?.("data-toolbar", this.toolbar);
       if (this.toolbar) globalThis.document?.documentElement?.classList?.add("thread");
       if (this.controls) this.publish(this.controls);
+      if (this.browserState) this.publishBrowser(this.browserState);
       this.covered(this.isCovered);
     }
   }
@@ -267,8 +282,16 @@ export class Server {
     if (!this.link.active) f(false);
   }
   publish = (controls: Extract<FromStudio, { t: "toolbar" }>) => this.link.publish(controls);
+  publishBrowser = (state: Extract<FromStudio, { t: "browser" }>) =>
+    this.link.publishBrowser(state);
+  get hasBrowser() {
+    return this.link.hasBrowser;
+  }
   set onToolbar(f: Link["onToolbar"]) {
     this.link.onToolbar = f;
+  }
+  set onBrowser(f: Link["onBrowser"]) {
+    this.link.onBrowser = f;
   }
   get onBack() {
     return this.link.onBack;

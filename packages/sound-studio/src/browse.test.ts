@@ -1,6 +1,8 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { Board, kitOf, type BoardNode, type Graph, type NodeDef } from "./board.ts";
-import { belongs, choicesOf } from "./browse.ts";
+import { belongs, choicesOf, HostCanvasBrowser } from "./browse.ts";
+import type { StudioBrowserState } from "@t3tools/client-runtime/studio/protocol";
+import type { Desk, Shell } from "./shell.ts";
 import { placed, rowsOf, sizeOf } from "./picture.ts";
 import { Shelf } from "./shelf.ts";
 
@@ -125,4 +127,95 @@ it("never says that a copy was saved when this device could not keep it", async 
     ok: false,
   });
   expect([told, shelf.canvases]).toEqual([false, []]);
+});
+
+it("drops stale pending replacements after cancel or feature switch and recovers from failed loads", async () => {
+  const loaded: string[] = [];
+  let resolveSave!: (value: { ok: true }) => void;
+  let deskA: Desk;
+  const boardA = new Page(kit);
+  boardA.replace(graph(card("a")), "open");
+  deskA = {
+    board: boardA,
+    face: {} as Desk["face"],
+    panel: {} as Desk["panel"],
+    presets: [{ id: "tpl", title: "Template A", note: "", graph: () => graph(card("tpl")) }],
+    saved: [],
+    unsaved: true,
+    saveAs: () =>
+      new Promise<{ ok: true }>((resolve) => {
+        resolveSave = resolve;
+      }),
+    drop: async () => undefined,
+    load: (_g, _id, label) => void loaded.push(label ?? ""),
+    offers: () => true,
+    bar: () => ({ go: { label: "", icon: "" }, text: "", second: "" }),
+    go: () => undefined,
+    second: () => undefined,
+    peek: () => ({ text: "", rest: "" }),
+    moving: false,
+  };
+  const boardB = new Page(kit);
+  boardB.replace(graph(card("b")), "other");
+  const deskB: Desk = { ...deskA, board: boardB, unsaved: false, presets: [] };
+  const states: StudioBrowserState[] = [];
+  let failLoad = false;
+  const shell = {
+    feature: { id: "a", title: "A", note: "", icon: "boards" },
+    desk: deskA,
+    hostBrowser: undefined as HostCanvasBrowser | undefined,
+    places: () => [
+      { id: "a", title: "A", note: "", icon: "boards" },
+      { id: "b", title: "B", note: "", icon: "boards" },
+      { id: "c", title: "C", note: "", icon: "boards" },
+    ],
+    groups: () => [
+      {
+        title: "Group",
+        features: [
+          { id: "a", title: "A", note: "", icon: "boards", elsewhere: false, run: () => undefined },
+          { id: "b", title: "B", note: "", icon: "boards", elsewhere: false, run: () => undefined },
+          { id: "c", title: "C", note: "", icon: "boards", elsewhere: false, run: () => undefined },
+        ],
+      },
+    ],
+    navigationEntries: () => [],
+    deskOf: async (id: string) => {
+      if (id === "c" && failLoad) throw new Error("boom");
+      return id === "b" ? deskB : deskA;
+    },
+    open: async (id: string) => {
+      shell.feature = { id, title: id.toUpperCase(), note: "", icon: "boards" };
+      shell.desk = id === "b" ? deskB : deskA;
+    },
+    load: (_g: Graph, _id?: string, label?: string) => void loaded.push(label ?? ""),
+  };
+  const browser = new HostCanvasBrowser(shell as unknown as Shell, "all", (s) => states.push(s));
+  shell.hostBrowser = browser;
+  browser.handle({ op: "commit", key: "template:tpl" });
+  expect(states.at(-1)?.confirm?.key).toBe("template:tpl");
+
+  // Filter clears stale confirmation.
+  browser.handle({ op: "filter", filter: "saved" });
+  expect(states.at(-1)?.confirm).toBeUndefined();
+
+  // Delayed save after switching features must not apply the old pending replacement.
+  browser.handle({ op: "filter", filter: "all" });
+  browser.handle({ op: "commit", key: "template:tpl" });
+  expect(states.at(-1)?.confirm?.key).toBe("template:tpl");
+  browser.handle({ op: "save", name: "backup", key: "template:tpl" });
+  browser.handle({ op: "feature", featureId: "b" });
+  await vi.waitFor(() => expect(states.at(-1)?.featureId).toBe("b"));
+  resolveSave({ ok: true });
+  await vi.waitFor(() => expect(states.at(-1)?.saving).toBeUndefined());
+  expect(loaded).toEqual([]);
+  expect(browser.isOpen).toBe(true);
+
+  // Failed feature load restores the previous desk instead of staying stuck in loading: true.
+  failLoad = true;
+  browser.handle({ op: "feature", featureId: "c" });
+  await vi.waitFor(() => expect(states.at(-1)?.notice?.tone).toBe("bad"));
+  expect(states.at(-1)?.loading).toBe(false);
+  expect(states.at(-1)?.featureId).toBe("b");
+  browser.close();
 });
