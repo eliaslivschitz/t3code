@@ -73,6 +73,7 @@ import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEm
 import { decodeUtf16, utf16ReviewDiff } from "./utf16ReviewDiff.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
+import { workingTreeFilesDigest } from "./workingTreeFilesDigest.ts";
 import {
   gitConfigEnv,
   serverGitConfigEnv,
@@ -544,6 +545,32 @@ function crlfToLfBlobObject(bytes: Uint8Array): Uint8Array {
     .toString("latin1")
     .replaceAll("\r\n", "\n");
   return Buffer.from("blob " + lf.length + "\0" + lf, "latin1");
+}
+
+/** Puts line counts from a diff that includes untracked files on the rows of `git status`. */
+function countStatusRows(
+  rows: GitVcsDriver.GitStatusDetails["workingTree"]["files"],
+  counted: ReadonlyArray<ReviewDiffFileStat>,
+) {
+  // Every row, not only the untracked ones: an untracked file can turn a deletion into a rename.
+  const byPath = new Map(
+    rows.map((row) => [row.path, { path: row.path, insertions: 0, deletions: 0 }]),
+  );
+  for (const file of counted) {
+    let row = byPath.get(file.path);
+    // Status lists an untracked folder or nested repository as one `dir/` row.
+    for (
+      let end = file.path.length;
+      row === undefined && end > 0;
+      end = file.path.lastIndexOf("/", end - 1)
+    ) {
+      row = byPath.get(`${file.path.slice(0, end)}/`);
+    }
+    if (row === undefined) continue;
+    row.insertions += file.additions;
+    row.deletions += file.deletions;
+  }
+  return [...byPath.values()];
 }
 
 function parsePorcelainPath(record: string): string | null {
@@ -5928,7 +5955,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
             Effect.orElseSucceed(() => WORKSPACE_GIT_HARDENED_CONFIG_ARGS),
           );
-    const [baseAheadCount, branchChanges] = yield* Effect.all(
+    const [baseAheadCount, totals] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
@@ -5947,6 +5974,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ...(env ? { env } : {}),
                 relaxStatCheck,
                 gitConfigArgs: totalsConfig,
+                countFiles: options.includeUntrackedCounts === true,
               }),
             ).pipe(Effect.orElseSucceed(() => undefined))
           : Effect.undefined,
@@ -5967,6 +5995,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       files.push({ path: filePath, insertions: 0, deletions: 0 });
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
+    // A staged deletion under a new untracked file of the same name keeps its counted lines.
+    const untrackedPaths = new Set(
+      options?.includeBranchChanges && options.includeUntrackedCounts
+        ? untrackedRoots.filter((root) => !stagedDeletions.has(root))
+        : [],
+    );
+    const countedFiles = totals?.files
+      ? countStatusRows(files, totals.files)
+      : files.map((row) => (untrackedPaths.has(row.path) ? { ...row, uncounted: true } : row));
 
     return {
       isRepo: true,
@@ -5978,11 +6015,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       hasWorkingTreeChanges,
       workingTree: {
         ...(repositoryPaths?.worktreeRoot ? { rootPath: repositoryPaths.worktreeRoot } : {}),
-        files,
+        files: countedFiles,
+        // Readers without the rows must not see a change when the dialog adds these counts.
+        ...(untrackedPaths.size > 0 ? { filesDigest: workingTreeFilesDigest(files) } : {}),
         insertions,
         deletions,
       },
-      ...(branchChanges ? { branchChanges } : {}),
+      ...(totals?.branchChanges ? { branchChanges: totals.branchChanges } : {}),
       hasUpstream: upstreamRef !== null,
       aheadCount,
       behindCount,
@@ -8276,9 +8315,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly env?: NodeJS.ProcessEnv;
       readonly relaxStatCheck?: boolean;
       readonly gitConfigArgs?: Effect.Effect<readonly string[]>;
+      /** Also returns the counts against HEAD, untracked files included, for the commit dialog. */
+      readonly countFiles?: boolean;
     },
   ) {
-    const resolved = yield* resolveReviewMergeBase(cwd, branch);
+    const mergeBaseResult = yield* Effect.result(resolveReviewMergeBase(cwd, branch));
+    // Without a common commit there are no branch totals, but HEAD still counts the files.
+    const hasTotals = Result.isSuccess(mergeBaseResult);
+    if (!hasTotals && !options?.countFiles) return yield* mergeBaseResult.failure;
+    const resolved = hasTotals ? mergeBaseResult.success : { baseRef: null, mergeBase: "HEAD" };
     // A rename after `git status` read HEAD moves the base config away, so the base was guessed.
     const { baseRef, mergeBase } =
       branch === null || (yield* branchExists(cwd, branch))
@@ -8290,7 +8335,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       options.untrackedRoots.length === 0 &&
       (mergeBase === "HEAD" || mergeBase === options.headOid)
     ) {
-      return { baseRef, ...options.workingTreeTotals };
+      return {
+        branchChanges: hasTotals ? { baseRef, ...options.workingTreeTotals } : undefined,
+        files: undefined,
+      };
     }
     // A moved HEAD or merge base skips the backoff and diffs again.
     const diffKey = options?.headOid ? `${options.headOid}\0${mergeBase}` : null;
@@ -8446,8 +8494,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       insertions += file.additions;
       deletions += file.deletions;
     }
+    const readFilesAgainstHead = Effect.gen(function* () {
+      if (mergeBase === "HEAD" || mergeBase === options?.headOid) return parsed.files;
+      const head = options?.headOid ?? "HEAD";
+      const headResult = yield* readNumstat(head);
+      if (headResult.exitCode !== 0) return undefined;
+      const headParsed = parseReviewNumstatWithMeta(headResult.stdout);
+      if (headParsed.binaryPaths.size) {
+        yield* convertUtf16Files(cwd, headParsed, {
+          base: head,
+          stagedDeletions: options?.stagedDeletions,
+        });
+      }
+      return headParsed.files;
+    });
+    // Status's own numstat has no untracked files. The same index answers for them too.
+    const files =
+      options?.countFiles && roots.length > 0
+        ? yield* readFilesAgainstHead.pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
     if ("refresh" in untracked && untracked.refresh) yield* Fiber.await(untracked.refresh);
-    return { baseRef, insertions, deletions };
+    return {
+      branchChanges: hasTotals ? { baseRef, insertions, deletions } : undefined,
+      files,
+    };
   }, Effect.scoped);
 
   const reviewCommitError = (cwd: string, detail: string) =>

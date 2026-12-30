@@ -145,6 +145,8 @@ export interface GitStatusDetails {
 export interface GitLocalStatusOptions {
   readonly includeDivergence?: boolean;
   readonly includeBranchChanges?: boolean;
+  /** With `includeBranchChanges`, also counts the lines of untracked files, for the commit dialog. */
+  readonly includeUntrackedCounts?: boolean;
   /** Git actions can skip line counts. Branch totals still need the shared diff. */
   readonly includeNumstat?: boolean;
   /** Guards that act on a clean tree must not use the relaxed drive-mount check. */

@@ -42,6 +42,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { workingTreeFilesDigest } from "./workingTreeFilesDigest.ts";
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
@@ -146,6 +147,8 @@ interface VcsStatusChange {
   readonly cwd: string;
   readonly revision: number;
   readonly event: VcsStatusStreamEvent;
+  /** Only line counts that subscribers without the files never see. */
+  readonly filesOnly: boolean;
 }
 
 const MAX_PENDING_CHANGES = 16;
@@ -211,9 +214,12 @@ interface CachedRemoteStatus extends CachedValue<VcsStatusRemoteResult | null> {
   readonly branch: string | null;
 }
 
-interface CachedLocalStatus extends CachedValue<VcsStatusLocalResult> {
+interface LocalStatusRead {
   readonly includesBranchChanges: boolean;
+  readonly includesUntrackedCounts: boolean;
 }
+
+interface CachedLocalStatus extends CachedValue<VcsStatusLocalResult>, LocalStatusRead {}
 
 interface CachedVcsStatus {
   readonly local: CachedLocalStatus | null;
@@ -319,15 +325,6 @@ function fingerprintStatusPart(status: unknown): string {
   return JSON.stringify(status);
 }
 
-function workingTreeFilesDigest(
-  files: ReadonlyArray<VcsStatusLocalResult["workingTree"]["files"][number]>,
-): string {
-  return NodeCrypto.createHash("sha256")
-    .update(JSON.stringify(files.map((file) => [file.path, file.insertions, file.deletions])))
-    .digest("hex")
-    .slice(0, 32);
-}
-
 // Local snapshots are immutable and shared by every subscriber, so the compact form is
 // built once per snapshot. Weak keys keep this cache from retaining old snapshots.
 const compactLocalStatuses = new WeakMap<VcsStatusLocalResult, VcsStatusLocalResult>();
@@ -339,15 +336,16 @@ function projectLocalStatusForSubscriber(
   if (!omitWorkingTreeFiles) return local;
   const cached = compactLocalStatuses.get(local);
   if (cached) return cached;
-  const { files } = local.workingTree;
+  const { files, filesDigest, ...workingTree } = local.workingTree;
   const projected: VcsStatusLocalResult = {
     ...local,
     workingTree: {
-      ...local.workingTree,
+      ...workingTree,
       files: [],
       filesOmitted: true,
       fileCount: files.length,
-      ...(files.length === 0 ? {} : { filesDigest: workingTreeFilesDigest(files) }),
+      // A read with untracked counts carries the digest of its rows without them.
+      ...(files.length === 0 ? {} : { filesDigest: filesDigest ?? workingTreeFilesDigest(files) }),
     },
   };
   compactLocalStatuses.set(local, projected);
@@ -421,13 +419,13 @@ export const make = Effect.gen(function* () {
     const activity = pollerActivity.get(cwd);
     if (activity) activity.changes += 1;
   };
-  const publishChange = (cwd: string, event: VcsStatusStreamEvent) =>
+  const publishChange = (cwd: string, event: VcsStatusStreamEvent, filesOnly = false) =>
     Effect.suspend(() => {
       noteActivity(cwd);
       const revision = ++statusRevision;
       const entry = changesPubSubs.get(cwd);
       if (entry === undefined) return Effect.void;
-      return PubSub.publish(entry.pubsub, { cwd, revision, event });
+      return PubSub.publish(entry.pubsub, { cwd, revision, event, filesOnly });
     });
   type BranchChangeEvent = {
     readonly cwd: string;
@@ -524,11 +522,7 @@ export const make = Effect.gen(function* () {
   const polledRefsRevisions = new Map<string, number>();
   const localRefreshResults = new Map<
     string,
-    {
-      readonly startedAt: number;
-      readonly local: VcsStatusLocalResult;
-      readonly includesBranchChanges: boolean;
-    }
+    LocalStatusRead & { readonly startedAt: number; readonly local: VcsStatusLocalResult }
   >();
 
   // Keep watched snapshots and remote operations coherent until their consumers finish.
@@ -574,53 +568,58 @@ export const make = Effect.gen(function* () {
   // Only full subscribers and direct reads show Changes totals. Command palette rows subscribe
   // without remote status and skip them, which halves the git processes a burst of rows spawns.
   const branchChangesDemand = new Map<string, number>();
-  const wantsBranchChanges = (cwd: string) => branchChangesDemand.has(cwd);
-  const acquireBranchChangesDemand = (cwd: string) =>
+  // Only an open commit dialog shows line counts per file. Untracked ones cost another diff.
+  const untrackedCountsDemand = new Map<string, number>();
+  const acquireDemand = (demand: Map<string, number>, cwd: string) =>
     Effect.acquireRelease(
       Effect.sync(() => {
-        branchChangesDemand.set(cwd, (branchChangesDemand.get(cwd) ?? 0) + 1);
+        demand.set(cwd, (demand.get(cwd) ?? 0) + 1);
       }),
       () =>
         Effect.sync(() => {
-          const count = (branchChangesDemand.get(cwd) ?? 1) - 1;
-          if (count > 0) branchChangesDemand.set(cwd, count);
-          else branchChangesDemand.delete(cwd);
+          const count = (demand.get(cwd) ?? 1) - 1;
+          if (count > 0) demand.set(cwd, count);
+          else demand.delete(cwd);
         }),
     );
+  const answersDemand = (cwd: string, read: LocalStatusRead) =>
+    (read.includesBranchChanges || !branchChangesDemand.has(cwd)) &&
+    (read.includesUntrackedCounts || !untrackedCountsDemand.has(cwd));
 
   const readLocalStatus = Effect.fn("VcsStatusBroadcaster.readLocalStatus")(function* (
     cwd: string,
   ) {
-    const includeBranchChanges = wantsBranchChanges(cwd);
-    const local = yield* workflow.localStatus({ cwd }, { includeBranchChanges });
-    // A subscriber that shows totals arrived during the read and must not receive it without them.
-    if (!includeBranchChanges && wantsBranchChanges(cwd)) {
+    const read = Effect.fnUntraced(function* () {
+      const includeUntrackedCounts = untrackedCountsDemand.has(cwd);
+      const includeBranchChanges = includeUntrackedCounts || branchChangesDemand.has(cwd);
       return {
-        local: yield* workflow.localStatus({ cwd }, { includeBranchChanges: true }),
-        includesBranchChanges: true,
+        local: yield* workflow.localStatus(
+          { cwd },
+          { includeBranchChanges, includeUntrackedCounts },
+        ),
+        includesBranchChanges: includeBranchChanges,
+        includesUntrackedCounts: includeUntrackedCounts,
       };
-    }
-    return { local, includesBranchChanges: includeBranchChanges };
+    });
+    const first = yield* read();
+    // A subscriber that shows counts arrived during the read and must not receive it without them.
+    return answersDemand(cwd, first) ? first : yield* read();
   });
 
   const updateCachedLocalStatus = Effect.fn("VcsStatusBroadcaster.updateCachedLocalStatus")(
     function* (
       cwd: string,
-      read: { readonly local: VcsStatusLocalResult; readonly includesBranchChanges: boolean },
+      read: LocalStatusRead & { readonly local: VcsStatusLocalResult },
       observation: number,
       options?: { publish?: boolean },
     ) {
-      const { local, includesBranchChanges } = read;
-      const nextLocal = {
-        fingerprint: fingerprintStatusPart(local),
-        value: local,
-        includesBranchChanges,
-      };
-      const [localChanged, remoteCleared] = yield* Ref.modify(cacheRef, (cache) => {
+      const { local, ...includes } = read;
+      const nextLocal = { fingerprint: fingerprintStatusPart(local), value: local, ...includes };
+      const [previousLocal, remoteCleared] = yield* Ref.modify(cacheRef, (cache) => {
         const previous = cache.get(cwd) ?? { local: null, remote: null };
         const remote = previous.remote?.branch === local.refName ? previous.remote : null;
         return [
-          [previous.local?.fingerprint !== nextLocal.fingerprint, previous.remote !== remote],
+          [previous.local, previous.remote !== remote],
           retainCachedStatus(cache, cwd, { local: nextLocal, remote }),
         ] as const;
       });
@@ -628,8 +627,12 @@ export const make = Effect.gen(function* () {
       if (options?.publish && remoteCleared) {
         yield* publishChange(cwd, { _tag: "remoteUpdated", remote: null });
       }
-      if (options?.publish && localChanged) {
-        yield* publishChange(cwd, { _tag: "localUpdated", local });
+      if (options?.publish && previousLocal?.fingerprint !== nextLocal.fingerprint) {
+        const withoutFiles = (status: VcsStatusLocalResult) =>
+          fingerprintStatusPart(projectLocalStatusForSubscriber(status, true));
+        const filesOnly =
+          previousLocal !== null && withoutFiles(previousLocal.value) === withoutFiles(local);
+        yield* publishChange(cwd, { _tag: "localUpdated", local }, filesOnly);
       }
       return local;
     },
@@ -690,7 +693,7 @@ export const make = Effect.gen(function* () {
       };
       const cached = yield* getCachedStatus(cwd);
       if (cached?.local && !options?.reload) {
-        if (cached.local.includesBranchChanges || !wantsBranchChanges(cwd)) {
+        if (answersDemand(cwd, cached.local)) {
           if (watch !== undefined && branchConfirmedUnder.get(cwd) === watch) {
             return cached.local.value;
           }
@@ -723,7 +726,7 @@ export const make = Effect.gen(function* () {
     "VcsStatusBroadcaster.getStatus",
   )(function* (input) {
     const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
-    yield* acquireBranchChangesDemand(cwd);
+    yield* acquireDemand(branchChangesDemand, cwd);
     yield* getOrLoadLocalStatus(cwd);
     const cached = yield* getCachedStatus(cwd);
     if (cached?.local && cached.remote) {
@@ -753,7 +756,7 @@ export const make = Effect.gen(function* () {
           if (
             shared !== undefined &&
             shared.startedAt >= requestedAt &&
-            (shared.includesBranchChanges || !wantsBranchChanges(cwd))
+            answersDemand(cwd, shared)
           ) {
             return shared.local;
           }
@@ -1003,7 +1006,7 @@ export const make = Effect.gen(function* () {
     "VcsStatusBroadcaster.refreshStatus",
   )(function* (rawCwd, options) {
     const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
-    yield* acquireBranchChangesDemand(cwd);
+    yield* acquireDemand(branchChangesDemand, cwd);
     // Lets the client keep its cached branch list when refs and worktree paths match its last refresh.
     const withRefsDigest = (status: VcsStatusResult, refs: string | null) =>
       refs === null
@@ -1674,7 +1677,9 @@ export const make = Effect.gen(function* () {
               else detailedSubscribers.set(cwd, remaining);
             }).pipe(Effect.andThen(trimCachedStatuses)),
         );
-        if (input.includeRemote !== false) yield* acquireBranchChangesDemand(cwd);
+        if (input.includeRemote !== false) yield* acquireDemand(branchChangesDemand, cwd);
+        // Clients from before this field always receive the files, so leaving it out is no ask.
+        if (input.omitWorkingTreeFiles === false) yield* acquireDemand(untrackedCountsDemand, cwd);
         const subscription = yield* subscribeForCwd(changesPubSubs, cwd);
         // Watch before reading so a checkout in between still publishes.
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
@@ -1708,7 +1713,10 @@ export const make = Effect.gen(function* () {
         const initial = { local: initialLocal, remote: initialRemote };
         return withBoundedBacklog(
           Stream.fromSubscription(subscription).pipe(
-            Stream.filter((change) => change.revision > snapshotRevision),
+            Stream.filter(
+              (change) =>
+                change.revision > snapshotRevision && !(omitWorkingTreeFiles && change.filesOnly),
+            ),
           ),
           {
             first: [{ _tag: "snapshot", ...initial } satisfies VcsStatusStreamEvent],

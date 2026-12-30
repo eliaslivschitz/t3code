@@ -125,6 +125,8 @@ export interface GitRunStackedActionOptions {
 export interface GitLocalStatusOptions {
   /** Defaults to true. The branch-wide totals cost about half of a local status read. */
   readonly includeBranchChanges?: boolean;
+  /** Defaults to false. With branch changes, also counts the lines of untracked files. */
+  readonly includeUntrackedCounts?: boolean;
 }
 
 export interface GitRemoteStatusOptions extends GitVcsDriver.GitRemoteStatusOptions {
@@ -1644,10 +1646,14 @@ export const make = Effect.gen(function* () {
   };
   const readLocalStatus = Effect.fn("readLocalStatus")(function* (
     cwd: string,
-    includeBranchChanges: boolean,
+    options: GitLocalStatusOptions,
   ) {
     const details = yield* gitCore
-      .statusDetailsLocal(cwd, { includeDivergence: false, includeBranchChanges })
+      .statusDetailsLocal(cwd, {
+        includeDivergence: false,
+        includeBranchChanges: options.includeBranchChanges !== false,
+        includeUntrackedCounts: options.includeUntrackedCounts === true,
+      })
       .pipe(
         Effect.catchIf(isNotGitRepositoryError, () => Effect.succeed(nonRepositoryStatusDetails)),
       );
@@ -1668,7 +1674,7 @@ export const make = Effect.gen(function* () {
     } satisfies VcsStatusLocalResult;
   });
   const makeLocalStatusResultCache = (includeBranchChanges: boolean) =>
-    Cache.makeWith((cwd: string) => readLocalStatus(cwd, includeBranchChanges), {
+    Cache.makeWith((cwd: string) => readLocalStatus(cwd, { includeBranchChanges }), {
       capacity: STATUS_RESULT_CACHE_CAPACITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? STATUS_RESULT_CACHE_TTL : Duration.zero),
     });
@@ -3882,6 +3888,8 @@ export const make = Effect.gen(function* () {
   const localStatus: GitManager["Service"]["localStatus"] = Effect.fn("localStatus")(
     function* (input, options) {
       const cacheKey = yield* normalizeStatusCacheKey(input.cwd);
+      // Only an open commit dialog asks, and VcsStatusBroadcaster keeps the answer.
+      if (options?.includeUntrackedCounts) return yield* readLocalStatus(cacheKey, options);
       return yield* Cache.get(
         options?.includeBranchChanges === false
           ? localStatusWithoutBranchChangesCache

@@ -4,7 +4,7 @@ import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { Button } from "../../../components/ui/Button";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { T, useGT, Var } from "gt-react-native";
+import { part, plural, T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
@@ -141,6 +141,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   const noneSelected = selectedFiles.length === 0;
   const selectedInsertions = selectedFiles.reduce((sum, file) => sum + file.insertions, 0);
   const selectedDeletions = selectedFiles.reduce((sum, file) => sum + file.deletions, 0);
+  const uncountedSelected = selectedFiles.filter((file) => file.uncounted).length;
 
   const runCommitAction = async (featureBranch: boolean) => {
     if (
@@ -247,6 +248,17 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                 </T>
               </Text>
             ) : null}
+            {uncountedSelected > 0 ? (
+              <Text className="text-xs text-foreground-muted">
+                {gt`${plural(
+                  { count: uncountedSelected },
+                  {
+                    one: part`The total leaves out ${{ count: uncountedSelected }} item that could not be counted.`,
+                    other: part`The total leaves out ${{ count: uncountedSelected }} items that could not be counted.`,
+                  },
+                )}`}
+              </Text>
+            ) : null}
           </View>
           {allFiles.length > 0 ? (
             <Button
@@ -343,14 +355,20 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                     </Text>
                   ) : null}
                 </View>
-                <View className="flex-row gap-2">
-                  <Text className="text-xs text-adaptive-emerald-700-300">
-                    +{formatDiffCount(file.insertions)}
+                {file.uncounted ? (
+                  <Text className="text-xs text-foreground-muted">
+                    {gt({ context: "shown instead of a changed file's line counts" })`Not counted`}
                   </Text>
-                  <Text className="text-xs text-adaptive-rose-700-300">
-                    −{formatDiffCount(file.deletions)}
-                  </Text>
-                </View>
+                ) : (
+                  <View className="flex-row gap-2">
+                    <Text className="text-xs text-adaptive-emerald-700-300">
+                      +{formatDiffCount(file.insertions)}
+                    </Text>
+                    <Text className="text-xs text-adaptive-rose-700-300">
+                      −{formatDiffCount(file.deletions)}
+                    </Text>
+                  </View>
+                )}
               </Pressable>
             );
           })

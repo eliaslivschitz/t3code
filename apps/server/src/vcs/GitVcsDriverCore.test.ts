@@ -55,6 +55,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { workingTreeFilesDigest } from "./workingTreeFilesDigest.ts";
 import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
@@ -5631,6 +5632,93 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           insertions: 3,
           deletions: 1,
         });
+      }),
+    );
+
+    it.effect("gives status rows the lines the review counts for untracked files", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const twentyLines = Array.from({ length: 20 }, (_, index) => `line ${index}\n`).join("");
+        yield* writeTextFile(cwd, "restored.txt", "one\ntwo\nthree\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "base files"]);
+        // On a branch, Changes compares with the merge base but the rows compare with HEAD.
+        yield* git(cwd, ["checkout", "-b", "feature/untracked"]);
+        yield* git(cwd, ["rm", "restored.txt"]);
+        yield* writeTextFile(cwd, "dir/gone.txt", "gone\n");
+        yield* writeTextFile(cwd, "moved.txt", twentyLines);
+        yield* writeTextFile(cwd, "swap", "old\n");
+        yield* writeTextFile(cwd, "undone.txt", "same\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "branch files"]);
+
+        yield* writeTextFile(cwd, "README.md", "# test\nmore\n");
+        yield* writeTextFile(cwd, "restored.txt", "one\ntwo\nthree\n");
+        // Once a deletion is staged, status lists the folder around it as one `dir/` row.
+        yield* git(cwd, ["rm", "dir/gone.txt", "swap"]);
+        yield* writeTextFile(cwd, "dir/new/a.txt", "a\nb\n");
+        yield* writeTextFile(cwd, "dir/new/b.txt", "c\n");
+        yield* fileSystem.remove(NodePath.join(cwd, "moved.txt"));
+        yield* writeTextFile(cwd, "moved-to.txt", `${twentyLines}extra\n`);
+        yield* writeTextFile(cwd, "swap/inner.txt", "x\ny\nz\n");
+        yield* writeTextFile(cwd, "undone.txt", "staged\n");
+        yield* git(cwd, ["add", "undone.txt"]);
+        yield* writeTextFile(cwd, "undone.txt", "same\n");
+        yield* writeTextFile(cwd, "empty.txt", "");
+
+        const counted = { includeBranchChanges: true, includeUntrackedCounts: true };
+        const status = yield* driver.statusDetailsLocal(cwd, counted);
+        assert.strictEqual(status.branchChanges?.baseRef, initialBranch);
+        assert.deepStrictEqual(status.workingTree.files, [
+          { path: "dir/", insertions: 3, deletions: 0 },
+          { path: "dir/gone.txt", insertions: 0, deletions: 1 },
+          { path: "empty.txt", insertions: 0, deletions: 0 },
+          { path: "moved-to.txt", insertions: 1, deletions: 0 },
+          { path: "moved.txt", insertions: 0, deletions: 0 },
+          { path: "README.md", insertions: 1, deletions: 0 },
+          { path: "restored.txt", insertions: 3, deletions: 0 },
+          { path: "swap", insertions: 0, deletions: 1 },
+          { path: "swap/", insertions: 3, deletions: 0 },
+          { path: "undone.txt", insertions: 0, deletions: 0 },
+        ]);
+        const total = (counts: ReadonlyArray<readonly [number, number]>) =>
+          counts.reduce(([a, b], [c, d]) => [a + c, b + d] as const, [0, 0] as const);
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+        const review = preview.sources.find((source) => source.kind === "working-tree");
+        assert.deepStrictEqual(
+          total(status.workingTree.files.map((row) => [row.insertions, row.deletions])),
+          total((review?.files ?? []).map((file) => [file.additions, file.deletions])),
+        );
+
+        // Subscribers without the files compare digests, so asking for counts must not move it.
+        const plain = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        assert.deepStrictEqual(plain.branchChanges, status.branchChanges);
+        assert.strictEqual(
+          status.workingTree.filesDigest,
+          workingTreeFilesDigest(plain.workingTree.files),
+        );
+
+        yield* writeTextFile(cwd, "restored.txt", "one\ntwo\nthree\nfour\n");
+        const edited = yield* driver.statusDetailsLocal(cwd, counted);
+        assert.deepInclude(edited.workingTree.files, {
+          path: "restored.txt",
+          insertions: 4,
+          deletions: 0,
+        });
+
+        // No common commit with the base: no branch totals, but the rows still compare with HEAD.
+        yield* git(cwd, ["checkout", "--orphan", "unrelated"]);
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "unrelated root"]);
+        yield* writeTextFile(cwd, "notes.txt", "one\ntwo\n");
+        const unrelated = yield* driver.statusDetailsLocal(cwd, counted);
+        assert.isUndefined(unrelated.branchChanges);
+        assert.deepStrictEqual(unrelated.workingTree.files, [
+          { path: "notes.txt", insertions: 2, deletions: 0 },
+        ]);
       }),
     );
 
@@ -12775,9 +12863,16 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provide(layerServerConfig),
       );
-      const read = driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+      const read = driver.statusDetailsLocal(cwd, {
+        includeBranchChanges: true,
+        includeUntrackedCounts: true,
+      });
 
-      assert.strictEqual((yield* read).branchChanges, undefined, "too many files to count");
+      const uncounted = yield* read;
+      assert.strictEqual(uncounted.branchChanges, undefined, "too many files to count");
+      assert.deepStrictEqual(uncounted.workingTree.files, [
+        { path: "many/", insertions: 0, deletions: 0, uncounted: true },
+      ]);
       assert.strictEqual(listings, 1);
       assert.strictEqual(mergeBases, 1);
       yield* read;

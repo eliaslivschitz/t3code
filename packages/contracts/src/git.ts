@@ -246,6 +246,8 @@ const VcsStatusLocalShape = {
         path: GitFilePath,
         insertions: NonNegativeInt,
         deletions: NonNegativeInt,
+        /** The server could not count this untracked path; its zeros are not a count. */
+        uncounted: Schema.optional(Schema.Boolean),
       }),
     ),
     filesOmitted: Schema.optional(Schema.Boolean),

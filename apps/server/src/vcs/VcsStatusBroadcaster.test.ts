@@ -40,6 +40,7 @@ import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import * as ServerConfig from "../config.ts";
+import { workingTreeFilesDigest } from "./workingTreeFilesDigest.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
@@ -164,6 +165,8 @@ function layerTestFor(state: {
   remoteInvalidationCalls: number;
   remoteStatusRefreshUpstreamValues?: Array<boolean | undefined>;
   localStatusBranchChanges?: Array<boolean>;
+  countedLocalStatus?: VcsStatusLocalResult;
+  localStatusUntrackedCounts?: Array<boolean>;
   refSnapshot?: string | null;
   worktreeStamp?: string | null;
   recheckPollStamp?: Effect.Effect<string | null>;
@@ -203,6 +206,7 @@ function layerTestFor(state: {
               state.localStatusCalls += 1;
               const includeBranchChanges = options?.includeBranchChanges !== false;
               state.localStatusBranchChanges?.push(includeBranchChanges);
+              state.localStatusUntrackedCounts?.push(options?.includeUntrackedCounts === true);
               const { branchChanges: _branchChanges, ...withoutBranchChanges } =
                 state.currentLocalStatus;
               if (state.failLocalStatus) {
@@ -219,7 +223,13 @@ function layerTestFor(state: {
                 );
               }
               return (state.beforeLocalStatus ?? Effect.void).pipe(
-                Effect.as(includeBranchChanges ? state.currentLocalStatus : withoutBranchChanges),
+                Effect.as(
+                  options?.includeUntrackedCounts && state.countedLocalStatus
+                    ? state.countedLocalStatus
+                    : includeBranchChanges
+                      ? state.currentLocalStatus
+                      : withoutBranchChanges,
+                ),
               );
             }),
           repositoryRoot: () =>
@@ -2163,21 +2173,29 @@ it.effect("publishes overlapping branch reads in checkout order", () => {
   }).pipe(Effect.provide(layerTestFor(state)));
 });
 it.effect(
-  "omits workingTree.files for opt-in subscribers while serving cached files to full subscribers",
+  "counts untracked files only for a subscriber with files, unseen by those without",
   () => {
-    const state = newState();
-    state.currentLocalStatus = {
-      ...baseLocalStatus,
-      hasWorkingTreeChanges: true,
-      workingTree: {
-        files: [
-          { path: "a.ts", insertions: 3, deletions: 1 },
-          { path: "b.ts", insertions: 2, deletions: 0 },
-        ],
-        insertions: 5,
-        deletions: 1,
-      },
+    const state: Parameters<typeof layerTestFor>[0] = newState();
+    const counts: Array<boolean> = [];
+    state.localStatusUntrackedCounts = counts;
+    // `git status` rows carry no count for `new.ts`. Only a read asked to count it has one.
+    const setStatus = (tracked: string, newLines: number) => {
+      const files = [
+        { path: tracked, insertions: 3, deletions: 1 },
+        { path: "new.ts", insertions: 0, deletions: 0 },
+      ];
+      const workingTree = { files, insertions: 3, deletions: 1 };
+      state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true, workingTree };
+      state.countedLocalStatus = {
+        ...state.currentLocalStatus,
+        workingTree: {
+          ...workingTree,
+          files: files.with(1, { path: "new.ts", insertions: newLines, deletions: 0 }),
+          filesDigest: workingTreeFilesDigest(files),
+        },
+      };
     };
+    setStatus("a.ts", 2);
     return Effect.gen(function* () {
       const b = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       const summaryPull = yield* Stream.toPull(
@@ -2193,7 +2211,7 @@ it.effect(
       assert.deepEqual(summarySnapshot.local.workingTree.files, []);
       assert.equal(summarySnapshot.local.workingTree.filesOmitted, true);
       assert.equal(summarySnapshot.local.workingTree.fileCount, 2);
-      assert.equal(summarySnapshot.local.workingTree.insertions, 5);
+      assert.equal(summarySnapshot.local.workingTree.insertions, 3);
       assert.equal(summarySnapshot.local.workingTree.deletions, 1);
       assert.equal(secondSummarySnapshot?._tag, "snapshot");
       if (secondSummarySnapshot?._tag === "snapshot") {
@@ -2201,22 +2219,8 @@ it.effect(
       }
       const initialDigest = summarySnapshot.local.workingTree.filesDigest;
       assert.isDefined(initialDigest);
-      assert.equal(state.localStatusCalls, 1);
 
-      const fullPull = yield* Stream.toPull(
-        b.streamStatus({ cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: false }),
-      );
-      const [fullSnapshot] = yield* fullPull;
-      assert.equal(fullSnapshot?._tag, "snapshot");
-      if (fullSnapshot?._tag !== "snapshot") return;
-      assert.deepEqual(
-        fullSnapshot.local.workingTree.files,
-        state.currentLocalStatus.workingTree.files,
-      );
-      assert.isUndefined(fullSnapshot.local.workingTree.filesOmitted);
-      // Served from the shared broadcaster cache without spawning another git status read.
-      assert.equal(state.localStatusCalls, 1);
-
+      // A client from before the field gets the cached rows without another git status read.
       const legacySnapshot = yield* b
         .streamStatus({ cwd: "/repo", includeRemote: false })
         .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
@@ -2228,21 +2232,42 @@ it.effect(
         );
         assert.isUndefined(legacySnapshot.local.workingTree.filesOmitted);
       }
-      assert.equal(state.localStatusCalls, 1);
+      assert.deepEqual(counts, [false]);
 
-      // Different file at identical totals must move filesDigest on localUpdated.
-      state.currentLocalStatus = {
-        ...baseLocalStatus,
-        hasWorkingTreeChanges: true,
-        workingTree: {
-          files: [
-            { path: "a.ts", insertions: 3, deletions: 1 },
-            { path: "c.ts", insertions: 2, deletions: 0 },
-          ],
-          insertions: 5,
-          deletions: 1,
-        },
-      };
+      // The cached rows have no counts, so an opening commit dialog must not be served them.
+      const dialogScope = yield* Scope.make();
+      const fullPull = yield* Stream.toPull(
+        b.streamStatus({ cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: false }),
+      ).pipe(Scope.provide(dialogScope));
+      const [fullSnapshot] = yield* fullPull;
+      assert.equal(fullSnapshot?._tag, "snapshot");
+      if (fullSnapshot?._tag !== "snapshot") return;
+      assert.deepEqual(
+        fullSnapshot.local.workingTree.files,
+        state.countedLocalStatus?.workingTree.files,
+      );
+      assert.isUndefined(fullSnapshot.local.workingTree.filesOmitted);
+      assert.deepEqual(counts, [false, true]);
+
+      // Editing the untracked file reaches the open dialog.
+      setStatus("a.ts", 5);
+      yield* b.refreshLocalStatus("/repo");
+      const [fullUpdate] = yield* fullPull;
+      assert.equal(fullUpdate?._tag, "localUpdated");
+      if (fullUpdate?._tag === "localUpdated") {
+        assert.deepEqual(
+          fullUpdate.local.workingTree.files,
+          state.countedLocalStatus?.workingTree.files,
+        );
+        assert.isUndefined(fullUpdate.local.workingTree.filesOmitted);
+      }
+      yield* Scope.close(dialogScope, Exit.void);
+      yield* b.refreshLocalStatus("/repo");
+      assert.deepEqual(counts, [false, true, true, false]);
+
+      // Different file at identical totals must move filesDigest on localUpdated. It is also the
+      // first update here: opening, counting and closing changed nothing these subscribers show.
+      setStatus("c.ts", 5);
       yield* b.refreshLocalStatus("/repo");
 
       const [summaryUpdate] = yield* summaryPull;
@@ -2258,16 +2283,6 @@ it.effect(
         if (secondSummaryUpdate?._tag === "localUpdated") {
           assert.strictEqual(secondSummaryUpdate.local, summaryUpdate.local);
         }
-      }
-
-      const [fullUpdate] = yield* fullPull;
-      assert.equal(fullUpdate?._tag, "localUpdated");
-      if (fullUpdate?._tag === "localUpdated") {
-        assert.deepEqual(
-          fullUpdate.local.workingTree.files,
-          state.currentLocalStatus.workingTree.files,
-        );
-        assert.isUndefined(fullUpdate.local.workingTree.filesOmitted);
       }
     }).pipe(Effect.provide(layerTestFor(state)));
   },

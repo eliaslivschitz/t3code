@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
-import { mSource, msg, T, useGT, useMessages, Var, select } from "gt-react";
+import { mSource, msg, part, plural, T, useGT, useMessages, Var, select } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { useDiffTotalFormat } from "./chat/DiffStatLabel";
@@ -1201,6 +1201,10 @@ function CheckoutGitActionsControl({
   const noneSelected = selectedFiles.length === 0;
   const selectedInsertions = selectedFiles.reduce((sum, f) => sum + f.insertions, 0);
   const selectedDeletions = selectedFiles.reduce((sum, f) => sum + f.deletions, 0);
+  const uncountedSelected = selectedFiles.filter((f) => f.uncounted).length;
+  const uncountedLabel = gt({
+    context: "shown instead of a changed file's line counts",
+  })`Not counted`;
 
   const initAction = useVcsInitAction(sourceControlScope);
   const runImmediateGitAction = useGitStackedAction(sourceControlScope);
@@ -2127,7 +2131,9 @@ function CheckoutGitActionsControl({
                                   aria-description={
                                     isExcluded
                                       ? undefined
-                                      : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
+                                      : file.uncounted
+                                        ? uncountedLabel
+                                        : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
                                   }
                                   onClick={() =>
                                     isEditingFiles
@@ -2143,6 +2149,10 @@ function CheckoutGitActionsControl({
                                     {isExcluded ? (
                                       <span className="text-muted-foreground">
                                         <T>Excluded</T>
+                                      </span>
+                                    ) : file.uncounted ? (
+                                      <span className="text-muted-foreground">
+                                        {uncountedLabel}
                                       </span>
                                     ) : (
                                       <>
@@ -2163,6 +2173,17 @@ function CheckoutGitActionsControl({
                         </div>
                       </ScrollArea>
                     </div>
+                    {uncountedSelected > 0 && (
+                      <p className="text-end text-muted-foreground">
+                        {gt`${plural(
+                          { count: uncountedSelected },
+                          {
+                            one: part`The total leaves out ${{ count: uncountedSelected }} item that could not be counted.`,
+                            other: part`The total leaves out ${{ count: uncountedSelected }} items that could not be counted.`,
+                          },
+                        )}`}
+                      </p>
+                    )}
                     <div
                       role="group"
                       aria-label={gt`${{ additions: selectedInsertions }} additions, ${{ deletions: selectedDeletions }} deletions`}
