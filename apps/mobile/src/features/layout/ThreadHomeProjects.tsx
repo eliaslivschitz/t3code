@@ -109,7 +109,7 @@ export function ThreadHomeProjects(props: {
     );
   }
 
-  const select = (project: (typeof directory)[number]) => {
+  const select = (project: (typeof directory)[number], restoreFilter?: () => void) => {
     if (expandedSearch) {
       Keyboard.dismiss();
       setQuery("");
@@ -123,7 +123,7 @@ export function ThreadHomeProjects(props: {
       });
       return;
     }
-    enter(project);
+    enter(project, restoreFilter);
   };
 
   const hasQuery = query.trim().length > 0;

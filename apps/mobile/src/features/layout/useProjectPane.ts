@@ -7,13 +7,17 @@ import { useEffect } from "react";
 import { resetRootStack } from "../../lib/root-stack-reset";
 import { useProjects } from "../../state/entities";
 
-const openedProjectAtom = Atom.make<Pick<EnvironmentProject, "environmentId" | "id"> | null>(
-  null,
-).pipe(Atom.withLabel("mobile:project-pane:opened"));
+type OpenedProject = Pick<EnvironmentProject, "environmentId" | "id"> & {
+  readonly restoreFilter: (() => void) | undefined;
+};
+
+const openedProjectAtom = Atom.make<OpenedProject | null>(null).pipe(
+  Atom.withLabel("mobile:project-pane:opened"),
+);
 
 /**
  * The projects pane beside the thread list: every machine's projects, or the one opened in it.
- * It neither reads nor sets the list's filter, so opening a project never hides threads.
+ * Back undoes the automatic filter only if the user left it in place.
  */
 export function useProjectPane() {
   const projects = useProjects();
@@ -31,8 +35,14 @@ export function useProjectPane() {
     directory: projects.filter((project) => project.archivedAt == null),
     drilled,
     /** Back to the directory; unset there. */
-    exit: drilled ? () => setOpened(null) : undefined,
-    enter: ({ environmentId, id }: EnvironmentProject) => setOpened({ environmentId, id }),
+    exit: drilled
+      ? () => {
+          opened?.restoreFilter?.();
+          setOpened(null);
+        }
+      : undefined,
+    enter: ({ environmentId, id }: EnvironmentProject, restoreFilter?: () => void) =>
+      setOpened({ environmentId, id, restoreFilter }),
   };
 }
 

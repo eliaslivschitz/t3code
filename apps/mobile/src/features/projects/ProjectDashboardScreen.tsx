@@ -337,7 +337,7 @@ export function ProjectDirectoryList({
   readonly density?: ProjectDirectoryDensity;
   readonly rail?: boolean;
   readonly onDensityChange?: (density: ProjectDirectoryDensity) => void;
-  readonly onSelect: (project: EnvironmentProject) => void;
+  readonly onSelect: (project: EnvironmentProject, restoreFilter?: () => void) => void;
 }) {
   const gt = useGT();
   const { labels, counts } = useProjectDirectoryLabels();
@@ -357,8 +357,7 @@ export function ProjectDirectoryList({
   const earlierShown = earlierOpen || needle !== "";
   const iconGrid = density === "icon" && !rail;
   const selectRow = (row: (typeof rows)[number]) => {
-    filter.select(row);
-    onSelect(row.representative);
+    onSelect(row.representative, filter.select(row));
   };
   const renderRow = (row: (typeof rows)[number]) => {
     const project = row.representative;

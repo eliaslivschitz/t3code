@@ -5709,7 +5709,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     });
   });
-  const chrome = useScrollChrome();
+  const chrome = useScrollChrome({ revealAtEnd: true });
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     chrome.onScroll(event);
     const { nativeEvent } = event;

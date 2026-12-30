@@ -6,7 +6,8 @@ import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
 
 const Hidden = createContext(false);
-const SetHidden = createContext<(hidden: boolean) => void>(() => {});
+const ignoreScroll = () => {};
+const SetHidden = createContext<(hidden: boolean) => void>(ignoreScroll);
 export const DeferChromeUntilDragEndContext = createContext(false);
 
 export function ScrollChromeProvider(props: { route: string; children: ReactNode }) {
@@ -19,6 +20,15 @@ export function ScrollChromeProvider(props: { route: string; children: ReactNode
   return (
     <SetHidden value={setHidden}>
       <Hidden value={hidden}>{props.children}</Hidden>
+    </SetHidden>
+  );
+}
+
+// The list and the detail scroll independently. Neither may hide the other pane's controls.
+export function FixedSidebarChrome({ children }: { children: ReactNode }) {
+  return (
+    <SetHidden value={ignoreScroll}>
+      <Hidden value={false}>{children}</Hidden>
     </SetHidden>
   );
 }
@@ -56,21 +66,31 @@ function scrollPosition(event: NativeScrollEvent) {
   return { offset: Math.max(0, Math.min(end, event.contentOffset.y + top)), end };
 }
 
-export function useScrollChrome(handlers: ScrollHandlers = {}) {
+export function useScrollChrome(handlers: ScrollHandlers & { revealAtEnd?: boolean } = {}) {
   const setHidden = useSetChromeHidden();
   const deferUntilDragEnd = use(DeferChromeUntilDragEndContext);
   const sheet = use(RoutedFormSheetContext);
   const bottomSheet = use(BottomSheetContext);
   const [tracker] = useState(createScrollChromeTracker);
+  const revealAfterDrag = useRef(false);
   const drag = useRef<{
     position: ReturnType<typeof scrollPosition>;
     pending: boolean | null;
   } | null>(null);
   const move = (event: NativeScrollEvent, ending = false) => {
     const active = drag.current;
+    if (!active && !revealAfterDrag.current) return;
+    const next = scrollPosition(event);
+    // A fling can reach the last message after the finger has lifted.
+    if (handlers.revealAtEnd && next.end - next.offset <= 1) {
+      revealAfterDrag.current = false;
+      tracker.reset();
+      if (active) active.position = next;
+      setHidden(false);
+      return;
+    }
     if (!active) return;
     const last = active.position;
-    const next = scrollPosition(event);
     active.position = next;
     // Count travel inside both viewports' scroll ranges. A moving end can clamp
     // the offset during a real reversal, or before the next scroll event.
@@ -88,11 +108,12 @@ export function useScrollChrome(handlers: ScrollHandlers = {}) {
       (event.contentSize.height - event.layoutMeasurement.height < 160 || Keyboard.isVisible())
     )
       return;
+    revealAfterDrag.current = hide && handlers.revealAtEnd === true;
     setHidden(hide);
   };
   return {
     onScrollBeginDrag(event) {
-      if (!sheet && !bottomSheet) {
+      if (setHidden !== ignoreScroll && !sheet && !bottomSheet) {
         tracker.reset();
         drag.current = { position: scrollPosition(event.nativeEvent), pending: null };
       }

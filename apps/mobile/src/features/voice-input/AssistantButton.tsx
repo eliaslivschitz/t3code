@@ -28,6 +28,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
 import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
+import { useWorkspacePaneState } from "../layout/adaptive-workspace-context";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { voiceInputAtom } from "./VoiceInputProvider";
@@ -240,9 +241,15 @@ export function AssistantButton(props: {
   const open = useOpenAssistant(undefined, props.sourceThread);
   const dictate = useStartQuickDictation();
   const keyboardVisible = useSoftKeyboardShowing();
+  const { floatingSidebarOpen } = useWorkspacePaneState();
   const session = liveCallSession();
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  if (snapshot.call || (props.hideWhenKeyboardVisible && keyboardVisible)) return null;
+  if (
+    snapshot.call ||
+    (props.sourceThread && floatingSidebarOpen) ||
+    (props.hideWhenKeyboardVisible && keyboardVisible)
+  )
+    return null;
   const label = props.sourceThread ? gt`Development Assistant` : gt`T3 Assistant`;
   const dictateIntent = props.sourceThread
     ? ({ kind: "assistant", sourceThread: props.sourceThread } as const)

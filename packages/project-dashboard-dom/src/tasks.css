@@ -158,14 +158,22 @@
 }
 .pd-task-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   border-bottom: 1px solid var(--pd-border);
 }
 .pd-task-head > .pd-task-row {
-  flex: 1;
+  flex: 1 1 24rem;
   min-width: 0;
   border-bottom: 0;
+}
+.pd-task-row .pd-row-line {
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.pd-task-row .pd-row-title {
+  flex: 1 1 14rem;
 }
 .pd-task-reason,
 .pd-task-others {
@@ -197,6 +205,7 @@
 }
 .pd-task-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.35rem;
   margin-inline-start: auto;
 }

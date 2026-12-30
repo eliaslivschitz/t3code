@@ -4,7 +4,7 @@ export const SIDEBAR_MIN_WIDTH = 240;
 // A floating sidebar leaves this much page visible to tap and dismiss it.
 const FLOATING_SIDEBAR_SCRIM = 72;
 const STRIP_CONTENT_MIN_WIDTH = 320;
-// Both the directory and the selected project can collapse to a rail.
+// Only the project directory can shrink to icons. An open dashboard needs room for its content.
 const PROJECT_PANE_MIN_WIDTH = 80;
 // A floating portrait sidebar opens over more than half the window.
 const FLOATING_SIDEBAR_DEFAULT_FRACTION = 0.58;

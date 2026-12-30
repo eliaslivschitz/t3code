@@ -2024,8 +2024,6 @@ button.pd-automation-row:active {
     padding-inline: 0.5rem;
     overflow-wrap: anywhere;
   }
-  .pd-task-head,
-  .pd-task-row .pd-row-line,
   .pd-task-abandon-actions {
     flex-wrap: wrap;
     gap: 0.35rem;

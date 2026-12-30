@@ -4,6 +4,7 @@ import type {
   QuickDictationFeedSort,
   QuickDictationFeedStatus,
 } from "@t3tools/client-runtime/state/quick-dictation-feed";
+import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
@@ -203,17 +204,29 @@ export function QuickDictationFeedScreen() {
           />
         }
         renderItem={({ item }) => {
+          const summary =
+            item.kind === "pending" ? item.summary || gt`Voice request` : item.summary;
+          const direction = textDirection(summary);
+          const rtl = direction === "rtl";
+          const summaryStyle = {
+            writingDirection: direction,
+            textAlign: rtl ? "right" : "left",
+          } as const;
+          const metadata = cn(
+            "flex-row flex-wrap items-center justify-between gap-2",
+            rtl && "flex-row-reverse",
+          );
           if (item.kind === "pending") {
             return (
               <View className="gap-2 rounded-2xl border border-border bg-card p-3.5 opacity-85">
                 <Text
                   className="text-sm font-medium leading-5 text-foreground"
                   numberOfLines={2}
-                  style={{ writingDirection: "auto" }}
+                  style={summaryStyle}
                 >
-                  {item.summary || gt`Voice request`}
+                  {withTextDirectionMark(summary, direction)}
                 </Text>
-                <View className="flex-row flex-wrap items-center justify-between gap-2">
+                <View className={metadata}>
                   <View className="flex-row flex-wrap items-center gap-1.5">
                     <View className="rounded-full bg-secondary px-2 py-0.5">
                       <Text className="text-[11px] font-semibold text-muted-foreground">
@@ -248,7 +261,7 @@ export function QuickDictationFeedScreen() {
                 item.isUnread ? "border-primary/60" : "border-border opacity-85",
               )}
             >
-              <View className="flex-row items-start gap-2">
+              <View className={cn("flex-row items-start gap-2", rtl && "flex-row-reverse")}>
                 {item.isUnread ? (
                   <View className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary" />
                 ) : null}
@@ -260,12 +273,12 @@ export function QuickDictationFeedScreen() {
                       : "font-medium text-muted-foreground",
                   )}
                   numberOfLines={2}
-                  style={{ writingDirection: "auto" }}
+                  style={summaryStyle}
                 >
-                  {item.summary}
+                  {withTextDirectionMark(summary, direction)}
                 </Text>
               </View>
-              <View className="flex-row flex-wrap items-center justify-between gap-2">
+              <View className={metadata}>
                 <View className="flex-row flex-wrap items-center gap-1.5">
                   <View className={cn("rounded-full px-2 py-0.5", badge.className)}>
                     <Text className={cn("text-[11px] font-semibold", badge.textClassName)}>

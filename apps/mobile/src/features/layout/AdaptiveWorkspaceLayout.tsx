@@ -1,3 +1,4 @@
+import { FixedSidebarChrome } from "./ScrollChrome";
 import { useGT } from "gt-react-native";
 import { useOpenAssistant } from "../voice-input/AssistantButton";
 import { useStartQuickDictation } from "../voice-input/useQuickDictation";
@@ -332,6 +333,7 @@ function AdaptiveWorkspaceLayoutContent(
   // The user sizes the Android sidebar, except beside a hinge (the crease places it) and under a
   // workspace page (Settings lays its own list out at this width).
   const width = viewportWidth - navigationRailWidth;
+  const compactContent = projectPaneOpen && !drilled;
   const sidebarPosture = useMemo(
     () => ({
       width,
@@ -339,9 +341,9 @@ function AdaptiveWorkspaceLayoutContent(
       variant: baseLayout.variant,
       detailOpen: !primarySidebarPinned,
       floating: sidebarFloats,
-      compactContent: projectPaneOpen,
+      compactContent,
     }),
-    [width, height, baseLayout.variant, primarySidebarPinned, sidebarFloats, projectPaneOpen],
+    [width, height, baseLayout.variant, primarySidebarPinned, sidebarFloats, compactContent],
   );
   const sidebarWidthKey = sidebarPostureKey(sidebarPosture);
   const sidebarBounds = sidebarWidthBounds(sidebarPosture);
@@ -1021,9 +1023,17 @@ function AdaptiveWorkspaceLayoutContent(
       fileInspector,
       primarySidebarSearchQuery,
       sidebarToggleable,
+      floatingSidebarOpen,
       sidebarByOrientation,
     }),
-    [panes, fileInspector, primarySidebarSearchQuery, sidebarToggleable, sidebarByOrientation],
+    [
+      panes,
+      fileInspector,
+      primarySidebarSearchQuery,
+      sidebarToggleable,
+      floatingSidebarOpen,
+      sidebarByOrientation,
+    ],
   );
 
   const inspectorSheet = (
@@ -1054,7 +1064,9 @@ function AdaptiveWorkspaceLayoutContent(
   }
   const reservesBottomDock =
     compactAndroidSettings ||
-    (layout.usesSplitView && workspacePage && (androidSettingsOpen || !whatsAppConversation));
+    (layout.usesSplitView &&
+      workspacePage &&
+      (androidSettingsOpen || (props.workspaceRouteName !== "Thread" && !whatsAppConversation)));
   const showContentDock = floatingTabsEnabled && reservesBottomDock;
   const renderColumns = (children: ReactNode, sidebar?: ReactNode) => (
     <View
@@ -1087,29 +1099,31 @@ function AdaptiveWorkspaceLayoutContent(
           ]}
         >
           <Animated.View className="flex-1" style={listPaneAnimatedStyle}>
-            <PaneContext value="sidebar">
-              <RenderErrorBoundary
-                renderFallback={(fallback) => (
-                  <RenderFailureView
-                    {...fallback}
-                    title={gt`The sidebar couldn't be displayed`}
-                    exit={{ label: gt`Open settings`, onPress: handleOpenSettings }}
-                  />
-                )}
-              >
-                {/* Without a sidebar route (iPadOS before 26) the columns draw the thread list. */}
-                {sidebar ?? <WorkspaceThreadSidebar />}
-              </RenderErrorBoundary>
-            </PaneContext>
-            {/* Keep the pill under the content throughout the sidebar's clipping animation. */}
-            {floatingTabsEnabled && !workspacePage ? (
-              <FloatingWorkspaceTabs
-                paneWidth={layout.listPaneWidth}
-                fillWidth
-                onNewThread={handleStartNewTask}
-                onSelect={revealPrimarySidebar}
-              />
-            ) : null}
+            <FixedSidebarChrome>
+              <PaneContext value="sidebar">
+                <RenderErrorBoundary
+                  renderFallback={(fallback) => (
+                    <RenderFailureView
+                      {...fallback}
+                      title={gt`The sidebar couldn't be displayed`}
+                      exit={{ label: gt`Open settings`, onPress: handleOpenSettings }}
+                    />
+                  )}
+                >
+                  {/* Without a sidebar route (iPadOS before 26) the columns draw the thread list. */}
+                  {sidebar ?? <WorkspaceThreadSidebar />}
+                </RenderErrorBoundary>
+              </PaneContext>
+              {/* Keep the pill under the content throughout the sidebar's clipping animation. */}
+              {floatingTabsEnabled && !workspacePage ? (
+                <FloatingWorkspaceTabs
+                  paneWidth={layout.listPaneWidth}
+                  fillWidth
+                  onNewThread={handleStartNewTask}
+                  onSelect={revealPrimarySidebar}
+                />
+              ) : null}
+            </FixedSidebarChrome>
           </Animated.View>
         </Animated.View>
       ) : null}

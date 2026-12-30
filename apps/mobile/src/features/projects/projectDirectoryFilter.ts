@@ -20,7 +20,7 @@ export interface ProjectDirectoryThreadFilter {
   readonly canRestore: boolean;
   readonly isSelected: (row: FilterRow) => boolean;
   /** Filters the thread list to the row, whether or not it already is. */
-  readonly select: (row: FilterRow) => void;
+  readonly select: (row: FilterRow) => (() => void) | undefined;
   readonly clear: () => void;
   readonly restore: () => void;
 }
@@ -33,9 +33,12 @@ export function useProjectDirectoryThreadFilter(): ProjectDirectoryThreadFilter 
   const resolve = useMessages();
   const projects = useProjects();
   const environments = useWorkspaceEnvironments();
-  const { options, setSelectedEnvironmentId, setSelectedProjectKey } = useHomeListOptions(
-    new Set(environments.filter(({ isEnabled }) => isEnabled).map((entry) => entry.environmentId)),
-  );
+  const { options, setSelectedEnvironmentId, setSelectedProjectKey, selectDirectoryProject } =
+    useHomeListOptions(
+      new Set(
+        environments.filter(({ isEnabled }) => isEnabled).map((entry) => entry.environmentId),
+      ),
+    );
   const [cleared, setCleared] = useState<{
     readonly environmentId: EnvironmentId | null;
     readonly projectKey: string | null;
@@ -59,6 +62,7 @@ export function useProjectDirectoryThreadFilter(): ProjectDirectoryThreadFilter 
       const scope = filterScopeForRow(scopes, row);
       if (scope === null) return;
       setCleared(null);
+      if (selectDirectoryProject) return selectDirectoryProject(scope.key);
       // A machine filter left on would hide the project's threads on other machines.
       // Unconditional: a saved filter for a disabled machine reads as null here.
       setSelectedEnvironmentId(null);

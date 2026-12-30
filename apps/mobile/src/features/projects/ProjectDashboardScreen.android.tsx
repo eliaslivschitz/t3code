@@ -353,7 +353,7 @@ function useDirectoryPage(
 
 function directoryActionHandler(
   rows: ReadonlyArray<ProjectDirectoryRow<EnvironmentProject>>,
-  onSelect: (project: EnvironmentProject) => void,
+  onSelect: (project: EnvironmentProject, restoreFilter?: () => void) => void,
   filter: ProjectDirectoryThreadFilter,
   onDensityChange?: (density: ProjectDirectoryDensity) => void,
 ) {
@@ -369,8 +369,7 @@ function directoryActionHandler(
         representative.id === action.projectId,
     );
     if (row) {
-      filter.select(row);
-      onSelect(row.representative);
+      onSelect(row.representative, filter.select(row));
     }
   };
 }
@@ -394,7 +393,7 @@ export function ProjectDirectoryList({
   readonly density?: ProjectDirectoryDensity;
   readonly rail?: boolean;
   readonly onDensityChange?: (density: ProjectDirectoryDensity) => void;
-  readonly onSelect: (project: EnvironmentProject) => void;
+  readonly onSelect: (project: EnvironmentProject, restoreFilter?: () => void) => void;
 }) {
   const gt = useGT();
   const rows = useProjectDirectoryRows(projects);

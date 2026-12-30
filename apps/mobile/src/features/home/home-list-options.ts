@@ -38,6 +38,7 @@ function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
 interface HomeListOptionsContextValue {
   readonly options: HomeListOptions;
   readonly updateOptions: (patch: Partial<HomeListOptions>) => void;
+  readonly selectDirectoryProject: (key: string) => () => void;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
 }
 
@@ -83,7 +84,16 @@ export function HomeListOptionsProvider({
       });
     }
   };
-  const value = { options, updateOptions, projectGroupingMode };
+  const selectDirectoryProject = (key: string) => {
+    const { selectedEnvironmentId, selectedProjectKey } = registry.get(optionsAtom);
+    updateOptions({ selectedEnvironmentId: null, selectedProjectKey: key });
+    return () => {
+      const current = registry.get(optionsAtom);
+      if (current.selectedEnvironmentId !== null || current.selectedProjectKey !== key) return;
+      updateOptions({ selectedEnvironmentId, selectedProjectKey });
+    };
+  };
+  const value = { options, updateOptions, projectGroupingMode, selectDirectoryProject };
   return createElement(HomeListOptionsContext, { value }, children);
 }
 
@@ -119,6 +129,7 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
   };
   return {
     options: resolvedOptions,
+    selectDirectoryProject: shared?.selectDirectoryProject,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
     setProjectSortOrder,
