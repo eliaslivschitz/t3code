@@ -182,7 +182,14 @@ const harness = (options: HarnessOptions) => {
     shell.updatedAt = yield* DateTime.now;
   });
 
-  return { layer, twoPasses, stallAgain, dispatched, decides, beadRequests };
+  const ownerWrites = stallAgain.pipe(
+    Effect.andThen(DateTime.now),
+    Effect.map((now) => {
+      shell.latestUserAuthoredMessageAt = now;
+    }),
+  );
+
+  return { layer, twoPasses, stallAgain, ownerWrites, dispatched, decides, beadRequests };
 };
 
 const cutByRestart = {
@@ -203,7 +210,7 @@ it.effect("continues a turn the restart cut, without asking the judge", () => {
       threadId,
       createdBy: "agent",
       creationSource: "server",
-      dispatchMode: { type: "start_immediately" },
+      dispatchMode: { type: "queue_after_active" },
     });
   }).pipe(Effect.provide(h.layer));
 });
@@ -587,6 +594,14 @@ it.effect("keeps the nudge budget across a restart, from the history", () => {
     yield* h.twoPasses(5);
     expect(h.dispatched).toEqual([]);
     expect(h.beadRequests).toHaveLength(1);
+    // The nudges leave their window before the give-up ends; the thread stays with the owner.
+    yield* TestClock.adjust(Duration.hours(4));
+    yield* h.stallAgain;
+    yield* h.twoPasses(5);
+    expect(h.dispatched).toEqual([]);
+    yield* h.ownerWrites;
+    yield* h.twoPasses(5);
+    expect(h.dispatched).toHaveLength(1);
   }).pipe(Effect.provide(h.layer));
 });
 
@@ -630,6 +645,15 @@ it.effect("judges a settled turn once when its run is reported settled again", (
     yield* watchdog.onTurnSettled(threadId);
     yield* watchdog.onTurnSettled(threadId);
     expect(h.decides).toHaveLength(1);
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("does not start ahead of messages held after a stop", () => {
+  const h = harness({ shell: { ...cutByRestart, handoffBlocked: true } });
+  return Effect.gen(function* () {
+    yield* h.twoPasses(5);
+    expect(h.dispatched).toEqual([]);
+    expect(h.beadRequests).toEqual([]);
   }).pipe(Effect.provide(h.layer));
 });
 

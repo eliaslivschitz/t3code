@@ -82,6 +82,8 @@ const FIRST_RETRY_MS = 5 * MINUTE_MS;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 const STATUS_CHANGES_BUFFER = 8;
 const HISTORY_SEED_ROWS = 5000;
+// A restart can cut many threads at once; the rest get their nudge in later passes.
+const MAX_NUDGES_PER_PASS = 3;
 
 const clipHead = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
@@ -560,7 +562,8 @@ const make = Effect.gen(function* () {
       attachments: [],
       createdBy: "agent",
       creationSource: "server",
-      dispatchMode: { type: "start_immediately" },
+      // The orchestrator refuses a notice in any other mode; an idle thread starts on it at once.
+      dispatchMode: { type: "queue_after_active" },
     });
     const windowMs = nudgeWindowMs(tunables);
     nudgedAt.set(shell.id, [
@@ -716,6 +719,7 @@ const make = Effect.gen(function* () {
       current.settledOverride !== "settled" &&
       (current.snoozedUntil == null || DateTime.toEpochMillis(current.snoozedUntil) <= nowMs) &&
       !ACTIVE_RUN.includes(current.status) &&
+      current.handoffBlocked !== true &&
       current.itemCount === seen.itemCount;
     return owes ? "owes" : "moved_on";
   });
@@ -742,6 +746,21 @@ const make = Effect.gen(function* () {
   ) {
     yield* Effect.annotateCurrentSpan({ threadId: shell.id, trigger });
     const { tunables } = config;
+    // Messages held after a stop are the owner's to release; a nudge would start ahead of them.
+    if (shell.handoffBlocked === true && !ACTIVE_RUN.includes(shell.status)) return "retry";
+    // The owner wrote after the watchdog gave up, so the thread starts over with a full budget.
+    const gaveUpAt = givenUpAt.get(shell.id);
+    const wroteAt =
+      shell.latestUserAuthoredMessageAt == null
+        ? null
+        : DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt);
+    if (gaveUpAt !== undefined && wroteAt !== null && wroteAt > gaveUpAt) {
+      givenUpAt.delete(shell.id);
+      nudgedAt.set(
+        shell.id,
+        (nudgedAt.get(shell.id) ?? []).filter((nudged) => nudged > wroteAt),
+      );
+    }
     for (const failed of [setbacks.judge.get(shell.id), setbacks.bead.get(shell.id)]) {
       if (failed?.itemCount === shell.itemCount && nowMs < failed.retryAtMs) return "retry";
     }
@@ -764,6 +783,13 @@ const make = Effect.gen(function* () {
       );
     }
     if (trigger !== "cut_by_restart" && !config.canJudge) return "cleared";
+    // The nudge window is shorter than a give-up lasts, so the budget alone would start over.
+    if (
+      givenUpAt.has(shell.id) &&
+      nowMs - (givenUpAt.get(shell.id) ?? 0) < tunables.recentHours * 60 * MINUTE_MS
+    ) {
+      return "cleared";
+    }
     // Judging during the cooldown would only repeat a verdict the watchdog cannot act on yet.
     if (nudgeBudget(nudgedAt.get(shell.id) ?? [], nowMs, tunables) === "cooling_down") {
       return yield* coolingDown(shell, trigger, tunables);
@@ -892,6 +918,7 @@ const make = Effect.gen(function* () {
     const cycles = threadsInWaitCycles(waitsOn);
 
     const seen = new Set<ThreadId>();
+    let nudges = 0;
     for (const shell of shells) {
       seen.add(shell.id);
       const exchange =
@@ -904,7 +931,7 @@ const make = Effect.gen(function* () {
         continue;
       }
       setWatch(shell, watch, nowMs);
-      if (!due || trigger === null) continue;
+      if (!due || trigger === null || nudges >= MAX_NUDGES_PER_PASS) continue;
       const outcome = yield* act(
         shell,
         trigger,
@@ -931,6 +958,7 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+      if (outcome === "acted") nudges += 1;
       if (outcome !== "retry") setWatch(shell, { ...watch, stage: "cleared" }, nowMs);
     }
     for (const threadId of watches.keys()) {
