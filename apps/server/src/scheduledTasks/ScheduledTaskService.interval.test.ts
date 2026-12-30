@@ -9,6 +9,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -311,6 +312,34 @@ it.effect("keeps a one-time task due when an edited-out gate skips the run", () 
       yield* Deferred.succeed(finish, undefined);
       yield* TestClock.adjust("15 seconds");
       expect(yield* Ref.get(prompts)).toEqual(["Updated"]);
+    }).pipe(Effect.provide(gatedLayer));
+  }),
+);
+
+it.effect("says why a one-time task stopped when its gate did not pass", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+    const gatedLayer = makeScheduledTaskServiceLayer({
+      processRunner: { run: () => Effect.succeed(processRunOutput(1)) },
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const original = yield* decodeInput({
+        ...input,
+        gateScript: "test -f ready",
+        workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo" },
+        schedule: { type: "once", runAt: "2026-11-01T08:01:00.000Z" },
+      });
+      yield* service.upsert(original);
+      yield* TestClock.adjust("66 seconds");
+      const stopped = yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks[0]?.nextRunAt === null),
+        Stream.runHead,
+      );
+      expect(Option.getOrThrow(stopped).tasks[0]).toMatchObject({
+        lastRunStatus: "failed",
+        lastRunError: "Gate script did not pass. A one-time task does not try again.",
+      });
     }).pipe(Effect.provide(gatedLayer));
   }),
 );
