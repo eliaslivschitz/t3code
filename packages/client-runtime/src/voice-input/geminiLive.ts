@@ -82,6 +82,11 @@ const GEMINI_SOCKET_MS = 9 * 60_000;
 export const TEXT_PIPELINE_COALESCE_MS = 450;
 const MAX_TURN_LATENCY_SAMPLES = 50;
 const MAX_HELD_EARLY_AUDIO_FRAMES = 250;
+/**
+ * How long an action that came before any sign of the caller waits for their words. Gemini sends
+ * the text of a quiet voice after the call it answers.
+ */
+export const EARLY_ACTION_WAIT_MS = 3_000;
 /** After this long without a word the caller has forgotten the call and its open microphone. */
 const QUIET_CALL_MS = 15 * 60_000;
 
@@ -479,6 +484,7 @@ export function parseGeminiLiveServerPayload(
   }
   if (content.interrupted) {
     events.push({ type: "interrupted" });
+    if (content.turnComplete === true) events.push({ type: "turnComplete" });
     return events;
   }
   const modelTurn = content.modelTurn;
@@ -511,6 +517,12 @@ const idleSession: GeminiLiveProtocolSession = {
 
 type ToolCall = Extract<GeminiLiveInboundEvent, { type: "tool" }>;
 type ToolResponse = { success: boolean } & Record<string, unknown>;
+
+const EARLY_REJECTION: ToolResponse = {
+  success: false,
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- model-facing tool response
+  error: "Wait for the caller to speak before taking an action.",
+};
 
 /** How an action ended, for a model whose own call can no longer be answered. */
 function toolNote(call: ToolCall, response: ToolResponse) {
@@ -607,6 +619,8 @@ export function createGeminiLiveProtocolSession(
   let discardingBatch = false;
   let heldEarlyAudio: GeminiLiveAudioFrame[] = [];
   let heldEarlyCaptions: string[] = [];
+  // An action that waits for the caller's words, and the calls behind it, which keep their order.
+  const heldEarlyActions = new Map<string, { message: ToolCall; cancel: () => void }>();
   let suppressedEarlyAudioChunks = 0;
   let connectMs: number | undefined;
   let firstAudioMs: number | undefined;
@@ -617,8 +631,30 @@ export function createGeminiLiveProtocolSession(
     heldEarlyAudio = [];
     heldEarlyCaptions = [];
   };
+  const takeHeldEarlyActions = () => {
+    const held = [...heldEarlyActions.values()];
+    heldEarlyActions.clear();
+    return held.map(({ message, cancel }) => {
+      cancel();
+      return message;
+    });
+  };
+  const rejectHeldEarlyActions = () => {
+    for (const message of takeHeldEarlyActions())
+      if (ACTING_TOOLS.has(message.name)) rejectEarlyAction(message);
+      else startTool(message);
+  };
+  const startCallsBehindAction = () => {
+    for (const [id, { message }] of heldEarlyActions) {
+      if (ACTING_TOOLS.has(message.name)) return;
+      heldEarlyActions.delete(id);
+      startTool(message);
+    }
+  };
   const discardHeldEarlyTurn = () => {
-    if (heldEarlyAudio.length > 0 || heldEarlyCaptions.length > 0) {
+    const actions = heldEarlyActions.size > 0;
+    rejectHeldEarlyActions();
+    if (actions || heldEarlyAudio.length > 0 || heldEarlyCaptions.length > 0) {
       suppressedEarlyAudioChunks += heldEarlyAudio.length;
       clearHeldEarlyTurn();
       discardingEarlyTurn = true;
@@ -651,6 +687,7 @@ export function createGeminiLiveProtocolSession(
     clearHeldEarlyTurn();
     for (const frame of frames) emitModelAudio(frame);
     for (const text of captions) appendTranscript("model", text);
+    for (const message of takeHeldEarlyActions()) startTool(message);
   };
   const markCallerSpoken = (source: "hearing" | "transcript" | "text" | "speech") => {
     if (callerHasSpoken) return;
@@ -805,6 +842,11 @@ export function createGeminiLiveProtocolSession(
       modelTurn = spoke = false;
       lastTurnEndedAt = null;
       discardingEarlyTurn = false;
+      // The old line cannot take an answer, so a session that repeats the call asks anew.
+      for (const { id } of takeHeldEarlyActions()) {
+        handled.delete(id);
+        calledAfter.delete(id);
+      }
       if (heldEarlyAudio.length > 0 || heldEarlyCaptions.length > 0) {
         suppressedEarlyAudioChunks += heldEarlyAudio.length;
         clearHeldEarlyTurn();
@@ -939,6 +981,7 @@ export function createGeminiLiveProtocolSession(
   function finish(failure: LiveCallFailure | null) {
     if (settled) return;
     settled = true;
+    takeHeldEarlyActions();
     connection.close();
     try {
       stream?.close();
@@ -1040,6 +1083,11 @@ export function createGeminiLiveProtocolSession(
         return connection.fail(message.failure);
       case "toolCancelled":
         cancelledTools.add(message.id);
+        heldEarlyActions.get(message.id)?.cancel();
+        if (heldEarlyActions.delete(message.id)) {
+          answers.set(message.id, EARLY_REJECTION);
+          startCallsBehindAction();
+        }
         waitCue.finish(message.id);
         return;
       case "usage":
@@ -1086,18 +1134,15 @@ export function createGeminiLiveProtocolSession(
         return rotate();
       case "interrupted":
         if (discardingBatch) {
+          // Gemini ends the turn with this. OpenAI still sends the end of the response.
+          if (!openai) discardingEarlyTurn = false;
           modelTurn = false;
           newPart = true;
           waitCue.interrupt();
           return;
         }
-        if (discardingEarlyTurn) {
-          discardingEarlyTurn = false;
-          modelTurn = false;
-          newPart = true;
-          waitCue.interrupt();
-          return;
-        }
+        // The caller begins to speak only now, so what they say next did not ask for this.
+        rejectHeldEarlyActions();
         if (gateClosed() && (heldEarlyAudio.length > 0 || heldEarlyCaptions.length > 0)) {
           suppressedEarlyAudioChunks += heldEarlyAudio.length;
           clearHeldEarlyTurn();
@@ -1120,9 +1165,11 @@ export function createGeminiLiveProtocolSession(
         if (earlier === undefined) {
           handled.add(message.id);
           calledAfter.set(message.id, drops.length);
-          modelTurn = newPart = true;
-          spoke = false;
-          return handleTool(message);
+          if (heldEarlyActions.size > 0 && !ACTING_TOOLS.has(message.name)) {
+            heldEarlyActions.set(message.id, { message, cancel: () => {} });
+            return;
+          }
+          return startTool(message);
         }
         // The same socket repeating a call is a duplicate; only a resumed session is owed an answer.
         if (calledAfter.get(earlier) === drops.length) return;
@@ -1183,12 +1230,14 @@ export function createGeminiLiveProtocolSession(
       return;
     }
     // Text trails the voice by seconds, so just after an update it can be words from before it.
-    if (text.trim()) {
+    // Gemini also writes sounds that are not words, such as "<noise>" or a lone full stop.
+    const words = /[\p{L}\p{N}]/u.test(text.replace(/<[^>]*>/gu, ""));
+    if (words) {
       markCallerSpoken("transcript");
       if (!hearing.listening() || now() - noteAt > 3_000) wordsAt = now();
     }
     appendTranscript("user", text, item);
-    if (text.trim()) releaseHeldEarlyTurn();
+    if (words) releaseHeldEarlyTurn();
   }
 
   const actionKey = (call: ToolCall) => call.name + "\n" + call.text;
@@ -1220,16 +1269,31 @@ export function createGeminiLiveProtocolSession(
     return true;
   }
 
+  function rejectEarlyAction(message: ToolCall) {
+    answers.set(message.id, EARLY_REJECTION);
+    answerTool(message, EARLY_REJECTION);
+  }
+
+  function startTool(message: ToolCall) {
+    modelTurn = newPart = true;
+    spoke = false;
+    handleTool(message);
+  }
+
   function handleTool(message: ToolCall) {
     const acts = ACTING_TOOLS.has(message.name);
     if (acts && (gateClosed() || discardingEarlyTurn || discardingBatch)) {
-      const rejection: ToolResponse = {
-        success: false,
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- model-facing tool response
-        error: "Wait for the caller to speak before taking an action.",
-      };
-      answers.set(message.id, rejection);
-      answerTool(message, rejection);
+      // OpenAI and text pipelines report the caller before they reply, and without a microphone
+      // no words can follow.
+      const wordsMayFollow =
+        !openai && pipeline?.mode !== "text" && hearing.listening() && !discardingBatch;
+      if (!wordsMayFollow || discardingEarlyTurn) return rejectEarlyAction(message);
+      const cancel = timers.after(EARLY_ACTION_WAIT_MS, () => {
+        if (!heldEarlyActions.delete(message.id)) return;
+        rejectEarlyAction(message);
+        startCallsBehindAction();
+      });
+      heldEarlyActions.set(message.id, { message, cancel });
       return;
     }
     if (!gateClosed() && !discardingEarlyTurn && !discardingBatch) waitCue.start(message.id);

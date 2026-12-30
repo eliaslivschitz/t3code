@@ -15,6 +15,7 @@ import { LIVE_WAIT_CUE_DELAY_MS } from "./liveWaitCue.ts";
 import { GEMINI_LIVE_MODEL } from "@t3tools/contracts/environmentHttp";
 import { expect, it, vi } from "vite-plus/test";
 import {
+  EARLY_ACTION_WAIT_MS,
   GEMINI_LIVE_AUDIO_MIME,
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
   GEMINI_LIVE_VIDEO_MIME,
@@ -219,7 +220,7 @@ it("completes setup and plays parsed pcm until the model interrupts", () => {
       serverContent: {
         modelTurn: {
           parts: [
-            { inlineData: { mimeType: "audio/pcm;rate=16000", data: encodePcm16Base64(pcm) } },
+            { inlineData: { mimeType: GEMINI_LIVE_AUDIO_MIME, data: encodePcm16Base64(pcm) } },
           ],
         },
       },
@@ -1597,3 +1598,146 @@ it("tracks OpenAI Realtime turn latency from speech_stopped to first audio chunk
     turnEndToFirstAudioMs: [410],
   });
 });
+
+it("lets an early action wait for a quiet caller's words, and runs it once or never", async () => {
+  vi.useFakeTimers();
+  try {
+    let id = 0;
+    const onSendAtRead: number[] = [];
+    const early = (then: (call: ReturnType<typeof start>, id: string) => void | Promise<void>) => {
+      const onSendMessage = vi.fn(async () => {});
+      onSendAtRead.length = 0;
+      const call = start({
+        live: {
+          assistantScreen: "Home/threads",
+          onSendMessage,
+          queue: {
+            list: () => (onSendAtRead.push(onSendMessage.mock.calls.length), []),
+          } as never,
+          mintToken: async () => ({ token: "next" }),
+        },
+      });
+      ready(call.session, call.socket);
+      call.session.sendAudioPcm16(new Int16Array(640).fill(300));
+      const name = `early-${++id}`;
+      call.socket.receive(sendCall(name));
+      expect(onSendMessage).not.toHaveBeenCalled();
+      return Promise.resolve(then(call, name)).then(() => {
+        vi.advanceTimersByTime(EARLY_ACTION_WAIT_MS);
+        call.session.close();
+        return onSendMessage.mock.calls.length;
+      });
+    };
+    const sendCall = (name: string) => ({
+      toolCall: {
+        functionCalls: [{ id: name, name: "send_thread_message", args: { text: "run it" } }],
+      },
+    });
+    const heard = (text: string) => ({ serverContent: { inputTranscription: { text } } });
+    const answered = (socket: FakeSocket, name: string) =>
+      socket.sent.filter((sent) => sent.includes(name) && sent.includes("toolResponse")).length;
+
+    expect(
+      await early((call, name) => {
+        call.socket.receive(heard("תריץ"));
+        call.socket.receive(heard(" את זה"));
+        call.socket.receive(sendCall(name));
+      }),
+      "words arrive",
+    ).toBe(1);
+    expect(
+      await early((call, name) => {
+        call.socket.receive(heard("<noise>"));
+        call.socket.receive(heard(" ."));
+        vi.advanceTimersByTime(EARLY_ACTION_WAIT_MS);
+        expect(answered(call.socket, name)).toBe(1);
+        call.socket.receive(heard("late"));
+        call.socket.receive(sendCall(name));
+        expect(answered(call.socket, name)).toBe(1);
+      }),
+      "only noise",
+    ).toBe(0);
+    const queueCall = { toolCall: { functionCalls: [{ id: "list", name: "list_queue" }] } };
+    const answers = (socket: FakeSocket) =>
+      socket.sent.flatMap((sent) => {
+        const [reply] = JSON.parse(sent).toolResponse?.functionResponses ?? [];
+        return reply ? [reply.name] : [];
+      });
+    expect(
+      await early((call) => {
+        call.socket.receive(queueCall);
+        expect(answers(call.socket)).toEqual([]);
+        call.socket.receive(heard("run it"));
+        expect(onSendAtRead).toEqual([1]);
+      }),
+      "a lookup behind the action waits its turn",
+    ).toBe(1);
+    expect(
+      await early((call) => {
+        call.socket.receive(queueCall);
+        vi.advanceTimersByTime(EARLY_ACTION_WAIT_MS);
+        expect(answers(call.socket)).toEqual(["send_thread_message", "list_queue"]);
+      }),
+      "a lookup behind a rejected action still runs",
+    ).toBe(0);
+    expect(
+      await early((call) => {
+        call.socket.receive({ serverContent: { interrupted: true } });
+        call.socket.receive(heard("hello"));
+      }),
+      "the caller begins afterwards",
+    ).toBe(0);
+    expect(
+      await early((call, name) => {
+        call.socket.receive({ toolCallCancellation: { ids: [name] } });
+        call.socket.receive(heard("hello"));
+      }),
+      "the provider cancels",
+    ).toBe(0);
+    expect(await early((call) => call.session.close()), "hang-up").toBe(0);
+    expect(
+      await early(async (call, name) => {
+        call.socket.onclose?.({ code: 1006 });
+        await Promise.resolve();
+        const next = FakeSocket.last!;
+        expect(next).not.toBe(call.socket);
+        ready(call.session, next);
+        next.receive(heard("run it"));
+        next.receive(sendCall(name));
+        next.receive(sendCall(name));
+      }),
+      "the resumed session repeats the call",
+    ).toBe(1);
+    expect(
+      await early(async (call) => {
+        call.socket.onclose?.({ code: 1006 });
+        await Promise.resolve();
+        ready(call.session, FakeSocket.last!);
+        FakeSocket.last!.receive(heard("hello"));
+      }),
+      "the resumed session does not repeat it",
+    ).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([true, false])(
+  "answers the caller after a discarded greeting is interrupted (turnComplete: %s)",
+  (turnComplete) => {
+    const { session, socket, onAudio } = start({ live: { assistantScreen: "Home/threads" } });
+    ready(session, socket);
+    const speech = {
+      modelTurn: {
+        parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: encodePcm16Base64(pcm) } }],
+      },
+    };
+    socket.receive({ serverContent: speech });
+    for (let i = 0; i < 6; i++) session.sendAudioPcm16(new Int16Array(640).fill(8_000));
+    socket.receive({ serverContent: { interrupted: true, ...(turnComplete && { turnComplete }) } });
+    expect(onAudio).not.toHaveBeenCalled();
+    socket.receive({ serverContent: speech });
+    expect(onAudio).toHaveBeenCalledOnce();
+    session.close();
+  },
+);
