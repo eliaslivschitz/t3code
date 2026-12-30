@@ -18,6 +18,8 @@ import { bindAudioGrant } from "./voiceConsent";
 
 /** 100ms chunks at 16 kHz keep first-word latency low in Hex Live mode. */
 const HEX_LIVE_WORKLET_CHUNK_SAMPLES = 1_600;
+/** A busy page gets the last chunks late, and the confirmation comes behind them. */
+const CAPTURE_STOP_TIMEOUT_MS = 5_000;
 const HEX_JOURNAL_PREFIX = "t3.hex.live.journal.v1.";
 
 export type HexLiveEditorBridge = {
@@ -149,7 +151,7 @@ type ActiveRun = {
   mediaStream: MediaStream | null;
   audioContext: AudioContext | null;
   worklet: AudioWorkletNode | null;
-  workletStopped: { readonly resolve: () => void } | null;
+  workletStopped: { readonly resolve: (complete: boolean) => void } | null;
   captureStopped: boolean;
   ending: "finish" | "cancel" | null;
   sendState: "idle" | "draining" | "submitted";
@@ -241,27 +243,31 @@ export class HexLiveSession {
     run.mediaStream = null;
     void run.audioContext?.close();
     run.audioContext = null;
-    run.workletStopped?.resolve();
+    run.workletStopped?.resolve(false);
     run.workletStopped = null;
     this.publishLevel(0);
   }
 
-  private async stopCaptureGracefully(run: ActiveRun): Promise<void> {
-    if (run.captureStopped) return;
+  /** False when the worklet never confirmed, so the last words may not have come out of it. */
+  private async stopCaptureGracefully(run: ActiveRun): Promise<boolean> {
+    if (run.captureStopped) return true;
     run.captureStopped = true;
     const worklet = run.worklet;
     if (!worklet) {
       this.cleanupAudio(run);
-      return;
+      return true;
     }
-    const stopped = new Promise<void>((resolve) => {
+    const stopped = new Promise<boolean>((resolve) => {
       run.workletStopped = { resolve };
     });
-    const timeout = window.setTimeout(() => run.workletStopped?.resolve(), 1_500);
+    const timeout = window.setTimeout(
+      () => run.workletStopped?.resolve(false),
+      CAPTURE_STOP_TIMEOUT_MS,
+    );
     try {
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
       worklet.port.postMessage("stop");
-      await stopped;
+      return await stopped;
     } finally {
       window.clearTimeout(timeout);
       this.cleanupAudio(run);
@@ -484,7 +490,7 @@ export class HexLiveSession {
       }: MessageEvent<Float32Array<ArrayBuffer> | number | "stopped" | "limit">) => {
         if (abortController.signal.aborted || this.run !== run) return;
         if (data === "stopped") {
-          run.workletStopped?.resolve();
+          run.workletStopped?.resolve(true);
           return;
         }
         if (typeof data === "number") {
@@ -574,7 +580,7 @@ export class HexLiveSession {
     });
 
     run.finishPromise = (async () => {
-      await this.stopCaptureGracefully(run);
+      const complete = await this.stopCaptureGracefully(run);
       if (this.run !== run || isCancelled()) return;
 
       let finalAdd = "";
@@ -627,7 +633,7 @@ export class HexLiveSession {
               writeConfirmed = true;
               writeJournal(run.target.ownerKey, null);
               const span = finalized.ranges?.length === 1 ? finalized.ranges[0] : null;
-              if (span && finalized.correctionId != null) {
+              if (complete && span && finalized.correctionId != null) {
                 const correctionId = finalized.correctionId;
                 const correct = run.target.correctCommittedSpan;
                 run.target.onCorrectionState?.("correcting");
@@ -722,6 +728,7 @@ export class HexLiveSession {
       }
       const submit = run.pendingSubmit;
       const shouldSubmit =
+        complete &&
         run.sendState === "draining" &&
         submit !== null &&
         writeConfirmed &&
@@ -733,7 +740,22 @@ export class HexLiveSession {
       }
       run.pendingSubmit = null;
       this.run = null;
-      this.publish({ ...IDLE_SNAPSHOT, correctionState: this.snapshot.correctionState ?? null });
+      this.publish(
+        complete
+          ? { ...IDLE_SNAPSHOT, correctionState: this.snapshot.correctionState ?? null }
+          : {
+              ...IDLE_SNAPSHOT,
+              state: {
+                phase: "error",
+                error: mSource(
+                  msg("The microphone did not finish, so your last words may be missing."),
+                ),
+                errorAction: "retry",
+                errorCode: "finish-failed",
+              },
+              ownerKey: run.target.ownerKey,
+            },
+      );
 
       if (shouldSubmit && submit && confirmedDraftText !== null) {
         submit(confirmedDraftText);
