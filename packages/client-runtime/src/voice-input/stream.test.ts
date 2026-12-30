@@ -155,12 +155,16 @@ it("fails on disconnect and times out stalled inference", async () => {
   }
 });
 
-it("keeps a backlog longer than five minutes instead of failing the recording", () => {
+it("keeps a backlog longer than five minutes and says so when it passes ten", () => {
   const { socket, stream, onError } = connect(new Float32Array(16_000 * 6 * 60));
   stream.feed(new Float32Array([0.1]));
   expect(onError).not.toHaveBeenCalled();
   expect(socket.closed).toBe(false);
   expect(socket.sent).toHaveLength(2);
+  stream.feed(new Float32Array(16_000 * 5 * 60));
+  expect(onError).toHaveBeenCalledOnce();
+  expect(onError.mock.calls[0]![0].message).toContain("10 minutes behind");
+  expect(socket.closed).toBe(true);
 });
 
 it("sends negotiated PCM16 in merged frames and accepts acknowledgements without text", async () => {

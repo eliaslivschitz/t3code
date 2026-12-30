@@ -2,6 +2,7 @@
 import { msg } from "gt-i18n";
 import { translatableError } from "../errors/translatable.ts";
 import {
+  SPEECH_SAMPLE_RATE,
   SPEECH_STREAM_MAX_CHUNK_BYTES,
   SpeechStreamEvent,
   type SpeechAudioEncoding,
@@ -23,6 +24,9 @@ export interface SpeechTrial {
   readonly onActivity: (wires: readonly SpeechStepActivity[]) => void;
   readonly onCards: (cards: readonly SpeechStepCard[]) => void;
 }
+
+/** A slow recognizer can fall minutes behind and catch up, but the page's memory has an end. */
+const MAX_WAITING_SECONDS = 10 * 60;
 
 /** Audio stays bounded while the environment acknowledges a small send window. */
 export function openSpeechStream(input: {
@@ -52,6 +56,8 @@ export function openSpeechStream(input: {
   // Buffer raw sub-chunks and coalesce once at send time to avoid O(n^2) tail reallocations.
   let pending: Uint8Array[] = [];
   let pendingBytes = 0;
+  const maxPendingBytes =
+    MAX_WAITING_SECONDS * SPEECH_SAMPLE_RATE * (input.audioEncoding === "pcm16" ? 2 : 4);
   const inFlight: number[] = [];
   let finishing = false;
   let finishSent = false;
@@ -190,6 +196,12 @@ export function openSpeechStream(input: {
   if (input.signal.aborted) abort();
   const enqueue = (bytes: Uint8Array) => {
     if (closed || finishing) return;
+    if (pendingBytes + bytes.byteLength > maxPendingBytes)
+      return fail(
+        translatableError(
+          msg("Transcription fell more than 10 minutes behind, so the recording stopped."),
+        ),
+      );
     if (bytes.byteLength > 0) {
       pending.push(bytes);
       pendingBytes += bytes.byteLength;
