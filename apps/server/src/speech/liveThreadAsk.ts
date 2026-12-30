@@ -11,13 +11,16 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as GeminiKey from "./GeminiKey.ts";
+import { relevantThreadLines } from "./liveThreadSelect.ts";
 
 const THREAD_ASK_MODEL = "gemini-3.5-flash-lite";
 const QUESTION_CHARS = 500;
 const LINE_CHARS = 4_000;
 const CHAR_BUDGET = 80_000;
 const MESSAGE_HEAD = 200;
-const MESSAGE_TAIL = 400;
+const MESSAGE_TAIL = 2_000;
+/** What the model says when the selected lines lack the answer and the wider thread is asked. */
+const NOT_FOUND = "NOT_FOUND";
 const ANSWER_CHARS = 400;
 const HEDGE_AFTER = "2500 millis";
 
@@ -41,8 +44,7 @@ export class LiveThreadAskError extends Schema.TaggedError<LiveThreadAskError>()
 
 export type ThreadAskRow = { readonly role: string; readonly text: string };
 
-/** Spoken lines for the answer model. A long thread keeps its start and its end. */
-export function threadAskLines(rows: readonly ThreadAskRow[]): readonly string[] {
+function spokenLines(rows: readonly ThreadAskRow[]): readonly string[] {
   const lines: string[] = [];
   for (const row of rows) {
     const visible = row.text
@@ -53,6 +55,12 @@ export function threadAskLines(rows: readonly ThreadAskRow[]): readonly string[]
     const text = visible.length > LINE_CHARS ? visible.slice(0, LINE_CHARS) : visible;
     lines.push(`${row.role}: ${text}`);
   }
+  return lines;
+}
+
+/** Spoken lines for the answer model. A long thread keeps its start and its end. */
+export function threadAskLines(rows: readonly ThreadAskRow[]): readonly string[] {
+  const lines = spokenLines(rows);
   const total = lines.reduce((sum, line) => sum + line.length + 1, 0);
   if (total <= CHAR_BUDGET) return lines;
   const headBudget = Math.floor(CHAR_BUDGET * 0.45);
@@ -91,10 +99,15 @@ export function spokenThreadAnswer(raw: string): string {
 
 const LANGUAGE_CODE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/u;
 
+/** An answer about the code can carry the same word. */
+const isNotFound = (reply: string) =>
+  reply.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") === NOT_FOUND;
+
 function buildThreadQuestionPrompt(
   lines: readonly string[],
   question: string,
   language: string | undefined,
+  excerpt = false,
 ) {
   const code = language?.trim() ?? "";
   const languageLine = LANGUAGE_CODE.test(code)
@@ -106,7 +119,10 @@ function buildThreadQuestionPrompt(
     'The caller asks the question and wrote only the lines that start with "user:".',
     languageLine,
     "Use one or two short spoken sentences.",
-    "Use only what the thread says. If it does not contain the answer, say that plainly in one sentence.",
+    "Use only what the thread says.",
+    excerpt
+      ? `These are excerpts; "…" marks what was left out. If they do not clearly contain the answer, reply with exactly ${NOT_FOUND} and nothing else.`
+      : "If it does not contain the answer, say that plainly in one sentence.",
     "Never invent, guess, or add a detail that is not written in the thread.",
     "",
     "Question:",
@@ -262,17 +278,24 @@ const make = Effect.gen(function* () {
   }) {
     const question = input.question.trim().slice(0, QUESTION_CHARS);
     const rows = yield* readDialogue(input.threadId);
-    const lines = threadAskLines(rows);
+    const lines = spokenLines(rows);
     if (!question || lines.length === 0) return "The thread does not say.";
     const key = yield* geminiKey.read.pipe(
       Effect.tapError((cause) => Effect.logWarning("liveThreadAsk: replaced a failure", cause)),
       Effect.mapError(() => new LiveThreadAskError({ reason: "unavailable" })),
     );
-    const prompt = buildThreadQuestionPrompt(lines, question, input.language);
     // Most answers take about a second but a few stall past ten; a hedged second request cuts that tail.
-    const text = yield* Effect.race(
-      complete(key, prompt),
-      complete(key, prompt).pipe(Effect.delay(HEDGE_AFTER)),
+    const ask = (prompt: string) =>
+      Effect.race(complete(key, prompt), complete(key, prompt).pipe(Effect.delay(HEDGE_AFTER)));
+    const excerpt = relevantThreadLines(lines, question);
+    const askWide = () =>
+      ask(buildThreadQuestionPrompt(threadAskLines(rows), question, input.language));
+    const text = yield* (
+      excerpt
+        ? ask(buildThreadQuestionPrompt(excerpt, question, input.language, true)).pipe(
+            Effect.filterOrElse((reply) => !isNotFound(reply), askWide),
+          )
+        : askWide()
     ).pipe(
       Effect.timeoutOrElse({
         duration: "12 seconds",

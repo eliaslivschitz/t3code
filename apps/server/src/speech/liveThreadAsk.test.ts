@@ -179,48 +179,64 @@ it.effect("answers from the thread and does not invent when the model is not nee
   }).pipe(provide(http, { GEMINI_API_KEY: "environment-key" }, "test-key"));
 });
 
-it.effect("reads an early decision past the recent window and reports a model failure", () => {
-  const prompts: string[] = [];
-  let calls = 0;
-  const http = HttpClient.make((request) => {
-    calls += 1;
-    prompts.push(promptOf(request));
-    if (calls === 1) return jsonReply(request, "Keep the amber ledger.");
-    return jsonReply(request, "no", 500);
-  });
-  return Effect.gen(function* () {
-    yield* insertThread(threadId);
-    yield* insertMessage(threadId, 0, "user", "Decision: keep the amber ledger.");
-    yield* Effect.forEach(
-      Array.from({ length: 698 }, (_, index) => index),
-      (index) =>
-        insertMessage(
-          threadId,
-          index + 1,
-          "assistant",
-          index === 249 ? "MIDDLE-MARKER should drop out" : `note ${index}`,
-        ),
-      { discard: true },
-    );
-    yield* insertMessage(threadId, 699, "assistant", "Ship on Friday.");
-    const ask = yield* LiveThreadAsk;
-    assert.equal(
-      yield* ask.answer({ threadId, question: "What did we decide?" }),
-      "Keep the amber ledger.",
-    );
-    assert.match(prompts[0] ?? "", /amber ledger/);
-    assert.match(prompts[0] ?? "", /Ship on Friday/);
-    assert.notMatch(prompts[0] ?? "", /MIDDLE-MARKER/);
-    const pending = yield* ask
-      .answer({ threadId, question: "Again?" })
-      .pipe(Effect.flip, Effect.forkChild);
-    yield* TestClock.adjust("3 seconds");
-    const failed = yield* Fiber.join(pending);
-    assert.equal(failed._tag, "LiveThreadAskError");
-    if (failed._tag === "LiveThreadAskError") assert.equal(failed.reason, "model");
-    assert.equal(calls, 3);
-  }).pipe(provide(http, { GEMINI_API_KEY: "test-key" }));
-});
+it.effect(
+  "finds old content in a long thread, widens the search once, and reports a model failure",
+  () => {
+    const prompts: string[] = [];
+    let calls = 0;
+    const http = HttpClient.make((request) => {
+      calls += 1;
+      prompts.push(promptOf(request));
+      if (calls === 1) return jsonReply(request, "On Tuesday, after NOT_FOUND.");
+      if (calls === 2) return jsonReply(request, " NOT_FOUND.\n");
+      if (calls === 3) return jsonReply(request, "Keep the amber ledger.");
+      return jsonReply(request, "no", 500);
+    });
+    return Effect.gen(function* () {
+      yield* insertThread(threadId);
+      yield* insertMessage(threadId, 0, "user", "Decision: keep the amber ledger.");
+      yield* Effect.forEach(
+        Array.from({ length: 698 }, (_, index) => index),
+        (index) =>
+          insertMessage(
+            threadId,
+            index + 1,
+            "assistant",
+            index === 249
+              ? `${"x ".repeat(900)} The invoices go out on Tuesday. ${"y ".repeat(900)}`
+              : `note ${index} ${"z ".repeat(40)}`,
+          ),
+        { discard: true },
+      );
+      yield* insertMessage(threadId, 699, "assistant", "Ship on Friday.");
+      const ask = yield* LiveThreadAsk;
+      assert.equal(
+        yield* ask.answer({ threadId, question: "When is the invoice sent?" }),
+        "On Tuesday, after NOT_FOUND.",
+      );
+      const excerpt = prompts[0] ?? "";
+      assert.match(excerpt, /amber ledger/);
+      assert.match(excerpt, /assistant: … .*invoices go out on Tuesday/);
+      assert.match(excerpt, /Ship on Friday/);
+      assert.ok(excerpt.length < 25_000);
+      // What the excerpt lacks is looked up in the wider thread before the caller hears an answer.
+      assert.equal(
+        yield* ask.answer({ threadId, question: "What did we decide?" }),
+        "Keep the amber ledger.",
+      );
+      assert.ok((prompts[2] ?? "").length > 50_000);
+      assert.notMatch(prompts[2] ?? "", /NOT_FOUND/);
+      const pending = yield* ask
+        .answer({ threadId, question: "Again?" })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("3 seconds");
+      const failed = yield* Fiber.join(pending);
+      assert.equal(failed._tag, "LiveThreadAskError");
+      if (failed._tag === "LiveThreadAskError") assert.equal(failed.reason, "model");
+      assert.equal(calls, 5);
+    }).pipe(provide(http, { GEMINI_API_KEY: "test-key" }));
+  },
+);
 
 it.effect("hedges a stalled answer and never reads an empty reply as a missing answer", () => {
   let calls = 0;
