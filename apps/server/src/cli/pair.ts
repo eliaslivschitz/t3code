@@ -522,11 +522,20 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     if (holder === "other") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
-    yield* ensureTailscaleServe({
+    const published = yield* ensureTailscaleServe({
       localPort: localTarget.localPort,
       servePort: input.servePort,
       ...(localTarget.localHost !== undefined ? { localHost: localTarget.localHost } : {}),
     }).pipe(
+      Effect.as(true),
+      // Changing Serve needs an operator; using the route that already reaches this server does not.
+      Effect.catchIf(
+        (cause) =>
+          holder === "ours" &&
+          cause._tag === "TailscaleCommandExitError" &&
+          cause.stderrDiagnostic === "permission-denied",
+        () => Effect.succeed(false),
+      ),
       Effect.mapError((cause) => {
         const diagnostic =
           cause._tag === "TailscaleCommandExitError" ? cause.stderrDiagnostic : undefined;
@@ -540,9 +549,11 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
         return new TailscaleServeFailedError({ servePort: input.servePort, cause });
       }),
     );
-    notes.push(
-      `Tailscale Serve now maps ${baseUrl} to this server and persists across restarts. Remove it with \`tailscale serve --https=${String(input.servePort)} --set-path=/ off\`.`,
-    );
+    if (published) {
+      notes.push(
+        `Tailscale Serve now maps ${baseUrl} to this server and persists across restarts. Remove it with \`tailscale serve --https=${String(input.servePort)} --set-path=/ off\`.`,
+      );
+    }
 
     const probed = yield* awaitEnvironmentDescriptor(baseUrl);
     if (probed._tag === "descriptor") {

@@ -39,7 +39,7 @@ import {
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
-import { ServePortOccupiedError } from "./pair.ts";
+import { ServePortOccupiedError, TailscaleOperatorRequiredError } from "./pair.ts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { buildPairingAppLink } from "@t3tools/shared/remote";
@@ -195,7 +195,7 @@ describe("t3 pair", () => {
   // The MagicDNS probe fails whenever the host cannot reach its own *.ts.net name,
   // so it cannot be what decides that the port is free.
   it.effect(
-    "leaves another app's Serve route alone when the host cannot reach its MagicDNS URL",
+    "leaves other apps' Serve routes alone and reuses its own when the host cannot reach MagicDNS",
     () =>
       withDescriptorServer((origin) =>
         // Another live app on loopback; a dead port's route may be taken back.
@@ -203,9 +203,13 @@ describe("t3 pair", () => {
           Effect.gen(function* () {
             const fetch = yield* FetchHttpClient.Fetch;
             const tailscaleCalls: Array<ReadonlyArray<string>> = [];
+            let proxy: string | undefined = otherAppOrigin;
+            let answersOverHttps = false;
             const spawner = ChildProcessSpawner.make((command) => {
               const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
               tailscaleCalls.push(args);
+              const publishing = args[0] === "serve" && args[1] !== "status";
+              if (publishing && proxy === origin) answersOverHttps = true;
               const stdout =
                 args[0] === "status"
                   ? '{"BackendState":"Running","Self":{"DNSName":"host-a.tail.ts.net.","TailscaleIPs":["100.64.0.1"],"CapMap":{"https":null}}}'
@@ -214,7 +218,7 @@ describe("t3 pair", () => {
                         TCP: { "443": { HTTPS: true } },
                         Web: {
                           "host-a.tail.ts.net:443": {
-                            Handlers: { "/": { Proxy: otherAppOrigin } },
+                            Handlers: proxy === undefined ? {} : { "/": { Proxy: proxy } },
                           },
                         },
                       })
@@ -222,24 +226,19 @@ describe("t3 pair", () => {
               return Effect.succeed(
                 ChildProcessSpawner.makeHandle({
                   pid: ChildProcessSpawner.ProcessId(1),
-                  // A recorded takeover fails fast instead of waiting out the HTTPS retries.
-                  exitCode: Effect.succeed(
-                    ChildProcessSpawner.ExitCode(
-                      args[0] === "serve" && args[1] !== "status" ? 1 : 0,
-                    ),
-                  ),
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(publishing ? 1 : 0)),
                   exitStatus: Effect.succeed({
                     _tag: "Exited",
-                    code: ChildProcessSpawner.ExitCode(
-                      args[0] === "serve" && args[1] !== "status" ? 1 : 0,
-                    ),
+                    code: ChildProcessSpawner.ExitCode(publishing ? 1 : 0),
                   }),
                   isRunning: Effect.succeed(false),
                   kill: () => Effect.void,
                   unref: Effect.succeed(Effect.void),
                   stdin: Sink.drain,
                   stdout: Stream.make(new TextEncoder().encode(stdout)),
-                  stderr: Stream.empty,
+                  stderr: Stream.make(
+                    new TextEncoder().encode(publishing ? "permission denied" : ""),
+                  ),
                   all: Stream.empty,
                   getInputFd: () => Sink.drain,
                   getOutputFd: () => Stream.empty,
@@ -256,24 +255,31 @@ describe("t3 pair", () => {
               }),
             });
 
-            const exit = yield* runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
+            const pair = runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(HostProcess.Platform, "linux"),
               Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
                 if (String(input).startsWith(origin)) return fetch(input, init);
+                if (answersOverHttps)
+                  return fetch(new URL(new URL(String(input)).pathname, origin));
+                // oxlint-disable-next-line effecttsgo/global-error-in-effect-failure -- Fetch rejects with TypeError on a network failure.
                 throw new TypeError("getaddrinfo ENOTFOUND host-a.tail.ts.net");
               }),
-              Effect.exit,
             );
+            const publishCalls = () =>
+              tailscaleCalls.filter((args) => args[0] === "serve" && args[1] !== "status");
 
-            assert.deepEqual(
-              tailscaleCalls.filter((args) => args[0] === "serve" && args[1] !== "status"),
-              [],
-            );
-            assert.isTrue(Exit.isFailure(exit));
-            if (Exit.isFailure(exit)) {
-              assert.instanceOf(Cause.squash(exit.cause), ServePortOccupiedError);
-            }
+            assert.instanceOf(yield* Effect.flip(pair), ServePortOccupiedError);
+            assert.deepEqual(publishCalls(), []);
+
+            proxy = undefined;
+            assert.instanceOf(yield* Effect.flip(pair), TailscaleOperatorRequiredError);
+            assert.deepEqual(publishCalls(), [["serve", "--bg", "--https=443", origin]]);
+
+            proxy = origin;
+            const output = yield* captureStdout(pair);
+            assert.include(output, "Pairing URL: https://host-a.tail.ts.net/pair#token=");
+            assert.notInclude(output, "Tailscale Serve now maps");
           }),
         ),
       ).pipe(Effect.provide(layerCliRuntime)),
