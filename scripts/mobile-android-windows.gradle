@@ -9,6 +9,21 @@ gradle.beforeProject { project ->
     if (batch.path.length() >= 260 && project.buildFile.isFile() &&
         project.buildFile.getText("UTF-8").contains("externalNativeBuild")) {
         project.layout.buildDirectory.set(new File(output, "build"))
+        // These libraries' CMake files resolve JNI sources relative to the package,
+        // even when Gradle sends codegen to the short build directory.
+        if (project.name in ["react-native-screens", "react-native-reanimated"]) {
+            def jni = "generated/source/codegen/jni"
+            def syncJni = project.tasks.register("syncWindowsCodegenJni", Sync) {
+                dependsOn("generateCodegenArtifactsFromSchema")
+                from(project.layout.buildDirectory.dir(jni))
+                into(new File(project.projectDir, "build/${jni}"))
+            }
+            project.tasks.configureEach { task ->
+                if (task.name == "preBuild" || task.name.startsWith("configureCMake")) {
+                    task.dependsOn(syncJni)
+                }
+            }
+        }
     }
     ["com.android.application", "com.android.library"].each { plugin ->
         project.pluginManager.withPlugin(plugin) {
