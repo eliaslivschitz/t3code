@@ -4695,7 +4695,31 @@ const layerWsRpc = (
               Effect.andThen(peerLinkRequests.answer(input)),
             ),
           [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
-          [WS_METHODS.skillsList]: () => skillLibrary.list,
+          [WS_METHODS.skillsList]: Effect.fnUntraced(function* ({ threadId }) {
+            const list = yield* skillLibrary.list;
+            if (threadId === undefined) return list;
+            // A thread or project that is gone leaves the machine's own list.
+            const thread = yield* threadManagement.getThreadRecords(threadId, []).pipe(
+              Effect.map((records) => records.thread),
+              Effect.orElseSucceed(() => undefined),
+            );
+            if (thread === undefined) return list;
+            const project = yield* projectService
+              .getById(thread.projectId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isNone(project)) return list;
+            const cwd = project.value.workspaceRoot;
+            const providers = yield* providerRegistry.refreshWorkspaceSnapshot({
+              instanceId: thread.providerInstanceId,
+              cwd,
+              scanCwd: yield* projectService.workspaceScanDirectory(cwd),
+            });
+            return SkillLibrary.withFolderSkills(
+              list,
+              providers.find((provider) => provider.instanceId === thread.providerInstanceId),
+              cwd,
+            );
+          }),
           [WS_METHODS.skillsRead]: (input) => skillLibrary.read(input),
           [WS_METHODS.skillsDelete]: (input) => skillLibrary.remove(input),
           [WS_METHODS.skillsSyncManifest]: () => skillLibrary.syncManifest,

@@ -100,14 +100,16 @@ export function collectSkillRows(providers: ReadonlyArray<SkillSource>): SkillRo
       const existing = rows.get(key);
       if (existing === undefined) {
         const nextProviders = [provider.instanceId];
+        const origin = classifySkillOrigin(skill, nextProviders);
         rows.set(key, {
           name: skill.name,
           description: skill.description,
           path: skill.path,
           scope: skill.scope,
           providers: nextProviders,
-          deletable: isSkillDeletable(skill),
-          origin: classifySkillOrigin(skill, nextProviders),
+          // A project's skill belongs to its repository, so it is never moved to T3's trash.
+          deletable: origin !== "project" && isSkillDeletable(skill),
+          origin,
         });
       } else if (!existing.providers.includes(provider.instanceId)) {
         const nextProviders = [...existing.providers, provider.instanceId];

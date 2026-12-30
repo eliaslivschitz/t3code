@@ -190,7 +190,10 @@ function SettingsThreadRow(props: {
   const skillName = thread.settingsThread?.skillName;
   const skillList = useEnvironmentQuery(
     skillName && !settingsPage && canListSkills
-      ? serverEnvironment.skillList({ environmentId: thread.environmentId, input: {} })
+      ? serverEnvironment.skillList({
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id },
+        })
       : null,
   );
   const displayTitle = settingsThreadDisplayTitle(thread);

@@ -23,7 +23,7 @@ import {
   type SkillSyncManifest,
 } from "@t3tools/contracts/agentTools";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderSkill, SkillList } from "@t3tools/contracts/server";
+import type { ServerProvider, ServerProviderSkill, SkillList } from "@t3tools/contracts/server";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -89,6 +89,21 @@ const ManifestFile = Schema.fromJsonString(
 );
 const decodeManifestFile = Schema.decodeUnknownOption(ManifestFile);
 const encodeManifestFile = Schema.encodeEffect(ManifestFile);
+
+/** Adds the skills one agent found in a scanned folder, except those its machine list already has. */
+export function withFolderSkills(
+  list: SkillList,
+  provider: Pick<ServerProvider, "instanceId" | "workspaceSnapshots"> | undefined,
+  cwd: string,
+): SkillList {
+  const scan = provider?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+  if (provider === undefined || scan === undefined) return list;
+  const listed = new Set(list.providers.flatMap(({ skills }) => skills.map(({ path }) => path)));
+  const skills = scan.skills.filter(({ path }) => !listed.has(path));
+  return skills.length === 0
+    ? list
+    : { ...list, providers: [...list.providers, { instanceId: provider.instanceId, skills }] };
+}
 
 export class SkillLibrary extends Context.Service<
   SkillLibrary,

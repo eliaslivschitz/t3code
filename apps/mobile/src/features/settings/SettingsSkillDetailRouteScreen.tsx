@@ -48,13 +48,18 @@ export function SettingsSkillDetailRouteScreen({
   const insets = useSafeAreaInsets();
   const confirmDelete = useConfirmSkillDelete();
   const canDelete = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
-  const skillList = useEnvironmentQuery(serverEnvironment.skillList({ environmentId, input: {} }));
-  const skill = collectSkillRows(skillList.data?.providers ?? []).find((row) => row.path === path);
   const settingsThread = settingsThreadForSkill(
     useAtomValue(environmentThreadShells.settingsThreadsAtom),
     environmentId,
     name,
   );
+  const skillList = useEnvironmentQuery(
+    serverEnvironment.skillList({
+      environmentId,
+      input: settingsThread === null ? {} : { threadId: settingsThread.id },
+    }),
+  );
+  const skill = collectSkillRows(skillList.data?.providers ?? []).find((row) => row.path === path);
   const openThread = useOpenThread();
   const [file, setFile] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);

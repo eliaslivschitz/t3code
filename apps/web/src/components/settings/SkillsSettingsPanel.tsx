@@ -86,7 +86,16 @@ function SkillsSections({
   const m = useMessages();
   const setting = useSearchableSetting();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const list = useEnvironmentQuery(serverEnvironment.skillList({ environmentId, input: {} }), m);
+  const settingsThreads = useAtomValue(environmentThreadShells.settingsThreadsAtom);
+  // Opened from a settings thread: its skill may live in that thread's project, not on the machine.
+  const linkedThread = settingsThreadForSkill(settingsThreads, environmentId, initialQuery);
+  const list = useEnvironmentQuery(
+    serverEnvironment.skillList({
+      environmentId,
+      input: linkedThread === null ? {} : { threadId: linkedThread.id },
+    }),
+    m,
+  );
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canDelete = useAtomValue(serverEnvironment.skillDelete.permissionAtom(environmentId));
   const canConsolidate = useAtomValue(
@@ -104,7 +113,6 @@ function SkillsSections({
   const [viewing, setViewing] = useState<SkillRow | null>(null);
   const [deleting, setDeleting] = useState<{ row: SkillRow; busy: boolean } | null>(null);
 
-  const settingsThreads = useAtomValue(environmentThreadShells.settingsThreadsAtom);
   const settingsThreadOf = (skill: SkillRow) =>
     settingsThreadForSkill(settingsThreads, environmentId, skill.name);
   const enabled = settings?.skillsEnabled ?? false;

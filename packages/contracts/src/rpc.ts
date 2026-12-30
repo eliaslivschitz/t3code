@@ -1299,7 +1299,10 @@ const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
 });
 
 const WsSkillsListRpc = Rpc.make(WS_METHODS.skillsList, {
-  payload: Schema.Struct({}),
+  payload: Schema.Struct({
+    /** Adds the skills this thread's agent loads from its project's folder. Older servers ignore it. */
+    threadId: Schema.optional(ThreadId),
+  }),
   success: SkillList,
   error: EnvironmentAuthorizationError,
 });

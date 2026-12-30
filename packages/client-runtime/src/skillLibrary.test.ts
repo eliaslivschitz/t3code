@@ -1,7 +1,9 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   classifySkillOrigin,
+  collectSkillRows,
   groupSkillRows,
   isSkillDeletable,
   type SkillRow,
@@ -53,5 +55,22 @@ describe("skill library", () => {
       ),
     ).toBe("project");
     expect(row("local-one").origin).toBe("local");
+  });
+
+  it("never offers to delete a skill that belongs to a project's repository", () => {
+    const skill = (scope: string, path: string) => ({ name: scope, path, scope, enabled: true });
+    const rows = collectSkillRows([
+      {
+        instanceId: ProviderInstanceId.make("codex"),
+        skills: [
+          skill("repo", "/repo/.agents/skills/repo/SKILL.md"),
+          skill("user", "/home/me/.agents/skills/user/SKILL.md"),
+        ],
+      },
+    ]);
+    expect(rows.map(({ name, origin, deletable }) => [name, origin, deletable])).toEqual([
+      ["repo", "project", false],
+      ["user", "local", true],
+    ]);
   });
 });

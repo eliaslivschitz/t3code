@@ -1,6 +1,7 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { it } from "@effect/vitest";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -141,4 +142,27 @@ describe("SkillLibrary", () => {
       }),
     ).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))),
   );
+
+  it("adds a scanned folder's skills once, and only for that folder", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const skill = (name: string) => ({ name, path: `/${name}/SKILL.md`, enabled: true });
+    const list = { providers: [{ instanceId, skills: [skill("machine")] }] };
+    const provider = {
+      instanceId,
+      workspaceSnapshots: [
+        {
+          cwd: "/repo",
+          checkedAt: "2026-12-30T00:00:00.000Z",
+          slashCommands: [],
+          skills: [skill("machine"), skill("repo")],
+        },
+      ],
+    };
+    expect(SkillLibrary.withFolderSkills(list, provider, "/repo").providers).toEqual([
+      ...list.providers,
+      { instanceId, skills: [skill("repo")] },
+    ]);
+    expect(SkillLibrary.withFolderSkills(list, provider, "/other")).toBe(list);
+    expect(SkillLibrary.withFolderSkills(list, undefined, "/repo")).toBe(list);
+  });
 });
