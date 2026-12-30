@@ -7,9 +7,10 @@ import { defaultLivePreferences } from "./geminiLiveHistory.ts";
 import { liveThreadFeed } from "./liveThreadFeed.ts";
 import { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
 
-function setup(visibleThread: readonly string[], language = "") {
+function setup(visibleThread: readonly string[], language = "", thread?: string) {
   const options = {
     visibleThread,
+    ...(thread && { thread }),
     preferences: { ...defaultLivePreferences, language },
     onRecord() {},
   };
@@ -26,7 +27,7 @@ it("uses recent caller language as a soft transcription and spoken reply hint", 
   expect(openai.audio.input.transcription).toMatchObject({
     prompt: expect.stringContaining("עברית"),
   });
-  expect(openai.audio.input.transcription).not.toHaveProperty("language");
+  expect(openai.audio.input.transcription).toMatchObject({ languages: ["he", "en"] });
   expect(
     setup(["user: בוא נמשיך", "user: Let's switch to English"]).openai.audio.input.transcription,
   ).not.toHaveProperty("prompt");
@@ -56,7 +57,14 @@ it("does not take another agent's request for the caller's words", () => {
 it("respects the selected spoken language even when the thread is in another language", () => {
   const { openai, google } = setup(["user: מה הפעולה הבאה?"], "en-US");
   expect(openai.instructions).toContain("en-US");
-  expect(openai.audio.input.transcription).toMatchObject({ language: "en" });
+  expect(openai.audio.input.transcription).toMatchObject({ languages: ["en"] });
   expect(openai.audio.input.transcription).not.toHaveProperty("prompt");
   expect(google.generationConfig.speechConfig?.languageCode).toBe("en-US");
+});
+it("gives the transcript the thread's name without what makes OpenAI refuse the session", () => {
+  const keywords = (thread: string) =>
+    setup(["user: hi"], "", thread).openai.audio.input.transcription?.keywords;
+  expect(keywords("Magic <b>Composer</b>\n🚀")).toEqual(["Magic b Composer /b 🚀"]);
+  expect(keywords("🚀".repeat(200))).toEqual(["🚀".repeat(120)]);
+  expect(setup(["user: hi"]).openai.audio.input.transcription).not.toHaveProperty("keywords");
 });

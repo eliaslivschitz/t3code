@@ -1029,13 +1029,15 @@ it("prices Realtime audio, cached images, reasoning, and separately billed trans
         output_tokens: 5,
         total_tokens: 15,
       },
+      { model: "gpt-transcribe", type: "duration", seconds: 4 },
     ],
   };
   const totals = liveCallTotals(call);
   expect(totals.total).toBe(165);
   expect(totals.thinking).toBe(5);
   expect(totals.usd?.min).toBeCloseTo(
-    (50 * 4 + 50 * 32 + 10 * 5 + 10 * 0.5 + 10 * 24 + 20 * 64 + 10 * 1.25 + 5 * 5) / 1e6,
+    (50 * 4 + 50 * 32 + 10 * 5 + 10 * 0.5 + 10 * 24 + 20 * 64 + 10 * 1.25 + 5 * 5) / 1e6 +
+      (4 / 60) * 0.0045,
     10,
   );
 });

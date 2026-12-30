@@ -223,6 +223,14 @@ export function liveCallTotals(call: LiveCallRecord) {
       input += count("input_tokens");
       output += count("output_tokens");
       total += count("total_tokens");
+      if (usage.model === "gpt-transcribe") {
+        // $0.0045 a minute.
+        if (usage.type === "duration" && Number.isFinite(usage.seconds))
+          estimate += count("seconds") * 75;
+        else priced = false;
+        continue;
+      }
+      // Calls saved before gpt-transcribe.
       if (usage.model === "gpt-4o-mini-transcribe") {
         if (usage.type === "tokens" && Number.isFinite(usage.total_tokens)) {
           estimate += count("input_tokens") * 1.25 + count("output_tokens") * 5;

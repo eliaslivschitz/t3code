@@ -1,4 +1,4 @@
-import { liveLanguageCode, recentCallerLanguage } from "./liveSpeechLanguage.ts";
+import { hintedCallerLanguage, liveLanguageCode } from "./liveSpeechLanguage.ts";
 import { liveToolArgument } from "./liveToolArguments.ts";
 import type {
   buildGeminiLiveSetupMessage,
@@ -14,13 +14,39 @@ import {
   pcm16FrameFromBytes,
 } from "./livePcm.ts";
 
+const TRANSCRIPTION_MODEL = "gpt-transcribe";
+const KEYWORD_MAX_CHARS = 120;
+
+/**
+ * Names the caller may say, for the written transcript. Only names the instructions already carry.
+ * OpenAI refuses the whole session over an angle bracket or a line break in one of them.
+ */
+function transcriptionKeywords({ thread, visibleThread, assistantProject }: LiveCallOptions) {
+  if (!visibleThread) return [];
+  const names = [
+    assistantProject?.projectTitle,
+    assistantProject?.sourceThread?.threadTitle,
+    thread,
+  ];
+  return [
+    ...new Set(
+      names.flatMap((name) => {
+        const keyword = name?.replace(/[<>\p{Cc}\s]+/gu, " ").trim();
+        // By code point, so a cut never leaves half an emoji.
+        return keyword ? [[...keyword].slice(0, KEYWORD_MAX_CHARS).join("").trim()] : [];
+      }),
+    ),
+  ];
+}
+
 export function buildOpenAIRealtimeSetup(
   options: LiveCallOptions,
   setup: ReturnType<typeof buildGeminiLiveSetupMessage>["setup"],
 ) {
   const prefs = options.preferences;
   const language = liveLanguageCode(prefs?.language);
-  const detected = recentCallerLanguage(options.visibleThread);
+  const hinted = hintedCallerLanguage(prefs?.language, options.visibleThread);
+  const keywords = transcriptionKeywords(options);
   return {
     type: "session.update",
     session: {
@@ -41,12 +67,13 @@ export function buildOpenAIRealtimeSetup(
                 },
           ...(setup.inputAudioTranscription && {
             transcription: {
-              model: "gpt-4o-mini-transcribe",
-              ...(language
-                ? { language: language.split("-")[0]!.toLowerCase() }
-                : detected
-                  ? { prompt: detected.transcriptionPrompt }
+              model: TRANSCRIPTION_MODEL,
+              ...(hinted
+                ? { languages: hinted.transcriptionLanguages, prompt: hinted.transcriptionPrompt }
+                : language
+                  ? { languages: [language.split("-")[0]!.toLowerCase()] }
                   : {}),
+              ...(keywords.length > 0 && { keywords }),
             },
           }),
         },
@@ -196,7 +223,7 @@ export function createOpenAIRealtimeWire(
             type: "usage",
             usage: {
               ...(isRecord(event.usage) ? event.usage : {}),
-              model: "gpt-4o-mini-transcribe",
+              model: TRANSCRIPTION_MODEL,
             },
           },
           {
