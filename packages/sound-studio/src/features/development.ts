@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts/adaptiveDevelopment";
 import type { STUDIO_CANVAS_MAX_LENGTH } from "@t3tools/contracts/studioCanvases";
 import { equalJson } from "@t3tools/client-runtime/studio/changes";
+import { developmentTrial } from "./development-trial.ts";
 import { freshId } from "../board.ts";
 import { select } from "../fields.ts";
 import { button, complain, fill, h, toast } from "../dom.ts";
@@ -319,64 +320,11 @@ const versions: Tab = {
 const trial: Tab = {
   id: "try",
   title: "ניסוי",
-  open(desk) {
-    const el = h("div");
-    let current: AdaptiveDevelopmentPipeline | undefined;
-    let request = 0;
-    const walk = async (outcomes: readonly ("next" | "revise")[]) => {
-      if (!current) return;
-      const token = ++request;
-      try {
-        const step = await desk.server.ask("development.try", { pipeline: current, outcomes });
-        if (token !== request) return;
-        const active = step ? "step/" + step.id : "finish";
-        desk.look({
-          title: step ? `ניסוי · ${step.title}` : "המסלול הסתיים",
-          path: new Set([active]),
-          says: new Map([[active, [step ? actions[step.action] : "סיום", ""]]]),
-        });
-        const again = button("מהתחלה", "undo", () => void walk([]));
-        fill(
-          el,
-          h("p", {}, "ניסוי מקומי בלבד. הפעולות והכלים לא יופעלו."),
-          step ? h("h3", {}, step.title) : h("h3", {}, "המסלול הסתיים"),
-          step && h("p", {}, actions[step.action]),
-          step &&
-            outcomes.length < 256 && [
-              button(
-                step.next === null ? "סיום" : "המשך",
-                "next",
-                () => void walk([...outcomes, "next"]),
-              ),
-              step.revise && button("נדרש תיקון", "undo", () => void walk([...outcomes, "revise"])),
-            ],
-          outcomes.length > 0 && again,
-        );
-      } catch (error) {
-        if (token === request) complain(error);
-      }
-    };
-    const update = () => {
+  open: (desk) =>
+    developmentTrial(desk, () => {
       const { values, problems } = desk.reading;
-      const next = values[TEMPLATE] && !problems.length ? draft(values, desk.doc) : undefined;
-      if (next && current && equalJson(next, current)) return;
-      current = next;
-      request++;
-      fill(
-        el,
-        next
-          ? [
-              button("התחלת ניסוי מקומי", "play", () => void walk([])),
-              button("שיחה חדשה עם השיטה", "chat", () => desk.panel.show(launch.id), {
-                class: "b",
-              }),
-            ]
-          : h("p", {}, problems[0]?.text ?? "ממתינים לטעינת השיטה"),
-      );
-    };
-    update();
-    return { el, update };
-  },
+      return values[TEMPLATE] && !problems.length ? draft(values, desk.doc) : undefined;
+    }),
 };
 
 export const development: Pipe = {
@@ -521,5 +469,10 @@ export const development: Pipe = {
   },
   topics: ["projects"],
   tabs: [trial, versions, launch],
-  main: { draft: true, label: "ניסוי מקומי", icon: "play", run: (desk) => desk.openTab(trial.id) },
+  main: {
+    playWhileEditing: true,
+    label: "ניסוי עם פרומפט",
+    icon: "play",
+    run: (desk) => desk.openTab(trial.id),
+  },
 };

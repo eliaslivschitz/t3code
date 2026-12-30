@@ -210,6 +210,7 @@ export interface StudioHost {
         | "agentMcpServers"
         | "beadsProjectStatus"
         | "beadsStatus"
+        | "decideDecisionEngine"
         | "removeKeybinding"
         | "upsertKeybinding"
       >
