@@ -5709,7 +5709,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     });
   });
-  const chrome = useScrollChrome({ revealAtEnd: true });
+  // Moving the Android header under a held finger generates a reverse scroll.
+  const chrome = useScrollChrome({
+    revealAtEnd: true,
+    deferUntilDragEnd: Platform.OS === "android",
+  });
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     chrome.onScroll(event);
     const { nativeEvent } = event;

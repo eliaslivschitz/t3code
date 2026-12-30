@@ -66,9 +66,11 @@ function scrollPosition(event: NativeScrollEvent) {
   return { offset: Math.max(0, Math.min(end, event.contentOffset.y + top)), end };
 }
 
-export function useScrollChrome(handlers: ScrollHandlers & { revealAtEnd?: boolean } = {}) {
+export function useScrollChrome(
+  handlers: ScrollHandlers & { revealAtEnd?: boolean; deferUntilDragEnd?: boolean } = {},
+) {
   const setHidden = useSetChromeHidden();
-  const deferUntilDragEnd = use(DeferChromeUntilDragEndContext);
+  const deferUntilDragEnd = use(DeferChromeUntilDragEndContext) || handlers.deferUntilDragEnd;
   const sheet = use(RoutedFormSheetContext);
   const bottomSheet = use(BottomSheetContext);
   const [tracker] = useState(createScrollChromeTracker);
@@ -81,21 +83,22 @@ export function useScrollChrome(handlers: ScrollHandlers & { revealAtEnd?: boole
     const active = drag.current;
     if (!active && !revealAfterDrag.current) return;
     const next = scrollPosition(event);
-    // A fling can reach the last message after the finger has lifted.
-    if (handlers.revealAtEnd && next.end - next.offset <= 1) {
+    const atEnd = handlers.revealAtEnd && next.end - next.offset <= 1;
+    if (atEnd) {
       revealAfterDrag.current = false;
       tracker.reset();
-      if (active) active.position = next;
-      setHidden(false);
+    }
+    // A fling can reach the last message after the finger has lifted.
+    if (!active) {
+      if (atEnd) setHidden(false);
       return;
     }
-    if (!active) return;
     const last = active.position;
     active.position = next;
     // Count travel inside both viewports' scroll ranges. A moving end can clamp
     // the offset during a real reversal, or before the next scroll event.
     const delta = Math.min(next.offset, last.end) - Math.min(last.offset, next.end);
-    const direction = next.offset <= 1 ? false : tracker.move(delta);
+    const direction = atEnd || next.offset <= 1 ? false : tracker.move(delta);
     if (deferUntilDragEnd && !ending) {
       if (direction !== null) active.pending = direction;
       return;
