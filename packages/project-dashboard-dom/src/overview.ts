@@ -1,3 +1,4 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectDashboard } from "@t3tools/contracts/projectDashboard";
 import {
   compareProjectThreads,
@@ -151,12 +152,19 @@ export type ProjectPulseScheduledTask = {
 export type ProjectPulseStandingThread = {
   readonly id: string;
   readonly title: string;
+  readonly updatedAt: string;
   readonly mark: ProjectThreadMark;
   /** How the scheduled task that runs it repeats; null when none does. */
   readonly schedule: string | null;
   readonly nextRunAt: string | null;
   readonly paused: boolean;
 };
+
+/** A row under the pulse strip; `mark` comes with a standing thread, which the page's marks omit. */
+export type ProjectPulseThread = Pick<
+  OverviewThread,
+  "threadId" | "title" | "updatedAt" | "archivedAt"
+> & { readonly mark?: ProjectThreadMark };
 
 export type ProjectSinceVisitSummary = {
   readonly finished: number;
@@ -173,14 +181,17 @@ export function projectPulse({
   days,
   today,
   nowMs,
+  standing = [],
 }: {
   readonly threads: readonly OverviewThread[];
   readonly marks: Readonly<Record<string, ProjectThreadMark>> | undefined;
   readonly days: ProjectDashboard["days"] | undefined;
   readonly today: Date;
   readonly nowMs: number;
+  /** Threads listed apart from `threads`; only one that waits on the reader counts here. */
+  readonly standing?: readonly ProjectPulseStandingThread[] | undefined;
 }) {
-  const needsYouThreads: OverviewThread[] = [];
+  const needsYouThreads: ProjectPulseThread[] = [];
   const workingThreads: OverviewThread[] = [];
   let openCount = 0;
   let settledCount = 0;
@@ -196,7 +207,20 @@ export function projectPulse({
     if (lane === "needsYou") needsYouThreads.push(thread);
     else if (lane === "working") workingThreads.push(thread);
   }
-  const byUpdate = (a: OverviewThread, b: OverviewThread) => compareProjectThreads(a, b, marks);
+  const rowMarks = { ...marks };
+  for (const { id, title, updatedAt, mark } of standing) {
+    if (projectThreadLane({ archivedAt: null }, mark) !== "needsYou") continue;
+    rowMarks[id] = mark;
+    needsYouThreads.push({
+      threadId: ThreadId.make(id),
+      title,
+      updatedAt,
+      archivedAt: null,
+      mark,
+    });
+  }
+  const byUpdate = (a: ProjectPulseThread, b: ProjectPulseThread) =>
+    compareProjectThreads(a, b, rowMarks);
   needsYouThreads.sort(byUpdate);
   workingThreads.sort(byUpdate);
   const week = new Set(

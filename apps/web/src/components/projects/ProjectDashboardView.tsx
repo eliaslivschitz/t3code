@@ -330,6 +330,7 @@ export function ProjectDashboardView({
   ).map(({ thread, mark, task }) => ({
     id: thread.id,
     title: thread.title,
+    updatedAt: thread.updatedAt,
     mark,
     schedule: task
       ? scheduleLabel(

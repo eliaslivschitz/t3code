@@ -839,6 +839,7 @@ export function Dashboard({
     days: presented.data.days,
     today: new Date(now),
     nowMs: now,
+    standing: standingThreads,
   });
   const { openPullRequests } = header;
   const needsYouCount = pulse.needsYouThreads.length + waitingTasks;

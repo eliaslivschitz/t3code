@@ -46,6 +46,7 @@ import {
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
+import { environmentThreadShells } from "../../state/threads";
 import { useWorkspaceState } from "../../state/workspace";
 import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useDeviceType } from "../../native/native-layout-metrics";
@@ -229,8 +230,9 @@ function ProjectPageBody({
 function useDirectoryCard() {
   const icons = useAtomValue(projectDirectoryIcons);
   const shells = useQuietThreadShells();
+  const standing = useAtomValue(environmentThreadShells.standingThreadsAtom);
   const counts = projectCountLabels(useMessages());
-  const activity = projectDirectoryActivity(shells);
+  const activity = projectDirectoryActivity(shells, standing);
   return (project: EnvironmentProject) => {
     const key = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
     const signals = activity.get(key) ?? {

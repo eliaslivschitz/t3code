@@ -83,7 +83,11 @@ export function projectNeedsAttention(thread: {
 const hasListRow = (thread: EnvironmentThreadShell) =>
   !thread.deletedAt && !thread.archivedAt && isListedThreadLineage(thread.lineage);
 
-export function projectDirectoryActivity(threads: readonly EnvironmentThreadShell[]) {
+/** `standing` threads are listed apart: they add only to what waits on the reader. */
+export function projectDirectoryActivity(
+  threads: readonly EnvironmentThreadShell[],
+  standing: readonly EnvironmentThreadShell[] = [],
+) {
   const projects = new Map<
     string,
     { threadCount: number; activeCount: number; waitingCount: number; lastActiveAt: string }
@@ -101,6 +105,18 @@ export function projectDirectoryActivity(threads: readonly EnvironmentThreadShel
     if (isThreadWorking(thread)) activity.activeCount += 1;
     if (projectNeedsAttention(thread)) activity.waitingCount += 1;
     if (thread.updatedAt > activity.lastActiveAt) activity.lastActiveAt = thread.updatedAt;
+    projects.set(key, activity);
+  }
+  for (const thread of standing) {
+    if (!hasListRow(thread) || !projectNeedsAttention(thread)) continue;
+    const key = scopedProjectKey(thread);
+    const activity = projects.get(key) ?? {
+      threadCount: 0,
+      activeCount: 0,
+      waitingCount: 0,
+      lastActiveAt: thread.updatedAt,
+    };
+    activity.waitingCount += 1;
     projects.set(key, activity);
   }
   return projects;

@@ -7,6 +7,7 @@ import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/proj
 import { useGT, useLocale, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
 import { useState } from "react";
+import { useAtomValue } from "@effect/atom-react";
 
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { isElectron } from "../../env";
@@ -18,6 +19,7 @@ import {
 import { useClientSettings } from "../../hooks/useSettings";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
+import { environmentThreadShells } from "../../state/threads";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useUiStateStore } from "../../uiStateStore";
 import {
@@ -50,12 +52,13 @@ export function ProjectDirectory() {
   const density = useUiStateStore((state) => state.projectDirectoryDensity);
   const setDensity = useUiStateStore((state) => state.setProjectDirectoryDensity);
   const threads = useQuietThreadShells();
+  const standing = useAtomValue(environmentThreadShells.standingThreadsAtom);
   const environments = useEnvironmentIdentities();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const labels = projectDashboardLabels(resolve);
   const counts = projectCountLabels(resolve);
-  const activity = projectDirectoryActivity(threads);
+  const activity = projectDirectoryActivity(threads, standing);
   const scoped = resolveSidebarProjectScope({
     groups: projectGroups,
     keys: scopeKeys,

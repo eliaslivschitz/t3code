@@ -56,6 +56,7 @@ import {
   type ProjectPulseRepo,
   type ProjectPulseScheduledTask,
   type ProjectPulseStandingThread,
+  type ProjectPulseThread,
   type ProjectPulseTasksSummary,
   type ProjectSinceVisitSummary,
 } from "./overview.ts";
@@ -848,7 +849,7 @@ function LiveThreadRow({
   relative,
   now,
 }: {
-  readonly thread: OverviewThread;
+  readonly thread: ProjectPulseThread;
   readonly badge: string | null;
   readonly lane: "needsYou" | "working";
   readonly renderLink: ThreadLink;
@@ -1110,8 +1111,9 @@ export function ProjectDashboardDom({
         // oxlint-disable-next-line effecttsgo/global-date -- The week is the viewer's local days, not a UTC instant.
         today: new Date(now),
         nowMs: now,
+        standing: standingThreads,
       }),
-    [threads, marks, days, now],
+    [threads, marks, days, now, standingThreads],
   );
   const activeFilter = pulseFilter !== undefined ? pulseFilter : localFilter;
   const effectiveOpenOnly = openOnly ?? localOpenOnly;
@@ -1200,13 +1202,17 @@ export function ProjectDashboardDom({
     : [];
   const renderLive = () => {
     if (!pulse || !data) return null;
-    const threadRows = (rows: readonly OverviewThread[], lane: "needsYou" | "working") =>
+    const threadRows = (rows: readonly ProjectPulseThread[], lane: "needsYou" | "working") =>
       rows.map((thread) => (
         <LiveThreadRow
           key={thread.threadId}
           thread={thread}
           lane={lane}
-          badge={lane === "needsYou" ? threadBadge(marks?.[thread.threadId], labels) : null}
+          badge={
+            lane === "needsYou"
+              ? threadBadge(thread.mark ?? marks?.[thread.threadId], labels)
+              : null
+          }
           renderLink={renderLink}
           relative={relative}
           now={now}

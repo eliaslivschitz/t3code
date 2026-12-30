@@ -191,6 +191,33 @@ describe("project overview", () => {
     });
   });
 
+  it("counts a standing thread only while it waits on the reader", () => {
+    const standing = (id: string, state: "input" | "working", updatedAt: string) => ({
+      id,
+      title: id,
+      updatedAt,
+      mark: { state, note: null },
+      schedule: null,
+      nextRunAt: null,
+      paused: false,
+    });
+    const pulse = projectPulse({
+      threads: [thread("ask", "A", { updatedAt: "2026-03-02T00:00:00.000Z" })],
+      marks: { ask: { state: "approval", note: null } },
+      days: [],
+      // oxlint-disable-next-line effecttsgo/global-date -- A fixed local instant keeps the window deterministic.
+      today: new Date(2026, 2, 10),
+      nowMs: 0,
+      standing: [
+        standing("watch", "working", "2026-03-09T00:00:00.000Z"),
+        standing("release", "input", "2026-03-03T00:00:00.000Z"),
+      ],
+    });
+    expect(pulse.needsYouThreads.map((row) => row.threadId)).toEqual(["release", "ask"]);
+    expect(pulse.workingThreads).toEqual([]);
+    expect(pulse.openCount).toBe(1);
+  });
+
   it("has no history without recorded days", () => {
     const pulse = projectPulse({
       threads: [],

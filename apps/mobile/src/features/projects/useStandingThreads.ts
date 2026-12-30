@@ -23,6 +23,7 @@ export function useStandingThreads(
     ({ thread, mark, task }) => ({
       id: thread.id,
       title: thread.title,
+      updatedAt: thread.updatedAt,
       mark,
       schedule: task ? describeSchedule(task, timeZone, resolve, locale) : null,
       nextRunAt: task?.enabled ? task.nextRunAt : null,
