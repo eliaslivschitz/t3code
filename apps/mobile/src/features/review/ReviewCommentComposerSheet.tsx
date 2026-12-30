@@ -215,13 +215,12 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         toolbar={
           target ? (
             <>
-              <ComposerAttachmentButton disabled={pickingImages} onPickMedia={handlePickImages}>
-                <ControlPill
-                  disabled={pickingImages}
-                  accessibilityLabel={gt`Add image`}
-                  icon="plus"
-                />
-              </ComposerAttachmentButton>
+              <ComposerAttachmentButton
+                pill
+                existingCount={attachments.length}
+                disabled={pickingImages}
+                onPickMedia={handlePickImages}
+              />
               <View className="flex-1" />
               <ControlPill
                 accessibilityLabel={gt({

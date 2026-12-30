@@ -2210,6 +2210,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           >
             <View className="flex-row items-end">
               <ComposerAttachmentButton
+                key={composerDraftKey}
+                existingCount={draftAttachments.length + queuedEditAttachments.length}
                 liveComposer
                 size={usesLargeControls ? "large" : "regular"}
                 disabled={isEditorLocked}

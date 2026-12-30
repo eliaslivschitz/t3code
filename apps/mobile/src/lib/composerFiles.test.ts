@@ -313,6 +313,25 @@ describe("composer file attachments", () => {
       expect(mocks.delete).toHaveBeenCalledWith(video.uri);
     });
 
+    it("copies only confirmed gallery items within the byte limit and never deletes their originals", async () => {
+      const screenshot = { ...image, uri: "content://media/external/images/media/42" };
+      const source = { assets: [screenshot] };
+      mocks.copyContentWithinLimit.mockResolvedValue(true);
+      imageFiles.set(`${STORED}-photo.png`, ONE_PIXEL_PNG);
+      await pickComposerMedia({ existingCount: 0, source, acceptSelection: () => false });
+      expect(mocks.copyContentWithinLimit).not.toHaveBeenCalled();
+      const result = await pickComposerMedia({ existingCount: 0, source });
+      expect(result.attachments).toMatchObject([{ type: "image", fileUri: `${STORED}-photo.png` }]);
+      expect(mocks.copyContentWithinLimit).toHaveBeenCalledWith(
+        screenshot.uri,
+        `${STORED}-photo.png`,
+        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+      );
+      expect(mocks.pickMedia).not.toHaveBeenCalled();
+      expect(mocks.readBase64).not.toHaveBeenCalled();
+      expect(mocks.delete).not.toHaveBeenCalled();
+    });
+
     it("retains mixed photos and videos, keeping video bytes in durable file storage", async () => {
       mocks.pickMedia.mockResolvedValue({ canceled: false, assets: [image, video] });
       mocks.size.mockImplementation((uri: string) =>

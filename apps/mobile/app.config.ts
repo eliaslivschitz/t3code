@@ -405,6 +405,15 @@ const config: ExpoConfig = {
     },
     // JS back dispatch needs RN's Android 16 shim and withAndroidPredictiveBackCompat on Android 13-15.
     predictiveBackGestureEnabled: true,
+    ...(isPlusVariant || isLiteVariant || APP_VARIANT === "development"
+      ? {
+          permissions: [
+            "android.permission.READ_MEDIA_IMAGES",
+            "android.permission.READ_MEDIA_VIDEO",
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+          ],
+        }
+      : {}),
     // expo-sensors declares this for its pedometer, which the app does not use; plus declares it for Android integrations.
     blockedPermissions: isPlusVariant
       ? ["android.permission.SYSTEM_ALERT_WINDOW"]

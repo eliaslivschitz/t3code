@@ -170,6 +170,8 @@ export function QuestionAttachments(props: {
     <View className="gap-2">
       {canAttach ? (
         <ComposerAttachmentButton
+          key={key}
+          existingCount={attachments.length}
           disabled={props.disabled}
           supportsFiles={capabilities.fileAttachments !== undefined}
           onPickMedia={pick}

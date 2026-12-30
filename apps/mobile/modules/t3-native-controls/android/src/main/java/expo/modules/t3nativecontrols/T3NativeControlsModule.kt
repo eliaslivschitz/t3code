@@ -86,6 +86,18 @@ class T3NativeControlsModule : Module() {
       }
     }
 
+    AsyncFunction("listComposerMedia").Coroutine {
+        filter: String, includeVideos: Boolean, beforeId: String? ->
+      val context = appContext.reactContext ?: error("The app is not active.")
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        withContext(Dispatchers.IO) {
+          listComposerMedia(context, filter, includeVideos, beforeId)
+        }
+      } else {
+        error("Browsing the gallery needs Android 10 or later.")
+      }
+    }
+
     // False when the content is longer than maxBytes; no copy is left then or after a failure.
     AsyncFunction("copyContentWithinLimit").Coroutine { uri: String, to: String, maxBytes: Long ->
       val context = appContext.reactContext ?: error("The app is not active.")

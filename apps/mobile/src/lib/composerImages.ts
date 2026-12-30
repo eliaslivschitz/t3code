@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
 import * as Schema from "effect/Schema";
-import type { ImagePickerResult } from "expo-image-picker";
+import type { ImagePickerAsset, ImagePickerResult } from "expo-image-picker";
 import type { DocumentPickerResult } from "expo-document-picker";
 import { getMessages, msg } from "gt-react-native";
 import { estimateBase64ByteSize } from "./base64";
@@ -354,6 +354,35 @@ export async function removeDocumentPickerCacheFiles(uris: ReadonlyArray<string>
   }
 }
 
+async function fitStoredImage(original: string, name: string, mimeType: string, resize?: boolean) {
+  let fileUri = original;
+  try {
+    const fitted = await fitComposerImageFile({ uri: original, mimeType, resize }).catch(
+      async () => {
+        throw new Error((await getMessages())(msg`'${{ name }}' is empty or could not be read.`));
+      },
+    );
+    if (fitted !== null) {
+      try {
+        if (fitted.sizeBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+          fileUri = await persistComposerAttachmentFile(
+            fitted.uri,
+            name,
+            PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+          );
+          await removePersistedComposerAttachmentFile(original);
+        }
+      } finally {
+        await removeTemporaryCapture(fitted.uri);
+      }
+    }
+  } catch (cause) {
+    await removePersistedComposerAttachmentFile(original);
+    throw cause;
+  }
+  return ownedComposerImageAttachment({ fileUri, name, mimeType });
+}
+
 export async function pickComposerFiles(input: {
   readonly existingCount: number;
   readonly maxBytes?: number;
@@ -428,32 +457,9 @@ export async function pickComposerFiles(input: {
           attachments.push(attachment);
           continue;
         }
-        let fileUri = attachment.fileUri;
-        try {
-          const candidate = await fitComposerImageFile({
-            uri: fileUri,
-            mimeType,
-            resize: input.resizeImages,
-          }).catch(() => {
-            throw new Error(m(msg`'${{ name }}' is empty or could not be read.`));
-          });
-          const fitted =
-            candidate !== null && candidate.sizeBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-              ? candidate
-              : null;
-          if (fitted !== null) {
-            fileUri = await persistComposerAttachmentFile(
-              fitted.uri,
-              name,
-              PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-            );
-            await removePersistedComposerAttachmentFile(attachment.fileUri);
-          }
-        } catch (cause) {
-          await removePersistedComposerAttachmentFile(attachment.fileUri);
-          throw cause;
-        }
-        attachments.push(await ownedComposerImageAttachment({ fileUri, name, mimeType }));
+        attachments.push(
+          await fitStoredImage(attachment.fileUri, name, mimeType, input.resizeImages),
+        );
       } catch (cause) {
         error = errorDisplayMessage(cause, m) ?? m(msg`Could not read '${{ name }}'.`);
       }
@@ -481,6 +487,7 @@ async function loadImagePicker() {
 
 export type ComposerMediaSource =
   | "library"
+  | { readonly assets: readonly ImagePickerAsset[] }
   | { readonly captureMedia: (maxVideoBytes: number) => Promise<ImagePickerResult | null> };
 
 export async function removeTemporaryCapture(uri: string) {
@@ -530,6 +537,16 @@ export async function pickComposerMedia(input: {
   }
 
   const source = input.source ?? "library";
+  // MediaStore owns these originals. Only the camera hands us disposable captures.
+  if (source !== "library" && "assets" in source) {
+    if (input.acceptSelection?.() === false) return { attachments: [], error: null };
+    return prepareComposerMedia(
+      source.assets,
+      remainingSlots,
+      input.maxVideoBytes,
+      input.resizeImages,
+    );
+  }
   // Android pickers report background state; guard against deferred restarts mid-pick.
   const endHandoff = beginForegroundHandoff();
   let result: ImagePickerResult | null;
@@ -577,7 +594,7 @@ export async function pickComposerMedia(input: {
 }
 
 async function prepareComposerMedia(
-  assets: NonNullable<ImagePickerResult["assets"]>,
+  assets: readonly ImagePickerAsset[],
   remainingSlots: number,
   maxVideoBytes: number | undefined,
   resizeImages: boolean | undefined,
@@ -624,6 +641,26 @@ async function prepareComposerMedia(
     }
 
     const name = asset.fileName?.trim() || "image";
+    // A content URI cannot be header-read directly. Bound the copy and inspect the draft file.
+    if (
+      asset.uri.startsWith("content:") &&
+      mimeType &&
+      isProviderSendTurnSupportedImageMimeType(mimeType) &&
+      asset.fileSize &&
+      asset.fileSize <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+    ) {
+      try {
+        const stored = await persistComposerAttachmentFile(
+          asset.uri,
+          name,
+          PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+        );
+        attachments.push(await fitStoredImage(stored, name, mimeType, resizeImages));
+      } catch (cause) {
+        error = errorDisplayMessage(cause, m) ?? m(msg`Failed to read '${{ name }}'.`);
+      }
+      continue;
+    }
     // Android content streams can exceed their reported size; measure the file before loading bytes into JS.
     let sourceBytes: number | null = null;
     try {
