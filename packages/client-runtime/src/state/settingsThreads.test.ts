@@ -32,12 +32,21 @@ const threads = [
 ];
 
 it("opens a skill's newest thread on the skill's own machine, by its exact name", () => {
-  const open = (environmentId: string, skill: string) =>
-    settingsThreadForSkill(threads, EnvironmentId.make(environmentId), skill)?.id;
+  const open = (environmentId: string, skill: string, openedFrom?: string) =>
+    settingsThreadForSkill(
+      threads,
+      EnvironmentId.make(environmentId),
+      skill,
+      openedFrom === undefined ? undefined : ThreadId.make(openedFrom),
+    )?.id;
   expect(open("pc", "adaptive-development")).toBe("new");
   expect(open("vps", "adaptive-development")).toBe("remote");
   expect(open("vps", "adaptive")).toBeUndefined();
   expect(open("pc", "Adaptive")).toBeUndefined();
+  // The thread it was opened from wins, but only for the skill it names on its own machine.
+  expect(open("pc", "adaptive-development", "old")).toBe("old");
+  expect(open("pc", "adaptive", "old")).toBe("other");
+  expect(open("pc", "adaptive-development", "remote")).toBe("new");
 });
 
 it("searches the title, feature name, settings page, linked skill and machine together", () => {

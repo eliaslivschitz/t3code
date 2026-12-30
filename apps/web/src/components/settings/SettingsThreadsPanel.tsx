@@ -24,11 +24,17 @@ import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { ChevronRightIcon, EllipsisIcon, MessageSquareCodeIcon, SettingsIcon } from "lucide-react";
 import { useState } from "react";
 
+import {
+  threadUndoLabel,
+  threadUndoNoticeSummary,
+  undoLatestThreadAction,
+  useThreadUndoNotice,
+} from "../../hooks/showThreadUndoNotice";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { cn } from "../../lib/utils";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadShells } from "../../state/threads";
 import { textDirection } from "../../textDirection";
@@ -37,7 +43,7 @@ import { PageEmptyState } from "../PageEmptyState";
 import { RelativeTime } from "../RelativeTime";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import {
   Dialog,
   DialogClose,
@@ -173,6 +179,7 @@ export function SettingsThreadsPanel() {
             title={gt`No settings threads yet.`}
             description={gt`Move a thread here from its actions menu.`}
           />
+          <ReturnedThreadUndo className="mt-4 self-center" />
         </SettingsSection>
       </SettingsPageContainer>
     );
@@ -209,6 +216,8 @@ export function SettingsThreadsPanel() {
           </ul>
         )}
       </SettingsSection>
+      {/* Stays in view however far down the list the returned thread was. */}
+      <ReturnedThreadUndo className="sticky bottom-4 z-10 self-center rounded-md border border-border bg-popover px-3 py-1.5 shadow-md" />
       <Dialog
         open={editing !== null}
         onOpenChange={(open) => {
@@ -218,7 +227,7 @@ export function SettingsThreadsPanel() {
         <DialogPopup>
           {editing === null ? null : (
             <EditFeatureForm
-              key={editing.id}
+              key={`${editing.environmentId}:${editing.id}`}
               thread={editing}
               onSave={(next) => {
                 setEditing(null);
@@ -229,6 +238,22 @@ export function SettingsThreadsPanel() {
         </DialogPopup>
       </Dialog>
     </SettingsPageContainer>
+  );
+}
+
+/** Settings covers the sidebar, where a returned thread's undo otherwise shows. */
+function ReturnedThreadUndo({ className }: { readonly className?: string }) {
+  const m = useMessages();
+  const notice = useThreadUndoNotice((state) => state.notice);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  if (notice?.action !== "ReturnedToList") return null;
+  return (
+    <p className={cn("text-xs leading-5 text-muted-foreground", className)}>
+      {threadUndoNoticeSummary(notice, m)}{" "}
+      <InlineButton onClick={undoLatestThreadAction}>
+        {threadUndoLabel(keybindings, m)}
+      </InlineButton>
+    </p>
   );
 }
 
@@ -283,14 +308,14 @@ function SettingsThreadRow({
       ? () =>
           void navigate({
             to: "/settings/skills",
-            search: { machine: thread.environmentId, skill: skillName },
+            search: { machine: thread.environmentId, skill: skillName, thread: thread.id },
           })
       : openThread;
   return (
-    <li className="flex items-center gap-1 rounded-md pr-1 hover:bg-muted/25">
+    <li className="flex items-center gap-1 rounded-md pe-1 hover:bg-muted/25">
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         onClick={open}
       >
         <span
@@ -325,7 +350,10 @@ function SettingsThreadRow({
             </T>
           </span>
         </span>
-        <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <ChevronRightIcon
+          className="size-4 shrink-0 text-muted-foreground rtl:rotate-180"
+          aria-hidden
+        />
       </button>
       <Button
         type="button"
@@ -390,7 +418,10 @@ function EditFeatureForm({
     thread.settingsThread?.skillName ?? NONE_OPTION_ID,
   );
   const list = useEnvironmentQuery(
-    serverEnvironment.skillList({ environmentId: thread.environmentId, input: {} }),
+    serverEnvironment.skillList({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id },
+    }),
     m,
   );
   const names = [

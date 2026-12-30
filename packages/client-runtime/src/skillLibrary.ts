@@ -1,5 +1,6 @@
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderSkill } from "@t3tools/contracts/server";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 
 /** What a provider list or `skills.list` entry offers: enough to collect its skills. */
 export type SkillSource = Pick<ServerProvider, "instanceId"> & {
@@ -29,6 +30,8 @@ export interface SkillGroup {
 }
 
 const OTHER_KEY = "";
+/** The entry `skills.list` adds for T3's own library, beside the providers'. */
+const T3_LIBRARY = "t3-library" as ProviderInstanceId;
 /** A family needs this many skills sharing a prefix before it earns a group of its own. */
 const MIN_FAMILY_SIZE = 3;
 
@@ -43,14 +46,7 @@ export function classifySkillOrigin(
 ): SkillOriginKind {
   const parts = segments(skill.path);
   const normalized = skill.path.replaceAll("\\", "/").toLowerCase();
-  if (
-    providers.includes("t3-library" as ProviderInstanceId) ||
-    normalized.includes("/.t3/skills/") ||
-    normalized.includes("/.t3/skills-disabled/") ||
-    normalized.includes("/.t3/skills-trash/")
-  ) {
-    return "central";
-  }
+  if (providers.includes(T3_LIBRARY)) return "central";
   const scope = skill.scope?.trim().toLowerCase();
   if (
     scope === "project" ||
@@ -60,6 +56,14 @@ export function classifySkillOrigin(
     scope === "local"
   ) {
     return "project";
+  }
+  // After the scope: a repository can keep its own `.t3/skills`.
+  if (
+    normalized.includes("/.t3/skills/") ||
+    normalized.includes("/.t3/skills-disabled/") ||
+    normalized.includes("/.t3/skills-trash/")
+  ) {
+    return "central";
   }
   if (
     scope === "system" ||
@@ -88,35 +92,61 @@ export function isSkillDeletable(skill: Pick<ServerProviderSkill, "name" | "path
   );
 }
 
-/** Every skill the providers load from this machine, by name, with the providers that share it. */
+/** The skill a settings thread names: its own project's copy before the machine's. */
+export function linkedSkillRow(rows: ReadonlyArray<SkillRow>, name: string): SkillRow | undefined {
+  const named = rows.filter((row) => row.name === name);
+  return named.find((row) => row.origin === "project") ?? named[0];
+}
+
+/**
+ * Every skill the providers load from this machine, by name, with the providers that share it.
+ * A project's copy stays apart from a machine skill of the same name.
+ */
 export function collectSkillRows(providers: ReadonlyArray<SkillSource>): SkillRow[] {
+  // Agents can disagree on one file's scope, and it is still one skill: T3's library knows its own
+  // files, then any agent that calls the file a project's is right.
+  const originByPath = new Map<string, "central" | "project">();
+  for (const { instanceId, skills } of providers) {
+    for (const skill of skills) {
+      const path = normalizeProjectPathForComparison(skill.path);
+      if (instanceId === T3_LIBRARY) originByPath.set(path, "central");
+      else if (!originByPath.has(path) && classifySkillOrigin(skill, [instanceId]) === "project") {
+        originByPath.set(path, "project");
+      }
+    }
+  }
   const rows = new Map<string, SkillRow>();
   for (const provider of providers) {
     for (const skill of provider.skills) {
+      const own =
+        originByPath.get(normalizeProjectPathForComparison(skill.path)) ??
+        classifySkillOrigin(skill, [provider.instanceId]);
       const key = JSON.stringify([
         skill.name.toLowerCase(),
-        skill.scope === "trash" || skill.scope === "disabled" ? skill.scope : "",
+        skill.scope === "trash" || skill.scope === "disabled"
+          ? skill.scope
+          : own === "project"
+            ? own
+            : "",
       ]);
       const existing = rows.get(key);
       if (existing === undefined) {
-        const nextProviders = [provider.instanceId];
-        const origin = classifySkillOrigin(skill, nextProviders);
         rows.set(key, {
           name: skill.name,
           description: skill.description,
           path: skill.path,
           scope: skill.scope,
-          providers: nextProviders,
+          providers: [provider.instanceId],
           // A project's skill belongs to its repository, so it is never moved to T3's trash.
-          deletable: origin !== "project" && isSkillDeletable(skill),
-          origin,
+          deletable: own !== "project" && isSkillDeletable(skill),
+          origin: own,
         });
       } else if (!existing.providers.includes(provider.instanceId)) {
         const nextProviders = [...existing.providers, provider.instanceId];
         rows.set(key, {
           ...existing,
           providers: nextProviders,
-          origin: classifySkillOrigin(skill, nextProviders),
+          origin: own === "project" ? own : classifySkillOrigin(skill, nextProviders),
         });
       }
     }

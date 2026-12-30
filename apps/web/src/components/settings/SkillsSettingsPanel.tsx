@@ -7,7 +7,7 @@ import {
   type SkillRow,
 } from "@t3tools/client-runtime/skill-library";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { settingsThreadForSkill } from "@t3tools/client-runtime/state/settings-threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -56,7 +56,7 @@ import { filterSkillGroups, skillFolder, stripFrontmatter } from "./skillsSettin
 export function SkillsSettingsPanel() {
   const gt = useGT();
   const { environment } = useSettingsScope();
-  const { skill: initialSkill } = useSearch({ from: "/_chat/settings/skills" });
+  const { skill: initialSkill, thread: openedFrom } = useSearch({ from: "/_chat/settings/skills" });
   if (environment === null) {
     return (
       <SettingsPageContainer>
@@ -68,9 +68,10 @@ export function SkillsSettingsPanel() {
   }
   return (
     <SkillsSections
-      key={`${environment.environmentId}:${initialSkill ?? ""}`}
+      key={`${environment.environmentId}:${initialSkill ?? ""}:${openedFrom ?? ""}`}
       environmentId={environment.environmentId}
       initialQuery={initialSkill ?? ""}
+      openedFrom={openedFrom}
     />
   );
 }
@@ -78,9 +79,11 @@ export function SkillsSettingsPanel() {
 function SkillsSections({
   environmentId,
   initialQuery,
+  openedFrom,
 }: {
   readonly environmentId: EnvironmentId;
   readonly initialQuery: string;
+  readonly openedFrom: ThreadId | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -88,7 +91,12 @@ function SkillsSections({
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const settingsThreads = useAtomValue(environmentThreadShells.settingsThreadsAtom);
   // Opened from a settings thread: its skill may live in that thread's project, not on the machine.
-  const linkedThread = settingsThreadForSkill(settingsThreads, environmentId, initialQuery);
+  const linkedThread = settingsThreadForSkill(
+    settingsThreads,
+    environmentId,
+    initialQuery,
+    openedFrom,
+  );
   const list = useEnvironmentQuery(
     serverEnvironment.skillList({
       environmentId,
@@ -114,7 +122,7 @@ function SkillsSections({
   const [deleting, setDeleting] = useState<{ row: SkillRow; busy: boolean } | null>(null);
 
   const settingsThreadOf = (skill: SkillRow) =>
-    settingsThreadForSkill(settingsThreads, environmentId, skill.name);
+    settingsThreadForSkill(settingsThreads, environmentId, skill.name, openedFrom);
   const enabled = settings?.skillsEnabled ?? false;
   const syncRole = settings?.skillLibrarySyncRole ?? "secondary";
   const searching = query.trim() !== "";

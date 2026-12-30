@@ -26,6 +26,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderSkill, SkillList } from "@t3tools/contracts/server";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import {
   isNewerSkillEntry,
   isValidPersonalSkillName,
@@ -99,7 +100,16 @@ export function withFolderSkills(
   const scan = provider?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
   if (provider === undefined || scan === undefined) return list;
   const listed = new Set(list.providers.flatMap(({ skills }) => skills.map(({ path }) => path)));
-  const skills = scan.skills.filter(({ path }) => !listed.has(path));
+  const folders = [cwd, scan.fallbackCwd ?? cwd];
+  const skills = scan.skills
+    .filter(({ path }) => !listed.has(path))
+    // Not every agent says a skill is the repository's own, and clients offer to delete the others.
+    .map((skill) =>
+      skill.scope === undefined &&
+      folders.some((folder) => isSameOrInsideProjectPath(folder, skill.path))
+        ? { ...skill, scope: "project" }
+        : skill,
+    );
   return skills.length === 0
     ? list
     : { ...list, providers: [...list.providers, { instanceId: provider.instanceId, skills }] };

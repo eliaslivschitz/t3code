@@ -8,7 +8,7 @@ import { describeSchedule } from "../settings/scheduledTaskPresentation";
 
 /**
  * The project page's standing threads, with how and when each one's scheduled task runs.
- * `standing` is every machine's marked shells, which the board keeps out of its topics.
+ * `marked` is every machine's shells listed apart, which the board keeps out of its topics.
  */
 export function useStandingThreads(
   environmentId: string,
@@ -17,6 +17,7 @@ export function useStandingThreads(
   timeZone: string | undefined,
 ) {
   const standing = useAtomValue(environmentThreadShells.standingThreadsAtom);
+  const marked = useAtomValue(environmentThreadShells.markedThreadsAtom);
   const resolve = useMessages();
   const locale = useLocale();
   const standingThreads = projectStandingThreads(standing, tasks, environmentId, projectId).map(
@@ -30,5 +31,5 @@ export function useStandingThreads(
       paused: task ? !task.enabled : false,
     }),
   );
-  return { standing, standingThreads };
+  return { marked, standingThreads };
 }

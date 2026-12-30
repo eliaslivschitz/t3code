@@ -63,6 +63,7 @@ vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
 vi.mock("../state/entities", () => ({
   readThreadMcpConfig: () => null,
   readThreadSettingsPlacement: () => "list",
+  readEnvironmentSupportsStandingThreads: () => true,
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
   readEnvironmentSupportsOpensOnPage: () => true,

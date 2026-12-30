@@ -1502,6 +1502,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   return {
     allThreadsAtom,
     allThreadShellsAtom,
+    markedThreadsAtom,
     settingsThreadsAtom,
     standingThreadsAtom,
     environmentThreadsAtom,

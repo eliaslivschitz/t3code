@@ -244,6 +244,7 @@ export function ProjectDashboardView({
     label: "change a bead as the owner",
   });
   const standing = useAtomValue(environmentThreadShells.standingThreadsAtom);
+  const marked = useAtomValue(environmentThreadShells.markedThreadsAtom);
   const timestampFormat = useClientSettings((client) => client.timestampFormat);
   const openAutomationHome = useOpenAutomationHome(
     environmentId,
@@ -277,7 +278,7 @@ export function ProjectDashboardView({
     environmentId,
     project.id,
     result.data,
-    standing,
+    marked,
   );
   const labels = projectDashboardLabels(resolve);
   const projectGroup = projectGroups.find((group) =>

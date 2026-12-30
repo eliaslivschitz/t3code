@@ -16,8 +16,8 @@ import { ListSection } from "../../components/ui/ListSection";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetPane } from "../../components/ui/SheetPane";
 import {
-  readEnvironmentSupportsStandingThreads,
-  readThreadSettingsPlacement,
+  useEnvironmentSupportsStandingThreads,
+  useThreadSettingsPlacement,
   useThreadShell,
 } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
@@ -117,7 +117,8 @@ export function ThreadActionsPane(props: {
   const editor = useOpenInDevinRow(props.environmentId, props.cwd);
   const thread = useThreadShell(scopeThreadRef(props.environmentId, props.threadId));
   const { setThreadSettings } = useThreadListActions();
-  const settingsPlacement = thread === null ? null : readThreadSettingsPlacement(thread);
+  const settingsPlacement = useThreadSettingsPlacement(thread);
+  const supportsStandingThreads = useEnvironmentSupportsStandingThreads(props.environmentId);
 
   const sections = [
     {
@@ -154,9 +155,7 @@ export function ThreadActionsPane(props: {
                 void setThreadSettings(thread, settingsPlacement === "list" ? {} : null),
             }
           : null,
-        thread !== null &&
-        settingsPlacement === "list" &&
-        readEnvironmentSupportsStandingThreads(thread.environmentId)
+        thread !== null && settingsPlacement === "list" && supportsStandingThreads
           ? {
               id: "thread-project-page",
               title: gt`Move to project page`,

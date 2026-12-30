@@ -5,9 +5,9 @@ import {
 } from "@t3tools/client-runtime/skill-library";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AuthFilesystemWriteScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { settingsThreadForSkill } from "@t3tools/client-runtime/state/settings-threads";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -38,8 +38,22 @@ import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
-import { buildSkillListItems, type SkillListItem } from "./settings-skills.logic";
+import {
+  buildSkillListItems,
+  readLinkedSkill,
+  type LinkedSkill,
+  type SkillListItem,
+} from "./settings-skills.logic";
 import { useConfirmSkillDelete } from "./useConfirmSkillDelete";
+
+/** A linked settings thread's machine also lists the skills kept in that thread's project. */
+const skillListTarget = (environmentId: EnvironmentId, linked: LinkedSkill | undefined) => ({
+  environmentId,
+  input:
+    linked?.threadId !== undefined && linked.environmentId === environmentId
+      ? { threadId: linked.threadId }
+      : {},
+});
 
 function EnvironmentSkillsHeader(props: {
   readonly target: SettingsTarget;
@@ -233,7 +247,16 @@ function SkillRowView(props: {
   );
 }
 
-export function SettingsSkillsRouteScreen() {
+/** `route.params` come with a settings thread whose skill the caller could not open directly. */
+export function SettingsSkillsRouteScreen({
+  route,
+}: StaticScreenProps<
+  | { readonly skill: string; readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
+  | undefined
+>) {
+  const params = route.params;
+  // Part of the list atom's identity below, so it must not change between renders.
+  const linked = useMemo(() => readLinkedSkill(params), [params]);
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -254,20 +277,20 @@ export function SettingsSkillsRouteScreen() {
           for (const { environmentId } of selectedTargets) {
             byEnvironment.set(
               environmentId,
-              get(serverEnvironment.skillList({ environmentId, input: {} })),
+              get(serverEnvironment.skillList(skillListTarget(environmentId, linked))),
             );
           }
           return byEnvironment;
         }),
-      [selectedTargets],
+      [selectedTargets, linked],
     ),
   );
   const retry = (environmentId: EnvironmentId) =>
-    registry.refresh(serverEnvironment.skillList({ environmentId, input: {} }));
+    registry.refresh(serverEnvironment.skillList(skillListTarget(environmentId, linked)));
   const confirmDelete = useConfirmSkillDelete();
   const settingsThreads = useAtomValue(environmentThreadShells.settingsThreadsAtom);
   const openThread = useOpenThread();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(linked?.skill ?? "");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const search = {
     value: query,
@@ -369,6 +392,7 @@ export function SettingsSkillsRouteScreen() {
           settingsThreads,
           item.environmentId,
           item.row.name,
+          linked?.threadId,
         );
         return (
           <SkillRowView
@@ -390,6 +414,7 @@ export function SettingsSkillsRouteScreen() {
                 )?.label,
                 path: item.row.path,
                 name: item.row.name,
+                ...(settingsThread === null ? {} : { threadId: settingsThread.id }),
               })
             }
             onDelete={() => confirmDelete({ environmentId: item.environmentId, skill: item.row })}

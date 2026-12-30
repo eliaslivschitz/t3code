@@ -4698,17 +4698,23 @@ const layerWsRpc = (
           [WS_METHODS.skillsList]: Effect.fnUntraced(function* ({ threadId }) {
             const list = yield* skillLibrary.list;
             if (threadId === undefined) return list;
-            // A thread or project that is gone leaves the machine's own list.
+            // A thread or folder that is gone leaves the machine's own list.
             const thread = yield* threadManagement.getThreadRecords(threadId, []).pipe(
               Effect.map((records) => records.thread),
               Effect.orElseSucceed(() => undefined),
             );
-            if (thread === undefined) return list;
-            const project = yield* projectService
-              .getById(thread.projectId)
-              .pipe(Effect.orElseSucceed(() => Option.none()));
-            if (Option.isNone(project)) return list;
-            const cwd = project.value.workspaceRoot;
+            if (thread === undefined || thread.deletedAt !== null) return list;
+            const cwd =
+              thread.worktreePath ??
+              Option.getOrUndefined(
+                Option.map(
+                  yield* projectService
+                    .getById(thread.projectId)
+                    .pipe(Effect.orElseSucceed(() => Option.none())),
+                  (project) => project.workspaceRoot,
+                ),
+              );
+            if (cwd === undefined) return list;
             const providers = yield* providerRegistry.refreshWorkspaceSnapshot({
               instanceId: thread.providerInstanceId,
               cwd,

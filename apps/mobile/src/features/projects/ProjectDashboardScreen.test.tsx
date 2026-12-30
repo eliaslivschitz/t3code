@@ -22,7 +22,12 @@ vi.mock("../../state/projects", async () => {
 });
 vi.mock("../../state/threads", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { environmentThreadShells: { standingThreadsAtom: Atom.make([]) } };
+  return {
+    environmentThreadShells: {
+      markedThreadsAtom: Atom.make([]),
+      standingThreadsAtom: Atom.make([]),
+    },
+  };
 });
 const {
   dispatch,

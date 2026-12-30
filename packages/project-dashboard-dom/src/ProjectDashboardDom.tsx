@@ -16,6 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/project-recency";
 import {
   laneWord,
+  noteWord,
   stateWord,
   fillLabel,
   type ProjectDashboardLabels,
@@ -631,7 +632,7 @@ function StandingThreads({
       </h2>
       <ul className="pd-group-threads">
         {threads.map((thread) => {
-          const state = stateWord(thread.mark, labels);
+          const state = stateWord(thread.mark, labels) ?? noteWord(thread.mark.note, labels);
           const next = thread.nextRunAt && formatRelativeActivity(thread.nextRunAt, now, relative);
           const meta = [
             thread.paused && labels.paused,

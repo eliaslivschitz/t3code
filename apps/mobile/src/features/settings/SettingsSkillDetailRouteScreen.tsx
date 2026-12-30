@@ -4,7 +4,7 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { collectSkillRows } from "@t3tools/client-runtime/skill-library";
 import { settingsThreadForSkill } from "@t3tools/client-runtime/state/settings-threads";
 import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -41,18 +41,17 @@ export function SettingsSkillDetailRouteScreen({
   environmentLabel?: string;
   path: string;
   name: string;
+  /** The settings thread this was opened from; projects can hold different skills of one name. */
+  threadId?: ThreadId;
 }>) {
-  const { environmentId, path, name } = route.params;
+  const { environmentId, path, name, threadId } = route.params;
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const confirmDelete = useConfirmSkillDelete();
   const canDelete = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
-  const settingsThread = settingsThreadForSkill(
-    useAtomValue(environmentThreadShells.settingsThreadsAtom),
-    environmentId,
-    name,
-  );
+  const settingsThreads = useAtomValue(environmentThreadShells.settingsThreadsAtom);
+  const settingsThread = settingsThreadForSkill(settingsThreads, environmentId, name, threadId);
   const skillList = useEnvironmentQuery(
     serverEnvironment.skillList({
       environmentId,

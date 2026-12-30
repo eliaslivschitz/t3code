@@ -251,12 +251,12 @@ export function presentedProjectDashboard(
   environmentId: string,
   projectId: string,
   remote: ProjectDashboard | null,
-  standing: readonly ProjectBoardShell[] = [],
+  marked: readonly ProjectBoardShell[] = [],
 ) {
   const board = projectBoard(threads, environmentId, projectId);
   const marks = projectBoardMarks(board);
-  // Standing threads are listed apart, so an older snapshot must not keep them in a topic.
-  const listedApart = standing
+  // Standing and Settings threads are listed apart, so an older snapshot must not keep them here.
+  const listedApart = marked
     .filter((thread) => thread.environmentId === environmentId)
     .map((thread) => thread.id);
   const data = mergeProjectDashboard(

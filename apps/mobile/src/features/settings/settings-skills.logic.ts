@@ -5,7 +5,38 @@ import {
   groupSkillRows,
   type SkillRow,
 } from "@t3tools/client-runtime/skill-library";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+
+/** What Skills opens on: the skill to search for, and the settings thread that names it. */
+export interface LinkedSkill {
+  readonly skill: string;
+  readonly environmentId: EnvironmentId | undefined;
+  readonly threadId: ThreadId | undefined;
+}
+
+/**
+ * Reads the Skills screen's params. They can come from a link: the web app names them `machine`
+ * and `thread`, and a repeated one arrives as an array.
+ */
+export function readLinkedSkill(params: unknown): LinkedSkill | undefined {
+  if (typeof params !== "object" || params === null) return undefined;
+  const values = params as Readonly<Record<string, unknown>>;
+  const text = (...keys: ReadonlyArray<string>) => {
+    for (const key of keys) {
+      const value = values[key];
+      if (typeof value === "string" && value.trim().length > 0) return value.trim();
+    }
+    return undefined;
+  };
+  const skill = text("skill");
+  return skill === undefined
+    ? undefined
+    : {
+        skill,
+        environmentId: text("environmentId", "machine") as EnvironmentId | undefined,
+        threadId: text("threadId", "thread") as ThreadId | undefined,
+      };
+}
 
 export type SkillListItem =
   | { readonly kind: "environment"; readonly key: string; readonly environmentId: EnvironmentId }

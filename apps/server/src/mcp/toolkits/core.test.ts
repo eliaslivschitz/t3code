@@ -517,10 +517,10 @@ it.effect("moves a thread to Settings with its skill, and back to the list", () 
         settingsPage: "memory",
         skillName: "adaptive-development",
       },
-      { action: "mark_settings", skillName: "adaptive-development" },
-      { action: "mark_settings" },
+      { action: "mark_settings", skillName: "prompt-library" },
       { action: "unmark_settings" },
       { action: "mark_standing" },
+      { action: "mark_settings" },
     ]) {
       yield* server
         .callTool({ name: "t3_thread_organize", arguments: input })
@@ -538,11 +538,19 @@ it.effect("moves a thread to Settings with its skill, and back to the list", () 
           skillName: "adaptive-development",
         },
       },
-      { type: "thread.settings.set", settingsThread: { skillName: "adaptive-development" } },
-      { type: "thread.settings.set", settingsThread: {} },
+      {
+        type: "thread.settings.set",
+        settingsThread: {
+          featureName: "Memory",
+          settingsPage: "memory",
+          skillName: "prompt-library",
+        },
+      },
       { type: "thread.settings.set", settingsThread: null },
       { type: "thread.settings.set", settingsThread: { standing: true } },
+      { type: "thread.settings.set", settingsThread: {} },
     ]);
+    expect(dispatched.at(-1)).not.toHaveProperty("settingsThread.standing");
   }).pipe(
     Effect.provide(
       layerThreadServer({

@@ -14,7 +14,11 @@ import { encodeThreadDeepLink } from "./notificationPayload";
 
 /** Visited threads with nothing left to see. A cached list can predate the alert, so it has none. */
 const readThreadsAtom = Atom.make((get) =>
-  get(environmentThreadShells.navigationThreadShellsAtom).filter(
+  [
+    ...get(environmentThreadShells.navigationThreadShellsAtom),
+    // Listed in Settings or on their project's page, but they alert like any thread.
+    ...get(environmentThreadShells.markedThreadsAtom),
+  ].filter(
     (shell) =>
       shell.lastVisitedAt &&
       resolveThreadRequest(shell) === null &&

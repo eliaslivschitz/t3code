@@ -348,7 +348,8 @@ function useSettingsIndexSections(
   return [
     {
       rows: [
-        serverPage("SettingsThreadHub", "quote.bubble", gt`Settings threads`),
+        // Its threads are cached, and no other list shows them, so it opens offline too.
+        page("SettingsThreadHub", "quote.bubble", gt`Settings threads`),
         serverPage("SettingsSkills", "wand.and.stars", gt`Skills`),
       ],
     },

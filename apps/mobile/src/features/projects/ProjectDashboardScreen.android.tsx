@@ -502,7 +502,7 @@ export function Dashboard({
   const taskList = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
-  const { standing, standingThreads } = useStandingThreads(
+  const { marked, standingThreads } = useStandingThreads(
     environmentId,
     projectId,
     taskList.data?.tasks ?? [],
@@ -528,8 +528,8 @@ export function Dashboard({
   const title = titleOverride ?? project?.title ?? gt`Project dashboard`;
   const presented = useMemo(
     () =>
-      presentedProjectDashboard(shells, environmentId, projectId, dashboard.data ?? null, standing),
-    [shells, environmentId, projectId, dashboard.data, standing],
+      presentedProjectDashboard(shells, environmentId, projectId, dashboard.data ?? null, marked),
+    [shells, environmentId, projectId, dashboard.data, marked],
   );
   const overview = useMemo(
     () =>

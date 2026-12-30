@@ -179,17 +179,20 @@ export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadSh
 }
 
 /** Where a thread's menu can move it from, or null when it cannot move. */
-export function readThreadSettingsPlacement(thread: EnvironmentThreadShell) {
-  const supported =
-    appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId)?.environment
-      .capabilities.settingsThreads === true;
-  return supported ? settingsPlacement(thread) : null;
+export function useThreadSettingsPlacement(thread: EnvironmentThreadShell | null) {
+  const supported = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) =>
+      thread !== null &&
+      configs.get(thread.environmentId)?.environment.capabilities.settingsThreads === true,
+  );
+  return thread !== null && supported ? settingsPlacement(thread) : null;
 }
 
-export function readEnvironmentSupportsStandingThreads(environmentId: EnvironmentId): boolean {
-  return (
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .standingThreads === true
+export function useEnvironmentSupportsStandingThreads(environmentId: EnvironmentId): boolean {
+  return useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(environmentId)?.environment.capabilities.standingThreads === true,
   );
 }
 

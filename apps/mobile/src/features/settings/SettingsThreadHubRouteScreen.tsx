@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { updatedAgo } from "@t3tools/client-runtime/relative-time";
-import { collectSkillRows } from "@t3tools/client-runtime/skill-library";
+import { collectSkillRows, linkedSkillRow } from "@t3tools/client-runtime/skill-library";
 import {
   hasSettingsThreadFeatureMetadata,
   normalizeSettingsThread,
@@ -163,7 +163,7 @@ export function SettingsThreadHubRouteScreen() {
       </ScreenScrollView>
       {editing === null ? null : (
         <EditFeatureSheet
-          key={editing.id}
+          key={`${editing.environmentId}:${editing.id}`}
           thread={editing}
           onClose={() => setEditing(null)}
           onSave={(settingsThread) => void setThreadSettings(editing, settingsThread)}
@@ -211,9 +211,9 @@ function SettingsThreadRow(props: {
   const statusLabel = status?.label ? m(status.label) : null;
   const facts = [statusLabel, environmentLabel].filter((fact) => fact !== null);
   const actionsLabel = gt`Actions for ${{ title: displayTitle }}`;
-  const skill = collectSkillRows(skillList.data?.providers ?? []).find(
-    (row) => row.name === skillName,
-  );
+  const skill = skillName
+    ? linkedSkillRow(collectSkillRows(skillList.data?.providers ?? []), skillName)
+    : undefined;
   const open = () => {
     if (settingsPage) {
       pushSettingsPage(navigation, MOBILE_SETTINGS_PAGE_TARGETS[settingsPage].target);
@@ -223,9 +223,15 @@ function SettingsThreadRow(props: {
         ...(environmentLabel ? { environmentLabel } : {}),
         path: skill.path,
         name: skill.name,
+        threadId: thread.id,
       });
     } else if (skillName) {
-      pushSettingsPage(navigation, "SettingsSkills");
+      // Still loading, or gone: the skills page shows which, searched for this one.
+      pushSettingsPage(navigation, "SettingsSkills", {
+        skill: skillName,
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+      });
     } else {
       props.onOpenThread();
     }
@@ -326,7 +332,10 @@ function EditFeatureSheet(props: {
   );
   const list = useEnvironmentQuery(
     canListSkills
-      ? serverEnvironment.skillList({ environmentId: props.thread.environmentId, input: {} })
+      ? serverEnvironment.skillList({
+          environmentId: props.thread.environmentId,
+          input: { threadId: props.thread.id },
+        })
       : null,
   );
   const names = [

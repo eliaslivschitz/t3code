@@ -177,7 +177,7 @@ const UNDONE = {
     )}`,
 } satisfies Record<UndoOptions["action"], (values: { count: number }) => string | Msg>;
 
-function threadUndoNoticeSummary(
+export function threadUndoNoticeSummary(
   notice: Pick<UndoNotice, "action" | "count">,
   m: MessageResolver,
 ): string {

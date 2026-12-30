@@ -145,8 +145,13 @@ describe("SkillLibrary", () => {
 
   it("adds a scanned folder's skills once, and only for that folder", () => {
     const instanceId = ProviderInstanceId.make("codex");
-    const skill = (name: string) => ({ name, path: `/${name}/SKILL.md`, enabled: true });
-    const list = { providers: [{ instanceId, skills: [skill("machine")] }] };
+    const skill = (name: string, folder: string) => ({
+      name,
+      path: `${folder}/.agents/skills/${name}/SKILL.md`,
+      enabled: true,
+    });
+    const machine = skill("machine", "/home/me");
+    const list = { providers: [{ instanceId, skills: [machine] }] };
     const provider = {
       instanceId,
       workspaceSnapshots: [
@@ -154,14 +159,43 @@ describe("SkillLibrary", () => {
           cwd: "/repo",
           checkedAt: "2026-12-30T00:00:00.000Z",
           slashCommands: [],
-          skills: [skill("machine"), skill("repo")],
+          skills: [
+            machine,
+            skill("repo", "/repo"),
+            { ...skill("tagged", "/repo"), scope: "repo" },
+            skill("shared", "/repo-shared"),
+          ],
         },
       ],
     };
     expect(SkillLibrary.withFolderSkills(list, provider, "/repo").providers).toEqual([
       ...list.providers,
-      { instanceId, skills: [skill("repo")] },
+      {
+        instanceId,
+        skills: [
+          // Marked as the repository's, so clients never offer to delete it.
+          { ...skill("repo", "/repo"), scope: "project" },
+          { ...skill("tagged", "/repo"), scope: "repo" },
+          skill("shared", "/repo-shared"),
+        ],
+      },
     ]);
+    // Windows agents spell one folder with different casing and slashes.
+    const cased = skill("deploy", "c:/repo");
+    const windows = {
+      instanceId,
+      workspaceSnapshots: [
+        {
+          cwd: String.raw`C:\Repo`,
+          checkedAt: "2026-12-30T00:00:00.000Z",
+          slashCommands: [],
+          skills: [cased],
+        },
+      ],
+    };
+    expect(
+      SkillLibrary.withFolderSkills(list, windows, String.raw`C:\Repo`).providers.at(-1)?.skills,
+    ).toEqual([{ ...cased, scope: "project" }]);
     expect(SkillLibrary.withFolderSkills(list, provider, "/other")).toBe(list);
     expect(SkillLibrary.withFolderSkills(list, undefined, "/repo")).toBe(list);
   });

@@ -134,8 +134,8 @@ import { ThreadSwipeable, type ThreadSwipeAccessibility } from "../home/thread-s
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import {
-  readEnvironmentSupportsStandingThreads,
-  readThreadSettingsPlacement,
+  useEnvironmentSupportsStandingThreads,
+  useThreadSettingsPlacement,
 } from "../../state/entities";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import {
@@ -1947,8 +1947,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     [gt, onOpenThreadMcp, onOpenThreadSkills],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
-  const settingsPlacement = onSetThreadSettings ? readThreadSettingsPlacement(thread) : null;
-  const supportsStandingThreads = readEnvironmentSupportsStandingThreads(thread.environmentId);
+  const settingsPlacement = useThreadSettingsPlacement(onSetThreadSettings ? thread : null);
+  const supportsStandingThreads = useEnvironmentSupportsStandingThreads(thread.environmentId);
   const groupMenuItems = useMemo<MenuAction[]>(() => {
     if (props.canGroupThreads !== true) return [];
     const joinable = (props.threadGroups ?? []).filter((group) => group.id !== thread.group?.id);

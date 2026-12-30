@@ -768,7 +768,7 @@ export function Dashboard({
   const [extraRows, setExtraRows] = useState(NO_EXTRA_TOPIC_ROWS);
   const [sinceLimits, setSinceLimits] = useState<Record<string, number>>({});
   const shells = useQuietThreadShells();
-  const { standing, standingThreads } = useStandingThreads(
+  const { marked, standingThreads } = useStandingThreads(
     environmentId,
     projectId,
     taskList.data?.tasks ?? [],
@@ -802,7 +802,7 @@ export function Dashboard({
     environmentId,
     projectId,
     dashboard.data ?? null,
-    standing,
+    marked,
   );
   const topics = indexThreadTopics(presented.data.threads);
   const sections = presentTopicBrowser({
@@ -973,7 +973,7 @@ export function Dashboard({
               onPress={dashboard.refresh}
             />
           ) : null}
-          {presented.data.threads.length > 0 ? (
+          {presented.data.threads.length > 0 || standingThreads.length > 0 ? (
             <PulseStrip
               cells={[
                 {
@@ -1028,7 +1028,7 @@ export function Dashboard({
                   key={thread.id}
                   label={thread.title}
                   description={[
-                    stateWord(thread.mark, labels),
+                    stateWord(thread.mark, labels) ?? noteWord(thread.mark.note, labels),
                     thread.paused ? labels.paused : null,
                     thread.schedule ?? labels.noSchedule,
                     !thread.paused && thread.nextRunAt

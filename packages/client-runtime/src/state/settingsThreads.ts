@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   isMainThread,
@@ -66,18 +66,21 @@ export function newestSettingsThreadFirst(
 
 /**
  * The thread a skill's settings open. Skills of two machines can share a name, so only a thread on
- * the skill's own machine that names it exactly counts. Of several, the newest opens.
+ * the skill's own machine that names it exactly counts. Of several, `openedFrom` wins when it is
+ * one of them, and otherwise the newest opens.
  */
 export function settingsThreadForSkill<Thread extends SettingsThreadRow>(
   threads: ReadonlyArray<Thread>,
   environmentId: EnvironmentId,
   skillName: string,
+  openedFrom?: ThreadId,
 ): Thread | null {
   let newest: Thread | null = null;
   for (const thread of threads) {
     if (thread.environmentId !== environmentId || thread.settingsThread?.skillName !== skillName) {
       continue;
     }
+    if (thread.id === openedFrom) return thread;
     if (newest === null || newestSettingsThreadFirst(thread, newest) < 0) newest = thread;
   }
   return newest;

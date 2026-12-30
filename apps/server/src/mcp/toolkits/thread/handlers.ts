@@ -583,7 +583,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           };
           break;
         case "mark_settings":
-        case "unmark_settings":
+        case "unmark_settings": {
+          // Omitted fields keep what the thread already shows; `unmark_settings` clears them.
+          const { standing: _standing, ...current } = projection.thread.settingsThread ?? {};
           command = {
             ...common,
             type: "thread.settings.set",
@@ -591,6 +593,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               input.action === "unmark_settings"
                 ? null
                 : {
+                    ...current,
                     ...(input.featureName === undefined ? {} : { featureName: input.featureName }),
                     ...(input.settingsPage === undefined
                       ? {}
@@ -599,6 +602,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                   },
           };
           break;
+        }
         case "pin": {
           // Always send a key, as the client does: the reducer ignores it for a
           // thread that is already pinned, and a projection read before this
