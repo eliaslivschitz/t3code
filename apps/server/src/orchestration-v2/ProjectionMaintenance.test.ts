@@ -423,6 +423,16 @@ const writeThread = (thread: OrchestrationV2AppThread, now: DateTime.Utc) =>
         events: [{ ...threadCreated(thread, now), id: EventId.make(`event:purge:${thread.id}`) }],
       });
       yield* sink.write({ events: [messageUpdated(thread.id, now, `secret in ${thread.id}`)] });
+      const sql = yield* SqlClient.SqlClient;
+      const at = DateTime.formatIso(now);
+      yield* sql`
+        INSERT INTO user_questions (
+          id, thread_id, thread_title, message_id, short_question, original_text, created_at, updated_at
+        ) VALUES (
+          ${`uq:${thread.id}`}, ${thread.id}, ${thread.title}, ${`message:${thread.id}`},
+          'secret', ${`secret in ${thread.id}`}, ${at}, ${at}
+        )
+      `;
       yield* sink.write({
         events: [itemEvent(thread.id, now, itemSpecs[0], 0, `event:purge:${thread.id}:item`)],
       });

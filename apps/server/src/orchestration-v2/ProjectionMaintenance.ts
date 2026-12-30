@@ -97,6 +97,7 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "orchestration_v2_projection_runtime_requests",
   "orchestration_v2_projection_plans",
   "mcp_app_model_context",
+  "user_questions",
   // A legacy thread's transcript source; deleting it means the importer has nothing to restore.
   "projection_thread_messages",
 ] as const;
@@ -495,10 +496,22 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       );
     });
 
+    // `t3 doctor` also opens databases from before the newest tables.
+    const contentTables = sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master
+      WHERE type = 'table' AND ${sql.in("name", DELETED_THREAD_CONTENT_TABLES)}
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows.map((row) => row.name)),
+    );
+
     // A run fork shows its source's history without copying it, through any chain of forks, and a
     // pending merge-back still reads its source. Such a deleted thread keeps its content until
     // every live thread that shows it is deleted too.
-    const purgeableThreads = (deletedThreadId: ThreadId | undefined) =>
+    const purgeableThreads = (
+      deletedThreadId: ThreadId | undefined,
+      tables: ReadonlyArray<string>,
+    ) =>
       sql<{
         readonly thread_id: string;
       }>`
@@ -584,7 +597,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                       OR (effect.status = 'failed' AND effect.last_error IS NOT NULL)
                     )
                 )`,
-                ...DELETED_THREAD_CONTENT_TABLES.map(
+                ...tables.map(
                   (table) =>
                     sql`EXISTS (SELECT 1 FROM ${sql(table)} WHERE thread_id = thread.thread_id)`,
                 ),
@@ -596,7 +609,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       deletedThreadId: ThreadId | undefined,
       betweenPages: Effect.Effect<void>,
     ) {
-      const threads = yield* purgeableThreads(deletedThreadId);
+      const tables = yield* contentTables;
+      const threads = yield* purgeableThreads(deletedThreadId, tables);
       const now = DateTime.formatIso(yield* DateTime.now);
       let purged = 0;
       // Each statement commits on its own, so a huge thread never holds the writer for long.
@@ -652,7 +666,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             )
             AND ${stillDeleted}
         `;
-        for (const table of DELETED_THREAD_CONTENT_TABLES) {
+        for (const table of tables) {
           yield* drain(sql`
             DELETE FROM ${sql(table)}
             WHERE rowid IN (
@@ -731,7 +745,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     });
 
     const purgeThreadsOffline = Effect.fnUntraced(function* () {
-      const threads = yield* purgeableThreads(undefined);
+      const tables = yield* contentTables;
+      const threads = yield* purgeableThreads(undefined, tables);
       if (threads.length === 0) return 0;
       const now = DateTime.formatIso(yield* DateTime.now);
       return yield* sql.withTransaction(
@@ -768,7 +783,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                   event_type = 'run.updated' AND ${isRunning}
                 )
             `;
-            for (const table of DELETED_THREAD_CONTENT_TABLES) {
+            for (const table of tables) {
               yield* sql`DELETE FROM ${sql(table)} WHERE thread_id = ${threadId}`;
               purged += yield* readChanges();
             }
