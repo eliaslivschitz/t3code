@@ -31,6 +31,8 @@ export interface OwnerNotification {
   readonly threadId: ThreadId;
   readonly title: string;
   readonly text: string;
+  /** Set `"suppress"` to record an in-app notice without buzzing the owner's phone. */
+  readonly phone?: "send" | "suppress";
 }
 
 export interface OwnerNotificationResult {
@@ -181,7 +183,10 @@ const make = Effect.gen(function* () {
         const text = bounded(`${about}${input.text}`, OWNER_NOTIFICATION_MAX_TEXT_LENGTH, title);
         // The thread's record comes last and marks the id as told. A stop in between posts to the
         // phone again, where the same id replaces the earlier notification.
-        const phone = yield* tellPhone(`t3-owner-${hash.slice(0, 40)}`, title, text);
+        const phone =
+          input.phone === "suppress"
+            ? undefined
+            : yield* tellPhone(`t3-owner-${hash.slice(0, 40)}`, title, text);
         const inApp = yield* threads
           .dispatch({
             type: "owner_notice.record",
@@ -199,7 +204,11 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-        return { phone, inApp, threadId } satisfies OwnerNotificationResult;
+        return {
+          ...(phone === undefined ? {} : { phone }),
+          inApp,
+          threadId,
+        } satisfies OwnerNotificationResult;
       }),
     );
   });

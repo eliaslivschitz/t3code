@@ -29,6 +29,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as LifecycleHooks from "../lifecycleHooks/LifecycleHooks.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import BeadsTurnJudgeMigration from "../persistence/Migrations/138_BeadsTurnJudge.ts";
@@ -112,6 +113,10 @@ interface HarnessOptions {
   readonly workItems?: boolean;
   /** Runs on the thread besides the one under judgment. */
   readonly otherRuns?: ReadonlyArray<OrchestrationV2Run>;
+  /** Simulated LifecycleHooks decisionFor state, to verify anti-duplication. */
+  readonly lifecycleDecision?: "none" | "pending" | "made";
+  /** Whether unified lifecycle hooks are enabled in ServerSettings. */
+  readonly unifiedEnabled?: boolean;
 }
 
 const harness = (options: HarnessOptions = {}) => {
@@ -203,9 +208,17 @@ const harness = (options: HarnessOptions = {}) => {
             return options.answer?.(input) ?? Effect.succeed(verdicts({}));
           },
         }),
+        ...(options.lifecycleDecision === undefined
+          ? []
+          : [
+              Layer.succeed(LifecycleHooks.LifecycleHooks, {
+                decisionFor: () => Effect.succeed(options.lifecycleDecision!),
+              } as unknown as LifecycleHooks.LifecycleHooks["Service"]),
+            ]),
         ServerSettings.layerTest({
           beads: { enabled: true },
           decisionEngine: { engine: "jev", jevKey: "judge-key" },
+          lifecycleHooks: { unified: { enabled: options.unifiedEnabled === true } },
         }),
         Layer.effectDiscard(BeadsTurnJudgeMigration).pipe(
           Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
@@ -482,4 +495,40 @@ it.effect(
       expect(h.decides[0]?.state).toContain(sourceText);
     }).pipe(Effect.provide(h.layer));
   },
+);
+
+it.effect(
+  "yields to lifecycle decision hooks only when unified hooks are enabled, never when off with a custom decision rule",
+  () =>
+    Effect.gen(function* () {
+      // 1. Unified hooks OFF + custom decision rule active -> BeadsTurnJudge STILL judges and closes Beads.
+      const customRuleOnly = harness({
+        beads: [openBead(judged("app-j1"))],
+        workItems: true,
+        lifecycleDecision: "pending",
+        unifiedEnabled: false,
+        answer: () => Effect.succeed(verdicts({ "app-j1": noul(0.95, 0.95) })),
+      });
+      yield* Effect.gen(function* () {
+        yield* customRuleOnly.finish();
+        expect(customRuleOnly.decides).toHaveLength(1);
+        expect(customRuleOnly.closes().map((entry) => entry.request.path)).toEqual([
+          "/issues/app-j1:close",
+        ]);
+      }).pipe(Effect.provide(customRuleOnly.layer));
+
+      // 2. Unified hooks ON -> BeadsTurnJudge yields so unified decision sync handles Beads once.
+      const unifiedOn = harness({
+        beads: [openBead(judged("app-j1"))],
+        workItems: true,
+        lifecycleDecision: "pending",
+        unifiedEnabled: true,
+        answer: () => Effect.succeed(verdicts({ "app-j1": noul(0.95, 0.95) })),
+      });
+      yield* Effect.gen(function* () {
+        yield* unifiedOn.finish();
+        expect(unifiedOn.decides).toEqual([]);
+        expect(unifiedOn.closes()).toEqual([]);
+      }).pipe(Effect.provide(unifiedOn.layer));
+    }),
 );

@@ -31,12 +31,15 @@ import {
   type LifecycleHookRunStatus,
   type LifecycleHooksListRunsInput,
   type LifecycleHooksListRunsResult,
+  UNIFIED_HOOK_RULE_IDS,
+  unifiedHooksActive,
 } from "@t3tools/contracts/lifecycleHooks";
-import type {
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadShell,
+import {
+  latestProviderTurnForAttempt,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
@@ -47,7 +50,11 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { namesMagicComposerProject } from "@t3tools/shared/magicComposer";
+import {
+  isStrongMagicComposerModel,
+  namesMagicComposerProject,
+  resolveEffectiveMagicComposerForScope,
+} from "@t3tools/shared/magicComposer";
 import { resolveProjectScripts, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -56,6 +63,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FiberMap from "effect/FiberMap";
@@ -67,7 +75,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as BeadsOrchestration from "../beads/BeadsOrchestration.ts";
+import * as BeadsService from "../beads/BeadsService.ts";
+import { ContinuityMemoryService } from "../continuityMemory/ContinuityMemoryService.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import { pickStrongVerifierSelection } from "../magicComposer/routing.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -128,6 +140,33 @@ const DECISION_WAKE_TEXT = {
 } as const;
 const UNKNOWN_SCRIPT_REASON =
   "The server stopped while this script was running, so its outcome is unknown.";
+const PRIVATE_THREAD_INTEGRATION_REASON =
+  "Private threads get no automatic review or integration. Check the work and merge it yourself.";
+const VERIFIER_PROMPT = [
+  "You are a strong-model pre-main verification reviewer launched automatically before this work is integrated into `main`.",
+  "Inspect the current workspace/diff, the user's request, and the agent's final summary below.",
+  "Check: (1) correctness and completeness against the request, (2) no unintended edits or broken rules (e.g., never touch apps/mobile-nitro), (3) tests/checks match the claims.",
+  "Be concise and concrete. End your reply with a final line containing EXACTLY either `VERDICT: PASS` or `VERDICT: FAIL`.",
+].join("\n");
+const WAITING_FILTER_CONFIDENCE = 0.85;
+const WAITING_MEMORY_TIMEOUT = Duration.seconds(2);
+const STRONG_VERIFIER_TIMEOUT_MS = 15 * 60 * 1000;
+
+const UNIFIED_BUILTIN_RULE_IDS: ReadonlySet<string> = new Set([
+  UNIFIED_HOOK_RULE_IDS.threadOpened,
+  UNIFIED_HOOK_RULE_IDS.runWaiting,
+]);
+
+/**
+ * Only the reply's last line counts, and only when it is the verdict and nothing else, so a quoted
+ * or qualified `VERDICT: PASS` never approves.
+ */
+const parseVerificationVerdict = (reply: string): "pass" | "fail" | undefined => {
+  const lastLine = reply.trimEnd().split("\n").at(-1)?.trim() ?? "";
+  const match = /^[*_`]*VERDICT\s*:\s*(PASS|FAIL)[*_`.]*$/i.exec(lastLine);
+  const verdict = match?.[1]?.toLowerCase();
+  return verdict === "pass" || verdict === "fail" ? verdict : undefined;
+};
 
 export interface ThreadOrigin {
   readonly threadIds: ReadonlySet<ThreadId>;
@@ -215,8 +254,6 @@ const momentOf = (event: OrchestrationV2DomainEvent): LifecycleHookMoment | unde
       return undefined;
   }
 };
-const waitsFor = (rule: LifecycleHookFlow, moment: LifecycleHookMoment) =>
-  rule.enabled && rule.action !== "off" && rule.on === moment;
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const isLifecycleHooksError = Schema.is(LifecycleHooksError);
@@ -365,9 +402,86 @@ const make = Effect.gen(function* () {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const decisionEngine = yield* DecisionEngine.DecisionEngine;
   const ownerNotifications = yield* OwnerNotifications.OwnerNotifications;
+  const beads = yield* Effect.serviceOption(BeadsService.BeadsService);
+  const memory = yield* Effect.serviceOption(ContinuityMemoryService);
   const isWindows = yield* HostProcess.isWindows;
   const fibers = yield* FiberMap.make<string>();
+  const verifierDeadlines = yield* FiberMap.make<string>();
   const noticeLocks = yield* KeyedLock.make<string>();
+
+  const unifiedBuiltinRules = (settings: ServerSettingsValue): ReadonlyArray<LifecycleHookFlow> => {
+    if (!unifiedHooksActive(settings)) return [];
+    const u = settings.lifecycleHooks.unified;
+    const hasKey = BeadsOrchestration.hasConfiguredDecisionKey(settings.decisionEngine);
+    const hasBeads = settings.beads.enabled && Option.isSome(beads);
+    const out: LifecycleHookFlow[] = [];
+    if (u.runSettledDecision && hasKey) {
+      out.push({
+        id: UNIFIED_HOOK_RULE_IDS.runSettled,
+        name: "Unified decision & Beads sync",
+        enabled: true,
+        scope: { type: "global" },
+        on: "run_settled",
+        outcomes: ["completed"],
+        action: "decision",
+        decision: { confidence: u.decisionConfidence },
+      });
+    }
+    if (u.threadOpenedBeadSync && hasBeads) {
+      out.push({
+        id: UNIFIED_HOOK_RULE_IDS.threadOpened,
+        name: "Match or create Bead",
+        enabled: true,
+        scope: { type: "global" },
+        on: "thread_opened",
+        outcomes: ["completed"],
+        action: "off",
+      });
+    }
+    if (u.filterWaitingNotifications && hasKey) {
+      out.push({
+        id: UNIFIED_HOOK_RULE_IDS.runWaiting,
+        name: "Filter waiting alerts",
+        enabled: true,
+        scope: { type: "global" },
+        on: "run_waiting",
+        outcomes: ["completed"],
+        action: "off",
+      });
+    }
+    return out;
+  };
+
+  /** A private thread's words reach no engine, memory, Bead or reviewer of the built-in hooks. */
+  const rulesForThread = (
+    settings: ServerSettingsValue,
+    thread: OrchestrationV2ThreadShell,
+  ): ReadonlyArray<LifecycleHookFlow> => {
+    if (thread.privacy === undefined) return allEffectiveRules(settings);
+    return lifecycleHookFlows(settings.lifecycleHooks);
+  };
+
+  /** True ONLY when `ruleId` is an active built-in unified rule (never a user rule impersonating `unified:*`). */
+  const isActiveUnifiedBuiltin = (settings: ServerSettingsValue, ruleId: string): boolean =>
+    UNIFIED_BUILTIN_RULE_IDS.has(ruleId) &&
+    unifiedBuiltinRules(settings).some((rule) => rule.id === ruleId) &&
+    !lifecycleHookFlows(settings.lifecycleHooks).some((rule) => rule.id === ruleId);
+
+  const waitsFor = (
+    rule: LifecycleHookFlow,
+    moment: LifecycleHookMoment,
+    settings: ServerSettingsValue,
+  ) =>
+    rule.enabled &&
+    (rule.action !== "off" || isActiveUnifiedBuiltin(settings, rule.id)) &&
+    rule.on === moment;
+
+  /** User-configured rules first (so narrower/custom rules always win), then built-in unified hooks. */
+  const allEffectiveRules = (settings: ServerSettingsValue): ReadonlyArray<LifecycleHookFlow> => {
+    const configured = lifecycleHookFlows(settings.lifecycleHooks);
+    const seen = new Set(configured.map((rule) => rule.id));
+    return [...configured, ...unifiedBuiltinRules(settings).filter((rule) => !seen.has(rule.id))];
+  };
 
   const matchRules = Effect.fn("LifecycleHooks.matchRules")(function* <
     Rule extends LifecycleHookRule | LifecycleHookFlow,
@@ -768,7 +882,7 @@ const make = Effect.gen(function* () {
   });
 
   const currentRule = (settings: ServerSettingsValue, ruleId: string) =>
-    lifecycleHookFlows(settings.lifecycleHooks).find((rule) => rule.id === ruleId);
+    allEffectiveRules(settings).find((rule) => rule.id === ruleId);
 
   const wakeMessageId = (hook: LifecycleHookRun) =>
     MessageId.make(`message:lifecycle-hook:wake:${hook.id}`);
@@ -930,6 +1044,273 @@ const make = Effect.gen(function* () {
     return { route: answer.choice, confidence, reason: DECISION_REASON[answer.choice] };
   });
 
+  const runWorkEvidence = Effect.fn("LifecycleHooks.runWorkEvidence")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    userMessage: string,
+    finalAnswer: string,
+  ) {
+    const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+      turnItemRunId: runId,
+      turnItemTypes: ["file_change", "command_execution", "dynamic_tool", "subagent"],
+    });
+    const workLines = turnItems.slice(-40).map((item) => {
+      switch (item.type) {
+        case "command_execution": {
+          const outcome =
+            item.exitCode !== undefined
+              ? `exit ${item.exitCode}`
+              : item.outputIndicatesFailure === true
+                ? `${item.status}, output shows failure`
+                : item.status;
+          return `$ ${cap(item.input.replace(/\s+/g, " ").trim(), 300)} -> ${outcome}`;
+        }
+        case "file_change": {
+          const paths = item.changes?.map((change) => change.path) ?? [item.fileName];
+          return `changed ${cap(paths.join(", "), 300)} (${item.status})`;
+        }
+        case "dynamic_tool":
+          return `tool ${item.toolName ?? item.title ?? "unknown"} (${item.status})`;
+        case "subagent":
+          return `subagent (${item.status}): ${cap(item.prompt.replace(/\s+/g, " ").trim(), 200)}`;
+        default:
+          return `${item.type} (${item.status})`;
+      }
+    });
+    return [
+      `User message: ${cap(userMessage, 3_000)}`,
+      workLines.length === 0
+        ? "Recorded work items: (none)"
+        : `Recorded work items:\n${workLines.join("\n")}`,
+      `Agent final answer: ${tail(finalAnswer, 6_000)}`,
+    ].join("\n\n");
+  });
+
+  type StrongVerifierOutcome =
+    | { readonly kind: "not-needed" }
+    | { readonly kind: "started"; readonly reviewer: LifecycleHookRunReviewer }
+    | { readonly kind: "blocked"; readonly reason: string };
+
+  const launchStrongVerifier = Effect.fn("LifecycleHooks.launchStrongVerifier")(function* (
+    hook: LifecycleHookRun,
+    thread: OrchestrationV2ThreadShell,
+    run: OrchestrationV2Run,
+    settings: ServerSettingsValue,
+    payload: unknown,
+  ) {
+    if (!unifiedHooksActive(settings) || !settings.lifecycleHooks.unified.verifyBeforeMain) {
+      return { kind: "not-needed" as const } satisfies StrongVerifierOutcome;
+    }
+    if (thread.privacy !== undefined) {
+      return {
+        kind: "blocked" as const,
+        reason: PRIVATE_THREAD_INTEGRATION_REASON,
+      } satisfies StrongVerifierOutcome;
+    }
+    // Every automatic integration is reviewed, whoever wrote the work: which model edited what
+    // cannot be read reliably across forks, subagents and provider fallbacks.
+    const mc = resolveEffectiveMagicComposerForScope(settings, {
+      projectId: thread.projectId,
+      threadOverride: thread.magicComposerOverride,
+    }).settings;
+    const providers = yield* providerRegistry.getProviders;
+    const verifierModel = pickStrongVerifierSelection({
+      rotation: mc.modelRotation,
+      providers,
+      allowedEfforts: mc.allowedEfforts,
+      now: DateTime.toEpochMillis(yield* DateTime.now),
+      sourceModel: run.modelSelection,
+    });
+    if (verifierModel === undefined) {
+      return {
+        kind: "blocked" as const,
+        reason:
+          "A strong-model review is required before main, but no strong model is configured or available in Magic Composer; integration into main was blocked.",
+      } satisfies StrongVerifierOutcome;
+    }
+    const verifierId = yield* idOf(`${hook.id}:0`);
+    const verifierThreadId = ThreadId.make(verifierId);
+    const launched = yield* launches
+      .launch({
+        commandId: CommandId.make(verifierId),
+        threadId: verifierThreadId,
+        projectId: thread.projectId,
+        title: `Pre-main verification · ${thread.title}`,
+        titleRenamed: true,
+        modelSelection: verifierModel,
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode === "plan" ? "plan" : "default",
+        workspaceStrategy:
+          thread.worktreePath === null
+            ? { type: "root" }
+            : {
+                type: "existing_worktree",
+                worktreePath: thread.worktreePath,
+                ...(thread.branch === null ? {} : { branch: thread.branch }),
+              },
+        initialMessage: {
+          messageId: MessageId.make(verifierId),
+          text: `${VERIFIER_PROMPT}\n\n${fencedJson(payload)}`,
+          attachments: [],
+        },
+        createdBy: "system",
+        creationSource: "server",
+        hookRun: {
+          hookRunId: hook.id,
+          ruleId: hook.ruleId,
+          sourceThreadId: thread.id,
+          sourceRunId: hook.runId,
+          depth: 1,
+        },
+      })
+      .pipe(Effect.result);
+    if (Result.isFailure(launched)) {
+      yield* Effect.logWarning("Could not start strong-model pre-main verifier", {
+        hookRunId: hook.id,
+        cause: launched.failure,
+      });
+      return {
+        kind: "blocked" as const,
+        reason:
+          "Could not start the strong-model pre-main verifier; integration into main was blocked.",
+      } satisfies StrongVerifierOutcome;
+    }
+    return {
+      kind: "started" as const,
+      reviewer: {
+        threadId: verifierThreadId,
+        providerInstanceId: verifierModel.instanceId,
+        model: verifierModel.model,
+        status: "running" as const,
+      } satisfies LifecycleHookRunReviewer,
+    } satisfies StrongVerifierOutcome;
+  });
+
+  const blockIntegrationAndNotify = Effect.fn("LifecycleHooks.blockIntegrationAndNotify")(
+    function* (
+      hook: LifecycleHookRun,
+      threadTitle: string,
+      settings: ServerSettingsValue,
+      reason: string,
+      baseResult: LifecycleHookRunResult,
+    ) {
+      if (
+        Option.isSome(beads) &&
+        settings.beads.enabled &&
+        reason !== PRIVATE_THREAD_INTEGRATION_REASON
+      ) {
+        yield* BeadsOrchestration.markThreadBeadsWaitingOwner({
+          beads: beads.value,
+          projectId: hook.projectId,
+          threadId: hook.threadId,
+          ownerLabel: settings.beads.ownerLabel,
+          reason,
+        });
+      }
+      const told = yield* ownerNotifications.notify({
+        id: `${hook.id}:verify-blocked`,
+        threadId: hook.threadId,
+        title: threadTitle,
+        text: reason,
+      });
+      const result: LifecycleHookRunResult = {
+        ...baseResult,
+        verificationVerdict: "fail",
+        inAppDelivery: told.inApp,
+        ...(told.phone === undefined ? {} : { phoneDelivery: told.phone }),
+      };
+      yield* setStatus(hook.id, { status: "failed", reason, result });
+    },
+  );
+
+  const verificationOn = (settings: ServerSettingsValue) =>
+    unifiedHooksActive(settings) && settings.lifecycleHooks.unified.verifyBeforeMain;
+
+  const dropVerification = Effect.fn("LifecycleHooks.dropVerification")(function* (
+    hookRunId: string,
+  ) {
+    const won = yield* setStatus(hookRunId, {
+      status: "skipped",
+      reason: "The pre-main review was switched off; nothing was integrated.",
+      quiet: true,
+    });
+    if (Option.isSome(won)) yield* interruptReviewers(hookRunId);
+  });
+
+  const expireStuckVerifier = Effect.fn("LifecycleHooks.expireStuckVerifier")(function* (
+    hookRunId: string,
+  ) {
+    const found = yield* readRow(hookRunId);
+    if (Option.isNone(found)) return;
+    const hook = found.value;
+    if (
+      hook.status !== "running" ||
+      hook.decision !== true ||
+      hook.result?.decisionRoute !== "integrate" ||
+      hook.result.reviewers === undefined
+    ) {
+      return;
+    }
+    if (!hook.result.reviewers.some((reviewer) => reviewer.status === "running")) return;
+    const settings = yield* settingsService.getSettings;
+    if (!verificationOn(settings)) return yield* dropVerification(hookRunId);
+    const thread = yield* threads.getThreadShell(hook.threadId);
+    const reason =
+      "Strong-model pre-main verification timed out without finishing; integration into main was blocked.";
+    const timedOutResult: LifecycleHookRunResult = {
+      ...hook.result,
+      verificationVerdict: "fail",
+      reviewers: hook.result.reviewers.map((reviewer) =>
+        reviewer.status === "running"
+          ? { ...reviewer, status: "stopped" as const, reply: "Verification timed out." }
+          : reviewer,
+      ),
+    };
+    // Claim the terminal row state FIRST so `collect` racing with `interruptReviewers` cannot win and wake the agent.
+    const won = yield* setStatus(hook.id, { status: "failed", reason, result: timedOutResult });
+    if (Option.isNone(won)) return;
+    yield* interruptReviewers(hookRunId);
+    if (Option.isSome(beads) && settings.beads.enabled) {
+      yield* BeadsOrchestration.markThreadBeadsWaitingOwner({
+        beads: beads.value,
+        projectId: hook.projectId,
+        threadId: hook.threadId,
+        ownerLabel: settings.beads.ownerLabel,
+        reason,
+      });
+    }
+    const told = yield* ownerNotifications.notify({
+      id: `${hook.id}:verify-blocked`,
+      threadId: hook.threadId,
+      title: thread?.title ?? "T3 Code",
+      text: reason,
+    });
+    const finalResult: LifecycleHookRunResult = {
+      ...timedOutResult,
+      inAppDelivery: told.inApp,
+      ...(told.phone === undefined ? {} : { phoneDelivery: told.phone }),
+    };
+    yield* sql`
+      UPDATE lifecycle_hook_runs
+      SET result_json = ${encodeResult(finalResult)}
+      WHERE hook_run_id = ${hook.id} AND status = 'failed'
+    `.pipe(Effect.catchCause(() => Effect.void));
+  });
+
+  const scheduleVerifierDeadline = (hookRunId: string, delayMs: number): Effect.Effect<void> =>
+    FiberMap.run(
+      verifierDeadlines,
+      hookRunId,
+      Effect.sleep(Duration.millis(Math.max(0, delayMs))).pipe(
+        Effect.andThen(expireStuckVerifier(hookRunId)),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Strong-model verifier deadline check failed", { hookRunId, cause }),
+        ),
+        Effect.asVoid,
+      ),
+      { onlyIfMissing: true },
+    ).pipe(Effect.asVoid);
+
   const routeDecision = Effect.fn("LifecycleHooks.routeDecision")(function* (
     hook: LifecycleHookRun,
     rule: LifecycleHookFlow,
@@ -939,6 +1320,10 @@ const make = Effect.gen(function* () {
     const stopFor = (reason: string) =>
       setStatus(hook.id, { status: "skipped", reason, quiet: true }).pipe(Effect.asVoid);
     const { decisionRoute } = hook.result ?? {};
+    if (decisionRoute === "integrate" && hook.result?.reviewers !== undefined) {
+      yield* collect(hook.id);
+      return;
+    }
     if (decisionRoute === "continue" || decisionRoute === "integrate") {
       // The stop came after the wake, whose own run now makes the thread look moved on.
       if (yield* wakeArrived(hook)) {
@@ -949,9 +1334,16 @@ const make = Effect.gen(function* () {
     const before = yield* decisionObstacle(hook.id);
     if (before !== undefined) return yield* stopFor(before);
 
+    const settings = yield* settingsService.getSettings;
     let { result, reason } = hook;
+    let builtPayload: unknown;
+    let runUserMessage: string | undefined;
+    let runFinalAnswer: string | undefined;
     if (result?.decisionRoute === undefined) {
       const { payload, userMessage, finalAnswer } = yield* buildPayload(hook, thread, run);
+      builtPayload = payload;
+      runUserMessage = userMessage;
+      runFinalAnswer = finalAnswer;
       const decided = yield* decideRoute(
         rule,
         encodeJson({
@@ -975,9 +1367,66 @@ const make = Effect.gen(function* () {
     }
 
     switch (result.decisionRoute) {
-      case "continue":
       case "integrate": {
-        const text = DECISION_WAKE_TEXT[result.decisionRoute];
+        const verifierPayload = builtPayload ?? (yield* buildPayload(hook, thread, run)).payload;
+        const verifierOutcome = yield* launchStrongVerifier(
+          hook,
+          thread,
+          run,
+          settings,
+          verifierPayload,
+        );
+        if (verifierOutcome.kind === "blocked") {
+          yield* blockIntegrationAndNotify(
+            hook,
+            thread.title,
+            settings,
+            verifierOutcome.reason,
+            result,
+          );
+          return;
+        }
+        if (verifierOutcome.kind === "started") {
+          const verifier = verifierOutcome.reviewer;
+          const verifyingResult: LifecycleHookRunResult = {
+            ...result,
+            reviewers: [verifier],
+          };
+          const verifyReason = `Verifying changes with strong model (${verifier.model}) before integrating into main.`;
+          if (Option.isSome(beads) && settings.beads.enabled) {
+            yield* BeadsOrchestration.syncThreadBeadsForDecision({
+              beads: beads.value,
+              projectId: thread.projectId,
+              threadId: thread.id,
+              ownerLabel: settings.beads.ownerLabel,
+              route: "integrate",
+              reason: verifyReason,
+              note: verifyReason,
+              allowAutoClose: settings.beads.judgeEnabled,
+            });
+          }
+          const kept = yield* setStatus(hook.id, {
+            status: "running",
+            reason: verifyReason,
+            result: verifyingResult,
+          });
+          if (Option.isNone(kept)) {
+            yield* interruptReviewers(hook.id);
+            return;
+          }
+          yield* scheduleVerifierDeadline(hook.id, STRONG_VERIFIER_TIMEOUT_MS);
+          yield* collect(hook.id);
+          return;
+        }
+        const text = DECISION_WAKE_TEXT.integrate;
+        yield* wake({ ...hook, status: "completed" }, text, reason ?? text, {
+          onlyAfterLatestRunId: hook.runId,
+        });
+        if (!(yield* wakeArrived(hook))) return yield* stopFor("The thread moved on");
+        break;
+      }
+      case "continue": {
+        const text = DECISION_WAKE_TEXT.continue;
         // The thread can still move on after the check above, so its own lock decides.
         yield* wake({ ...hook, status: "completed" }, text, reason ?? text, {
           onlyAfterLatestRunId: hook.runId,
@@ -1010,6 +1459,52 @@ const make = Effect.gen(function* () {
       case "done":
         break;
     }
+
+    if (
+      Option.isSome(beads) &&
+      settings.beads.enabled &&
+      unifiedHooksActive(settings) &&
+      thread.privacy === undefined &&
+      result.decisionRoute !== undefined
+    ) {
+      let evidence: string | undefined;
+      if (result.decisionRoute === "done" && settings.beads.judgeEnabled) {
+        if (runUserMessage === undefined || runFinalAnswer === undefined) {
+          const built = yield* buildPayload(hook, thread, run);
+          runUserMessage = built.userMessage;
+          runFinalAnswer = built.finalAnswer;
+        }
+        evidence = yield* runWorkEvidence(thread.id, run.id, runUserMessage, runFinalAnswer);
+      }
+      const updatedBeads = yield* BeadsOrchestration.syncThreadBeadsForDecision({
+        beads: beads.value,
+        projectId: thread.projectId,
+        threadId: thread.id,
+        ownerLabel: settings.beads.ownerLabel,
+        route: result.decisionRoute,
+        reason: reason ?? DECISION_REASON[result.decisionRoute],
+        allowAutoClose: settings.beads.judgeEnabled,
+        decisionEngine,
+        settings,
+        ...(evidence === undefined ? {} : { evidence }),
+        checkThreadStillReady: () =>
+          threads.getThreadShell(thread.id).pipe(
+            Effect.map(
+              (latest) =>
+                latest !== null &&
+                latest.deletedAt === null &&
+                latest.archivedAt === null &&
+                latest.projectId === thread.projectId &&
+                latest.latestRunId === run.id &&
+                !BeadsService.hasUnfinishedWork(latest),
+            ),
+            Effect.orElseSucceed(() => false),
+          ),
+      });
+      if (updatedBeads[0] !== undefined) {
+        result = { ...result, linkedBeadId: updatedBeads[0] };
+      }
+    }
     yield* setStatus(hook.id, { status: "completed", reason, result, quiet: true });
   });
 
@@ -1023,8 +1518,19 @@ const make = Effect.gen(function* () {
     if (Option.isNone(found)) return;
     const hook = found.value;
     const reviewers = hook.result?.reviewers;
-    if (hook.status !== "running" || hook.action !== "agents" || reviewers === undefined) return;
+    const isDecisionVerifier = hook.decision === true && hook.result?.decisionRoute === "integrate";
+    if (
+      hook.status !== "running" ||
+      (!isDecisionVerifier && hook.action !== "agents") ||
+      reviewers === undefined
+    ) {
+      return;
+    }
     if (reviewers.length === 0) return;
+    if (isDecisionVerifier && !verificationOn(yield* settingsService.getSettings)) {
+      yield* FiberMap.remove(verifierDeadlines, hookRunId);
+      return yield* dropVerification(hookRunId);
+    }
 
     // Each reviewer's runs are read once per call.
     const settledRuns = new Map<ThreadId, OrchestrationV2Run | undefined>();
@@ -1064,6 +1570,113 @@ const make = Effect.gen(function* () {
     if (unfinished) {
       const changed = encodeResult({ reviewers: next }) !== encodeResult({ reviewers });
       if (changed) yield* setStatus(hookRunId, { status: "running", result });
+      if (isDecisionVerifier) {
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        const parsedStartedMs = Date.parse(hook.createdAt);
+        const startedMs = Number.isFinite(parsedStartedMs) ? parsedStartedMs : nowMs;
+        const remainingMs = STRONG_VERIFIER_TIMEOUT_MS - Math.max(0, nowMs - startedMs);
+        if (remainingMs <= 0) {
+          yield* expireStuckVerifier(hookRunId);
+        } else {
+          yield* scheduleVerifierDeadline(hookRunId, remainingMs);
+        }
+      }
+      return;
+    }
+    if (isDecisionVerifier) {
+      yield* FiberMap.remove(verifierDeadlines, hookRunId);
+      const verifier = next[0]!;
+      const settled =
+        verifier.status === "completed" ? yield* settledRunOf(verifier.threadId) : undefined;
+      const fullReply =
+        settled === undefined
+          ? (verifier.reply ?? "Verification reviewer failed to finish.")
+          : cap(yield* finalAnswerOf(verifier.threadId, settled), REVIEWER_REPLY_MAX_CHARS);
+      // Fail-closed: only an explicit `VERDICT: PASS` from the strong verifier allows integration.
+      const explicitVerdict =
+        verifier.status === "completed" ? parseVerificationVerdict(fullReply) : undefined;
+      const current = yield* settingsService.getSettings;
+      const source = yield* threads.getThreadShell(hook.threadId);
+      // The model the provider says it ran, when that is not the one that was asked for.
+      const ran =
+        settled === undefined
+          ? undefined
+          : latestProviderTurnForAttempt(
+              (yield* threads.getThreadRecords(verifier.threadId, ["providerTurns"])).providerTurns,
+              settled.activeAttemptId,
+            )?.model;
+      const answeredBy =
+        settled === undefined || ran == null || ran === settled.modelSelection.model
+          ? undefined
+          : { instanceId: settled.modelSelection.instanceId, model: ran };
+      const fellBack =
+        answeredBy !== undefined &&
+        source !== null &&
+        !isStrongMagicComposerModel(
+          resolveEffectiveMagicComposerForScope(current, {
+            projectId: source.projectId,
+            threadOverride: source.magicComposerOverride,
+          }).settings.modelRotation,
+          answeredBy,
+        );
+      const verdict: "pass" | "fail" = explicitVerdict === "pass" && !fellBack ? "pass" : "fail";
+      const obstacle = yield* decisionObstacle(hookRunId);
+      if (obstacle !== undefined) {
+        yield* setStatus(hookRunId, {
+          status: "skipped",
+          reason: obstacle,
+          result: { ...result, verificationVerdict: verdict },
+          quiet: true,
+        });
+        return;
+      }
+      const settings = yield* settingsService.getSettings;
+      const modelTag = verifier.model ? ` (${verifier.model})` : "";
+      const missingMarkerNote = fellBack
+        ? `The review was answered by ${answeredBy.model}, which is not marked Strong, so integration into \`main\` was blocked.\n\n`
+        : verifier.status === "completed" && explicitVerdict === undefined
+          ? "The verifier did not end with an explicit `VERDICT: PASS` line, so integration into `main` was blocked.\n\n"
+          : "";
+      const wakeText =
+        verdict === "pass"
+          ? `Strong-model pre-main verification${modelTag} PASSED.\n\n${DECISION_WAKE_TEXT.integrate}`
+          : `Automatic follow-up from the strong-model pre-main verifier${modelTag}. Do NOT merge to \`main\` yet. ${missingMarkerNote}Address these findings first, re-verify, and then report back:\n\n${fullReply}`;
+      const summaryReason =
+        verdict === "pass"
+          ? `Strong-model verification${modelTag} passed; ready to integrate into main.`
+          : fellBack
+            ? `Strong-model verification${modelTag} ran on a model that is not marked Strong; blocked integration.`
+            : explicitVerdict === undefined && verifier.status === "completed"
+              ? `Strong-model verification${modelTag} returned no explicit VERDICT: PASS; blocked integration.`
+              : `Strong-model verification${modelTag} requested fixes before main.`;
+      const finalizedResult: LifecycleHookRunResult = {
+        ...result,
+        verificationVerdict: verdict,
+      };
+      // Transition atomically to 'completed' FIRST (same SQLite WHERE status IN ('queued','running')
+      // gate as regular agents hooks) so a concurrent timeout/cancel and `collect` are strictly
+      // mutually exclusive and can never both win.
+      const won = yield* setStatus(hookRunId, {
+        status: "completed",
+        reason: summaryReason,
+        result: finalizedResult,
+      });
+      if (Option.isNone(won)) return;
+      yield* wake(won.value, wakeText, summaryReason, {
+        onlyAfterLatestRunId: hook.runId,
+      });
+      if (Option.isSome(beads) && settings.beads.enabled) {
+        yield* BeadsOrchestration.syncThreadBeadsForDecision({
+          beads: beads.value,
+          projectId: hook.projectId,
+          threadId: hook.threadId,
+          ownerLabel: settings.beads.ownerLabel,
+          route: verdict === "pass" ? "integrate" : "continue",
+          reason: summaryReason,
+          note: summaryReason,
+          allowAutoClose: settings.beads.judgeEnabled,
+        });
+      }
       return;
     }
     const completed = next.filter((reviewer) => reviewer.status === "completed");
@@ -1329,18 +1942,303 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const executeUnifiedThreadOpened = Effect.fn("LifecycleHooks.executeUnifiedThreadOpened")(
+    function* (
+      hook: LifecycleHookRun,
+      thread: OrchestrationV2ThreadShell,
+      run: OrchestrationV2Run,
+      settings: ServerSettingsValue,
+    ) {
+      if (Option.isNone(beads) || !settings.beads.enabled) {
+        yield* setStatus(hook.id, {
+          status: "skipped",
+          reason: "Beads is not enabled",
+          quiet: true,
+        });
+        return;
+      }
+      // A chained thread was started for one Bead; matching it again could open a second one.
+      if (thread.id.startsWith("chain:")) {
+        yield* setStatus(hook.id, {
+          status: "skipped",
+          reason: "Started for an existing Bead.",
+          quiet: true,
+        });
+        return;
+      }
+      const mc = resolveEffectiveMagicComposerForScope(settings, {
+        projectId: thread.projectId,
+        threadOverride: thread.magicComposerOverride,
+      }).settings;
+      const { messages } = yield* threads.getThreadRecords(thread.id, ["messages"], {
+        messageIds: [run.userMessageId],
+      });
+      const userText = messages[0]?.text ?? "";
+      const title =
+        thread.title.trim() !== ""
+          ? thread.title
+          : userText.replace(/\s+/g, " ").trim().slice(0, 120);
+      const reconciled = yield* BeadsOrchestration.reconcileThreadBead({
+        beads: beads.value,
+        decisionEngine,
+        threads,
+        settings,
+        projectId: thread.projectId,
+        threadId: thread.id,
+        messageId: run.userMessageId,
+        title,
+        text: userText,
+        allowCreate: mc.recordTasks !== false,
+      });
+      switch (reconciled.status) {
+        case "duplicate": {
+          // Visible notice in the thread so duplicate work is caught right at entry.
+          yield* setStatus(hook.id, {
+            status: "completed",
+            reason: `Duplicate work warning: Bead ${reconciled.issueId} ("${reconciled.issueTitle}") is already active in "${reconciled.activeThreadTitle}".`,
+            result: { linkedBeadId: reconciled.issueId },
+          });
+          return;
+        }
+        case "owned-elsewhere": {
+          yield* setStatus(hook.id, {
+            status: "completed",
+            reason: `Bead ${reconciled.issueId} ("${reconciled.issueTitle}") is already assigned to ${reconciled.owner}; existing ownership was preserved.`,
+            result: { linkedBeadId: reconciled.issueId },
+          });
+          return;
+        }
+        case "linked": {
+          yield* setStatus(hook.id, {
+            status: "completed",
+            reason: `Linked to existing Bead ${reconciled.issueId} ("${reconciled.issueTitle}").`,
+            result: { linkedBeadId: reconciled.issueId },
+            quiet: true,
+          });
+          return;
+        }
+        case "created": {
+          yield* setStatus(hook.id, {
+            status: "completed",
+            reason: `Created Bead ${reconciled.issueId}.`,
+            result: { linkedBeadId: reconciled.issueId },
+            quiet: true,
+          });
+          return;
+        }
+        case "already-linked": {
+          yield* setStatus(hook.id, {
+            status: "skipped",
+            reason: `Already linked to Bead ${reconciled.issueId}.`,
+            result: { linkedBeadId: reconciled.issueId },
+            quiet: true,
+          });
+          return;
+        }
+        default: {
+          yield* setStatus(hook.id, {
+            status: "skipped",
+            reason: `Bead sync result: ${reconciled.status}.`,
+            quiet: true,
+          });
+          return;
+        }
+      }
+    },
+  );
+
+  const executeUnifiedRunWaiting = Effect.fn("LifecycleHooks.executeUnifiedRunWaiting")(function* (
+    hook: LifecycleHookRun,
+    thread: OrchestrationV2ThreadShell,
+    run: OrchestrationV2Run,
+    settings: ServerSettingsValue,
+  ) {
+    const { turnItems, runtimeRequests } = yield* threads.getThreadRecords(
+      thread.id,
+      ["turnItems", "runtimeRequests"],
+      {
+        turnItemRunId: run.id,
+        turnItemTypes: ["approval_request", "user_input_request"],
+        runtimeRequestStatuses: ["pending"],
+      },
+    );
+    const pendingItems = turnItems.filter(
+      (item) =>
+        item.status !== "completed" && item.status !== "cancelled" && item.status !== "failed",
+    );
+    const pendingRequests = runtimeRequests.filter((request) => request.status === "pending");
+    if (pendingItems.length === 0 && pendingRequests.length === 0) {
+      yield* setStatus(hook.id, {
+        status: "skipped",
+        reason: "The waiting request was already resolved.",
+        quiet: true,
+      });
+      return;
+    }
+    const hasApproval =
+      pendingItems.some((item) => item.type === "approval_request") ||
+      pendingRequests.some((request) => request.kind !== "user_input");
+    const prompts = pendingItems.flatMap((item) =>
+      item.type === "user_input_request"
+        ? item.questions.map(({ question }) => question)
+        : item.type === "approval_request"
+          ? [item.prompt ?? item.reason ?? item.requestKind]
+          : [],
+    );
+    const promptSummary = prompts.join(" / ").trim() || "Waiting for owner input";
+
+    // Explicit approval prompts (or pending runtime requests whose question text has not projected
+    // yet) always require the owner; readable questions are filtered against saved rules/memory.
+    let needsOwner = hasApproval || prompts.length === 0;
+    let filterReason = hasApproval
+      ? "Approval request requires your decision."
+      : "The agent asked a question that needs your input.";
+
+    if (!needsOwner) {
+      const recalledMemory =
+        Option.isSome(memory) && settings.enableContinuityMemory
+          ? yield* memory.value
+              .recallForRouting({ text: promptSummary, projectId: thread.projectId })
+              .pipe(
+                Effect.timeoutOption(WAITING_MEMORY_TIMEOUT),
+                Effect.orElseSucceed(() => Option.none()),
+              )
+          : Option.none<string>();
+      const mc = resolveEffectiveMagicComposerForScope(settings, {
+        projectId: thread.projectId,
+        threadOverride: thread.magicComposerOverride,
+      }).settings;
+      const decided = yield* decisionEngine
+        .decide({
+          state: encodeJson({
+            threadTitle: thread.title,
+            pendingQuestions: prompts,
+            savedRules: [mc.instructions, mc.projectInstructions].filter(Boolean).join("\n"),
+            recalledMemory: Option.getOrElse(recalledMemory, () => ""),
+          }),
+          questions: {
+            needsOwner: {
+              type: "choice",
+              instructions:
+                "An agent paused to ask the user a question. Does this question truly need the owner's attention right now, or is the answer already explicitly settled by the owner's saved rules/memory? When unsure, always choose needs_owner.",
+              criteria: {
+                needs_owner:
+                  "Requires a genuine decision, missing fact, approval, or preference from the owner.",
+                covered_by_rules:
+                  "The exact answer is already explicitly and unambiguously stated in the saved rules or recalled memory.",
+              },
+            },
+          },
+        })
+        .pipe(Effect.timeout(DECISION_TIMEOUT), Effect.result);
+      if (Result.isSuccess(decided)) {
+        const answer = decided.success.answers.needsOwner;
+        if (
+          answer?.type === "choice" &&
+          answer.choice === "covered_by_rules" &&
+          answer.confidence >= WAITING_FILTER_CONFIDENCE
+        ) {
+          needsOwner = false;
+          filterReason = `Question looks covered by saved rules/memory (${Math.round(answer.confidence * 100)}%); suppressed mobile alert.`;
+        } else {
+          needsOwner = true;
+        }
+      } else {
+        needsOwner = true;
+      }
+    }
+
+    const stillPending = yield* threads.getThreadRecords(thread.id, ["runtimeRequests"], {
+      runtimeRequestStatuses: ["pending"],
+    });
+    if (
+      pendingRequests.length > 0 &&
+      !stillPending.runtimeRequests.some((request) =>
+        pendingRequests.some((asked) => asked.id === request.id),
+      )
+    ) {
+      yield* setStatus(hook.id, {
+        status: "skipped",
+        reason: "The waiting request was already resolved.",
+        quiet: true,
+      });
+      return;
+    }
+
+    if (!needsOwner) {
+      // Suppress the disruptive phone push and skip waiting-owner Bead clutter, while still
+      // recording a visible in-app notice so a paused run never sits silently stuck.
+      const told = yield* ownerNotifications.notify({
+        id: hook.id,
+        threadId: thread.id,
+        title: thread.title,
+        text: `Waiting in T3 (phone alert suppressed, appears covered by saved rules/memory): ${cap(promptSummary, 340)}`,
+        phone: "suppress",
+      });
+      yield* setStatus(hook.id, {
+        status: told.inApp === "failed" ? "failed" : "completed",
+        reason:
+          told.inApp === "failed"
+            ? "Could not record in-app waiting notice after suppressing phone alert."
+            : filterReason,
+        result: { inAppDelivery: told.inApp },
+        ...(told.inApp === "failed" ? {} : { quiet: true }),
+      });
+      return;
+    }
+
+    let linkedBeadId: string | undefined;
+    if (Option.isSome(beads) && settings.beads.enabled) {
+      const marked = yield* BeadsOrchestration.markThreadBeadsWaitingOwner({
+        beads: beads.value,
+        projectId: thread.projectId,
+        threadId: thread.id,
+        ownerLabel: settings.beads.ownerLabel,
+        reason: `Agent waiting for owner: ${cap(promptSummary, 300)}`,
+      });
+      linkedBeadId = marked[0];
+    }
+
+    const told = yield* ownerNotifications.notify({
+      id: hook.id,
+      threadId: thread.id,
+      title: thread.title,
+      text: `Waiting for you: ${cap(promptSummary, 400)}`,
+    });
+    const result: LifecycleHookRunResult = {
+      inAppDelivery: told.inApp,
+      ...(told.phone === undefined ? {} : { phoneDelivery: told.phone }),
+      ...(linkedBeadId === undefined ? {} : { linkedBeadId }),
+    };
+    yield* setStatus(hook.id, {
+      status: told.inApp === "failed" && told.phone !== "posted" ? "failed" : "completed",
+      reason: filterReason,
+      result,
+      quiet: true,
+    });
+  });
+
   const execute = Effect.fn("LifecycleHooks.execute")(function* (hookRunId: string) {
     const found = yield* readRow(hookRunId);
     if (Option.isNone(found)) return;
     const hook = found.value;
+    // The rule, the thread and the limit are read again: they may have changed since dispatch.
+    const settings = yield* settingsService.getSettings;
     // A running row was claimed by an earlier attempt that a restart cut short. Its reviewers are
     // collected, or launched again (their ids are fixed); a workflow start is idempotent by key.
     const isDecision = hook.decision === true;
+    const isUnifiedBuiltin = isActiveUnifiedBuiltin(settings, hook.ruleId);
     const retrying =
       hook.status === "running" && (hook.action === "agents" || hook.action === "workflow");
-    const claimedBefore = retrying || (hook.status === "running" && isDecision);
+    const claimedBefore =
+      retrying || (hook.status === "running" && (isDecision || isUnifiedBuiltin));
     if (hook.status !== "queued" && !claimedBefore) return;
-    if (retrying && hook.result?.reviewers !== undefined) return yield* collect(hookRunId);
+    if (
+      (retrying || (hook.status === "running" && isDecision)) &&
+      hook.result?.reviewers !== undefined
+    ) {
+      return yield* collect(hookRunId);
+    }
 
     // A claimed row only fails, and its reviewers may be running; a queued one is skipped, as
     // nothing has started yet.
@@ -1352,17 +2250,17 @@ const make = Effect.gen(function* () {
         : setStatus(hookRunId, {
             status: "skipped",
             reason,
-            ...(isDecision ? { quiet: true } : {}),
+            ...(isDecision || isUnifiedBuiltin ? { quiet: true } : {}),
           }).pipe(Effect.asVoid);
 
-    // The rule, the thread and the limit are read again: they may have changed since dispatch.
-    const settings = yield* settingsService.getSettings;
     const whole = currentRule(settings, hook.ruleId);
     const rule = whole === undefined ? undefined : ruleAtStep(whole, hook.step ?? 0);
     if (rule === undefined) return yield* drop("The rule was removed before it ran");
     if (!retrying) {
       if (!rule.enabled) return yield* drop("The rule was disabled before it ran");
-      if (rule.action === "off") return yield* drop("The rule was switched off before it ran");
+      if (rule.action === "off" && !isUnifiedBuiltin) {
+        return yield* drop("The rule was switched off before it ran");
+      }
     }
     if (rule.action !== lifecycleHookRunAction(hook)) {
       return yield* drop("The rule's action changed before it ran");
@@ -1460,6 +2358,14 @@ const make = Effect.gen(function* () {
     }
 
     if (isDecision) return yield* routeDecision(hook, rule, thread, run);
+    if (isUnifiedBuiltin) {
+      switch (hook.ruleId) {
+        case UNIFIED_HOOK_RULE_IDS.threadOpened:
+          return yield* executeUnifiedThreadOpened(hook, thread, run, settings);
+        case UNIFIED_HOOK_RULE_IDS.runWaiting:
+          return yield* executeUnifiedRunWaiting(hook, thread, run, settings);
+      }
+    }
     const { payload, pendingChildren } = yield* buildPayload(hook, thread, run);
     if (isFirstStep) {
       const reason = yield* judgeRefusal(rule, payload);
@@ -1698,9 +2604,10 @@ const make = Effect.gen(function* () {
     // Settings are in memory, so a thread no rule covers costs nothing more.
     const settings = yield* settingsService.getSettings;
     const candidates = yield* matchRules(
-      lifecycleHookFlows(settings.lifecycleHooks).filter(
+      rulesForThread(settings, thread).filter(
         (rule) =>
-          waitsFor(rule, moment) && (!isChildThread(thread) || rule.includeChildThreads === true),
+          waitsFor(rule, moment, settings) &&
+          (!isChildThread(thread) || rule.includeChildThreads === true),
       ),
       { projectId: thread.projectId, threadId: thread.id },
     );
@@ -1750,8 +2657,8 @@ const make = Effect.gen(function* () {
       const moment = momentOf(event);
       if (moment === undefined) return;
       // Asked before anything is read, as every chat of every project passes here.
-      const { lifecycleHooks } = yield* settingsService.getSettings;
-      if (!lifecycleHookFlows(lifecycleHooks).some((rule) => waitsFor(rule, moment))) return;
+      const settings = yield* settingsService.getSettings;
+      if (!allEffectiveRules(settings).some((rule) => waitsFor(rule, moment, settings))) return;
       const thread = yield* threads.getThreadShell(event.threadId);
       if (thread === null || thread.deletedAt != null || thread.hookRun !== undefined) return;
       const at = (runId: RunId | null | undefined, key: string) =>
@@ -1832,7 +2739,10 @@ const make = Effect.gen(function* () {
       if (Option.isNone(cancelled)) return Option.getOrElse(yield* readRow(hookRunId), () => hook);
       // Stop the starter first so no reviewer appears after the sweep below.
       yield* FiberMap.remove(fibers, hookRunId);
-      if (hook.action === "agents") yield* interruptReviewers(hookRunId);
+      yield* FiberMap.remove(verifierDeadlines, hookRunId);
+      if (hook.action === "agents" || hook.result?.reviewers !== undefined) {
+        yield* interruptReviewers(hookRunId);
+      }
       return cancelled.value;
     },
     Effect.catch(failedTo("cancel the hook run")),
@@ -1870,13 +2780,15 @@ const make = Effect.gen(function* () {
       if (has("completed")) return "made";
       if (has("queued", "running")) return "pending";
       if (rows.length > 0) return "none";
-      const rules = lifecycleHookFlows((yield* settingsService.getSettings).lifecycleHooks).filter(
-        (rule) => rule.action === "decision" && waitsFor(rule, "run_settled"),
-      );
-      if (rules.length === 0) return "none";
+      const settings = yield* settingsService.getSettings;
+      const waiting = (rule: LifecycleHookFlow) =>
+        rule.action === "decision" && waitsFor(rule, "run_settled", settings);
+      if (!allEffectiveRules(settings).some(waiting)) return "none";
       const thread = yield* threads.getThreadShell(threadId);
+      if (thread === null) return "none";
+      const rules = rulesForThread(settings, thread).filter(waiting);
       const run = yield* projections.getRun(threadId, runId);
-      if (thread === null || run?.status !== "completed" || run.completedAt === null) return "none";
+      if (run?.status !== "completed" || run.completedAt === null) return "none";
       const settledFor =
         DateTime.toEpochMillis(yield* DateTime.now) - DateTime.toEpochMillis(run.completedAt);
       if (settledFor > DECISION_EXPECTED_MS) return "none";
@@ -1909,6 +2821,48 @@ const make = Effect.gen(function* () {
                 status: "unknown",
                 reason: UNKNOWN_SCRIPT_REASON,
               });
+            } else if (
+              row.rule_id === BeadsOrchestration.UNIFIED_CHAIN_BEAD_RULE_ID &&
+              row.action === "off" &&
+              row.hook_run_id.startsWith("hook:unified:chain:") &&
+              row.status === "running"
+            ) {
+              // Resolve an interrupted chained-Bead dedupe row by checking whether its thread launched.
+              // If reading the thread shell fails transiently, leave the row untouched instead of
+              // assuming absence (which could allow a duplicate launch).
+              const chainPrefix = "hook:unified:chain:";
+              const suffix = row.hook_run_id.slice(chainPrefix.length);
+              if (suffix === "") {
+                yield* setStatus(row.hook_run_id, {
+                  status: "failed",
+                  reason: "Malformed chained Bead dedupe row after restart",
+                });
+                return;
+              }
+              const lookup = yield* threads
+                .getThreadShell(ThreadId.make(`chain:${suffix}`))
+                .pipe(Effect.result);
+              if (Result.isFailure(lookup)) {
+                yield* Effect.logWarning(
+                  "Could not verify chained Bead thread state after restart; keeping dedupe row",
+                  { hookRunId: row.hook_run_id, cause: lookup.failure },
+                );
+                return;
+              }
+              const existing = lookup.success;
+              yield* setStatus(
+                row.hook_run_id,
+                existing !== null
+                  ? {
+                      status: "completed",
+                      reason: `Recovered chained Bead thread ${existing.id} after restart`,
+                      quiet: true,
+                    }
+                  : {
+                      status: "failed",
+                      reason: "Server restarted before chained Bead thread was launched",
+                    },
+              );
             } else {
               yield* start(row.hook_run_id);
             }

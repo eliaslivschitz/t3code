@@ -3,14 +3,20 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import {
   type DecisionEngineDecideInput,
+  type DecisionEngineDecideResult,
   DecisionEngineError,
 } from "@t3tools/contracts/decisionEngine";
 import {
@@ -18,6 +24,7 @@ import {
   lifecycleHookFlowsPatch,
   type LifecycleHookRule,
   type LifecycleHookRunResult,
+  UNIFIED_HOOK_RULE_IDS,
 } from "@t3tools/contracts/lifecycleHooks";
 import type {
   OrchestrationV2DomainEvent,
@@ -40,8 +47,10 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as BeadsService from "../beads/BeadsService.ts";
 import type * as PhoneBridgeBroker from "../mcp/PhoneBridgeBroker.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -63,6 +72,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BeadsOrchestration from "../beads/BeadsOrchestration.ts";
 import * as LifecycleHooks from "./LifecycleHooks.ts";
 import * as OwnerNotifications from "./OwnerNotifications.ts";
 
@@ -174,9 +184,24 @@ function makeLayers(options: {
   readonly launchFails?: boolean;
   /** The owner's connected phone. Without it none is connected. */
   readonly phone?: { readonly enrolled: boolean; readonly fails?: boolean };
+  /** Extra server settings overrides for unified hooks tests. */
+  readonly extraSettings?: Record<string, unknown>;
+  /** Optional mock BeadsService for unified Beads sync tests. */
+  readonly beads?: BeadsService.BeadsService["Service"];
+  /** Optional custom providers snapshot for strong-model selection tests. */
+  readonly providers?: Parameters<typeof ProviderRegistryMock.layer>[0];
+  /** Optional custom Decision Engine handler for waiting-filter / per-bead tests. */
+  readonly decide?: (
+    input: DecisionEngineDecideInput,
+  ) => Effect.Effect<DecisionEngineDecideResult, DecisionEngineError>;
 }) {
   const settingsPatch = {
-    lifecycleHooks: { ...lifecycleHookFlowsPatch(options.rules), maxActiveRunsPerThread: 3 },
+    ...options.extraSettings,
+    lifecycleHooks: {
+      ...lifecycleHookFlowsPatch(options.rules),
+      maxActiveRunsPerThread: 3,
+      ...(options.extraSettings?.lifecycleHooks as Record<string, unknown> | undefined),
+    },
   };
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "lifecycle-hooks" },
@@ -308,11 +333,15 @@ function makeLayers(options: {
     IdAllocator.layer,
     layerBaseSettings,
     layerProcess,
-    ProviderRegistryMock.layer(),
+    ProviderRegistryMock.layer(options.providers),
     layerRepositories,
+    ...(options.beads === undefined
+      ? []
+      : [Layer.succeed(BeadsService.BeadsService, options.beads)]),
     Layer.succeed(DecisionEngine.DecisionEngine, {
       decide: (input) => {
         decides.push(input);
+        if (options.decide !== undefined) return options.decide(input);
         const answered = { engine: "jev" as const, model: "judge", ms: 1 };
         return "route" in input.questions
           ? (options.route ?? Effect.succeed({ choice: "done", confidence: 1 })).pipe(
@@ -377,6 +406,7 @@ const settleRun = (
 const startThread = Effect.fn("LifecycleHooksTest.startThread")(function* (
   threadId: ThreadId,
   status: OrchestrationV2Run["status"],
+  options: { readonly private?: boolean } = {},
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -415,6 +445,7 @@ const startThread = Effect.fn("LifecycleHooksTest.startThread")(function* (
     interactionMode: "default",
     branch: null,
     worktreePath: null,
+    ...(options.private === true ? { privacy: { mode: "incognito" as const } } : {}),
     createdBy: "user",
     creationSource: "web",
   });
@@ -1636,6 +1667,1590 @@ it.effect("a notice for a hidden child shows on its parent, once, whatever the p
           (yield* projections.getThreadShell(threadId))?.ownerNotice?.title,
           "Look here",
         );
+      }).pipe(Effect.provide(layer));
+    }
+  }),
+);
+
+it.effect(
+  "unified default decision hook runs without custom rules and closes open Beads on done",
+  () => {
+    const beadCalls: Array<BeadsService.BeadsHttpRequest> = [];
+    const threadId = ThreadId.make("thread:unified-done");
+    const mockBeads = {
+      canServe: () => Effect.succeed(true),
+      request: (_projectId: ProjectId, request: BeadsService.BeadsHttpRequest) => {
+        beadCalls.push(request);
+        if (request.method === "GET" && request.path === "/issues") {
+          return Effect.succeed({
+            has_more: false,
+            items: [
+              {
+                id: "bd-u1",
+                title: "Ship unified hooks",
+                status: "in_progress",
+                priority: 1,
+                assignee: `t3:${threadId}`,
+                metadata: { t3_thread: threadId },
+              },
+            ],
+          });
+        }
+        return Effect.succeed({ id: "bd-u1", status: "closed" });
+      },
+    } as unknown as BeadsService.BeadsService["Service"];
+
+    const { layer, decides } = makeLayers({
+      rules: [],
+      decide: (input) =>
+        Effect.succeed({
+          engine: "jev",
+          model: "judge",
+          ms: 1,
+          answers:
+            "route" in input.questions
+              ? { route: { type: "choice", choice: "done", confidence: 0.95, probabilities: {} } }
+              : { b0: { type: "noul", noul: 0.96, confidence: 0.95 } },
+        }),
+      beads: mockBeads,
+      extraSettings: {
+        beads: { enabled: true },
+        lifecycleHooks: { unified: { enabled: true } },
+        decisionEngine: { engine: "jev", jevKey: "test-key" },
+      },
+    });
+
+    return Effect.gen(function* () {
+      const hooks = yield* LifecycleHooks.LifecycleHooks;
+      const { run, settle } = yield* startThread(threadId, "completed");
+      yield* settle;
+      assert.strictEqual(yield* hooks.decisionFor(threadId, run.id), "pending");
+      yield* hooks.dispatch(threadId, run.id);
+      const rows = yield* rowsOf.pipe(
+        Effect.repeat({
+          until: (all) =>
+            all.some(
+              (row) =>
+                row.hook_run_id.includes("unified:run-settled") && row.status === "completed",
+            ),
+        }),
+      );
+      assert.strictEqual(yield* hooks.decisionFor(threadId, run.id), "made");
+      // One call routes the turn ("done"), a second judges each open Bead individually against run evidence.
+      assert.strictEqual(decides.length, 2);
+      const closed = beadCalls.filter(
+        (call) => call.method === "POST" && call.path === "/issues/bd-u1:close",
+      );
+      assert.strictEqual(closed.length, 1);
+      const doneRow = rows.find((row) => row.hook_run_id.includes("unified:run-settled"));
+      assert.isDefined(doneRow);
+      assert.include(doneRow?.result_json ?? "", '"linkedBeadId":"bd-u1"');
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "pre-main verification integrates only on a plain last-line PASS from a Strong model",
+  () =>
+    Effect.gen(function* () {
+      const passing = "All checks look solid.\nVERDICT: PASS";
+      for (const { name, reply, ran, verdict } of [
+        { name: "pass", reply: passing, ran: undefined, verdict: "PASS" },
+        {
+          name: "fail",
+          reply: "Missing edge-case test in src/app.ts.\nVERDICT: FAIL",
+          ran: undefined,
+          verdict: "FAIL",
+        },
+        {
+          name: "qualified",
+          reply: "VERDICT: PASS (once tests are added)",
+          ran: undefined,
+          verdict: "FAIL",
+        },
+        {
+          name: "mid-reply",
+          reply: "VERDICT: PASS\nI did not run the tests.",
+          ran: undefined,
+          verdict: "FAIL",
+        },
+        // The provider answered with a model that is not marked Strong.
+        { name: "fallback", reply: passing, ran: "gpt-5.1-codex", verdict: "FAIL" },
+      ] as const) {
+        const threadId = ThreadId.make(`thread:verify-${name}`);
+        const { layer } = makeLayers({
+          rules: [],
+          route: Effect.succeed({ choice: "integrate", confidence: 0.95 }),
+          extraSettings: {
+            lifecycleHooks: { unified: { enabled: true } },
+            magicComposer: {
+              enabled: true,
+              modelRotation: [
+                {
+                  instanceId,
+                  model: "gpt-5.1-codex",
+                  note: "Fast model",
+                  effort: null,
+                  tier: "light",
+                },
+                {
+                  instanceId,
+                  model: "gpt-5.4",
+                  note: "Strong reviewer",
+                  effort: null,
+                  tier: "strong",
+                },
+              ],
+            },
+            decisionEngine: { engine: "jev", jevKey: "test-key" },
+          },
+          providers: [
+            {
+              instanceId,
+              driver: ProviderDriverKind.make("codex"),
+              displayName: "Codex",
+              enabled: true,
+              installed: true,
+              status: "ready",
+              auth: { status: "authenticated" },
+              models: [
+                { slug: "gpt-5.1-codex", name: "GPT-5.1 Codex" },
+                { slug: "gpt-5.4", name: "GPT-5.4" },
+              ],
+            } as unknown as NonNullable<Parameters<typeof ProviderRegistryMock.layer>[0]>[number],
+          ],
+        });
+
+        yield* Effect.gen(function* () {
+          const hooks = yield* LifecycleHooks.LifecycleHooks;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const { run, settle } = yield* startThread(threadId, "completed");
+          const now = yield* DateTime.now;
+          // Record a file change so verifyBeforeMain recognizes code edits.
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`event:file-change:${name}`),
+                type: "turn-item.updated",
+                threadId,
+                runId: run.id,
+                providerInstanceId: instanceId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`item:file-change:${name}`),
+                  threadId,
+                  runId: run.id,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "completed",
+                  title: null,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "file_change",
+                  fileName: "src/app.ts",
+                  additions: 5,
+                  deletions: 1,
+                },
+              } satisfies OrchestrationV2DomainEvent,
+            ],
+          });
+          yield* settle;
+          yield* hooks.dispatch(threadId, run.id);
+
+          // Wait until the strong-model verifier thread is launched and recorded on the running hook.
+          const runningRows = yield* rowsOf.pipe(
+            Effect.repeat({
+              until: (all) =>
+                all.some(
+                  (row) =>
+                    row.hook_run_id.includes("unified:run-settled") &&
+                    row.status === "running" &&
+                    (row.result_json ?? "").includes('"gpt-5.4"'),
+                ),
+            }),
+          );
+          const runningRow = runningRows.find((row) =>
+            row.hook_run_id.includes("unified:run-settled"),
+          )!;
+          const parsedResult = decodeJson(runningRow.result_json!) as LifecycleHookRunResult;
+          const verifierThreadId = parsedResult.reviewers?.[0]?.threadId;
+          assert.isDefined(verifierThreadId);
+          assert.strictEqual(parsedResult.reviewers?.[0]?.model, "gpt-5.4");
+
+          // Complete the verifier thread with an explicit verdict line.
+          const verifierRecords = yield* projections.getThreadRecords(verifierThreadId!, ["runs"]);
+          const verifierRun = verifierRecords.runs[0]!;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`event:verifier-msg:${name}`),
+                type: "message.updated",
+                threadId: verifierThreadId!,
+                runId: verifierRun.id,
+                providerInstanceId: instanceId,
+                occurredAt: now,
+                payload: {
+                  id: MessageId.make(`msg:verifier:${name}`),
+                  threadId: verifierThreadId!,
+                  runId: verifierRun.id,
+                  nodeId: null,
+                  role: "assistant",
+                  text: reply,
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent",
+                  creationSource: "provider",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              } satisfies OrchestrationV2DomainEvent,
+            ],
+          });
+          if (ran === undefined) {
+            yield* settleRun(eventSink, verifierRun, "completed");
+          } else {
+            const attemptId = RunAttemptId.make(`attempt:verifier:${name}`);
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make(`event:verifier-turn:${name}`),
+                  type: "provider-turn.updated",
+                  threadId: verifierThreadId!,
+                  runId: verifierRun.id,
+                  providerInstanceId: instanceId,
+                  occurredAt: now,
+                  payload: {
+                    id: ProviderTurnId.make(`turn:verifier:${name}`),
+                    providerThreadId: ProviderThreadId.make(`provider-thread:verifier:${name}`),
+                    nodeId: verifierRun.rootNodeId!,
+                    runAttemptId: attemptId,
+                    nativeTurnRef: null,
+                    ordinal: 1,
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                    model: ran,
+                  },
+                } satisfies OrchestrationV2DomainEvent,
+              ],
+            });
+            yield* settleRun(
+              eventSink,
+              { ...verifierRun, activeAttemptId: attemptId },
+              "completed",
+            );
+          }
+          yield* hooks.dispatch(verifierThreadId!, verifierRun.id);
+
+          const finishedRows = yield* rowsOf.pipe(
+            Effect.repeat({
+              until: (all) =>
+                all.some(
+                  (row) => row.hook_run_id === runningRow.hook_run_id && row.status === "completed",
+                ),
+            }),
+          );
+          const finished = finishedRows.find((row) => row.hook_run_id === runningRow.hook_run_id)!;
+          const finalResult = decodeJson(finished.result_json!) as LifecycleHookRunResult;
+          assert.strictEqual(finalResult.verificationVerdict, verdict.toLowerCase());
+
+          const sourceMessages = yield* projections.getThreadRecords(threadId, ["messages"]).pipe(
+            Effect.map((r) => r.messages),
+            Effect.repeat({
+              until: (msgs) => msgs.some((m) => m.notification?.source.kind === "hook"),
+            }),
+          );
+          const wakeMsg = sourceMessages.find((m) => m.notification?.source.kind === "hook");
+          assert.isDefined(wakeMsg);
+          if (verdict === "PASS") {
+            assert.include(wakeMsg!.text, "PASSED");
+            assert.include(wakeMsg!.text, "integrate it into `main`");
+          } else {
+            assert.include(wakeMsg!.text, "Do NOT merge to `main` yet");
+            assert.notInclude(wakeMsg!.text, "integrate it into `main`");
+          }
+        }).pipe(Effect.provide(layer));
+      }
+    }),
+);
+
+it.effect(
+  "unified hooks stay off by default and respect beads.judgeEnabled=false when turned on",
+  () =>
+    Effect.gen(function* () {
+      // 1. Default settings keep unified hooks off even when beads is enabled.
+      const defaultRun = makeLayers({
+        rules: [],
+        route: Effect.succeed({ choice: "done", confidence: 0.95 }),
+        extraSettings: {
+          beads: { enabled: true },
+          decisionEngine: { engine: "jev", jevKey: "test-key" },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const hooks = yield* LifecycleHooks.LifecycleHooks;
+        const threadId = ThreadId.make("thread:unified-default-off");
+        const { run, settle } = yield* startThread(threadId, "completed");
+        yield* settle;
+        assert.strictEqual(yield* hooks.decisionFor(threadId, run.id), "none");
+        yield* hooks.dispatch(threadId, run.id);
+        assert.deepStrictEqual(yield* rowsOf, []);
+        assert.deepStrictEqual(defaultRun.decides, []);
+      }).pipe(Effect.provide(defaultRun.layer));
+
+      // 2. When unified is enabled but beads.judgeEnabled is false, done does NOT close Beads.
+      const beadCalls: Array<BeadsService.BeadsHttpRequest> = [];
+      const threadId = ThreadId.make("thread:unified-judge-off");
+      const mockBeads = {
+        canServe: () => Effect.succeed(true),
+        request: (_projectId: ProjectId, request: BeadsService.BeadsHttpRequest) => {
+          beadCalls.push(request);
+          if (request.method === "GET" && request.path === "/issues") {
+            return Effect.succeed({
+              has_more: false,
+              items: [
+                {
+                  id: "bd-no-close",
+                  title: "Keep open when judge off",
+                  status: "in_progress",
+                  priority: 1,
+                  assignee: `t3:${threadId}`,
+                  metadata: { t3_thread: threadId },
+                },
+              ],
+            });
+          }
+          return Effect.succeed({});
+        },
+      } as unknown as BeadsService.BeadsService["Service"];
+      const judgeOff = makeLayers({
+        rules: [],
+        route: Effect.succeed({ choice: "done", confidence: 0.95 }),
+        beads: mockBeads,
+        extraSettings: {
+          beads: { enabled: true, judgeEnabled: false },
+          lifecycleHooks: { unified: { enabled: true } },
+          decisionEngine: { engine: "jev", jevKey: "test-key" },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const hooks = yield* LifecycleHooks.LifecycleHooks;
+        const { run, settle } = yield* startThread(threadId, "completed");
+        yield* settle;
+        yield* hooks.dispatch(threadId, run.id);
+        yield* rowsOf.pipe(
+          Effect.repeat({
+            until: (all) =>
+              all.some(
+                (row) =>
+                  row.hook_run_id.includes("unified:run-settled") && row.status === "completed",
+              ),
+          }),
+        );
+        assert.deepStrictEqual(
+          beadCalls.filter((call) => call.path.endsWith(":close")),
+          [],
+        );
+      }).pipe(Effect.provide(judgeOff.layer));
+    }),
+);
+
+it.effect(
+  "pre-main verifier fails closed when no strong model exists, launch fails, or reply lacks VERDICT: PASS",
+  () =>
+    Effect.gen(function* () {
+      // 1. No strong model in rotation -> blocks integration and notifies owner (never wakes to merge).
+      const noStrong = makeLayers({
+        rules: [],
+        route: Effect.succeed({ choice: "integrate", confidence: 0.95 }),
+        phone: { enrolled: true },
+        extraSettings: {
+          lifecycleHooks: { unified: { enabled: true } },
+          magicComposer: {
+            enabled: true,
+            modelRotation: [
+              { instanceId, model: "gpt-5.1-codex", note: "Light", effort: null, tier: "light" },
+            ],
+          },
+          decisionEngine: { engine: "jev", jevKey: "test-key" },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const hooks = yield* LifecycleHooks.LifecycleHooks;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("thread:verify-no-strong");
+        const { run, settle } = yield* startThread(threadId, "completed");
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:fc:no-strong"),
+              type: "turn-item.updated",
+              threadId,
+              runId: run.id,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("item:fc:no-strong"),
+                threadId,
+                runId: run.id,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "file_change",
+                fileName: "src/app.ts",
+              },
+            } satisfies OrchestrationV2DomainEvent,
+          ],
+        });
+        yield* settle;
+        yield* hooks.dispatch(threadId, run.id);
+        const rows = yield* rowsOf.pipe(
+          Effect.repeat({
+            until: (all) =>
+              all.some(
+                (row) => row.hook_run_id.includes("unified:run-settled") && row.status === "failed",
+              ),
+          }),
+        );
+        const failed = rows.find((row) => row.hook_run_id.includes("unified:run-settled"))!;
+        assert.include(failed.reason ?? "", "blocked");
+        assert.strictEqual(noStrong.phoneCalls.length, 1);
+        const msgs = (yield* projections.getThreadRecords(threadId, ["messages"])).messages;
+        assert.deepStrictEqual(
+          msgs.filter((m) => m.notification?.source.kind === "hook"),
+          [],
+        );
+      }).pipe(Effect.provide(noStrong.layer));
+
+      // 2. Verifier replies positively but omits explicit `VERDICT: PASS` -> must FAIL closed without calling DecisionEngine again.
+      const ambiguous = makeLayers({
+        rules: [],
+        route: Effect.succeed({ choice: "integrate", confidence: 0.95 }),
+        extraSettings: {
+          lifecycleHooks: { unified: { enabled: true } },
+          magicComposer: {
+            enabled: true,
+            modelRotation: [
+              { instanceId, model: "gpt-5.1-codex", note: "Light", effort: null, tier: "light" },
+              { instanceId, model: "gpt-5.4", note: "Strong", effort: null, tier: "strong" },
+            ],
+          },
+          decisionEngine: { engine: "jev", jevKey: "test-key" },
+        },
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            displayName: "Codex",
+            enabled: true,
+            installed: true,
+            status: "ready",
+            auth: { status: "authenticated" },
+            models: [
+              { slug: "gpt-5.1-codex", name: "GPT-5.1 Codex" },
+              { slug: "gpt-5.4", name: "GPT-5.4" },
+            ],
+          } as unknown as NonNullable<Parameters<typeof ProviderRegistryMock.layer>[0]>[number],
+        ],
+      });
+      yield* Effect.gen(function* () {
+        const hooks = yield* LifecycleHooks.LifecycleHooks;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("thread:verify-missing-marker");
+        const { run, settle } = yield* startThread(threadId, "completed");
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:fc:missing-marker"),
+              type: "turn-item.updated",
+              threadId,
+              runId: run.id,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("item:fc:missing-marker"),
+                threadId,
+                runId: run.id,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "file_change",
+                fileName: "src/app.ts",
+              },
+            } satisfies OrchestrationV2DomainEvent,
+          ],
+        });
+        yield* settle;
+        yield* hooks.dispatch(threadId, run.id);
+        const runningRows = yield* rowsOf.pipe(
+          Effect.repeat({
+            until: (all) =>
+              all.some(
+                (row) =>
+                  row.hook_run_id.includes("unified:run-settled") &&
+                  row.status === "running" &&
+                  (row.result_json ?? "").includes('"gpt-5.4"'),
+              ),
+          }),
+        );
+        const runningRow = runningRows.find((row) =>
+          row.hook_run_id.includes("unified:run-settled"),
+        )!;
+        const verifierThreadId = (decodeJson(runningRow.result_json!) as LifecycleHookRunResult)
+          .reviewers![0]!.threadId;
+        const verifierRun = (yield* projections.getThreadRecords(verifierThreadId, ["runs"]))
+          .runs[0]!;
+        const decideCountBefore = ambiguous.decides.length;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:verifier-msg:no-marker"),
+              type: "message.updated",
+              threadId: verifierThreadId,
+              runId: verifierRun.id,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: MessageId.make("msg:verifier:no-marker"),
+                threadId: verifierThreadId,
+                runId: verifierRun.id,
+                nodeId: null,
+                role: "assistant",
+                text: "Everything looks nice and clean to me.",
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: now,
+                updatedAt: now,
+              },
+            } satisfies OrchestrationV2DomainEvent,
+          ],
+        });
+        yield* settleRun(eventSink, verifierRun, "completed");
+        yield* hooks.dispatch(verifierThreadId, verifierRun.id);
+        const doneRows = yield* rowsOf.pipe(
+          Effect.repeat({
+            until: (all) =>
+              all.some(
+                (row) => row.hook_run_id === runningRow.hook_run_id && row.status === "completed",
+              ),
+          }),
+        );
+        const done = doneRows.find((row) => row.hook_run_id === runningRow.hook_run_id)!;
+        const finalResult = decodeJson(done.result_json!) as LifecycleHookRunResult;
+        assert.strictEqual(finalResult.verificationVerdict, "fail");
+        assert.strictEqual(ambiguous.decides.length, decideCountBefore);
+        const wakeMsg = (yield* projections.getThreadRecords(threadId, ["messages"]).pipe(
+          Effect.map((r) => r.messages),
+          Effect.repeat({
+            until: (msgs) => msgs.some((m) => m.notification?.source.kind === "hook"),
+          }),
+        )).find((m) => m.notification?.source.kind === "hook");
+        assert.include(wakeMsg?.text ?? "", "Do NOT merge to `main` yet");
+      }).pipe(Effect.provide(ambiguous.layer));
+
+      // 3. Strong model exists, but launching the verifier thread fails -> blocks integration and notifies owner.
+      const launchFails = makeLayers({
+        rules: [],
+        route: Effect.succeed({ choice: "integrate", confidence: 0.95 }),
+        launchFails: true,
+        phone: { enrolled: true },
+        extraSettings: {
+          lifecycleHooks: { unified: { enabled: true } },
+          magicComposer: {
+            enabled: true,
+            modelRotation: [
+              { instanceId, model: "gpt-5.1-codex", note: "Light", effort: null, tier: "light" },
+              { instanceId, model: "gpt-5.4", note: "Strong", effort: null, tier: "strong" },
+            ],
+          },
+          decisionEngine: { engine: "jev", jevKey: "test-key" },
+        },
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            displayName: "Codex",
+            enabled: true,
+            installed: true,
+            status: "ready",
+            auth: { status: "authenticated" },
+            models: [
+              { slug: "gpt-5.1-codex", name: "GPT-5.1 Codex" },
+              { slug: "gpt-5.4", name: "GPT-5.4" },
+            ],
+          } as unknown as NonNullable<Parameters<typeof ProviderRegistryMock.layer>[0]>[number],
+        ],
+      });
+      yield* Effect.gen(function* () {
+        const hooks = yield* LifecycleHooks.LifecycleHooks;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("thread:verify-launch-fails");
+        const { run, settle } = yield* startThread(threadId, "completed");
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:fc:launch-fails"),
+              type: "turn-item.updated",
+              threadId,
+              runId: run.id,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("item:fc:launch-fails"),
+                threadId,
+                runId: run.id,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "file_change",
+                fileName: "src/app.ts",
+              },
+            } satisfies OrchestrationV2DomainEvent,
+          ],
+        });
+        yield* settle;
+        yield* hooks.dispatch(threadId, run.id);
+        const rows = yield* rowsOf.pipe(
+          Effect.repeat({
+            until: (all) =>
+              all.some(
+                (row) => row.hook_run_id.includes("unified:run-settled") && row.status === "failed",
+              ),
+          }),
+        );
+        const failed = rows.find((row) => row.hook_run_id.includes("unified:run-settled"))!;
+        assert.include(failed.reason ?? "", "blocked");
+        assert.strictEqual(launchFails.phoneCalls.length, 1);
+        const msgs = (yield* projections.getThreadRecords(threadId, ["messages"])).messages;
+        assert.deepStrictEqual(
+          msgs.filter((m) => m.notification?.source.kind === "hook"),
+          [],
+        );
+      }).pipe(Effect.provide(launchFails.layer));
+    }),
+);
+
+it.effect("OwnerNotifications supports suppressing phone push while keeping in-app notice", () => {
+  const { layerWithoutHooks: layer, phoneCalls } = makeLayers({
+    rules: [],
+    phone: { enrolled: true },
+  });
+  return Effect.gen(function* () {
+    const notifications = yield* OwnerNotifications.OwnerNotifications;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:suppress-phone");
+    const { settle } = yield* startThread(threadId, "completed");
+    yield* settle;
+    const result = yield* notifications.notify({
+      id: "notice:suppress-phone",
+      threadId,
+      title: "Waiting in T3",
+      text: "Phone alert suppressed, still waiting in T3.",
+      phone: "suppress",
+    });
+    assert.deepStrictEqual(result, { inApp: "recorded", threadId });
+    assert.strictEqual(phoneCalls.length, 0);
+    assert.strictEqual(
+      (yield* projections.getThreadShell(threadId))?.ownerNotice?.title,
+      "Waiting in T3",
+    );
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect(
+  "pre-main verifier times out cleanly after deadline, interrupts verifier, and blocks integration",
+  () => {
+    const { layer, phoneCalls } = makeLayers({
+      rules: [],
+      route: Effect.succeed({ choice: "integrate", confidence: 0.95 }),
+      phone: { enrolled: true },
+      extraSettings: {
+        lifecycleHooks: { unified: { enabled: true } },
+        magicComposer: {
+          enabled: true,
+          modelRotation: [
+            { instanceId, model: "gpt-5.1-codex", note: "Light", effort: null, tier: "light" },
+            { instanceId, model: "gpt-5.4", note: "Strong", effort: null, tier: "strong" },
+          ],
+        },
+        decisionEngine: { engine: "jev", jevKey: "test-key" },
+      },
+      providers: [
+        {
+          instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          displayName: "Codex",
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "gpt-5.1-codex", name: "GPT-5.1 Codex" },
+            { slug: "gpt-5.4", name: "GPT-5.4" },
+          ],
+        } as unknown as NonNullable<Parameters<typeof ProviderRegistryMock.layer>[0]>[number],
+      ],
+    });
+    return Effect.gen(function* () {
+      const hooks = yield* LifecycleHooks.LifecycleHooks;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:verify-timeout");
+      const { run, settle } = yield* startThread(threadId, "completed");
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:fc:timeout"),
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:fc:timeout"),
+              threadId,
+              runId: run.id,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "file_change",
+              fileName: "src/app.ts",
+            },
+          } satisfies OrchestrationV2DomainEvent,
+        ],
+      });
+      yield* settle;
+      yield* hooks.dispatch(threadId, run.id);
+      yield* rowsOf.pipe(
+        Effect.repeat({
+          until: (all) =>
+            all.some(
+              (row) =>
+                row.hook_run_id.includes("unified:run-settled") &&
+                row.status === "running" &&
+                (row.result_json ?? "").includes('"gpt-5.4"'),
+            ),
+        }),
+      );
+      // Advance clock past the 15-minute verification deadline while the verifier never finishes.
+      yield* TestClock.adjust("15 minutes");
+      const rows = yield* rowsOf.pipe(
+        Effect.repeat({
+          until: (all) =>
+            all.some(
+              (row) => row.hook_run_id.includes("unified:run-settled") && row.status === "failed",
+            ),
+        }),
+      );
+      const failed = rows.find((row) => row.hook_run_id.includes("unified:run-settled"))!;
+      assert.include(failed.reason ?? "", "timed out");
+      assert.strictEqual(phoneCalls.length, 1);
+      const msgs = (yield* projections.getThreadRecords(threadId, ["messages"])).messages;
+      assert.deepStrictEqual(
+        msgs.filter((m) => m.notification?.source.kind === "hook"),
+        [],
+      );
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "an earlier PASS does not cover a later integrate, even after a turn that edited nothing",
+  () => {
+    const { layer } = makeLayers({
+      rules: [],
+      route: Effect.succeed({ choice: "integrate", confidence: 0.95 }),
+      extraSettings: {
+        lifecycleHooks: { unified: { enabled: true } },
+        magicComposer: {
+          enabled: true,
+          modelRotation: [
+            { instanceId, model: "gpt-5.1-codex", note: "Light", effort: null, tier: "light" },
+            { instanceId, model: "gpt-5.4", note: "Strong", effort: null, tier: "strong" },
+          ],
+        },
+        decisionEngine: { engine: "jev", jevKey: "test-key" },
+      },
+      providers: [
+        {
+          instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          displayName: "Codex",
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "gpt-5.1-codex", name: "GPT-5.1 Codex" },
+            { slug: "gpt-5.4", name: "GPT-5.4" },
+          ],
+        } as unknown as NonNullable<Parameters<typeof ProviderRegistryMock.layer>[0]>[number],
+      ],
+    });
+    return Effect.gen(function* () {
+      const hooks = yield* LifecycleHooks.LifecycleHooks;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:verify-no-bypass");
+      const { run: run1, settle: settle1 } = yield* startThread(threadId, "completed");
+      const now = yield* DateTime.now;
+      yield* settle1;
+
+      // Run 2 (e.g. after the owner replies "approved") changes no files and decides `integrate`.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:bypass-r2"),
+        threadId,
+        messageId: MessageId.make("msg:bypass-r2"),
+        text: "Approved, merge it",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const runs = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
+      const run2 = runs.find((candidate) => candidate.id !== run1.id)!;
+      yield* settleRun(eventSink, run2, "completed");
+
+      yield* hooks.dispatch(threadId, run2.id);
+      const runningRows = yield* rowsOf.pipe(
+        Effect.repeat({
+          until: (all) =>
+            all.some(
+              (row) =>
+                row.hook_run_id.includes(`unified:run-settled:${run2.id}`) &&
+                row.status === "running" &&
+                (row.result_json ?? "").includes('"gpt-5.4"'),
+            ),
+        }),
+      );
+      const running = runningRows.find((row) =>
+        row.hook_run_id.includes(`unified:run-settled:${run2.id}`),
+      )!;
+      const parsed = decodeJson(running.result_json!) as LifecycleHookRunResult;
+      assert.strictEqual(parsed.reviewers?.[0]?.model, "gpt-5.4");
+      // No integration wake was sent before verification.
+      const msgs = (yield* projections.getThreadRecords(threadId, ["messages"])).messages;
+      assert.deepStrictEqual(
+        msgs.filter((m) => m.notification?.source.kind === "hook"),
+        [],
+      );
+
+      // The PASS wakes the thread (Run 3) to integrate.
+      const verifierThreadId = parsed.reviewers![0]!.threadId;
+      const verifierRun = (yield* projections.getThreadRecords(verifierThreadId, ["runs"]))
+        .runs[0]!;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:verifier-pass:bypass"),
+            type: "message.updated",
+            threadId: verifierThreadId,
+            runId: verifierRun.id,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: MessageId.make("msg:verifier-pass:bypass"),
+              threadId: verifierThreadId,
+              runId: verifierRun.id,
+              nodeId: null,
+              role: "assistant",
+              text: "Checked the branch.\nVERDICT: PASS",
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "provider",
+              createdAt: now,
+              updatedAt: now,
+            },
+          } satisfies OrchestrationV2DomainEvent,
+        ],
+      });
+      yield* settleRun(eventSink, verifierRun, "completed");
+      yield* hooks.dispatch(verifierThreadId, verifierRun.id);
+      yield* rowsOf.pipe(
+        Effect.repeat({
+          until: (all) =>
+            all.some(
+              (row) => row.hook_run_id === running.hook_run_id && row.status === "completed",
+            ),
+        }),
+      );
+      const afterPassRuns = yield* projections.getThreadRecords(threadId, ["runs"]).pipe(
+        Effect.map((r) => r.runs),
+        Effect.repeat({
+          until: (all) =>
+            all.some((candidate) => candidate.id !== run1.id && candidate.id !== run2.id),
+        }),
+      );
+      const run3 = afterPassRuns.find(
+        (candidate) => candidate.id !== run1.id && candidate.id !== run2.id,
+      )!;
+      assert.isDefined(run3);
+      yield* settleRun(eventSink, run3, "completed");
+      // A later follow-up (Run 4) that also decides `integrate` gets its own review.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:bypass-r4"),
+        threadId,
+        messageId: MessageId.make("msg:bypass-r4"),
+        text: "Looks good",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const afterR4Runs = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
+      const run4 = afterR4Runs.find(
+        (candidate) =>
+          candidate.id !== run1.id && candidate.id !== run2.id && candidate.id !== run3.id,
+      )!;
+      yield* settleRun(eventSink, run4, "completed");
+      yield* hooks.dispatch(threadId, run4.id);
+      const afterR4Rows = yield* rowsOf.pipe(
+        Effect.repeat({
+          until: (all) =>
+            all.some(
+              (row) =>
+                row.hook_run_id.includes(`unified:run-settled:${run4.id}`) &&
+                row.status === "running" &&
+                (row.result_json ?? "").includes('"gpt-5.4"'),
+            ),
+        }),
+      );
+      const r4Row = afterR4Rows.find((row) =>
+        row.hook_run_id.includes(`unified:run-settled:${run4.id}`),
+      )!;
+      const r4Result = decodeJson(r4Row.result_json!) as LifecycleHookRunResult;
+      assert.notStrictEqual(r4Result.reviewers?.[0]?.threadId, verifierThreadId);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "unified run_waiting suppresses phone push while recording in-app notice when covered by rules, and alerts when runtimeRequest arrives before turnItem",
+  () =>
+    Effect.gen(function* () {
+      // 1. Question covered by rules -> suppresses phone push, still records in-app ownerNotice.
+      const covered = makeLayers({
+        rules: [],
+        phone: { enrolled: true },
+        extraSettings: {
+          beads: { enabled: true },
+          lifecycleHooks: { unified: { enabled: true } },
+          decisionEngine: { engine: "jev", jevKey: "test-key" },
+        },
+        decide: () =>
+          Effect.succeed({
+            engine: "jev",
+            model: "judge",
+            ms: 1,
+            answers: {
+              needsOwner: {
+                type: "choice",
+                choice: "covered_by_rules",
+                confidence: 0.96,
+                probabilities: { covered_by_rules: 0.96 },
+              },
+            },
+          }),
+      });
+      yield* Effect.gen(function* () {
+        yield* LifecycleHooks.LifecycleHooks;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("thread:wait-covered");
+        const { run } = yield* startThread(threadId, "completed");
+        const now = yield* DateTime.now;
+        const reqId = RuntimeRequestId.make("req:covered");
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:wait-item:covered"),
+              type: "turn-item.updated",
+              threadId,
+              runId: run.id,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("item:wait:covered"),
+                threadId,
+                runId: run.id,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "waiting",
+                title: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                type: "user_input_request",
+                requestId: reqId,
+                questions: [
+                  {
+                    id: "q1",
+                    header: "Target",
+                    question: "Should I edit apps/mobile-nitro?",
+                    options: [],
+                  },
+                ],
+              },
+            } satisfies OrchestrationV2DomainEvent,
+            {
+              id: EventId.make("event:wait-req:covered"),
+              type: "runtime-request.updated",
+              threadId,
+              runId: run.id,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: reqId,
+                nodeId: NodeId.make("node:covered"),
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: "pending",
+                responseCapability: { type: "message" },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            } satisfies OrchestrationV2DomainEvent,
+          ],
+        });
+        yield* rowsOf.pipe(
+          Effect.repeat({
+            until: (all) =>
+              all.some(
+                (row) =>
+                  row.hook_run_id.includes("unified:run-waiting") && row.status === "completed",
+              ),
+          }),
+        );
+        assert.strictEqual(covered.phoneCalls.length, 0);
+        const shell = yield* projections.getThreadShell(threadId);
+        assert.strictEqual(shell?.ownerNotice?.title, "Source");
+      }).pipe(Effect.provide(covered.layer));
+
+      // 2. runtime-request.updated arrives before its turn_item -> fails safe to alerting owner and marking Bead waiting-owner.
+      const waitBeadCalls: Array<BeadsService.BeadsHttpRequest> = [];
+      const raceThreadId = ThreadId.make("thread:wait-race");
+      const raceBeads = {
+        canServe: () => Effect.succeed(true),
+        request: (_projectId: ProjectId, request: BeadsService.BeadsHttpRequest) => {
+          waitBeadCalls.push(request);
+          if (request.method === "GET" && request.path === "/issues") {
+            return Effect.succeed({
+              has_more: false,
+              items: [
+                {
+                  id: "bd-wait-1",
+                  title: "Waiting task",
+                  status: "in_progress",
+                  priority: 1,
+                  assignee: `t3:${raceThreadId}`,
+                  metadata: { t3_thread: raceThreadId },
+                },
+              ],
+            });
+          }
+          return Effect.succeed({});
+        },
+      } as unknown as BeadsService.BeadsService["Service"];
+      const race = makeLayers({
+        rules: [],
+        phone: { enrolled: true },
+        beads: raceBeads,
+        extraSettings: {
+          beads: { enabled: true },
+          lifecycleHooks: { unified: { enabled: true } },
+          decisionEngine: { engine: "jev", jevKey: "test-key" },
+        },
+      });
+      yield* Effect.gen(function* () {
+        yield* LifecycleHooks.LifecycleHooks;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const { run } = yield* startThread(raceThreadId, "completed");
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:wait-req:race"),
+              type: "runtime-request.updated",
+              threadId: raceThreadId,
+              runId: run.id,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: RuntimeRequestId.make("req:race"),
+                nodeId: NodeId.make("node:race"),
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: "pending",
+                responseCapability: { type: "message" },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            } satisfies OrchestrationV2DomainEvent,
+          ],
+        });
+        yield* rowsOf.pipe(
+          Effect.repeat({
+            until: (all) =>
+              all.some(
+                (row) =>
+                  row.hook_run_id.includes("unified:run-waiting") && row.status === "completed",
+              ),
+          }),
+        );
+        assert.strictEqual(race.phoneCalls.length, 1);
+        assert.isTrue(waitBeadCalls.some((req) => req.method === "PATCH"));
+      }).pipe(Effect.provide(race.layer));
+    }),
+);
+
+it.effect(
+  "custom user rule with a unified:* ID and action off never triggers built-in unified actions when unified hooks are off",
+  () => {
+    const beadCalls: Array<BeadsService.BeadsHttpRequest> = [];
+    const mockBeads = {
+      canServe: () => Effect.succeed(true),
+      request: (_projectId: ProjectId, request: BeadsService.BeadsHttpRequest) => {
+        beadCalls.push(request);
+        return Effect.succeed({ has_more: false, items: [] });
+      },
+      createMagicComposerTask: () =>
+        Effect.succeed({ status: "created" as const, issueId: "bd-should-not-create" }),
+    } as unknown as BeadsService.BeadsService["Service"];
+
+    const { layer, phoneCalls } = makeLayers({
+      rules: [
+        {
+          id: UNIFIED_HOOK_RULE_IDS.threadOpened,
+          name: "User rule impersonating thread-opened",
+          enabled: true,
+          scope: { type: "global" },
+          on: "thread_opened",
+          outcomes: ["completed"],
+          action: "off",
+        },
+        {
+          id: UNIFIED_HOOK_RULE_IDS.runWaiting,
+          name: "User rule impersonating run-waiting",
+          enabled: true,
+          scope: { type: "global" },
+          on: "run_waiting",
+          outcomes: ["completed"],
+          action: "off",
+        },
+      ],
+      beads: mockBeads,
+      phone: { enrolled: true },
+      extraSettings: {
+        beads: { enabled: true },
+        lifecycleHooks: { unified: { enabled: false } },
+        decisionEngine: { engine: "jev", jevKey: "test-key" },
+      },
+    });
+
+    return Effect.gen(function* () {
+      yield* LifecycleHooks.LifecycleHooks;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("thread:spoof-unified-off");
+      const { run } = yield* startThread(threadId, "completed");
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:spoof:wait"),
+            type: "runtime-request.updated",
+            threadId,
+            runId: run.id,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: RuntimeRequestId.make("req:spoof"),
+              nodeId: NodeId.make("node:spoof"),
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "message" },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          } satisfies OrchestrationV2DomainEvent,
+        ],
+      });
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      assert.deepStrictEqual(yield* rowsOf, []);
+      assert.deepStrictEqual(beadCalls, []);
+      assert.strictEqual(phoneCalls.length, 0);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "strong-model verifier still blocks integration after a failed editing run and after more than 20 non-editing runs",
+  () => {
+    const { layer } = makeLayers({
+      rules: [],
+      route: Effect.succeed({ choice: "integrate", confidence: 0.95 }),
+      extraSettings: {
+        lifecycleHooks: { unified: { enabled: true } },
+        magicComposer: {
+          enabled: true,
+          modelRotation: [
+            { instanceId, model: "gpt-5.1-codex", note: "Light", effort: null, tier: "light" },
+            { instanceId, model: "gpt-5.4", note: "Strong", effort: null, tier: "strong" },
+          ],
+        },
+        decisionEngine: { engine: "jev", jevKey: "test-key" },
+      },
+      providers: [
+        {
+          instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          displayName: "Codex",
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "gpt-5.1-codex", name: "GPT-5.1 Codex" },
+            { slug: "gpt-5.4", name: "GPT-5.4" },
+          ],
+        } as unknown as NonNullable<Parameters<typeof ProviderRegistryMock.layer>[0]>[number],
+      ],
+    });
+    return Effect.gen(function* () {
+      const hooks = yield* LifecycleHooks.LifecycleHooks;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:verify-failed-and-21-runs");
+      // Run 1 (light model) edits a file and ends FAILED (not completed).
+      const { run: run1, settle: settle1 } = yield* startThread(threadId, "failed");
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:fc:failed-r1"),
+            type: "turn-item.updated",
+            threadId,
+            runId: run1.id,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:fc:failed-r1"),
+              threadId,
+              runId: run1.id,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "file_change",
+              fileName: "src/app.ts",
+            },
+          } satisfies OrchestrationV2DomainEvent,
+        ],
+      });
+      yield* settle1;
+
+      // Dispatch 22 non-editing completed runs (exceeding any 20-run window).
+      let latestRun = run1;
+      for (let i = 2; i <= 23; i++) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`cmd:noedit-${i}`),
+          threadId,
+          messageId: MessageId.make(`msg:noedit-${i}`),
+          text: `Follow-up ${i}`,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const allRuns = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
+        latestRun = allRuns.find((candidate) => candidate.ordinal === i)!;
+        yield* settleRun(eventSink, latestRun, "completed");
+      }
+
+      yield* hooks.dispatch(threadId, latestRun.id);
+      const runningRows = yield* rowsOf.pipe(
+        Effect.repeat({
+          until: (all) =>
+            all.some(
+              (row) =>
+                row.hook_run_id.includes(`unified:run-settled:${latestRun.id}`) &&
+                row.status === "running" &&
+                (row.result_json ?? "").includes('"gpt-5.4"'),
+            ),
+        }),
+      );
+      const running = runningRows.find((row) =>
+        row.hook_run_id.includes(`unified:run-settled:${latestRun.id}`),
+      )!;
+      const parsed = decodeJson(running.result_json!) as LifecycleHookRunResult;
+      assert.strictEqual(parsed.reviewers?.[0]?.model, "gpt-5.4");
+      const msgs = (yield* projections.getThreadRecords(threadId, ["messages"])).messages;
+      assert.deepStrictEqual(
+        msgs.filter((m) => m.notification?.source.kind === "hook"),
+        [],
+      );
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+const strongRotation = {
+  enabled: true,
+  modelRotation: [
+    { instanceId, model: "gpt-5.1-codex", note: "Light", effort: null, tier: "light" },
+    { instanceId, model: "gpt-5.4", note: "Strong", effort: null, tier: "strong" },
+  ],
+};
+const strongProviders = [
+  {
+    instanceId,
+    driver: ProviderDriverKind.make("codex"),
+    displayName: "Codex",
+    enabled: true,
+    installed: true,
+    status: "ready",
+    auth: { status: "authenticated" },
+    models: [
+      { slug: "gpt-5.1-codex", name: "GPT-5.1 Codex" },
+      { slug: "gpt-5.4", name: "GPT-5.4" },
+    ],
+  } as unknown as NonNullable<Parameters<typeof ProviderRegistryMock.layer>[0]>[number],
+];
+const unifiedIntegrate = {
+  route: Effect.succeed({ choice: "integrate", confidence: 0.95 }),
+  extraSettings: {
+    lifecycleHooks: { unified: { enabled: true } },
+    magicComposer: strongRotation,
+    decisionEngine: { engine: "jev", jevKey: "test-key" },
+  },
+  providers: strongProviders,
+};
+
+it.effect("a private thread gets no built-in hooks", () => {
+  const { layer, decides } = makeLayers({ rules: [], ...unifiedIntegrate });
+  return Effect.gen(function* () {
+    const hooks = yield* LifecycleHooks.LifecycleHooks;
+    const threadId = ThreadId.make("thread:private-no-builtins");
+    const { run, settle } = yield* startThread(threadId, "completed", { private: true });
+    yield* settle;
+    assert.strictEqual(yield* hooks.decisionFor(threadId, run.id), "none");
+    yield* hooks.dispatch(threadId, run.id);
+    assert.deepStrictEqual(yield* rowsOf, []);
+    assert.deepStrictEqual(decides, []);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("a private thread's own decision rule never reviews or integrates by itself", () => {
+  const { layer } = makeLayers({ rules: [decisionRule], ...unifiedIntegrate });
+  return Effect.gen(function* () {
+    const hooks = yield* LifecycleHooks.LifecycleHooks;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:private-decision-rule");
+    const { run, settle } = yield* startThread(threadId, "completed", { private: true });
+    yield* settle;
+    yield* hooks.dispatch(threadId, run.id);
+    const rows = yield* rowsOf.pipe(
+      Effect.repeat({ until: (all) => all.some((row) => row.status === "failed") }),
+    );
+    assert.include(rows[0]?.reason ?? "", "Private threads");
+    assert.notInclude(rows[0]?.result_json ?? "", "reviewers");
+    const messages = (yield* projections.getThreadRecords(threadId, ["messages"])).messages;
+    assert.deepStrictEqual(
+      messages.filter((message) => message.notification?.source.kind === "hook"),
+      [],
+    );
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("turning automation off drops a review that is still running", () => {
+  const { layer } = makeLayers({ rules: [], ...unifiedIntegrate });
+  return Effect.gen(function* () {
+    const hooks = yield* LifecycleHooks.LifecycleHooks;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:switched-off-midway");
+    const { run, settle } = yield* startThread(threadId, "completed");
+    yield* settle;
+    yield* hooks.dispatch(threadId, run.id);
+    const running = yield* rowsOf.pipe(
+      Effect.repeat({
+        until: (all) => all.some((row) => (row.result_json ?? "").includes('"gpt-5.4"')),
+      }),
+    );
+    const row = running.find((candidate) => (candidate.result_json ?? "").includes('"gpt-5.4"'))!;
+    const verifierThreadId = (decodeJson(row.result_json!) as LifecycleHookRunResult).reviewers![0]!
+      .threadId;
+    yield* serverSettings.updateSettings({ lifecycleHooks: { unified: { enabled: false } } });
+    const verifierRun = (yield* projections.getThreadRecords(verifierThreadId, ["runs"])).runs[0]!;
+    yield* settleRun(eventSink, verifierRun, "completed");
+    yield* hooks.dispatch(verifierThreadId, verifierRun.id);
+    yield* rowsOf.pipe(
+      Effect.repeat({
+        until: (all) =>
+          all.some(
+            (candidate) =>
+              candidate.hook_run_id === row.hook_run_id && candidate.status === "skipped",
+          ),
+      }),
+    );
+    const messages = (yield* projections.getThreadRecords(threadId, ["messages"])).messages;
+    assert.deepStrictEqual(
+      messages.filter((message) => message.notification?.source.kind === "hook"),
+      [],
+    );
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("a user rule that shares the chain rule's id is still picked up after a restart", () => {
+  const rule = { ...quietAgentsRule, id: BeadsOrchestration.UNIFIED_CHAIN_BEAD_RULE_ID };
+  const { layerWithoutHooks: layer } = makeLayers({ rules: [rule] });
+  return Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:hooks-namesake");
+    const { run, settle } = yield* startThread(threadId, "completed");
+    yield* settle;
+    yield* insertRow({
+      hookRunId: "hook:unified:namesake",
+      rule,
+      threadId,
+      runId: run.id,
+      status: "running",
+    });
+    yield* Layer.build(LifecycleHooks.layer);
+    const { notice } = yield* awaitNotice(
+      (candidate) => candidate.status === "running" && candidate.reviewerThreadIds !== undefined,
+    );
+    assert.strictEqual(notice.reviewerThreadIds?.length, 2);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("with the main switch at its default, no part of the automation acts", () =>
+  Effect.gen(function* () {
+    // The owner's own decision rule still runs: it is the one path that shares code with the gate.
+    for (const route of ["integrate", "done"] as const) {
+      const threadId = ThreadId.make(`thread:main-switch-off-${route}`);
+      const beadCalls: Array<string> = [];
+      const beads = {
+        canServe: () => Effect.succeed(true),
+        request: (_projectId: ProjectId, request: BeadsService.BeadsHttpRequest) => {
+          beadCalls.push(`${request.method} ${request.path}`);
+          return Effect.succeed({});
+        },
+        createMagicComposerTask: () => {
+          beadCalls.push("create task");
+          return Effect.succeed({ status: "not-created" as const });
+        },
+      } as unknown as BeadsService.BeadsService["Service"];
+      const { layer, decides, phoneCalls } = makeLayers({
+        rules: [decisionRule],
+        route: Effect.succeed({ choice: route, confidence: 0.95 }),
+        phone: { enrolled: true },
+        beads,
+        providers: strongProviders,
+        // Everything the automation could use is there; only `lifecycleHooks.unified` is not set.
+        extraSettings: {
+          beads: { enabled: true },
+          magicComposer: strongRotation,
+          decisionEngine: { engine: "jev", jevKey: "test-key" },
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const hooks = yield* LifecycleHooks.LifecycleHooks;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const { run, settle } = yield* startThread(threadId, "completed");
+        yield* settle;
+        yield* hooks.dispatch(threadId, run.id);
+        const rows = yield* rowsOf.pipe(
+          Effect.repeat({ until: (all) => all.some((row) => row.status === "completed") }),
+        );
+
+        assert.strictEqual(rows.length, 1, route);
+        assert.include(rows[0]!.hook_run_id, "rule-decision");
+        assert.notInclude(rows[0]!.result_json ?? "", "reviewers");
+        assert.deepStrictEqual(beadCalls, [], route);
+        assert.deepStrictEqual(phoneCalls, [], route);
+        assert.deepStrictEqual(
+          decides.map((input) => Object.keys(input.questions)),
+          [["route"]],
+        );
+        if (route === "done") return;
+        const messages = yield* projections.getThreadRecords(threadId, ["messages"]).pipe(
+          Effect.map((records) => records.messages),
+          Effect.repeat({
+            until: (all) => all.some((message) => message.notification?.source.kind === "hook"),
+          }),
+        );
+        const wake = messages.find((message) => message.notification?.source.kind === "hook")!;
+        assert.include(wake.text, "integrate it into `main`");
+        assert.notInclude(wake.text, "verification");
       }).pipe(Effect.provide(layer));
     }
   }),

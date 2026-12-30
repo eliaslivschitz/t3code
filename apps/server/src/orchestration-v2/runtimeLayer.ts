@@ -357,6 +357,7 @@ const layerLifecycleHooksProvided = LifecycleHooks.layer.pipe(
     Layer.mergeAll(
       layerThreadLaunchProvided,
       layerThreadManagementProvided,
+      layerContinuityMemoryProvided,
       layerEventSink,
       IdAllocator.layer,
       ProjectStore.layer,

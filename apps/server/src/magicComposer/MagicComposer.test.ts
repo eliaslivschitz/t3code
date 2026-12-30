@@ -172,9 +172,12 @@ function makeTestLayer(options: {
   readonly historyStateDir?: string;
   readonly policy?: ManagedPolicyDocument;
   readonly threadOverrides?: Map<string, MagicComposerOverride>;
+  readonly beadsService?: BeadsService.BeadsService["Service"];
+  readonly extraSettings?: Record<string, unknown>;
 }) {
   const sent: Array<{ commandId: string; threadId: string; messageId: string; text: string }> = [];
   const settingsLayer = ServerSettings.layerTest({
+    ...options.extraSettings,
     magicComposer: {
       enabled: options.enabled ?? true,
       newThreadEnabled: options.newThreadEnabled ?? true,
@@ -413,17 +416,19 @@ function makeTestLayer(options: {
           } as unknown as ContinuityMemoryService["Service"]),
         );
   const provided =
-    options.capture === undefined
-      ? withMemory
-      : Layer.mergeAll(
-          withMemory,
-          Layer.succeed(BeadsService.BeadsService, {
-            createMagicComposerTask: (input: Record<string, unknown>) => {
-              options.capture?.beads.push(input);
-              return Effect.succeed({ status: "created", issueId: "bd-1" });
-            },
-          } as unknown as BeadsService.BeadsService["Service"]),
-        );
+    options.beadsService !== undefined
+      ? Layer.mergeAll(withMemory, Layer.succeed(BeadsService.BeadsService, options.beadsService))
+      : options.capture === undefined
+        ? withMemory
+        : Layer.mergeAll(
+            withMemory,
+            Layer.succeed(BeadsService.BeadsService, {
+              createMagicComposerTask: (input: Record<string, unknown>) => {
+                options.capture?.beads.push(input);
+                return Effect.succeed({ status: "created", issueId: "bd-1" });
+              },
+            } as unknown as BeadsService.BeadsService["Service"]),
+          );
   return MagicComposer.layer.pipe(Layer.provide(provided), Layer.provideMerge(settingsLayer));
 }
 
@@ -3000,5 +3005,168 @@ describe("shadow mode and short follow-up skip", () => {
         assert.isAbove(requests.length, 0);
       }).pipe(Effect.provide(layer));
     },
+  );
+
+  it.effect(
+    "keeps legacy createMagicComposerTask behavior when unified hooks are off, and creates distinct follow-up Beads when on",
+    () =>
+      Effect.gen(function* () {
+        // 1. Unified hooks OFF (default) with a full BeadsService mock that already has an open Bead on CLINIC_THREAD.
+        const offRequests: DecisionEngineDecideInput[] = [];
+        const offBeadHttpCalls: Array<string> = [];
+        const offCreated: Array<Record<string, unknown>> = [];
+        const offCapture = { dispatched: [] as string[], beads: offCreated };
+        const makeFullBeads = (httpCalls: Array<string>, created: Array<Record<string, unknown>>) =>
+          ({
+            canServe: () => Effect.succeed(true),
+            request: (_projectId: ProjectId, req: BeadsService.BeadsHttpRequest) => {
+              httpCalls.push(`${req.method} ${req.path}`);
+              if (req.method === "GET" && req.path === "/issues") {
+                const statuses = req.query?.status;
+                if (Array.isArray(statuses) && statuses.includes("closed")) {
+                  return Effect.succeed({ has_more: false, items: [] });
+                }
+                return Effect.succeed({
+                  has_more: false,
+                  items: [
+                    {
+                      id: "bd-existing-1",
+                      title: "Earlier unrelated clinic task",
+                      status: "in_progress",
+                      priority: 1,
+                      assignee: `t3:${CLINIC_THREAD}`,
+                      metadata: { t3_thread: CLINIC_THREAD, t3_message: "msg-earlier" },
+                    },
+                  ],
+                });
+              }
+              return Effect.succeed({});
+            },
+            createMagicComposerTask: (input: Record<string, unknown>) => {
+              created.push(input);
+              return Effect.succeed({ status: "created" as const, issueId: "bd-new-2" });
+            },
+          }) as unknown as BeadsService.BeadsService["Service"];
+
+        const offLayer = makeTestLayer({
+          requests: offRequests,
+          capture: offCapture,
+          beadsService: makeFullBeads(offBeadHttpCalls, offCreated),
+          answer: answerEvery("here"),
+          magicComposer: { requireConfirmation: true, recordTasks: true },
+          extraSettings: {
+            beads: { enabled: true },
+            decisionEngine: { engine: "jev", jevKey: "test-key" },
+          },
+        });
+        yield* Effect.gen(function* () {
+          const composer = yield* MagicComposer.MagicComposer;
+          const caller = callerFor("session-unified-off");
+          const assessed = yield* composer.assess(
+            {
+              text: "Add a second distinct clinic billing export.",
+              target: { kind: "existing", threadId: CLINIC_THREAD },
+              intent: {
+                actionId: "beads-off-1" as NonNullable<
+                  MagicComposerAssessInput["intent"]
+                >["actionId"],
+                revision: 1,
+                environmentId: ENV,
+                source: "user",
+              },
+            },
+            caller,
+          );
+          assert.ok(assessed.prepared);
+          const taskIds = assessed.tasks!.map((task) => task.id);
+          yield* composer.deliver(
+            { operation: "validate", reference: assessed.prepared, taskIds, confirmed: true },
+            caller,
+          );
+          const commit = yield* composer.deliver(
+            { operation: "commit", reference: assessed.prepared, taskIds, confirmed: true },
+            caller,
+          );
+          assert.strictEqual(commit.status, "committed");
+          assert.strictEqual(offCreated.length, 1);
+          assert.strictEqual(commit.tasks[0]?.beadsOutcome?.status, "created");
+          assert.strictEqual(commit.tasks[0]?.beadsOutcome?.issueId, "bd-new-2");
+          assert.deepStrictEqual(offBeadHttpCalls, []);
+          assert.strictEqual(
+            offRequests.some((req) => "match" in req.questions),
+            false,
+          );
+        }).pipe(Effect.provide(offLayer));
+
+        // 2. Unified hooks ON: a second distinct task on CLINIC_THREAD still creates bd-new-2
+        //    instead of silently reusing bd-existing-1 via thread-level already-linked.
+        const onRequests: DecisionEngineDecideInput[] = [];
+        const onBeadHttpCalls: Array<string> = [];
+        const onCreated: Array<Record<string, unknown>> = [];
+        const onCapture = { dispatched: [] as string[], beads: onCreated };
+        const onLayer = makeTestLayer({
+          requests: onRequests,
+          capture: onCapture,
+          beadsService: makeFullBeads(onBeadHttpCalls, onCreated),
+          answer: (input) => {
+            if ("match" in input.questions) {
+              return {
+                engine: "jev",
+                model: "jev-test",
+                ms: 5,
+                answers: {
+                  match: {
+                    type: "choice",
+                    choice: "none",
+                    confidence: 0.92,
+                    probabilities: { none: 0.92 },
+                  },
+                },
+              };
+            }
+            return answerEvery("here")(input);
+          },
+          magicComposer: { requireConfirmation: true, recordTasks: true },
+          extraSettings: {
+            beads: { enabled: true },
+            decisionEngine: { engine: "jev", jevKey: "test-key" },
+            lifecycleHooks: { unified: { enabled: true } },
+          },
+        });
+        yield* Effect.gen(function* () {
+          const composer = yield* MagicComposer.MagicComposer;
+          const caller = callerFor("session-unified-on");
+          const assessed = yield* composer.assess(
+            {
+              text: "Add a second distinct clinic billing export.",
+              target: { kind: "existing", threadId: CLINIC_THREAD },
+              intent: {
+                actionId: "beads-on-1" as NonNullable<
+                  MagicComposerAssessInput["intent"]
+                >["actionId"],
+                revision: 1,
+                environmentId: ENV,
+                source: "user",
+              },
+            },
+            caller,
+          );
+          assert.ok(assessed.prepared);
+          const taskIds = assessed.tasks!.map((task) => task.id);
+          yield* composer.deliver(
+            { operation: "validate", reference: assessed.prepared, taskIds, confirmed: true },
+            caller,
+          );
+          const commit = yield* composer.deliver(
+            { operation: "commit", reference: assessed.prepared, taskIds, confirmed: true },
+            caller,
+          );
+          assert.strictEqual(commit.status, "committed");
+          assert.strictEqual(onCreated.length, 1);
+          assert.strictEqual(commit.tasks[0]?.beadsOutcome?.status, "created");
+          assert.strictEqual(commit.tasks[0]?.beadsOutcome?.issueId, "bd-new-2");
+          assert.isTrue(onRequests.some((req) => "match" in req.questions));
+        }).pipe(Effect.provide(onLayer));
+      }),
   );
 });

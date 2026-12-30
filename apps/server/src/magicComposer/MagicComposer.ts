@@ -36,6 +36,7 @@ import {
   type MagicComposerShadowComparison,
   type MagicComposerStepRules,
 } from "@t3tools/contracts/magicComposer";
+import { unifiedHooksActive } from "@t3tools/contracts/lifecycleHooks";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -86,6 +87,7 @@ import type * as Stream from "effect/Stream";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 
 import { ContinuityMemoryService } from "../continuityMemory/ContinuityMemoryService.ts";
+import * as BeadsOrchestration from "../beads/BeadsOrchestration.ts";
 import * as BeadsService from "../beads/BeadsService.ts";
 import * as ServerConfig from "../config.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
@@ -502,10 +504,53 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       readonly messageId: MessageId;
       readonly title: string;
     }) => {
-      const createTask = Option.isSome(beads) ? beads.value.createMagicComposerTask : undefined;
-      return createTask === undefined
-        ? Effect.succeed({ status: "not-created" as const })
-        : createTask(input);
+      if (Option.isNone(beads)) {
+        return Effect.succeed({ status: "not-created" as const });
+      }
+      const beadsService = beads.value;
+      return Effect.gen(function* () {
+        const settings = yield* readSettings;
+        const target = yield* threadManagement
+          .getThreadShell(input.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (
+          settings === null ||
+          !unifiedHooksActive(settings) ||
+          !settings.lifecycleHooks.unified.threadOpenedBeadSync ||
+          // A private thread's title reaches no Decision Engine; it keeps the plain task record.
+          target?.privacy !== undefined
+        ) {
+          return beadsService.createMagicComposerTask === undefined
+            ? ({ status: "not-created" } as const)
+            : yield* beadsService.createMagicComposerTask(input);
+        }
+        const reconciled = yield* BeadsOrchestration.reconcileThreadBead({
+          beads: beadsService,
+          decisionEngine,
+          threads: threadManagement,
+          settings,
+          projectId: input.projectId,
+          threadId: input.threadId,
+          messageId: input.messageId,
+          title: input.title,
+          text: input.title,
+          allowCreate: true,
+          matchExistingMessageOnly: true,
+        });
+        switch (reconciled.status) {
+          case "created":
+          case "linked":
+          case "already-linked":
+            return { status: "created" as const, issueId: reconciled.issueId };
+          case "duplicate":
+          case "owned-elsewhere":
+          case "not-created":
+          case "unavailable":
+            return { status: "not-created" as const };
+          case "uncertain":
+            return { status: "uncertain" as const };
+        }
+      });
     };
   };
 
@@ -615,35 +660,64 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         ? Effect.succeed("")
         : memory.value.recallForRouting({ text: input.text, projectId: input.currentProjectId })
     ).pipe(Effect.forkDetach);
-    const [shells, threadsByProject, currentShell, providers] = yield* Effect.all(
-      [
-        projectService.listShells({ projectIds }).pipe(Effect.orElseSucceed(() => [])),
-        Effect.forEach(known.threads === 0 ? [] : projectIds, (projectId) =>
-          threadManagement
-            .getShellSnapshot({ location: "active", projectId, unsettledOnly: true })
-            .pipe(
-              Effect.map((snapshot) =>
-                snapshot.threads
-                  .filter((shell) => isRoutableThread(shell) && shell.id !== input.excludeThreadId)
-                  .toSorted(
-                    (a, b) =>
-                      DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
-                  )
-                  .slice(0, known.threads)
-                  .map(toRouteThread(known.previews)),
+    const [shells, threadsByProject, currentShell, providers, currentProjectBeads] =
+      yield* Effect.all(
+        [
+          projectService.listShells({ projectIds }).pipe(Effect.orElseSucceed(() => [])),
+          Effect.forEach(known.threads === 0 ? [] : projectIds, (projectId) =>
+            threadManagement
+              .getShellSnapshot({ location: "active", projectId, unsettledOnly: true })
+              .pipe(
+                Effect.map((snapshot) =>
+                  snapshot.threads
+                    .filter(
+                      (shell) => isRoutableThread(shell) && shell.id !== input.excludeThreadId,
+                    )
+                    .toSorted(
+                      (a, b) =>
+                        DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
+                    )
+                    .slice(0, known.threads)
+                    .map(toRouteThread(known.previews)),
+                ),
+                Effect.orElseSucceed(() => [] as ReadonlyArray<RouteThread>),
               ),
-              Effect.orElseSucceed(() => [] as ReadonlyArray<RouteThread>),
-            ),
-        ),
-        input.currentThreadId === null
-          ? Effect.succeed(null)
-          : threadManagement
-              .getThreadShell(input.currentThreadId)
-              .pipe(Effect.orElseSucceed(() => null)),
-        providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => [])),
-      ],
-      { concurrency: "unbounded" },
-    );
+          ),
+          input.currentThreadId === null
+            ? Effect.succeed(null)
+            : threadManagement
+                .getThreadShell(input.currentThreadId)
+                .pipe(Effect.orElseSucceed(() => null)),
+          providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => [])),
+          Option.isNone(beads)
+            ? Effect.succeed([] as ReadonlyArray<BeadsOrchestration.OpenProjectBeadSummary>)
+            : Effect.gen(function* () {
+                if (
+                  typeof beads.value.canServe !== "function" ||
+                  typeof beads.value.request !== "function"
+                ) {
+                  return [];
+                }
+                const saved = yield* readSettings;
+                if (saved === null || !saved.beads.enabled || !unifiedHooksActive(saved)) {
+                  return [];
+                }
+                if (!(yield* beads.value.canServe(input.currentProjectId))) return [];
+                return yield* BeadsOrchestration.listOpenProjectBeads(
+                  beads.value,
+                  input.currentProjectId,
+                  saved.beads.ownerLabel,
+                  20,
+                );
+              }).pipe(
+                Effect.timeout(Duration.millis(1_500)),
+                Effect.orElseSucceed(
+                  () => [] as ReadonlyArray<BeadsOrchestration.OpenProjectBeadSummary>,
+                ),
+              ),
+        ],
+        { concurrency: "unbounded" },
+      );
     const now = yield* Clock.currentTimeMillis;
     // The recall keeps running and fills its cache for the next message.
     const recalled = yield* Fiber.join(memoryFiber).pipe(
@@ -661,6 +735,21 @@ const make = Effect.fn("MagicComposer.make")(function* () {
             : ("used" as const);
     const projects: RouteProject[] = projectIds.flatMap((projectId, index) => {
       const shell = shells.find((candidate) => candidate.id === projectId);
+      const projectThreads = threadsByProject[index] ?? [];
+      const threadTitlesById = new Map(projectThreads.map((t) => [t.id, t.title]));
+      const projectBeads =
+        projectId === input.currentProjectId && currentProjectBeads.length > 0
+          ? currentProjectBeads.map((bead) => ({
+              id: bead.id,
+              title: bead.title,
+              status: bead.status,
+              assigneeThreadId: bead.assigneeThreadId,
+              assigneeThreadTitle:
+                bead.assigneeThreadId === null
+                  ? null
+                  : (threadTitlesById.get(bead.assigneeThreadId) ?? null),
+            }))
+          : undefined;
       return shell === undefined
         ? []
         : [
@@ -668,7 +757,8 @@ const make = Effect.fn("MagicComposer.make")(function* () {
               id: projectId,
               title: shell.title,
               isSystem: systemProjectIds.includes(projectId),
-              threads: threadsByProject[index] ?? [],
+              threads: projectThreads,
+              ...(projectBeads === undefined ? {} : { beads: projectBeads }),
             },
           ];
     });

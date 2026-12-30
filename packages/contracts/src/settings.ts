@@ -2862,8 +2862,17 @@ function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
 }
 
 function carriesHookActions(patch: ServerSettingsPatch): boolean {
-  const { rules = [], flows = [], decisions = [] } = patch.lifecycleHooks ?? {};
-  return [...rules, ...flows, ...decisions].some(lifecycleHookRuleStartsWork);
+  const { rules = [], flows = [], decisions = [], unified } = patch.lifecycleHooks ?? {};
+  const enablesUnified =
+    unified !== undefined &&
+    (unified.enabled === true ||
+      unified.threadOpenedBeadSync === true ||
+      unified.runSettledDecision === true ||
+      unified.verifyBeforeMain === true ||
+      unified.filterWaitingNotifications === true ||
+      unified.chainAfterMerge === true ||
+      unified.decisionConfidence !== undefined);
+  return [...rules, ...flows, ...decisions].some(lifecycleHookRuleStartsWork) || enablesUnified;
 }
 
 /** The host starts an agent for every video that arrives. */

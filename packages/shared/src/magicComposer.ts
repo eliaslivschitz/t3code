@@ -1,11 +1,14 @@
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type RepositoryIdentity, repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type {
+  MagicComposerModelTier,
   MagicComposerOverride,
+  MagicComposerRotationEntry,
   MagicComposerSegment,
   MagicComposerSettingSource,
   MagicComposerSettings,
 } from "@t3tools/contracts/magicComposer";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 
 import { MAGIC_COMPOSER_WAY_RULE_KEYS } from "./magicComposerFlow.ts";
 import { workspaceRelativeFilePath } from "./path.ts";
@@ -32,6 +35,28 @@ export function magicComposerProjectKey(project: NamedProject): string {
 /** Whether the rules name this project, by its key or by its id here. */
 export const namesMagicComposerProject = (names: ReadonlyArray<string>, project: NamedProject) =>
   names.includes(project.id) || names.includes(magicComposerProjectKey(project));
+
+/**
+ * Resolves a model's strength tier from Magic Composer's model rotation.
+ * Unlisted models or entries without an explicit tier default to `"standard"`.
+ */
+export function magicComposerModelTier(
+  rotation: ReadonlyArray<MagicComposerRotationEntry>,
+  selection: Pick<ModelSelection, "instanceId" | "model"> | null | undefined,
+): MagicComposerModelTier {
+  if (selection == null) return "standard";
+  const matched = rotation.find(
+    (entry) => entry.instanceId === selection.instanceId && entry.model === selection.model,
+  );
+  return matched?.tier ?? "standard";
+}
+
+export function isStrongMagicComposerModel(
+  rotation: ReadonlyArray<MagicComposerRotationEntry>,
+  selection: Pick<ModelSelection, "instanceId" | "model"> | null | undefined,
+): boolean {
+  return magicComposerModelTier(rotation, selection) === "strong";
+}
 
 /** Concurrent edits and legacy copies need the same winner in either sync direction. */
 export function preferMagicComposerRule(candidate: unknown, current: unknown): boolean {

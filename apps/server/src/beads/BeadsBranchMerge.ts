@@ -1,18 +1,26 @@
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { BEADS_WAITING_OWNER_LABEL } from "@t3tools/contracts/beads";
+import { unifiedHooksActive } from "@t3tools/contracts/lifecycleHooks";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as BeadBranches from "../persistence/BeadBranches.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BeadBranchStatus from "./BeadBranchStatus.ts";
+import * as BeadsOrchestration from "./BeadsOrchestration.ts";
 import * as BeadsService from "./BeadsService.ts";
 
 const MERGE_ACTOR = "t3:branch-merge";
@@ -34,6 +42,11 @@ const make = Effect.gen(function* () {
   const branches = yield* BeadBranchStatus.BeadBranchStatus;
   const repository = yield* BeadBranches.BeadBranchesRepository;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const decisionEngineOpt = yield* Effect.serviceOption(DecisionEngine.DecisionEngine);
+  const launchesOpt = yield* Effect.serviceOption(ThreadLaunch.ThreadLaunchService);
+  const projectStoreOpt = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
+  const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const startedAt = DateTime.formatIso(yield* DateTime.now);
 
   const closeLanded = Effect.fn("BeadsBranchMerge.closeLanded")(function* (
@@ -68,6 +81,49 @@ const make = Effect.gen(function* () {
           body: { actor: MERGE_ACTOR, reason },
         });
         if (result === BeadsService.AUTO_CLOSE_SKIPPED) return;
+        const currentSettings = yield* serverSettings.getSettings.pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (
+          currentSettings !== null &&
+          unifiedHooksActive(currentSettings) &&
+          currentSettings.lifecycleHooks.unified.chainAfterMerge &&
+          Option.isSome(sqlOpt) &&
+          Option.isSome(decisionEngineOpt) &&
+          Option.isSome(launchesOpt) &&
+          Option.isSome(projectStoreOpt) &&
+          Option.isSome(providerRegistryOpt)
+        ) {
+          const firstThreadId = landed.threadIds[0];
+          const sourceThread =
+            firstThreadId === undefined
+              ? null
+              : yield* projections
+                  .getThreadShell(firstThreadId)
+                  .pipe(Effect.orElseSucceed(() => null));
+          yield* BeadsOrchestration.chainUnblockedBeadsAfterMerge({
+            beads,
+            sql: sqlOpt.value,
+            decisionEngine: decisionEngineOpt.value,
+            launches: launchesOpt.value,
+            projectStore: projectStoreOpt.value,
+            providers: yield* providerRegistryOpt.value.getProviders,
+            settings: currentSettings,
+            projectId,
+            sourceThread,
+            sourceRunId: sourceThread?.latestRunId ?? `branch-merge:${landed.beadId}`,
+            closedBeadIds: [bead.id],
+            mergeDescription: reason,
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("chaining unblocked beads after branch merge failed", {
+                projectId,
+                beadId: bead.id,
+                cause,
+              }),
+            ),
+          );
+        }
       } else if (!bead.waitingOwner) {
         yield* beads.request(projectId, {
           method: "POST",

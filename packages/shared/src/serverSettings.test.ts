@@ -920,4 +920,40 @@ describe("resolveReviewGuideModelSelection", () => {
       ),
     ).toBe(openCode);
   });
+
+  it("preserves magicComposer.modelRotation tiers when an older client saves without tier, and applies explicit tier edits", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const withStrong = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      magicComposer: {
+        modelRotation: [
+          { instanceId, model: "gpt-5.4", note: "Main reviewer", effort: null, tier: "strong" },
+          { instanceId, model: "gpt-5.1-codex", note: "Fast", effort: null, tier: "light" },
+        ],
+      },
+    });
+    expect(withStrong.magicComposer.modelRotation[0]?.tier).toBe("strong");
+
+    // Older client omits `tier` while editing note -> existing tiers are preserved.
+    const fromOlderClient = applyServerSettingsPatch(withStrong, {
+      magicComposer: {
+        modelRotation: [
+          { instanceId, model: "gpt-5.4", note: "Updated note", effort: null },
+          { instanceId, model: "gpt-5.1-codex", note: "Fast", effort: null },
+        ],
+      },
+    });
+    expect(fromOlderClient.magicComposer.modelRotation[0]?.tier).toBe("strong");
+    expect(fromOlderClient.magicComposer.modelRotation[0]?.note).toBe("Updated note");
+    expect(fromOlderClient.magicComposer.modelRotation[1]?.tier).toBe("light");
+
+    // New client explicitly changes tier to "standard" -> honored.
+    const explicitEdit = applyServerSettingsPatch(fromOlderClient, {
+      magicComposer: {
+        modelRotation: [
+          { instanceId, model: "gpt-5.4", note: "Updated note", effort: null, tier: "standard" },
+        ],
+      },
+    });
+    expect(explicitEdit.magicComposer.modelRotation[0]?.tier).toBe("standard");
+  });
 });

@@ -9,6 +9,7 @@ import {
   lifecycleHookRules,
   lifecycleHookRulesPatch,
   type LifecycleHookRule,
+  type LifecycleHookUnifiedSettingsPatch,
 } from "@t3tools/contracts/lifecycleHooks";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react-native";
@@ -38,6 +39,7 @@ import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SharedSettingsNote } from "./components/SharedSettingsNote";
 import { StudioSettingsRow } from "./components/StudioSettingsRow";
 import { HookRuleCard } from "./HookRuleCard";
@@ -57,7 +59,11 @@ function EnvironmentHooksSection(props: {
   const registry = use(RegistryContext);
   const openThread = useOpenThread();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const settings = (config?.settings ?? DEFAULT_SERVER_SETTINGS).lifecycleHooks;
+  const envSettings = config?.settings ?? DEFAULT_SERVER_SETTINGS;
+  const settings = envSettings.lifecycleHooks;
+  const hasStrongModel = envSettings.magicComposer.modelRotation.some(
+    (entry) => entry.tier === "strong",
+  );
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canCancel = useAtomValue(
@@ -79,12 +85,18 @@ function EnvironmentHooksSection(props: {
   const activeRuns = countActiveHookRuns(runs.data?.runs ?? []);
   const enabledRules = countHookRulesOn(rules);
 
-  const write = (patch: { readonly maxActiveRunsPerThread: number }) => {
+  const write = (patch: {
+    readonly maxActiveRunsPerThread?: number;
+    readonly unified?: LifecycleHookUnifiedSettingsPatch;
+  }) => {
     setBusy(true);
     return update({ environmentId, input: { patch: { lifecycleHooks: patch } } }).finally(() =>
       setBusy(false),
     );
   };
+  const unified = settings.unified;
+  const unifiedEnableDisabled = !canWrite || !canOperate || busy;
+  const unifiedDisableDisabled = !canWrite || busy;
   // Replacing the whole array is last-writer-wins across devices, so the change is applied to
   // the rules as the server last sent them, not to this render's copy.
   const writeRules = (
@@ -141,6 +153,87 @@ function EnvironmentHooksSection(props: {
               onValueChange={(maxActiveRunsPerThread) => void write({ maxActiveRunsPerThread })}
             />
           </View>
+        </Separated>
+      </SettingsSection>
+
+      <SettingsSection
+        title={gt`Unified automation`}
+        footer={gt`Coordinates Magic Composer, Beads, and Lifecycle Hooks on every thread without duplicate judges.`}
+      >
+        <SettingsSwitchRow
+          label={gt`Default hooks on every thread`}
+          subtitle={gt`Experimental: a direct merge is not held by the review.`}
+          value={unified.enabled}
+          disabled={unified.enabled ? unifiedDisableDisabled : unifiedEnableDisabled}
+          onValueChange={(enabled) => void write({ unified: { enabled } })}
+        />
+        <Separated>
+          <SettingsSwitchRow
+            label={gt`Match or create Bead on open`}
+            value={unified.threadOpenedBeadSync}
+            disabled={
+              !unified.enabled ||
+              (unified.threadOpenedBeadSync ? unifiedDisableDisabled : unifiedEnableDisabled)
+            }
+            onValueChange={(threadOpenedBeadSync) =>
+              void write({ unified: { threadOpenedBeadSync } })
+            }
+          />
+        </Separated>
+        <Separated>
+          <SettingsSwitchRow
+            label={gt`Decide & sync Beads after run`}
+            value={unified.runSettledDecision}
+            disabled={
+              !unified.enabled ||
+              (unified.runSettledDecision ? unifiedDisableDisabled : unifiedEnableDisabled)
+            }
+            onValueChange={(runSettledDecision) => void write({ unified: { runSettledDecision } })}
+          />
+        </Separated>
+        <Separated>
+          <SettingsSwitchRow
+            label={gt`Strong-model check before main`}
+            value={unified.verifyBeforeMain}
+            disabled={
+              !unified.enabled ||
+              !unified.runSettledDecision ||
+              (unified.verifyBeforeMain ? unifiedDisableDisabled : unifiedEnableDisabled)
+            }
+            onValueChange={(verifyBeforeMain) => void write({ unified: { verifyBeforeMain } })}
+          />
+          {unified.enabled &&
+          unified.runSettledDecision &&
+          unified.verifyBeforeMain &&
+          !hasStrongModel ? (
+            <Text className="px-4 pb-3 text-xs text-warning-foreground">
+              {gt`No model is marked Strong in Magic Composer yet. Integration into main will be blocked until you mark at least one strong model.`}
+            </Text>
+          ) : null}
+        </Separated>
+        <Separated>
+          <SettingsSwitchRow
+            label={gt`Filter waiting alerts`}
+            value={unified.filterWaitingNotifications}
+            disabled={
+              !unified.enabled ||
+              (unified.filterWaitingNotifications ? unifiedDisableDisabled : unifiedEnableDisabled)
+            }
+            onValueChange={(filterWaitingNotifications) =>
+              void write({ unified: { filterWaitingNotifications } })
+            }
+          />
+        </Separated>
+        <Separated>
+          <SettingsSwitchRow
+            label={gt`Start unblocked Beads after a merge`}
+            value={unified.chainAfterMerge}
+            disabled={
+              !unified.enabled ||
+              (unified.chainAfterMerge ? unifiedDisableDisabled : unifiedEnableDisabled)
+            }
+            onValueChange={(chainAfterMerge) => void write({ unified: { chainAfterMerge } })}
+          />
         </Separated>
       </SettingsSection>
 

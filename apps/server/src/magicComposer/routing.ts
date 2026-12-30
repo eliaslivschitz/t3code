@@ -44,11 +44,20 @@ export interface RouteThread {
   readonly preview: string;
 }
 
+export interface RouteBead {
+  readonly id: string;
+  readonly title: string;
+  readonly status: string;
+  readonly assigneeThreadId?: ThreadId | null;
+  readonly assigneeThreadTitle?: string | null;
+}
+
 export interface RouteProject {
   readonly id: ProjectId;
   readonly title: string;
   readonly isSystem: boolean;
   readonly threads: ReadonlyArray<RouteThread>;
+  readonly beads?: ReadonlyArray<RouteBead>;
 }
 
 export interface ExecOption {
@@ -149,23 +158,59 @@ export function buildExecOptions(input: {
     )
       continue;
     const label = `${provider.displayName ?? provider.instanceId} · ${model.name}`;
+    // An unmarked model keeps its note exactly as written.
+    const note =
+      entry.tier === undefined
+        ? entry.note
+        : [`[tier: ${entry.tier}]`, entry.note.trim()].filter(Boolean).join(" ");
     const base = { instanceId: provider.instanceId, model: model.slug };
     const descriptor = reasoningSelect(model.capabilities?.optionDescriptors);
     const offered = descriptor?.options.map((option) => option.id) ?? [];
     let efforts = offered.filter((effort) => allowed.has(effort));
     if (descriptor === undefined || efforts.length === 0) {
-      out.push({ label, note: entry.note, selection: base });
+      out.push({ label, note, selection: base });
       continue;
     }
     for (const effort of efforts) {
       out.push({
         label: `${label} · ${effort}`,
-        note: entry.note,
+        note,
         selection: { ...base, options: [{ id: descriptor.id, value: effort }] },
       });
     }
   }
   return out.slice(0, MAX_CHOICE_OPTIONS);
+}
+
+/**
+ * Picks an available `"strong"` model from Magic Composer's rotation to verify work before `main`.
+ * Prefers a different model than `sourceModel` when multiple strong models are available.
+ */
+export function pickStrongVerifierSelection(input: {
+  readonly rotation: ReadonlyArray<MagicComposerRotationEntry>;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly allowedEfforts: ReadonlyArray<string>;
+  readonly now: number;
+  readonly sourceModel?: Pick<ModelSelection, "instanceId" | "model"> | null | undefined;
+}): ModelSelection | undefined {
+  const strongRotation = input.rotation.filter((entry) => entry.tier === "strong");
+  if (strongRotation.length === 0) return undefined;
+  const options = buildExecOptions({
+    rotation: strongRotation,
+    providers: input.providers,
+    allowedEfforts: input.allowedEfforts,
+    now: input.now,
+  });
+  if (options.length === 0) return undefined;
+  const distinct =
+    input.sourceModel == null
+      ? undefined
+      : options.find(
+          (option) =>
+            option.selection.instanceId !== input.sourceModel?.instanceId ||
+            option.selection.model !== input.sourceModel?.model,
+        );
+  return (distinct ?? options[0])?.selection;
 }
 
 /** One chosen model: the way it was chosen, or at every allowed effort when that was left open. */
@@ -403,6 +448,21 @@ function buildState(text: string, tasks: ReadonlyArray<DraftTask>, ctx: RouteCon
           )),
       "",
     );
+    if (project.beads !== undefined && project.beads.length > 0) {
+      lines.push(
+        `Open Beads tasks in ${project.title} (if the prompt matches a Bead already owned by an active open thread, route to that thread to avoid duplicate work):`,
+        ...project.beads.map((bead) => {
+          const owner =
+            bead.assigneeThreadTitle != null && bead.assigneeThreadTitle !== ""
+              ? ` [active thread: "${bead.assigneeThreadTitle}"]`
+              : bead.assigneeThreadId != null
+                ? ` [assigned: ${bead.assigneeThreadId}]`
+                : " [unassigned]";
+          return `- ${bead.id} (${bead.status})${owner}: ${bead.title}`;
+        }),
+        "",
+      );
+    }
   }
   const sections: Array<[string, string]> = [
     ["What memory knows about the user and their projects", ctx.memory],

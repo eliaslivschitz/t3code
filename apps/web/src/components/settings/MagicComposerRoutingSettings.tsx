@@ -6,6 +6,7 @@ import {
   MAGIC_COMPOSER_MAX_ROTATION_ENTRIES,
   MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS,
   MAGIC_COMPOSER_NOTE_MAX_CHARS,
+  type MagicComposerModelTier,
   type MagicComposerRotationEntry,
   type MagicComposerSettings as MagicComposerSettingsData,
   type MagicComposerSettingsPatch,
@@ -229,6 +230,29 @@ export function MagicComposerModelsSection({
             <div className="flex items-center justify-between gap-2">
               <span className="truncate text-sm font-medium">{modelLabel(providers, entry)}</span>
               <div className="flex items-center gap-1.5">
+                <Select
+                  value={entry.tier ?? "standard"}
+                  onValueChange={(value) => {
+                    if (value === "light" || value === "standard" || value === "strong") {
+                      replaceEntry(index, { ...entry, tier: value as MagicComposerModelTier });
+                    }
+                  }}
+                >
+                  <SelectTrigger aria-label={gt`Model strength`} className="w-28" size="sm">
+                    <SelectValue>
+                      {entry.tier === "strong"
+                        ? gt`Strong`
+                        : entry.tier === "light"
+                          ? gt`Light`
+                          : gt`Standard`}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    <SelectItem value="light">{gt`Light`}</SelectItem>
+                    <SelectItem value="standard">{gt`Standard`}</SelectItem>
+                    <SelectItem value="strong">{gt`Strong`}</SelectItem>
+                  </SelectPopup>
+                </Select>
                 <Button
                   size="icon-xs"
                   variant="ghost"

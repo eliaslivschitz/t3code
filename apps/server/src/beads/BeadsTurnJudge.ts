@@ -1,5 +1,6 @@
 import type { MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { BEADS_THREAD_KEY } from "@t3tools/contracts/beads";
+import { unifiedHooksActive } from "@t3tools/contracts/lifecycleHooks";
 import type {
   DecisionEngineDecideInput,
   DecisionEngineQuestion,
@@ -16,11 +17,13 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as LifecycleHooks from "../lifecycleHooks/LifecycleHooks.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -135,6 +138,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const beads = yield* BeadsService.BeadsService;
   const decisionEngine = yield* DecisionEngine.DecisionEngine;
+  const lifecycleHooks = yield* Effect.serviceOption(LifecycleHooks.LifecycleHooks);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const sql = yield* SqlClient.SqlClient;
   // Recovery can publish terminal updates for work that predates this server.
@@ -318,6 +322,19 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (settings === null || !hasDecisionKey(settings.decisionEngine)) return;
     if (!settings.beads.enabled || !settings.beads.judgeEnabled) return;
+    // Only yield to LifecycleHooks when unified hooks are enabled (where LifecycleHooks runs the
+    // per-Bead judge on `done`). When unified hooks are off, custom `decision` rules do not sync
+    // Beads, so BeadsTurnJudge must continue running normally.
+    if (
+      unifiedHooksActive(settings) &&
+      settings.lifecycleHooks.unified.runSettledDecision &&
+      Option.isSome(lifecycleHooks)
+    ) {
+      const decision = yield* lifecycleHooks.value
+        .decisionFor(threadId, run.id)
+        .pipe(Effect.orElseSucceed(() => "none" as const));
+      if (decision !== "none") return;
+    }
     const shell = yield* readyThread(threadId, run.id, "claim");
     if (!shell) return;
 

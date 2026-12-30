@@ -27,6 +27,7 @@ import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
 import {
   LIFECYCLE_HOOK_REVIEWER_ID_PREFIX,
   lifecycleHookFlows,
+  unifiedHooksActive,
 } from "@t3tools/contracts/lifecycleHooks";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -21791,9 +21792,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runId: RunId,
   ) {
     const settings = yield* serverSettings.getSettings;
-    const hasRule = lifecycleHookFlows(settings.lifecycleHooks).some(
-      (rule) => rule.enabled && rule.action !== "off",
-    );
+    const hasRule =
+      lifecycleHookFlows(settings.lifecycleHooks).some(
+        (rule) => rule.enabled && rule.action !== "off",
+      ) ||
+      (unifiedHooksActive(settings) && settings.lifecycleHooks.unified.runSettledDecision);
     // A reviewer's settled run still reports back after its rule is gone. Its id says so with no read.
     if (!hasRule && !threadId.startsWith(LIFECYCLE_HOOK_REVIEWER_ID_PREFIX)) return;
     yield* effectOutbox.enqueue([

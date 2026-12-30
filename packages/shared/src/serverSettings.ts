@@ -681,6 +681,14 @@ export function applyServerSettingsPatch(
             ...(lifecycleHooksPatch.maxActiveRunsPerThread === undefined
               ? {}
               : { maxActiveRunsPerThread: lifecycleHooksPatch.maxActiveRunsPerThread }),
+            ...(lifecycleHooksPatch.unified === undefined
+              ? {}
+              : {
+                  unified: {
+                    ...current.lifecycleHooks.unified,
+                    ...lifecycleHooksPatch.unified,
+                  },
+                }),
           },
         }),
     ...syncedMagicComposer,
@@ -990,7 +998,19 @@ function editMagicComposerRules(
     const value = patch[rule];
     if (value === undefined) continue;
     if (value === null && CLEARABLE_MAGIC_COMPOSER_RULES.has(rule)) delete rules[rule];
-    else rules[rule] = value;
+    else if (rule === "modelRotation" && Array.isArray(value)) {
+      // Older clients omit `tier` when saving modelRotation; preserve existing tiers unless explicitly set.
+      const existingTierByKey = new Map(
+        current.magicComposer.modelRotation.flatMap((entry) =>
+          entry.tier === undefined ? [] : [[`${entry.instanceId}\0${entry.model}`, entry.tier]],
+        ),
+      );
+      rules[rule] = value.map((entry) => {
+        if (entry.tier !== undefined) return entry;
+        const savedTier = existingTierByKey.get(`${entry.instanceId}\0${entry.model}`);
+        return savedTier === undefined ? entry : { ...entry, tier: savedTier };
+      });
+    } else rules[rule] = value;
     if (now === undefined) continue;
     const time = Math.max(now, magicComposerRuleTime(current, rule) + 1);
     changedAt[rule] = DateTime.formatIso(DateTime.makeUnsafe(time));

@@ -109,6 +109,9 @@ const MagicComposerPolicyKeys = {
   onDependency: Schema.optionalKey(MagicComposerOnDependency),
 };
 
+export const MagicComposerModelTier = Schema.Literals(["light", "standard", "strong"]);
+export type MagicComposerModelTier = typeof MagicComposerModelTier.Type;
+
 export const MagicComposerRotationEntry = Schema.Struct({
   instanceId: ProviderInstanceId,
   model: TrimmedNonEmptyString,
@@ -116,6 +119,8 @@ export const MagicComposerRotationEntry = Schema.Struct({
   note: Schema.String.check(Schema.isMaxLength(MAGIC_COMPOSER_NOTE_MAX_CHARS)),
   /** Retained for older settings; current routing uses allowedEfforts and the model's options. */
   effort: Schema.NullOr(TrimmedNonEmptyString),
+  /** Model strength tier used by Magic Composer routing and the pre-main verification gate. */
+  tier: Schema.optionalKey(MagicComposerModelTier),
 });
 export type MagicComposerRotationEntry = typeof MagicComposerRotationEntry.Type;
 

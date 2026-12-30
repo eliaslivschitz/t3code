@@ -5,6 +5,7 @@ import {
   MAGIC_COMPOSER_MAX_ROTATION_ENTRIES,
   MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS,
   MAGIC_COMPOSER_NOTE_MAX_CHARS,
+  type MagicComposerModelTier,
   type MagicComposerRotationEntry,
   type MagicComposerSettings,
   type MagicComposerSettingsPatch,
@@ -33,6 +34,12 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { MagicComposerDecisionSections } from "./MagicComposerDecisionSections";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+
+const TIER_ORDER: ReadonlyArray<MagicComposerModelTier> = ["light", "standard", "strong"];
+const nextModelTier = (current: MagicComposerModelTier | undefined): MagicComposerModelTier => {
+  const index = TIER_ORDER.indexOf(current ?? "standard");
+  return TIER_ORDER[(index + 1) % TIER_ORDER.length] ?? "standard";
+};
 
 const rotationKey = (entry: Pick<MagicComposerRotationEntry, "instanceId" | "model">) =>
   `${entry.instanceId}:${entry.model}`;
@@ -164,6 +171,21 @@ export function MagicComposerRoutingSections(props: {
                   <Text numberOfLines={1} className="flex-1 text-sm text-foreground">
                     {modelLabel(providers, entry)}
                   </Text>
+                  <Button
+                    size="compact"
+                    tone="secondary"
+                    label={
+                      entry.tier === "strong"
+                        ? gt`Strong`
+                        : entry.tier === "light"
+                          ? gt`Light`
+                          : gt`Standard`
+                    }
+                    disabled={disabled}
+                    onPress={() =>
+                      replaceEntry(index, { ...entry, tier: nextModelTier(entry.tier) })
+                    }
+                  />
                   <Button
                     size="compact"
                     tone="text"

@@ -293,6 +293,68 @@ const LifecycleHookMaxActiveRunsPerThread = intBetween(
   LIFECYCLE_HOOK_ACTIVE_RUNS_PER_THREAD.maximum,
 );
 
+export const UNIFIED_HOOK_RULE_IDS = {
+  threadOpened: "unified:thread-opened",
+  runSettled: "unified:run-settled",
+  runWaiting: "unified:run-waiting",
+  verifyBeforeMain: "unified:verify-before-main",
+} as const;
+
+export const LifecycleHookUnifiedSettings = Schema.Struct({
+  /** Master switch for default unified Magic Composer + Beads + Lifecycle Hooks automation. */
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** thread_opened: find or create a matching Bead via Magic Composer and warn on duplicate work. */
+  threadOpenedBeadSync: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** run_settled: single Decision Engine pass that routes next action and updates Bead status. */
+  runSettledDecision: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** run_settled (integrate): a strong Magic Composer model reviews before every automatic integration. */
+  verifyBeforeMain: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** run_waiting: filter pending questions/approvals against rules and memory before notifying mobile. */
+  filterWaitingNotifications: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** branch merge: after a merged branch closes its Bead, start the Beads it unblocked. */
+  chainAfterMerge: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Confidence threshold for the unified run_settled decision. */
+  decisionConfidence: DecisionConfidence.pipe(
+    Schema.withDecodingDefault(Effect.succeed(LIFECYCLE_HOOK_DEFAULT_DECISION_CONFIDENCE)),
+  ),
+});
+export type LifecycleHookUnifiedSettings = typeof LifecycleHookUnifiedSettings.Type;
+
+const DEFAULT_LIFECYCLE_HOOK_UNIFIED_SETTINGS: LifecycleHookUnifiedSettings = {
+  enabled: false,
+  threadOpenedBeadSync: true,
+  runSettledDecision: true,
+  verifyBeforeMain: true,
+  filterWaitingNotifications: true,
+  chainAfterMerge: true,
+  decisionConfidence: LIFECYCLE_HOOK_DEFAULT_DECISION_CONFIDENCE,
+};
+
+export const LifecycleHookUnifiedSettingsPatch = Schema.Struct({
+  enabled: Schema.optionalKey(Schema.Boolean),
+  threadOpenedBeadSync: Schema.optionalKey(Schema.Boolean),
+  runSettledDecision: Schema.optionalKey(Schema.Boolean),
+  verifyBeforeMain: Schema.optionalKey(Schema.Boolean),
+  filterWaitingNotifications: Schema.optionalKey(Schema.Boolean),
+  chainAfterMerge: Schema.optionalKey(Schema.Boolean),
+  decisionConfidence: Schema.optionalKey(DecisionConfidence),
+});
+export type LifecycleHookUnifiedSettingsPatch = typeof LifecycleHookUnifiedSettingsPatch.Type;
+
+/**
+ * Unified default hooks run automatically on every thread once Beads or Magic Composer is turned
+ * on, unless the owner switches `lifecycleHooks.unified.enabled` off.
+ */
+export const unifiedHooksActive = (settings: {
+  readonly beads: { readonly enabled: boolean };
+  readonly magicComposer: { readonly enabled: boolean; readonly newThreadEnabled: boolean };
+  readonly lifecycleHooks: { readonly unified: LifecycleHookUnifiedSettings };
+}): boolean =>
+  settings.lifecycleHooks.unified.enabled &&
+  (settings.beads.enabled ||
+    settings.magicComposer.enabled ||
+    settings.magicComposer.newThreadEnabled);
+
 export const LifecycleHookSettings = Schema.Struct({
   rules: LifecycleHookRules.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /**
@@ -305,6 +367,9 @@ export const LifecycleHookSettings = Schema.Struct({
   maxActiveRunsPerThread: LifecycleHookMaxActiveRunsPerThread.pipe(
     Schema.withDecodingDefault(Effect.succeed(3)),
   ),
+  unified: LifecycleHookUnifiedSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_LIFECYCLE_HOOK_UNIFIED_SETTINGS)),
+  ),
 });
 export type LifecycleHookSettings = typeof LifecycleHookSettings.Type;
 
@@ -313,6 +378,7 @@ export const DEFAULT_LIFECYCLE_HOOK_SETTINGS: LifecycleHookSettings = {
   flows: [],
   decisions: [],
   maxActiveRunsPerThread: 3,
+  unified: DEFAULT_LIFECYCLE_HOOK_UNIFIED_SETTINGS,
 };
 
 /** Every rule of the settings, whichever list keeps it. */
@@ -367,6 +433,7 @@ export const LifecycleHookSettingsPatch = Schema.Struct({
   flows: Schema.optionalKey(LifecycleHookFlows),
   decisions: Schema.optionalKey(LifecycleHookDecisions),
   maxActiveRunsPerThread: Schema.optionalKey(LifecycleHookMaxActiveRunsPerThread),
+  unified: Schema.optionalKey(LifecycleHookUnifiedSettingsPatch),
 });
 export type LifecycleHookSettingsPatch = typeof LifecycleHookSettingsPatch.Type;
 
@@ -415,6 +482,12 @@ export const LifecycleHookRunResult = Schema.Struct({
   decisionConfidence: Schema.optionalKey(Schema.Number),
   phoneDelivery: Schema.optionalKey(LifecycleHookPhoneDelivery),
   inAppDelivery: Schema.optionalKey(LifecycleHookInAppDelivery),
+  /** Verdict of the Strong-model review run before an automatic integration into main. */
+  verificationVerdict: Schema.optionalKey(Schema.Literals(["pass", "fail"])),
+  /** Bead id matched, created, or updated by a unified hook step. */
+  linkedBeadId: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Unblocked Bead ids automatically launched after a merge. */
+  chainedBeadIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type LifecycleHookRunResult = typeof LifecycleHookRunResult.Type;
 

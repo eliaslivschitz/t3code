@@ -21,6 +21,8 @@ import {
   type LifecycleHookRunReviewer,
   type LifecycleHookRunOutcome,
   type LifecycleHookScope,
+  type LifecycleHookUnifiedSettings,
+  type LifecycleHookUnifiedSettingsPatch,
 } from "@t3tools/contracts/lifecycleHooks";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -108,8 +110,15 @@ const selectHookSettings = (settings: {
     readonly flows: ReadonlyArray<unknown>;
     readonly decisions: ReadonlyArray<LifecycleHookRule>;
     readonly maxActiveRunsPerThread: number;
+    readonly unified: LifecycleHookUnifiedSettings;
   };
 }) => settings.lifecycleHooks;
+
+const selectMagicComposerRotation = (settings: {
+  readonly magicComposer: {
+    readonly modelRotation: ReadonlyArray<{ readonly tier?: string }>;
+  };
+}) => settings.magicComposer.modelRotation;
 
 type UpdateRule = (change: (rule: LifecycleHookRule) => LifecycleHookRule) => void;
 
@@ -133,6 +142,8 @@ function LifecycleHooksSettingsBody(props: {
   const gt = useGT();
   const setting = useSearchableSetting();
   const hooks = useEnvironmentSettings(environmentId, selectHookSettings);
+  const modelRotation = useEnvironmentSettings(environmentId, selectMagicComposerRotation);
+  const hasStrongModel = modelRotation.some((entry) => entry.tier === "strong");
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
@@ -159,12 +170,16 @@ function LifecycleHooksSettingsBody(props: {
     readonly rules?: ReadonlyArray<LifecycleHookRule>;
     readonly decisions?: ReadonlyArray<LifecycleHookRule>;
     readonly maxActiveRunsPerThread?: number;
+    readonly unified?: LifecycleHookUnifiedSettingsPatch;
   }) => {
     setSaving(true);
     void updateSettings({ environmentId, input: { patch: { lifecycleHooks: patch } } }).finally(
       () => setSaving(false),
     );
   };
+  const unified = hooks.unified;
+  const unifiedLocked = !canWrite || !canOperate || saving || !connected;
+  const unifiedDisableAllowed = !canWrite || saving || !connected;
   // Rules replace as a whole array, so each write starts from the rules as they are now.
   const currentRules = () => {
     const current = appAtomRegistry.get(
@@ -261,6 +276,103 @@ function LifecycleHooksSettingsBody(props: {
                 />
               </NumberFieldGroup>
             </NumberField>
+          }
+        />
+      </SettingsSection>
+
+      <SettingsSection title={gt`Unified automation (Magic Composer · Beads · Hooks)`}>
+        <SettingsRow
+          title={gt`Default hooks on every thread`}
+          description={gt`Experimental: a direct merge is not held by the review.`}
+          control={
+            <Switch
+              checked={unified.enabled}
+              disabled={unified.enabled ? unifiedDisableAllowed : unifiedLocked}
+              onCheckedChange={(enabled) => save({ unified: { enabled } })}
+            />
+          }
+        />
+        <SettingsRow
+          title={gt`Match or create Bead on thread open`}
+          description={gt`Uses Magic Composer to match new threads to an existing Bead (warning on duplicate active work) or open a new Bead once.`}
+          control={
+            <Switch
+              checked={unified.threadOpenedBeadSync}
+              disabled={
+                !unified.enabled ||
+                (unified.threadOpenedBeadSync ? unifiedDisableAllowed : unifiedLocked)
+              }
+              onCheckedChange={(threadOpenedBeadSync) =>
+                save({ unified: { threadOpenedBeadSync } })
+              }
+            />
+          }
+        />
+        <SettingsRow
+          title={gt`Decide next step & sync Beads after run`}
+          description={gt`Runs one Decision Engine check after a full turn to continue, integrate, notify, or close Beads (replacing duplicate Bead judge passes).`}
+          control={
+            <Switch
+              checked={unified.runSettledDecision}
+              disabled={
+                !unified.enabled ||
+                (unified.runSettledDecision ? unifiedDisableAllowed : unifiedLocked)
+              }
+              onCheckedChange={(runSettledDecision) => save({ unified: { runSettledDecision } })}
+            />
+          }
+        />
+        <SettingsRow
+          title={gt`Strong-model review before main`}
+          description={gt`Before the automation asks a thread to merge into main, a Strong model reviews the work. It does not check merges an agent makes on its own during a run.`}
+          status={
+            unified.enabled &&
+            unified.runSettledDecision &&
+            unified.verifyBeforeMain &&
+            !hasStrongModel
+              ? gt`No model is marked Strong in Magic Composer yet. Integration into main will be blocked until you mark at least one model as Strong.`
+              : undefined
+          }
+          control={
+            <Switch
+              checked={unified.verifyBeforeMain}
+              disabled={
+                !unified.enabled ||
+                !unified.runSettledDecision ||
+                (unified.verifyBeforeMain ? unifiedDisableAllowed : unifiedLocked)
+              }
+              onCheckedChange={(verifyBeforeMain) => save({ unified: { verifyBeforeMain } })}
+            />
+          }
+        />
+        <SettingsRow
+          title={gt`Filter waiting questions before alerting mobile`}
+          description={gt`Checks saved rules and memory when an agent pauses for input, and only marks waiting-owner and notifies your phone when you are genuinely needed.`}
+          control={
+            <Switch
+              checked={unified.filterWaitingNotifications}
+              disabled={
+                !unified.enabled ||
+                (unified.filterWaitingNotifications ? unifiedDisableAllowed : unifiedLocked)
+              }
+              onCheckedChange={(filterWaitingNotifications) =>
+                save({ unified: { filterWaitingNotifications } })
+              }
+            />
+          }
+        />
+        <SettingsRow
+          title={gt`Start unblocked Beads after a merge`}
+          description={gt`When a merged branch closes its Bead, starts the Beads it unblocked, once each. Needs Beads set to close on merge.`}
+          control={
+            <Switch
+              checked={unified.chainAfterMerge}
+              disabled={
+                !unified.enabled ||
+                (unified.chainAfterMerge ? unifiedDisableAllowed : unifiedLocked)
+              }
+              onCheckedChange={(chainAfterMerge) => save({ unified: { chainAfterMerge } })}
+            />
           }
         />
       </SettingsSection>
