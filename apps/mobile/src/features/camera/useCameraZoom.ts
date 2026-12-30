@@ -59,22 +59,21 @@ export function useCameraZoom(onError: (cause: unknown) => void) {
       );
       return camera.upscaleAiStill(still.uri, wanted).finally(() => progress.remove());
     };
+    // Outside the try: the React Compiler skips a hook with conditional values inside one.
+    const noteOf = (result: NonNullable<Awaited<ReturnType<typeof redraw>>>) => {
+      const seconds = (result.tookMs / 1000).toFixed(1);
+      return [
+        `${result.width}×${result.height}`,
+        ...(result.backend ? [processorLabel(wanted, result.backend, gt)] : []),
+        gt`${{ seconds }} s`,
+      ].join(" · ");
+    };
     const redrawing = lastRun.then(redraw);
     lastRun = redrawing.catch(() => undefined);
     try {
       const result = await redrawing;
       if (!result) return;
-      const seconds = (result.tookMs / 1000).toFixed(1);
-      update({
-        result: {
-          uri: result.uri,
-          note: [
-            `${result.width}×${result.height}`,
-            ...(result.backend ? [processorLabel(wanted, result.backend, gt)] : []),
-            gt`${{ seconds }} s`,
-          ].join(" · "),
-        },
-      });
+      update({ result: { uri: result.uri, note: noteOf(result) } });
     } catch (cause) {
       if (!isCurrent()) return;
       close();
