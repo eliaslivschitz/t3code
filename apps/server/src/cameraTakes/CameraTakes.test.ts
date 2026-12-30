@@ -28,6 +28,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CameraTakes from "./CameraTakes.ts";
+import { parseJournalTake } from "./edit/sidecar.ts";
 
 const cameraSettings = { title: false, sound: { denoise: true, loudness: true } };
 const layerServer = Layer.merge(
@@ -250,6 +251,35 @@ describe("CameraTakes", () => {
       const result = yield* cameraTakes.appendChunk(claims!, 0, Stream.make(bytes));
       expect(result).toMatchObject({ ok: false, status: 422, state: { receivedBytes: 0 } });
       expect((yield* cameraTakes.status(claims!)).receivedBytes).toBe(0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not call a replaced file complete because the old one is stored", () =>
+    Effect.gen(function* () {
+      const cameraTakes = yield* CameraTakes.CameraTakes;
+      const first = input({ takeId: "take-0020-abcd", mode: "vault" });
+      const token = tokenOf((yield* cameraTakes.createUploadUrl(first)).relativeUrl);
+      yield* cameraTakes.handleTusRequest(tusCreate(token));
+      yield* cameraTakes.handleTusRequest(tusPatch(token, 0, bytes));
+      expect(yield* cameraTakes.createUploadUrl(first)).toMatchObject({ complete: true, sha256 });
+
+      const replaced = Uint8Array.from(bytes).reverse();
+      const second = {
+        ...first,
+        sha256: NodeCrypto.createHash("sha256").update(replaced).digest("hex"),
+      };
+      const minted = yield* cameraTakes.createUploadUrl(second);
+      expect(minted).toMatchObject({ complete: false, receivedBytes: 0 });
+      const nextToken = tokenOf(minted.relativeUrl);
+      yield* cameraTakes.handleTusRequest(tusCreate(nextToken));
+      yield* cameraTakes.handleTusRequest(tusPatch(nextToken, 0, replaced));
+      const [old, current] = [
+        yield* cameraTakes.createUploadUrl(first),
+        yield* cameraTakes.createUploadUrl(second),
+      ];
+      expect(current).toMatchObject({ complete: true, sha256: second.sha256 });
+      expect(old).toMatchObject({ complete: true, sha256 });
+      expect(current.path).not.toBe(old.path);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -616,6 +646,10 @@ describe("CameraTakes", () => {
         contentType: "video/mp4",
       });
       expect(yield* cameraTakes.resolveVaultStreamToken(`${streamToken}x`)).toBeNull();
+
+      const journal = NodeFS.readFileSync(NodePath.join(mediaRoot, "journal.jsonl"), "utf8");
+      const line = journal.split("\n").find((entry) => entry.includes("vault-0001-abcd"));
+      expect(parseJournalTake(line!)).toBeNull();
     }).pipe(Effect.provide(layerTest)),
   );
 });

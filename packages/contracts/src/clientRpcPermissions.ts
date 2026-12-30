@@ -88,6 +88,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadsCheckResponseTime]: AuthOrchestrationOperateScope,
   [WS_METHODS.userQuestionsUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.userQuestionsBackfill]: AuthOrchestrationOperateScope,
+  [WS_METHODS.cameraTakesListVault]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesCreateUploadUrl]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesReadEdit]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesRetranscribe]: AuthOrchestrationOperateScope,

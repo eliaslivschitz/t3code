@@ -57,6 +57,12 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("keeps the private video vault, whose answer plays the videos, behind operate scope", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.cameraTakesListVault)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
   it("lets only a session that operates threads approve sending a feedback report", () => {
     // Guest links have no RPC session, and read-only sessions lack this scope.
     expect(requiredScopeForRpcMethod(WS_METHODS.agentFeedbackAnswerRequest)).toBe(

@@ -306,8 +306,14 @@ const make = Effect.gen(function* () {
   });
 
   const currentState = Effect.fnUntraced(function* (claims: CameraTakeUploadClaims) {
-    const done = (yield* readJournal).findLast((record) => record.takeId === claims.takeId);
-    // The phone may delete its own copy on this answer, so the video has to be here still.
+    // The phone may delete its own copy on this answer, so these exact bytes have to be here still:
+    // an older app sends a replaced file under the same take id.
+    const done = (yield* readJournal).findLast(
+      (record) =>
+        record.takeId === claims.takeId &&
+        record.sha256 === claims.sha256 &&
+        record.sizeBytes === claims.sizeBytes,
+    );
     if (done && (yield* isStored(done))) {
       return {
         receivedBytes: done.sizeBytes,

@@ -94,6 +94,8 @@ export function parseJournalTake(line: string): JournalTake | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
   if (typeof row.takeId !== "string" || typeof row.path !== "string") return null;
+  // Private archives share the journal, and nothing may transcribe or edit them.
+  if (row.mode === "vault") return null;
   if (!row.path.toLowerCase().endsWith(".mp4")) return null;
   const capture =
     row.capture && typeof row.capture === "object" ? (row.capture as Record<string, unknown>) : {};

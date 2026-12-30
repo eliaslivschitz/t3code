@@ -69,12 +69,12 @@ function ensureProgressListener() {
   });
 }
 
-function stableTakeId(rawPath: string): string {
+function stableTakeId(seed: string): string {
   // FNV-1a 64-bit split into two 32-bit hex words — zero extra deps, deterministic across retries.
   let h1 = 0x811c9dc5;
   let h2 = 0x811c9dc5;
-  for (let i = 0; i < rawPath.length; i += 1) {
-    const c = rawPath.charCodeAt(i);
+  for (let i = 0; i < seed.length; i += 1) {
+    const c = seed.charCodeAt(i);
     h1 ^= c;
     h1 = Math.imul(h1, 0x01000193);
     h2 ^= c ^ (i & 0xff);
@@ -165,14 +165,31 @@ async function runVaultJob(job: VaultUploadJob, items: ReadonlyArray<VaultUpload
 
     try {
       const hashed = await camera.hashFilePath(item.path);
+      // A replaced file is a new take, so the vault keeps and lists both versions.
+      const takeId = item.takeId ?? stableTakeId(`${item.path}\n${hashed.sha256}`);
+      const markFiled = (state: { readonly sha256?: string; readonly path?: string }) => {
+        const matches = state.sha256 === hashed.sha256;
+        job.files[i] = {
+          ...job.files[i]!,
+          ...(matches
+            ? { status: "verified", sentBytes: Math.round(hashed.sizeBytes) }
+            : {
+                status: "failed",
+                error: "The server did not confirm the SHA-256 of this file. Keep it on the phone.",
+              }),
+          sha256: state.sha256,
+          remotePath: state.path,
+        };
+      };
       job.files[i] = {
         ...job.files[i]!,
+        takeId,
         status: "uploading",
         sizeBytes: hashed.sizeBytes,
         sentBytes: 0,
       };
       const input: CameraTakeCreateUploadUrlInput = {
-        takeId: current.takeId,
+        takeId,
         projectId: ProjectId.make("vault"),
         projectTitle: job.folder,
         fileName: current.fileName,
@@ -214,13 +231,7 @@ async function runVaultJob(job: VaultUploadJob, items: ReadonlyArray<VaultUpload
           break;
         }
         if (minted.value.complete) {
-          job.files[i] = {
-            ...job.files[i]!,
-            status: "verified",
-            sentBytes: input.sizeBytes,
-            sha256: minted.value.sha256 ?? hashed.sha256,
-            remotePath: minted.value.path,
-          };
+          markFiled(minted.value);
           settled = true;
           break;
         }
@@ -233,21 +244,10 @@ async function runVaultJob(job: VaultUploadJob, items: ReadonlyArray<VaultUpload
           job.files[i] = { ...job.files[i]!, status: "failed", error: "Could not build tus URL." };
           break;
         }
-        const state = await camera.uploadFilePath(
-          current.takeId,
-          item.path,
-          tusUrl,
-          input.sizeBytes,
-        );
+        const state = await camera.uploadFilePath(takeId, item.path, tusUrl, input.sizeBytes);
         if (state.remint && attempt === 0) continue;
         if (state.complete) {
-          job.files[i] = {
-            ...job.files[i]!,
-            status: "verified",
-            sentBytes: input.sizeBytes,
-            sha256: state.sha256 ?? hashed.sha256,
-            remotePath: state.path,
-          };
+          markFiled(state);
           settled = true;
         } else {
           job.files[i] = {

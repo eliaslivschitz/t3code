@@ -262,7 +262,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.cameraTakesCreateUploadUrl]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesReadEdit]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesList]: AuthOrchestrationReadScope,
-  [WS_METHODS.cameraTakesListVault]: AuthOrchestrationReadScope,
+  // The answer holds file names and links that play the private videos.
+  [WS_METHODS.cameraTakesListVault]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesRetranscribe]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesDeliverEdit]: AuthOrchestrationOperateScope,
   [WS_METHODS.attachmentsDelete]: AuthOrchestrationOperateScope,
