@@ -744,12 +744,11 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const recordFor = Effect.fnUntraced(function* (takeId: TakeId) {
-    let found: CameraTakeRecord | undefined;
-    for (const record of yield* readJournal) {
-      if (record.takeId === takeId) found = record;
-    }
-    return found;
+  /** A private archive answers only to its own stream link, never to an edit or a conversation. */
+  const recordFor = Effect.fnUntraced(function* (takeId: TakeId, vault = false) {
+    return (yield* readJournal).findLast(
+      (record) => record.takeId === takeId && (record.mode === "vault") === vault,
+    );
   });
 
   const editFile = Effect.fn("CameraTakes.editFile")(function* (source: string) {
@@ -964,8 +963,10 @@ const make = Effect.gen(function* () {
     if (!verified) return null;
     const claims = decodeVaultStreamClaims(encodedPayload);
     if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
-    const record = yield* recordFor(claims.takeId).pipe(Effect.orElseSucceed(() => undefined));
-    if (!record || record.mode !== "vault") return null;
+    const record = yield* recordFor(claims.takeId, true).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (!record) return null;
     if (!(yield* fileSystem.exists(record.path).pipe(Effect.orElseSucceed(() => false)))) {
       return null;
     }
@@ -1029,7 +1030,10 @@ const make = Effect.gen(function* () {
     };
   }, keepEditError);
 
-  const findTake = Effect.fn("CameraTakes.findTake")(recordFor, loggedStorageError);
+  const findTake = Effect.fn("CameraTakes.findTake")(
+    (takeId: TakeId) => recordFor(takeId),
+    loggedStorageError,
+  );
   const video = Effect.fn("CameraTakes.video")(function* (
     threadId: ThreadId,
     request: VideoRequest,

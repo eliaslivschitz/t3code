@@ -628,6 +628,7 @@ describe("CameraTakes", () => {
         (yield* cameraTakes.list({ limit: 50 })).some((t) => t.takeId === "vault-0001-abcd"),
       ).toBe(false);
       expect((yield* cameraTakes.received).some((t) => t.takeId === "vault-0001-abcd")).toBe(false);
+      expect(yield* cameraTakes.findTake("vault-0001-abcd")).toBeUndefined();
 
       // Must appear in listVault with a signed token that resolves strictly inside vaultRoot.
       const vaultItems = yield* cameraTakes.listVault({ limit: 50 });
