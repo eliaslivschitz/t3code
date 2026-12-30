@@ -66,6 +66,8 @@ export class SpeechSteps extends Context.Service<
     /** The saved steps, or others to try. Undefined without steps, and then nothing loads. */
     readonly open: (
       tried?: SpeechStepsSettings,
+      /** Text models are not asked, and their steps leave the words as they are. */
+      localOnly?: boolean,
     ) => Effect.Effect<SteppedDictation | undefined, never, Scope.Scope>;
   }
 >()("t3/speech/steps/SpeechSteps") {}
@@ -173,7 +175,10 @@ const make = Effect.gen(function* () {
     return { steps, alone, ...(listed.size && { stepFailures: [...listed.values()] }) };
   });
 
-  const open = Effect.fn("SpeechSteps.open")(function* (tried?: SpeechStepsSettings) {
+  const open = Effect.fn("SpeechSteps.open")(function* (
+    tried?: SpeechStepsSettings,
+    localOnly = false,
+  ) {
     const settings = yield* readSettings;
     const steps = tried ?? settings?.speechSteps;
     if (!settings || !steps) return undefined;
@@ -230,7 +235,8 @@ const make = Effect.gen(function* () {
     const dictation = yield* Effect.acquireRelease(
       Effect.sync(() => {
         runtime.retain();
-        const ask = (node: string, text: string) => run(rewrite(node, text));
+        const ask = (node: string, text: string) =>
+          localOnly ? Promise.resolve(text) : run(rewrite(node, text));
         return runtime.open(graph, [...left], paths, ask, tried !== undefined);
       }),
       ({ close }) =>
@@ -248,7 +254,7 @@ const make = Effect.gen(function* () {
             failed.set(problem.id, problem.message);
             own.set(problem.id, problem);
           }
-          if (tried) return Effect.void;
+          if (tried || localOnly) return Effect.void;
           // A dictation that ends well takes back what an earlier one said about a step.
           if (last) failures = { of: steps, byId: own };
           else if (given.problems.length)

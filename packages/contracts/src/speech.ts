@@ -462,6 +462,8 @@ export const SpeechTranscriptionOptions = Schema.Struct({
   /** Preserve this cue for separately consented transcript cleanup. */
   speechCorrectionWord: Schema.optionalKey(SpeechCorrectionCue),
   speechSilenceFiltering: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** The user's steps run without the ones that send the words to a text model. */
+  speechLocalOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type SpeechTranscriptionOptions = typeof SpeechTranscriptionOptions.Type;
 export const DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS: SpeechTranscriptionOptions = {

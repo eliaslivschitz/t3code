@@ -256,10 +256,11 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
       recognize: (recording: Recording) => Effect.Effect<string, E, R>,
       /** Steps to try instead of the saved ones; `null` for none. */
       tried?: SpeechStepsSettings | null,
+      localOnly?: boolean,
     ) {
       const dictation =
         Option.isSome(stepsOption) && tried !== null
-          ? yield* stepsOption.value.open(tried)
+          ? yield* stepsOption.value.open(tried, localOnly)
           : undefined;
       if (!dictation) {
         const text = yield* recognize(recording);
@@ -811,7 +812,12 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
           const recognize = yield* recognizer(decoded.value.options);
-          const { text } = yield* throughSteps(decoded.value, recognize);
+          const { text } = yield* throughSteps(
+            decoded.value,
+            recognize,
+            undefined,
+            decoded.value.options.speechLocalOnly,
+          );
           return { text };
         }),
       )

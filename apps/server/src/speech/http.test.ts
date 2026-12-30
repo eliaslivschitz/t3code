@@ -30,6 +30,7 @@ import {
   CloudSpeechError,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   type EnvironmentSpeechModel,
+  type SpeechTranscriptionOptions,
 } from "@t3tools/contracts/speech";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -71,6 +72,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GeminiKey from "./GeminiKey.ts";
 import { speechHttpApiLayer } from "./http.ts";
 import * as MathSpeech from "./MathSpeech.ts";
+import * as SpeechPostProcessing from "./postProcessing.ts";
 import * as SpeechSteps from "./steps/SpeechSteps.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -730,6 +732,50 @@ effectIt.effect("tries steps on a recording and tells what each one did", () =>
     });
     expect(transcribe).toHaveBeenCalledTimes(2);
     expect((yield* tryOn(61, null)).status).toBe(400);
+  }),
+);
+
+effectIt.effect("keeps a local caption from the text model that a saved step asks", () =>
+  Effect.gen(function* () {
+    const rewrite = vi.fn(() => Effect.succeed("rewritten"));
+    const wire = (from: string, to: string) => ({ from, out: "out", to, in: "in" });
+    const speechSteps = {
+      nodes: [{ id: "tidy", type: "rewrite", params: { ask: "Shorten it" } }],
+      wires: [wire("mic", "engine"), wire("engine", "tidy"), wire("tidy", "draft")],
+    };
+    const layerSteps = SpeechSteps.layer.pipe(
+      Layer.provide(Layer.mock(SpeechModelStore.SpeechModelStore)({})),
+      Layer.provide(Layer.mock(SpeechPostProcessing.SpeechPostProcessing)({ rewrite })),
+      Layer.provide(ServerSettings.ServerSettingsService.layerTest({ speechSteps })),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      makeVoiceRoutes({
+        auth: principal(AuthOrchestrationOperateScope),
+        speech: { transcribe: () => Effect.succeed("spoken words") },
+      }).pipe(
+        Layer.provide(layerSteps),
+        Layer.provide(HttpServer.layerServices),
+        Layer.provide(NodeServices.layer),
+      ),
+      { disableLogger: true },
+    );
+    yield* Effect.addFinalizer(() => Effect.promise(dispose));
+    const context = yield* Layer.build(NodeServices.layer);
+    const transcribe = (options: Partial<SpeechTranscriptionOptions>) =>
+      Effect.promise(async () => {
+        const request = new Request("http://localhost/api/voice/transcribe", {
+          method: "POST",
+          headers: { "content-type": "application/octet-stream" },
+          body: encodeSpeechPcmRequest(new Uint8Array(64_000), {
+            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            ...options,
+          }),
+        });
+        return (await handler(request, context)).json();
+      });
+    expect(yield* transcribe({ speechLocalOnly: true })).toEqual({ text: "spoken words" });
+    expect(rewrite).not.toHaveBeenCalled();
+    expect(yield* transcribe({})).toEqual({ text: "rewritten" });
   }),
 );
 

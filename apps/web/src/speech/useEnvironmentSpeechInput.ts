@@ -700,7 +700,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
                     transcribeEnvironmentPcm(
                       prepared,
                       pcm,
-                      { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage },
+                      {
+                        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+                        speechLanguage,
+                        speechLocalOnly: true,
+                      },
                       consent,
                     ),
                     { signal: captionSignal },
