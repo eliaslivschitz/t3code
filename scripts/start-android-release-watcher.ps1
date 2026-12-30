@@ -4,7 +4,7 @@ param(
   [switch]$BuildOnStart,
   [switch]$DryRun,
   [int]$PollMs = 3000,
-  [int]$DebounceMs = 2000,
+  [int]$DebounceMs = 60000,
   [string]$StateDir = "",
   [string]$TaskName = "T3Code-Android-Main-Release-Watcher",
   [string]$ProbeLogDir = ""
@@ -104,7 +104,7 @@ if ($InstallScheduledTask) {
   if ($BuildOnStart) { $launcherArgs += " -BuildOnStart" }
   if ($DryRun) { $launcherArgs += " -DryRun" }
   if ($PollMs -ne 3000) { $launcherArgs += " -PollMs $PollMs" }
-  if ($DebounceMs -ne 2000) { $launcherArgs += " -DebounceMs $DebounceMs" }
+  if ($DebounceMs -ne 60000) { $launcherArgs += " -DebounceMs $DebounceMs" }
   $conhost = Join-Path $env:SystemRoot "System32\conhost.exe"
   $powershellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
   $action = New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$powershellExe`" $launcherArgs" -WorkingDirectory $repoRoot

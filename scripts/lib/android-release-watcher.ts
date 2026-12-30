@@ -713,6 +713,7 @@ export class MainReleaseWatchController {
   } | null = null;
   private pendingSha: string | undefined;
   private pendingSinceMs = 0;
+  private firstPendingMs = 0;
   private lastDryRunSha: string | undefined;
   private lockSkipSha: string | undefined;
   private lockSkipCount = 0;
@@ -1088,10 +1089,16 @@ export class MainReleaseWatchController {
       return sha;
     }
     if (sha !== this.lastCompletedSha) {
-      this.pendingSha = sha;
-      this.pendingSinceMs = nowMs;
+      this.waitFor(sha, nowMs);
     }
     return sha;
+  }
+
+  private waitFor(sha: string, nowMs: number) {
+    // Steady commits restart the wait; the first one still gets its build after five waits.
+    if (this.pendingSha === undefined) this.firstPendingMs = nowMs;
+    this.pendingSha = sha;
+    this.pendingSinceMs = nowMs;
   }
 
   async tick(nowMs: number): Promise<{
@@ -1201,8 +1208,7 @@ export class MainReleaseWatchController {
                   this.emitBuildFinished(held.sha, null, false);
                 }
               }
-              this.pendingSha = mainSha;
-              this.pendingSinceMs = nowMs;
+              this.waitFor(mainSha, nowMs);
               return { mainSha, action: "cancelled_and_queued" };
             }
             if (match === "unknown" && !expired) {
@@ -1265,8 +1271,7 @@ export class MainReleaseWatchController {
                 );
               }
               finishIfExited(false);
-              this.pendingSha = mainSha;
-              this.pendingSinceMs = nowMs;
+              this.waitFor(mainSha, nowMs);
               return { mainSha, action: "cancelled_and_queued" };
             }
             this.active = current;
@@ -1309,8 +1314,7 @@ export class MainReleaseWatchController {
             }
           }
         }
-        this.pendingSha = mainSha;
-        this.pendingSinceMs = nowMs;
+        this.waitFor(mainSha, nowMs);
         return { mainSha, action: "cancelled_and_queued" };
       }
       return { mainSha, action: "running" };
@@ -1325,15 +1329,12 @@ export class MainReleaseWatchController {
       return { mainSha, action: "idle" };
     }
 
-    if (this.pendingSha !== mainSha) {
-      this.pendingSha = mainSha;
-      this.pendingSinceMs = nowMs;
-      if (this.options.debounceMs > 0) {
-        return { mainSha, action: "debouncing" };
-      }
-    }
+    if (this.pendingSha !== mainSha) this.waitFor(mainSha, nowMs);
 
-    if (nowMs - this.pendingSinceMs < this.options.debounceMs) {
+    if (
+      nowMs - this.pendingSinceMs < this.options.debounceMs &&
+      nowMs - this.firstPendingMs < 5 * this.options.debounceMs
+    ) {
       return { mainSha, action: "debouncing" };
     }
 

@@ -209,7 +209,7 @@ const command = Command.make(
     stateDir: Flag.String("state-dir").pipe(Flag.withDefault(defaultAndroidReleaseStateDir())),
     worktreeRoot: Flag.String("worktree-root").pipe(Flag.withDefault(defaultWorktreeRoot())),
     pollMs: Flag.Int("poll-ms").pipe(Flag.withDefault(3_000)),
-    debounceMs: Flag.Int("debounce-ms").pipe(Flag.withDefault(2_000)),
+    debounceMs: Flag.Int("debounce-ms").pipe(Flag.withDefault(60_000)),
     buildOnStart: Flag.Boolean("build-on-start").pipe(Flag.withDefault(false)),
     dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)),
   },

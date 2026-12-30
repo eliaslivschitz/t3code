@@ -1264,6 +1264,14 @@ it("cancels an in-flight build when main advances and restarts on the newest SHA
     exitCode: 0,
     superseded: false,
   });
+
+  // Commits that land faster than the wait cannot hold the build off for good.
+  const actions: Array<string> = [];
+  for (let second = 0; second <= 10; second += 1) {
+    currentSha = String(second).padStart(40, "a");
+    actions.push((await controller.tick(10_000 + second * 1_000)).action);
+  }
+  expect(actions).toEqual([...Array.from({ length: 10 }, () => "debouncing"), "started"]);
 });
 
 it("does not log build_cancelled when a build exits on its own during cancel", async () => {
