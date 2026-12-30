@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/environmentHttp";
 
 import {
+  LIVE_CAPTURE_RATE,
   encodePcm16Base64,
   decodePcm16Base64,
   pcm16Frame,
@@ -49,8 +50,6 @@ import type {
   LiveProvider,
 } from "./geminiLiveHistory.ts";
 
-const GEMINI_LIVE_INPUT_SAMPLE_RATE = 16_000;
-export const GEMINI_LIVE_AUDIO_MIME = `audio/pcm;rate=${GEMINI_LIVE_INPUT_SAMPLE_RATE}`;
 export const GEMINI_LIVE_VIDEO_MIME = "image/jpeg";
 /**
  * About 25 seconds of speech at each provider's rate: a socket this far behind is not reaching it.
@@ -412,8 +411,8 @@ export type GeminiLiveSocketConstructor = new (
 
 export type GeminiLiveProtocolSession = {
   /** Whether the local processor or live socket accepted the frame. */
-  sendAudioPcm16: (pcm: Int16Array) => boolean;
-  sendAudioBase64: (base64: string) => boolean;
+  sendAudioPcm16: (pcm: Int16Array, rate?: number) => boolean;
+  sendAudioBase64: (base64: string, rate?: number) => boolean;
   sendVideoJpegBase64: (base64: string, force?: boolean) => boolean;
   /** The device moved to another network, which strands a socket long before it reports a close. */
   networkChanged: () => void;
@@ -504,6 +503,10 @@ export function parseGeminiLiveServerPayload(
   if (content.turnComplete === true) events.push({ type: "turnComplete" });
   return events;
 }
+
+/** The rate to record a call at. The user's own steps run on 16 kHz whoever answers. */
+export const liveCaptureRate = (options: LiveCallOptions) =>
+  LIVE_CAPTURE_RATE[options.assistantPipeline ? "gemini" : (options.provider ?? "gemini")];
 
 const idleSession: GeminiLiveProtocolSession = {
   sendAudioPcm16: () => false,
@@ -858,17 +861,19 @@ export function createGeminiLiveProtocolSession(
     onFail: finish,
   });
 
-  function sendAudio(data: string): boolean {
+  function sendAudio(data: string, rate: number): boolean {
     const socket = connection.socket();
     if (!socket) return false;
     if ((socket.bufferedAmount ?? 0) >= LIVE_MAX_BUFFERED_BYTES[openai ? "openai" : "gemini"]) {
       connection.lost("backlog");
       return false;
     }
-    if (wire) wire.audio(data);
+    if (wire) wire.audio(data, rate);
     else
       socket.send(
-        JSON.stringify({ realtimeInput: { audio: { mimeType: GEMINI_LIVE_AUDIO_MIME, data } } }),
+        JSON.stringify({
+          realtimeInput: { audio: { mimeType: `audio/pcm;rate=${rate}`, data } },
+        }),
       );
     return true;
   }
@@ -907,13 +912,13 @@ export function createGeminiLiveProtocolSession(
     if (now() - activeAt > QUIET_CALL_MS) finish("quiet");
   }
 
-  function acceptedAudio(pcm: Int16Array, data: string): boolean {
-    const { peak, wordsEnded } = hearing.hear(pcm, data);
+  function acceptedAudio(pcm: Int16Array, data: string, rate: number): boolean {
+    const { peak, wordsEnded } = hearing.hear(pcm, data, rate);
     if (hearing.waiting()) markCallerSpoken("hearing");
     meter("user", peak);
     checkQuiet();
     if (settled) return false;
-    const sent = sendAudio(data);
+    const sent = sendAudio(data, rate);
     if (wordsEnded) {
       markCallerSpoken("hearing");
       // OpenAI reports authoritative end-of-speech via speech_stopped; text pipelines track onText.
@@ -926,11 +931,11 @@ export function createGeminiLiveProtocolSession(
   }
 
   // Only accepted audio may enter the reconnect buffer, including before the first socket opens.
-  function microphone(data: string, pcm?: Int16Array): boolean {
+  function microphone(data: string, rate: number, pcm?: Int16Array): boolean {
     if (settled) return false;
     timers.tick();
     if (settled) return false;
-    if (!pipeline) return acceptedAudio(pcm ?? decodePcm16Base64(data), data);
+    if (!pipeline) return acceptedAudio(pcm ?? decodePcm16Base64(data), data, rate);
     checkQuiet();
     if (settled || paused || !stream) return false;
     try {
@@ -972,7 +977,7 @@ export function createGeminiLiveProtocolSession(
     // never answered.
     const waiting = hearing.waiting();
     repeating = waiting && record.transcript.at(-1)?.speaker === "user";
-    for (const frame of hearing.kept()) sendAudio(frame);
+    for (const { data, rate } of hearing.kept()) sendAudio(data, rate);
     if (waiting && !hearing.speaking()) endWords();
     flushText();
     flushResults();
@@ -1622,7 +1627,7 @@ export function createGeminiLiveProtocolSession(
           if (settled || paused) return;
           if (pipeline.mode !== "audio") return finish("pipeline");
           try {
-            acceptedAudio(decodePcm16Base64(data), data);
+            acceptedAudio(decodePcm16Base64(data), data, LIVE_CAPTURE_RATE.gemini);
           } catch {
             finish("pipeline");
           }
@@ -1656,8 +1661,9 @@ export function createGeminiLiveProtocolSession(
     return idleSession;
   }
   return {
-    sendAudioPcm16: (pcm) => microphone(encodePcm16Base64(pcm), pcm),
-    sendAudioBase64: (base64) => microphone(base64),
+    sendAudioPcm16: (pcm, rate = LIVE_CAPTURE_RATE.gemini) =>
+      microphone(encodePcm16Base64(pcm), rate, pcm),
+    sendAudioBase64: (base64, rate = LIVE_CAPTURE_RATE.gemini) => microphone(base64, rate),
     sendVideoJpegBase64(data, force = false) {
       const time = now();
       const socket = connection.socket();

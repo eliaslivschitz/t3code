@@ -15,6 +15,7 @@ import java.nio.ByteBuffer
 internal class RecordingPcmConverter(
   sampleRate: Int,
   channels: Int,
+  outputRate: Int = 16_000,
   private val consume: (ByteBuffer) -> Unit
 ) : AutoCloseable {
   private val frameSize = channels * 2
@@ -23,7 +24,7 @@ internal class RecordingPcmConverter(
       ChannelMixingAudioProcessor().apply {
         putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(channels, 1))
       },
-      SonicAudioProcessor().apply { setOutputSampleRateHz(16000) }
+      SonicAudioProcessor().apply { setOutputSampleRateHz(outputRate) }
     )
   )
 

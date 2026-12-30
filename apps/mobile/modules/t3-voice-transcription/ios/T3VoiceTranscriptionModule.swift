@@ -13,10 +13,13 @@ public class T3VoiceTranscriptionModule: Module {
     Function("isLiveDuplexAudioAvailable") { true }
 
     AsyncFunction("prepareLiveDuplexAudio") { try self.duplex.prepare() }.runOnQueue(duplex.queue)
+    AsyncFunction("prepareLiveDuplexAudioAtRate") { (sampleRate: Int) in
+      try self.duplex.prepare(sampleRate: sampleRate)
+    }.runOnQueue(duplex.queue)
     AsyncFunction("startLiveDuplexAudio") {
       try self.duplex.start(
-        emit: { [weak self] frame in
-          self?.sendEvent("onLiveDuplexAudioFrame", ["pcmBase64": frame])
+        emit: { [weak self] frame, sampleRate in
+          self?.sendEvent("onLiveDuplexAudioFrame", ["pcmBase64": frame, "sampleRate": sampleRate])
         },
         onEnded: { [weak self] reason in
           self?.sendEvent("onLiveDuplexAudioEnded", ["reason": reason])

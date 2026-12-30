@@ -20,6 +20,8 @@ import * as DateTime from "effect/DateTime";
 import {
   buildGeminiLiveSetupMessage,
   createGeminiLiveProtocolSession,
+  encodePcm16Base64,
+  liveCaptureRate,
   type GeminiLiveSocketConstructor,
   type LiveCallEvent,
   type LiveCallOptions,
@@ -993,6 +995,10 @@ it.each(["gemini", "openai"] as const)(
   async (provider) => {
     const onRecord = vi.fn();
     let time = 100_000;
+    const openai = provider === "openai";
+    const rate = liveCaptureRate({ provider });
+    const quiet = new Int16Array(rate * 0.04);
+    const loud = new Int16Array(rate * 0.04).fill(9_000);
     const { session, socket, onClose, onReady } = call({
       provider,
       now: () => time,
@@ -1002,10 +1008,9 @@ it.each(["gemini", "openai"] as const)(
     const speak = (pcm: Int16Array, frames: number) => {
       for (let i = 0; i < frames; i++) {
         time += 40;
-        session.sendAudioPcm16(pcm);
+        session.sendAudioPcm16(pcm, rate);
       }
     };
-    const openai = provider === "openai";
     if (openai) {
       socket.receive({ type: "input_audio_buffer.committed", item_id: "a" });
       socket.receive({
@@ -1041,6 +1046,8 @@ it.each(["gemini", "openai"] as const)(
     // All 20 loud frames, the half second before them and the silence after them.
     expect(audio.length).toBeGreaterThanOrEqual(60);
     expect(audio.length).toBeLessThan(70);
+    const sent = audio.map((frame) => frame.realtimeInput?.audio.data ?? frame.audio);
+    expect(sent.filter((data) => data === encodePcm16Base64(loud))).toHaveLength(20);
     if (!openai) expect(heard.at(-1)).toEqual({ realtimeInput: { audioStreamEnd: true } });
     expect(onReady).toHaveBeenCalledOnce();
     expect(onClose).not.toHaveBeenCalled();

@@ -8,6 +8,7 @@ import type {
 import type { GeminiLiveSocketLike } from "./liveConnection.ts";
 import {
   GEMINI_LIVE_OUTPUT_SAMPLE_RATE,
+  LIVE_CAPTURE_RATE,
   encodePcm16Base64,
   decodePcm16Base64,
   decodeBase64Bytes,
@@ -115,7 +116,7 @@ export function buildOpenAIRealtimeSetup(
   };
 }
 
-// Both capture backends supply 16 kHz PCM. Realtime WebSocket PCM input is 24 kHz.
+// App builds from before capture at 24 kHz deliver 16 kHz, and Realtime takes only 24 kHz PCM.
 function upsample(base64: string) {
   const input = decodePcm16Base64(base64);
   const output = new Int16Array(Math.round(input.length * 1.5));
@@ -312,8 +313,9 @@ export function createOpenAIRealtimeWire(
       continuationPending = true;
       continueAfterTools();
     },
-    audio(data: string) {
-      socket.send(JSON.stringify({ type: "input_audio_buffer.append", audio: upsample(data) }));
+    audio(data: string, rate: number) {
+      const audio = rate === LIVE_CAPTURE_RATE.openai ? data : upsample(data);
+      socket.send(JSON.stringify({ type: "input_audio_buffer.append", audio }));
     },
     /** Every image stays in the conversation and is paid for with each reply, so a live view keeps one. */
     image(data: string, live: boolean) {

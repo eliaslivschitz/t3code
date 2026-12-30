@@ -39,13 +39,24 @@ class T3VoiceTranscriptionModule : Module() {
   private val duplex = lazy {
     LiveDuplexAudio(
       requireNotNull(appContext.reactContext),
-      emitFrame = { frame -> sendEvent("onLiveDuplexAudioFrame", mapOf("pcmBase64" to frame)) },
+      emitFrame = { frame, rate ->
+        sendEvent("onLiveDuplexAudioFrame", mapOf("pcmBase64" to frame, "sampleRate" to rate))
+      },
       emitEnded = { reason ->
         LiveCallService.stop(hangUp)
         sendEvent("onLiveDuplexAudioEnded", mapOf("reason" to reason))
       },
       emitPaused = { paused -> sendEvent("onLiveDuplexAudioPaused", mapOf("paused" to paused)) },
     )
+  }
+
+  private fun prepareDuplex(sampleRate: Int): Boolean {
+    check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      "Live duplex audio requires Android 8.0 or later."
+    }
+    // A line can die without closing. It then answers no ping, and the call looks for a new one.
+    WebSocketModule.setCustomClientBuilder { it.pingInterval(15, TimeUnit.SECONDS) }
+    return duplex.value.prepare(sampleRate)
   }
 
   override fun definition() = ModuleDefinition {
@@ -101,14 +112,8 @@ class T3VoiceTranscriptionModule : Module() {
 
     defineDecodeRecording()
     Function("isLiveDuplexAudioAvailable") { Build.VERSION.SDK_INT >= Build.VERSION_CODES.O }
-    AsyncFunction("prepareLiveDuplexAudio") {
-      check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        "Live duplex audio requires Android 8.0 or later."
-      }
-      // A line can die without closing. It then answers no ping, and the call looks for a new one.
-      WebSocketModule.setCustomClientBuilder { it.pingInterval(15, TimeUnit.SECONDS) }
-      duplex.value.prepare()
-    }
+    AsyncFunction("prepareLiveDuplexAudio") { prepareDuplex(16_000) }
+    AsyncFunction("prepareLiveDuplexAudioAtRate") { sampleRate: Int -> prepareDuplex(sampleRate) }
     AsyncFunction("startLiveDuplexAudio") {
       check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         "Live duplex audio requires Android 8.0 or later."

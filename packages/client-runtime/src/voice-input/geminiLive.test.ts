@@ -16,7 +16,6 @@ import { GEMINI_LIVE_MODEL } from "@t3tools/contracts/environmentHttp";
 import { expect, it, vi } from "vite-plus/test";
 import {
   EARLY_ACTION_WAIT_MS,
-  GEMINI_LIVE_AUDIO_MIME,
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
   GEMINI_LIVE_VIDEO_MIME,
   LIVE_MAX_BUFFERED_BYTES,
@@ -213,14 +212,14 @@ it("completes setup and plays parsed pcm until the model interrupts", () => {
     // What the caller said while the call was connecting goes out first.
     expect(socket.sent.slice(1).map((sent) => JSON.parse(sent))).toEqual(
       ["AAEC", encodePcm16Base64(pcm)].map((data) => ({
-        realtimeInput: { audio: { mimeType: GEMINI_LIVE_AUDIO_MIME, data } },
+        realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data } },
       })),
     );
     socket.receive({
       serverContent: {
         modelTurn: {
           parts: [
-            { inlineData: { mimeType: GEMINI_LIVE_AUDIO_MIME, data: encodePcm16Base64(pcm) } },
+            { inlineData: { mimeType: "audio/pcm;rate=16000", data: encodePcm16Base64(pcm) } },
           ],
         },
       },
@@ -1722,6 +1721,14 @@ it("lets an early action wait for a quiet caller's words, and runs it once or ne
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("names the rate of a frame that did not come at Gemini's own", () => {
+  const { session, socket } = start();
+  ready(session, socket);
+  session.sendAudioBase64("AAAAAA==", 24_000);
+  expect(JSON.parse(socket.sent.at(-1)!).realtimeInput.audio.mimeType).toBe("audio/pcm;rate=24000");
+  session.close();
 });
 
 it.each([true, false])(

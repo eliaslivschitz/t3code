@@ -12,7 +12,7 @@ const SOUND_THRESHOLD = 1 / 32_768;
 const isSound = (sample: number) => Math.abs(sample) >= SOUND_THRESHOLD;
 
 class PcmCaptureProcessor extends AudioWorkletProcessor {
-  private readonly resampler = new PcmResampler(sampleRate);
+  private readonly resampler: PcmResampler;
   // Hex live sets its own chunk size; others get 100 ms at 16 kHz so audio reaches the recognizer sooner.
   private readonly chunk: Float32Array;
   private monoScratch = new Float32Array(128);
@@ -33,9 +33,11 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     readonly processorOptions?: {
       readonly meterOnly?: boolean;
       readonly chunkSamples?: number;
+      readonly targetRate?: number;
     };
   }) {
     super();
+    this.resampler = new PcmResampler(sampleRate, options?.processorOptions?.targetRate);
     const requestedChunk = options?.processorOptions?.chunkSamples;
     this.chunk = new Float32Array(
       typeof requestedChunk === "number" && requestedChunk >= 320 && requestedChunk <= 16_000

@@ -163,10 +163,10 @@ class LiveDuplexAudioTest {
     val context = RuntimeEnvironment.getApplication()
     val manager = context.getSystemService(AudioManager::class.java)
     val originalMode = manager.mode
-    val expected = ByteArray(1280) { it.toByte() }
-    val frame = CompletableDeferred<String>()
+    val expected = ByteArray(1920) { it.toByte() }
+    val frame = CompletableDeferred<Pair<String, Int>>()
     val ended = CompletableDeferred<String>()
-    val audio = LiveDuplexAudio(context, { frame.complete(it) }, { ended.complete(it) }, {})
+    val audio = LiveDuplexAudio(context, { pcm, rate -> frame.complete(pcm to rate) }, { ended.complete(it) }, {})
     val source = object : ShadowAudioRecord.AudioRecordSource {
       private var offset = 0
       override fun readInDirectBuffer(buffer: ByteBuffer, size: Int, blocking: Boolean): Int {
@@ -178,10 +178,12 @@ class LiveDuplexAudioTest {
     }
     ShadowAudioRecord.setSourceProvider { source }
     try {
-      audio.prepare()
+      audio.prepare(24_000)
       assertEquals(AudioManager.MODE_IN_COMMUNICATION, manager.mode)
       audio.start()
-      assertArrayEquals(expected, Base64.decode(frame.await(), Base64.DEFAULT))
+      val (pcm, rate) = frame.await()
+      assertEquals(24_000, rate)
+      assertArrayEquals(expected, Base64.decode(pcm, Base64.DEFAULT))
       assertEquals("capture-ended", ended.await())
     } finally {
       audio.stop()
@@ -190,6 +192,37 @@ class LiveDuplexAudioTest {
     }
     assertEquals(originalMode, manager.mode)
     assertNotNull(shadowOf(manager).lastAbandonedAudioFocusRequest)
+  }
+
+  @Test fun recordsAtTheRateOfTheNewestCallAndKeepsItWhenRestarted() = runTest {
+    val frames = Channel<Pair<String, Int>>(Channel.CONFLATED)
+    val audio = LiveDuplexAudio(RuntimeEnvironment.getApplication(),
+      { pcm, rate -> frames.trySend(pcm to rate) }, {}, {})
+    suspend fun assertFrame(rate: Int) {
+      val (pcm, sampleRate) = frames.receive()
+      assertEquals(rate, sampleRate)
+      assertEquals(rate * 2 * 40 / 1000, Base64.decode(pcm, Base64.DEFAULT).size)
+    }
+    ShadowAudioRecord.setSourceProvider {
+      object : ShadowAudioRecord.AudioRecordSource {
+        override fun readInDirectBuffer(buffer: ByteBuffer, size: Int, blocking: Boolean) = size
+      }
+    }
+    try {
+      audio.prepare(24_000)
+      audio.prepare(16_000)
+      audio.start()
+      assertFrame(16_000)
+      audio.stop()
+      frames.tryReceive()
+      audio.prepare(24_000)
+      audio.stop()
+      audio.start()
+      assertFrame(24_000)
+    } finally {
+      audio.stop()
+      ShadowAudioRecord.clearSource()
+    }
   }
 
   @Test fun transientLossSilencesCaptureAndDropsPlaybackUntilFocusReturns() = runTest {
@@ -203,7 +236,7 @@ class LiveDuplexAudioTest {
     val listener = ShadowAudioTrack.OnAudioDataWrittenListener { track, data, _ ->
       writes.trySend(track to data)
     }
-    val audio = LiveDuplexAudio(context, { frames.trySend(it) }, { events.trySend(it) },
+    val audio = LiveDuplexAudio(context, { pcm, _ -> frames.trySend(pcm) }, { events.trySend(it) },
       { events.trySend(if (it) "paused" else "resumed") })
     val mic = ByteArray(1280) { 7 }
     val speech = ByteArray(960) { 1 }

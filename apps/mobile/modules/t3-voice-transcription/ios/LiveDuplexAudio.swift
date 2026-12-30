@@ -11,12 +11,17 @@ final class LiveDuplexAudio {
   private var frames: AsyncStream<Data>.Continuation?
   private var queuedFrames = 0
   private var generation = 0
+  private var captureRate = 16_000
   private var observers: [NSObjectProtocol] = []
   private var onEnded: ((String) -> Void)?
   private let playbackFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
 
-  func prepare() throws {
-    guard engine == nil else { return }
+  func prepare(sampleRate: Int = 16_000) throws {
+    if engine != nil {
+      if captureRate == sampleRate { return }
+      stop()
+    }
+    captureRate = sampleRate
     guard AVAudioApplication.shared.recordPermission == .granted else {
       throw CocoaError(.userCancelled)
     }
@@ -39,12 +44,12 @@ final class LiveDuplexAudio {
     }
   }
 
-  func start(emit: @escaping (String) -> Void, onEnded: @escaping (String) -> Void) throws {
+  func start(emit: @escaping (String, Int) -> Void, onEnded: @escaping (String) -> Void) throws {
     if tapInstalled {
       if engine?.isRunning == true { return }
       stop()
     }
-    try prepare()
+    try prepare(sampleRate: captureRate)
     guard let engine, let player, !engine.isRunning else { return }
     self.onEnded = onEnded
     let center = NotificationCenter.default
@@ -67,9 +72,11 @@ final class LiveDuplexAudio {
     observers = [interruptionObserver, configObserver]
     do {
       let input = engine.inputNode
+      let rate = captureRate
+      let frameBytes = rate / 50 * 2
       let format = input.outputFormat(forBus: 0)
       guard format.sampleRate > 0, format.channelCount > 0,
-            let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
+            let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(rate),
                                     channels: 1, interleaved: false),
             let converter = AVAudioConverter(from: format, to: pcm) else {
         throw CocoaError(.featureUnsupported)
@@ -80,12 +87,12 @@ final class LiveDuplexAudio {
       sender = Task {
         for await frame in stream {
           guard !Task.isCancelled else { break }
-          emit(frame.base64EncodedString())
+          emit(frame.base64EncodedString(), rate)
         }
       }
       var pending = Data()
       input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 50), format: format) { buffer, _ in
-        let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * 16_000 / format.sampleRate)) + 32
+        let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * Double(rate) / format.sampleRate)) + 32
         guard let output = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: capacity) else { return }
         var supplied = false
         let status = converter.convert(to: output, error: nil) { _, inputStatus in
@@ -100,9 +107,9 @@ final class LiveDuplexAudio {
         guard status != .error, let samples = output.int16ChannelData?[0] else { return }
         pending.append(UnsafeRawPointer(samples).assumingMemoryBound(to: UInt8.self),
                        count: Int(output.frameLength) * 2)
-        while pending.count >= 640 {
-          continuation.yield(pending.prefix(640))
-          pending.removeFirst(640)
+        while pending.count >= frameBytes {
+          continuation.yield(pending.prefix(frameBytes))
+          pending.removeFirst(frameBytes)
         }
       }
       tapInstalled = true

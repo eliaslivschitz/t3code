@@ -1,6 +1,7 @@
 import {
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
   createGeminiLiveProtocolSession,
+  liveCaptureRate,
   type GeminiLiveAudioFrame,
   type GeminiLiveProtocolSession,
   type LiveCallFailure,
@@ -10,8 +11,8 @@ import { chooseRecordingMicrophone } from "./browserMicrophones";
 import workletUrl from "./pcmWorklet.ts?worker&url";
 import { requestMicrophone } from "./requestMicrophone";
 
-/** 40 ms at 16 kHz, so the provider hears the caller stop as soon as it can. */
-const CHUNK_SAMPLES = 640;
+/** Short, so the provider hears the caller stop as soon as it can. */
+const CHUNK_SECONDS = 0.04;
 /** A microphone that dies sooner than this after opening is not opened again. */
 const STEADY_MICROPHONE_MS = 2_000;
 
@@ -113,12 +114,13 @@ export async function openGeminiLive(
     window.addEventListener("online", session.networkChanged, { signal });
     await output.audioWorklet.addModule(workletUrl);
     signal.throwIfAborted();
+    const rate = liveCaptureRate(options);
     const recorder = new AudioWorkletNode(output, "t3-pcm-capture", {
       channelCount: 1,
-      processorOptions: { chunkSamples: CHUNK_SAMPLES },
+      processorOptions: { chunkSamples: rate * CHUNK_SECONDS, targetRate: rate },
     });
     recorder.port.onmessage = ({ data }: MessageEvent<unknown>) => {
-      if (data instanceof Float32Array) session.sendAudioPcm16(floatToPcm16(data));
+      if (data instanceof Float32Array) session.sendAudioPcm16(floatToPcm16(data), rate);
     };
     // Chromium only pulls an AudioWorklet while it stays connected to destination.
     // Zero gain keeps that clock without playing the microphone back out the speakers.

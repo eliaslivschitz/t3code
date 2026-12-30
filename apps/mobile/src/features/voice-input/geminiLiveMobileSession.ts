@@ -7,6 +7,7 @@ import {
   type GeminiLiveProtocolSession,
   type GeminiLiveProtocolSessionOptions,
   type LiveCallFailure,
+  liveCaptureRate,
   type LiveCallOptions,
   type LiveCaptionsStore,
   type LiveLevels,
@@ -122,11 +123,13 @@ export type GeminiLiveMobileDependencies = {
     options: GeminiLiveProtocolSessionOptions,
   ) => GeminiLiveProtocolSession;
   /** False while another call holds the audio. */
-  readonly prepareAudio: () => Promise<boolean>;
+  readonly prepareAudio: (sampleRate: number) => Promise<boolean>;
   readonly startAudio: () => Promise<void>;
   readonly writeAudio: (pcmBase64: string) => Promise<void>;
   readonly flushAudio: () => Promise<void>;
-  readonly subscribeAudioFrames: (listener: (pcmBase64: string) => void) => () => void;
+  readonly subscribeAudioFrames: (
+    listener: (pcmBase64: string, sampleRate?: number) => void,
+  ) => () => void;
   readonly subscribeAudioPaused: (listener: (paused: boolean) => void) => () => void;
   readonly subscribeAudioEnded: (listener: (reason: string) => void) => () => void;
   /** Keeps the call running once the app leaves the screen. False when it can't. */
@@ -285,7 +288,7 @@ export class GeminiLiveMobileSession {
       run.undo.push(this.deps.keepAwake());
       // Queue native preparation before connect so Android installs the WS ping builder first,
       // while overlapping token minting and socket setup with audio focus/device/AEC setup.
-      const preparing = this.deps.prepareAudio();
+      const preparing = this.deps.prepareAudio(liveCaptureRate(options));
       preparing.catch(() => {});
       this.connect(run, call, { ...options, provider });
       if (!this.isCurrent(run)) return;
@@ -362,8 +365,8 @@ export class GeminiLiveMobileSession {
     if (!this.isCurrent(run)) return;
     run.protocol = protocol;
     run.undo.push(
-      this.deps.subscribeAudioFrames((pcmBase64) => {
-        if (!this.snapshot.muted) protocol.sendAudioBase64(pcmBase64);
+      this.deps.subscribeAudioFrames((pcmBase64, sampleRate) => {
+        if (!this.snapshot.muted) protocol.sendAudioBase64(pcmBase64, sampleRate);
         else protocol.tick();
         run.playback.tick();
         this.deps.runDueTimers();

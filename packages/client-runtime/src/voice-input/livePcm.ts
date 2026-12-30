@@ -1,4 +1,6 @@
 export const GEMINI_LIVE_OUTPUT_SAMPLE_RATE = 24_000;
+/** The microphone rate each provider takes without another conversion. */
+export const LIVE_CAPTURE_RATE = { gemini: 16_000, openai: 24_000 } as const;
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const BASE64_CHUNK_BYTES = 0x8000;
 

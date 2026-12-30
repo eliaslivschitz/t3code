@@ -126,6 +126,7 @@ export {
   type LiveCallOptions,
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
   createGeminiLiveProtocolSession,
+  liveCaptureRate,
   type GeminiLiveAudioFrame,
   encodePcm16Base64,
   type GeminiLiveInboundEvent,

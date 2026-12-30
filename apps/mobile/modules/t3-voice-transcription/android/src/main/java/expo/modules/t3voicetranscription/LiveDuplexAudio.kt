@@ -26,17 +26,16 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-private const val CAPTURE_RATE = 16_000
+private const val DEFAULT_CAPTURE_RATE = 16_000
 private const val PLAYBACK_RATE = 24_000
 private const val CAPTURE_MS = 40
-private const val CAPTURE_FRAME_BYTES = CAPTURE_RATE * 2 * CAPTURE_MS / 1000
 private const val PLAYBACK_FRAMES_PER_SECOND = 50
 private const val PLAYBACK_FRAME_BYTES = PLAYBACK_RATE * 2 / PLAYBACK_FRAMES_PER_SECOND
 private const val MAX_QUEUED_FRAMES = 3 * PLAYBACK_FRAMES_PER_SECOND
 
 internal class LiveDuplexAudio(
   context: Context,
-  private val emitFrame: (String) -> Unit,
+  private val emitFrame: (String, Int) -> Unit,
   private val emitEnded: (String) -> Unit,
   private val emitPaused: (Boolean) -> Unit,
 ) {
@@ -61,14 +60,20 @@ internal class LiveDuplexAudio(
   private var noise: NoiseSuppressor? = null
   @Volatile private var captureThread: Thread? = null
   private var paused = false
+  @Volatile private var captureRate = DEFAULT_CAPTURE_RATE
+  private val captureFrameBytes get() = captureRate * 2 * CAPTURE_MS / 1000
   @Volatile private var playback: ThreadPoolExecutor? = null
   val isRunning get() = playback != null
   private val outputLock = Any()
   private var generation = 0L
 
   /** False while another call holds the audio. */
-  @Synchronized fun prepare(): Boolean {
-    if (focus != null) return true
+  @Synchronized fun prepare(sampleRate: Int = DEFAULT_CAPTURE_RATE): Boolean {
+    if (focus != null) {
+      if (captureRate == sampleRate) return true
+      stop()
+    }
+    captureRate = sampleRate
     try {
       lateinit var request: AudioFocusRequest
       request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -169,7 +174,7 @@ internal class LiveDuplexAudio(
   }
 
   private fun createRecorder(): AudioRecord {
-    for (rate in listOf(CAPTURE_RATE, 48_000, 44_100)) {
+    for (rate in listOf(captureRate, 48_000, 44_100, DEFAULT_CAPTURE_RATE).distinct()) {
       val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
       if (minimum <= 0) continue
       val input = try {
@@ -213,7 +218,7 @@ internal class LiveDuplexAudio(
 
   @Synchronized fun start() {
     if (playback != null) return
-    check(prepare()) { "Could not acquire voice audio focus." }
+    check(prepare(captureRate)) { "Could not acquire voice audio focus." }
     try {
       startCapture(recorder)
       if (!paused) checkNotNull(track).play()
@@ -250,13 +255,13 @@ internal class LiveDuplexAudio(
 
   // A competing call can silence or stall AudioRecord. Keep the provider clock independent.
   private fun sendSilence() {
-    val silence = Base64.encodeToString(ByteArray(CAPTURE_FRAME_BYTES), Base64.NO_WRAP)
+    val silence = Base64.encodeToString(ByteArray(captureFrameBytes), Base64.NO_WRAP)
     val interval = TimeUnit.MILLISECONDS.toNanos(CAPTURE_MS.toLong())
     var next = System.nanoTime() + interval
     while (captureThread === Thread.currentThread()) {
       TimeUnit.NANOSECONDS.sleep(next - System.nanoTime())
       if (captureThread !== Thread.currentThread()) return
-      emitFrame(silence)
+      emitFrame(silence, captureRate)
       next = maxOf(next + interval, System.nanoTime())
     }
   }
@@ -280,15 +285,15 @@ internal class LiveDuplexAudio(
 
   private fun capture(input: AudioRecord) {
     val raw = ByteBuffer.allocateDirect(input.sampleRate * 2 * CAPTURE_MS / 1000).order(ByteOrder.nativeOrder())
-    val frame = ByteArray(CAPTURE_FRAME_BYTES)
+    val frame = ByteArray(captureFrameBytes)
     var used = 0
-    RecordingPcmConverter(input.sampleRate, 1) { bytes ->
+    RecordingPcmConverter(input.sampleRate, 1, captureRate) { bytes ->
       while (captureThread === Thread.currentThread() && bytes.hasRemaining()) {
         val count = minOf(frame.size - used, bytes.remaining())
         bytes.get(frame, used, count)
         used += count
         if (used == frame.size) {
-          emitFrame(Base64.encodeToString(frame, Base64.NO_WRAP))
+          emitFrame(Base64.encodeToString(frame, Base64.NO_WRAP), captureRate)
           used = 0
         }
       }

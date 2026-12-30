@@ -19,15 +19,19 @@ it("keeps upsampled audio within the range the server accepts", () => {
   expect(output.every((sample) => sample >= -1 && sample <= 1)).toBe(true);
 });
 
-it.each([44_100, 24_000])("resamples a %i Hz capture to a clean 16 kHz tone", (sampleRate) => {
+it.each([
+  [44_100, 16_000],
+  [24_000, 16_000],
+  [48_000, 24_000],
+])("resamples a %i Hz capture to a clean %i Hz tone", (sampleRate, targetRate) => {
   const hz = 1_000;
   const input = Float32Array.from(
     { length: sampleRate },
     (_, i) => 0.5 * Math.sin((2 * Math.PI * hz * i) / sampleRate),
   );
-  const output = new PcmResampler(sampleRate).push(input).slice(800, -800);
-  const sin = (i: number) => Math.sin((2 * Math.PI * hz * i) / 16_000);
-  const cos = (i: number) => Math.cos((2 * Math.PI * hz * i) / 16_000);
+  const output = new PcmResampler(sampleRate, targetRate).push(input).slice(800, -800);
+  const sin = (i: number) => Math.sin((2 * Math.PI * hz * i) / targetRate);
+  const cos = (i: number) => Math.cos((2 * Math.PI * hz * i) / targetRate);
   let a = 0;
   let b = 0;
   output.forEach((sample, i) => {

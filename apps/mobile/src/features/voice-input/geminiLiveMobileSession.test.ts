@@ -47,6 +47,8 @@ vi.mock("@t3tools/client-runtime/voice-input", () => ({
     apply: () => {},
   }),
   createLiveLevels: () => ({ set: () => {} }),
+  liveCaptureRate: ({ provider }: { provider?: string }) =>
+    provider === "openai" ? 24_000 : 16_000,
   liveCallRequests: vi.fn(),
 }));
 
@@ -103,7 +105,7 @@ function setup(
   overrides: Partial<GeminiLiveMobileDependencies> = {},
   mintToken = async () => ({ token: "ephemeral-token" }),
 ) {
-  let frameListener: ((pcmBase64: string) => void) | null = null;
+  let frameListener: ((pcmBase64: string, sampleRate?: number) => void) | null = null;
   let appStateListener: ((state: AppStateStatus) => void) | null = null;
   let hangUpListener = () => {};
   const releaseKeepAwake = vi.fn();
@@ -123,11 +125,11 @@ function setup(
     createProtocolSession: vi.fn((options) =>
       createGeminiLiveProtocolSession({ ...options, WebSocket: FakeSocket }),
     ),
-    prepareAudio: vi.fn(async () => true),
+    prepareAudio: vi.fn(async (_sampleRate: number) => true),
     startAudio: vi.fn(async () => {}),
     writeAudio: vi.fn(async (_pcmBase64: string) => {}),
     flushAudio: vi.fn(async () => {}),
-    subscribeAudioFrames: vi.fn((listener: (pcmBase64: string) => void) => {
+    subscribeAudioFrames: vi.fn((listener: (pcmBase64: string, sampleRate?: number) => void) => {
       frameListener = listener;
       return unsubscribeFrames;
     }),
@@ -157,7 +159,7 @@ function setup(
     releaseKeepAwake,
     unsubscribeFrames,
     unsubscribeAppState,
-    emitFrame: (pcm: string) => frameListener?.(pcm),
+    emitFrame: (pcm: string, rate?: number) => frameListener?.(pcm, rate),
     emitAppState: (state: AppStateStatus) => appStateListener?.(state),
     emitHangUp: () => hangUpListener(),
   };
@@ -231,8 +233,12 @@ describe("GeminiLiveMobileSession", () => {
     await vi.waitFor(() => expect(h.session.getSnapshot().phase).toBe("active"));
     expect(h.deps.writeAudio).toHaveBeenCalledWith("AQI=");
     h.deps.writeAudio.mockClear();
+    expect(h.deps.prepareAudio).toHaveBeenCalledWith(24_000);
+    // An older app build still captures at 16 kHz and names no rate.
     h.emitFrame("AAAAAA==");
     expect(socket.sent).toContainEqual({ type: "input_audio_buffer.append", audio: "AAAAAAAA" });
+    h.emitFrame("AQACAA==", 24_000);
+    expect(socket.sent).toContainEqual({ type: "input_audio_buffer.append", audio: "AQACAA==" });
     const burst = Buffer.alloc(4 * 24_000 * 2);
     for (let i = 0; i < burst.length; i++) burst[i] = i % 251;
     socket.receive({

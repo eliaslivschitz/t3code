@@ -23,6 +23,8 @@ type LiveDuplexModule = {
   startLiveCallService?(title: string, text: string, hangUp: string): Promise<boolean>;
   isLiveDuplexAudioAvailable(): boolean;
   prepareLiveDuplexAudio(): Promise<boolean | undefined>;
+  /** Missing from app builds that capture only at 16 kHz. */
+  prepareLiveDuplexAudioAtRate?(sampleRate: number): Promise<boolean | undefined>;
   startLiveDuplexAudio(): Promise<void>;
   writeLiveDuplexAudio(pcmBase64: string): Promise<void>;
   flushLiveDuplexAudio(): Promise<void>;
@@ -35,7 +37,7 @@ type LiveDuplexModule = {
   addListener(event: "onLiveCallHangUp", listener: () => void): { remove(): void };
   addListener(
     event: "onLiveDuplexAudioFrame",
-    listener: (frame: { pcmBase64: string }) => void,
+    listener: (frame: { pcmBase64: string; sampleRate?: number }) => void,
   ): { remove(): void };
   addListener(
     event: "onLiveDuplexAudioEnded",
@@ -90,8 +92,13 @@ function requireDuplex() {
 }
 
 /** False while another call holds the audio. */
-export async function prepareLiveDuplexAudio(): Promise<boolean> {
-  return (await requireDuplex().prepareLiveDuplexAudio()) !== false;
+export async function prepareLiveDuplexAudio(sampleRate = 16_000): Promise<boolean> {
+  const duplex = requireDuplex();
+  const prepared =
+    sampleRate !== 16_000 && duplex.prepareLiveDuplexAudioAtRate
+      ? duplex.prepareLiveDuplexAudioAtRate(sampleRate)
+      : duplex.prepareLiveDuplexAudio();
+  return (await prepared) !== false;
 }
 
 export async function startLiveDuplexAudio(): Promise<void> {
@@ -132,9 +139,12 @@ export function subscribeLiveCallHangUp(listener: () => void): () => void {
   return () => subscription.remove();
 }
 
-export function subscribeLiveDuplexAudioFrames(listener: (pcmBase64: string) => void): () => void {
-  const subscription = requireDuplex().addListener("onLiveDuplexAudioFrame", ({ pcmBase64 }) =>
-    listener(pcmBase64),
+export function subscribeLiveDuplexAudioFrames(
+  listener: (pcmBase64: string, sampleRate?: number) => void,
+): () => void {
+  const subscription = requireDuplex().addListener(
+    "onLiveDuplexAudioFrame",
+    ({ pcmBase64, sampleRate }) => listener(pcmBase64, sampleRate),
   );
   return () => subscription.remove();
 }

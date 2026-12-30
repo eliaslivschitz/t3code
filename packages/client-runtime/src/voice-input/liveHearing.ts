@@ -17,7 +17,7 @@ export type LiveHearing = ReturnType<typeof createLiveHearing>;
  * can hear them too. A provider's own detection answers none of these while its socket is down.
  */
 export function createLiveHearing(now: () => number, quietMs: number) {
-  let frames: { readonly at: number; readonly data: string }[] = [];
+  let frames: { readonly at: number; readonly data: string; readonly rate: number }[] = [];
   let room = 0;
   let loudMs = 0;
   let startedAt = -Infinity;
@@ -27,10 +27,14 @@ export function createLiveHearing(now: () => number, quietMs: number) {
 
   const speaking = () => now() - voiceAt < quietMs;
   return {
-    /** Takes one microphone frame of 16 kHz samples and the base64 the socket gets. */
-    hear(pcm: Int16Array, data: string): { readonly peak: number; readonly wordsEnded: boolean } {
+    /** Takes one microphone frame and the base64 the socket gets. */
+    hear(
+      pcm: Int16Array,
+      data: string,
+      rate: number,
+    ): { readonly peak: number; readonly wordsEnded: boolean } {
       const at = now();
-      const ms = pcm.length / 16;
+      const ms = (pcm.length * 1_000) / rate;
       let peak = 0;
       for (let i = 0; i < pcm.length; i += 8) peak = Math.max(peak, Math.abs(pcm[i]!));
       const loud = peak > Math.max(SPEECH_PEAK, 3 * Math.min(room, LOUDEST_ROOM_PEAK));
@@ -46,7 +50,7 @@ export function createLiveHearing(now: () => number, quietMs: number) {
         ended = false;
       }
       if (unansweredFrom !== null && at - voiceAt > UNANSWERED_MS) unansweredFrom = null;
-      frames.push({ at, data });
+      frames.push({ at, data, rate });
       const keepFrom = Math.max(at - KEPT_MS, unansweredFrom ?? at - SPEECH_MS - LEAD_IN_MS);
       const stale = frames.findIndex((frame) => frame.at >= keepFrom);
       if (stale > 0) frames = frames.slice(stale);
@@ -65,6 +69,6 @@ export function createLiveHearing(now: () => number, quietMs: number) {
     /** Whether a microphone is connected to this call at all. */
     listening: () => frames.length > 0,
     /** The words that wait for an answer, or the last moment in case some are just beginning. */
-    kept: (): readonly string[] => frames.map(({ data }) => data),
+    kept: (): readonly { readonly data: string; readonly rate: number }[] => frames,
   };
 }
