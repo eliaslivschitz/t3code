@@ -1,3 +1,4 @@
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   devAssistantThreadTitle,
@@ -116,17 +117,6 @@ function resolveMobileProjectDevAssistantRuntimeMode(input: {
     : "full-access";
 }
 
-function isRuntimeActive(status: string | undefined): boolean {
-  return (
-    status !== undefined &&
-    status !== "idle" &&
-    status !== "completed" &&
-    status !== "failed" &&
-    status !== "cancelled" &&
-    status !== "interrupted"
-  );
-}
-
 export async function ensureMobileProjectDevAssistantThread(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
@@ -166,7 +156,7 @@ export async function ensureMobileProjectDevAssistantThread(input: {
         interactionMode: thread.interactionMode,
         worktreePath: thread.worktreePath,
         lastError: thread.runtime?.lastError ?? null,
-        isActive: isRuntimeActive(thread.runtime?.status),
+        isActive: threadRuntimeIsActive(thread.runtime),
       };
     }
 
@@ -184,7 +174,7 @@ export async function ensureMobileProjectDevAssistantThread(input: {
         interactionMode: thread.interactionMode,
         worktreePath: thread.worktreePath,
         lastError: thread.runtime?.lastError ?? null,
-        isActive: isRuntimeActive(thread.runtime?.status),
+        isActive: threadRuntimeIsActive(thread.runtime),
       };
     }
 

@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   devAssistantThreadTitle,
@@ -139,13 +140,7 @@ export async function ensureProjectDevAssistantThread(input: {
         modelSelection: thread.modelSelection,
         runtimeMode: thread.runtimeMode,
         interactionMode: thread.interactionMode,
-        isActive:
-          thread.runtime !== null &&
-          thread.runtime.status !== "idle" &&
-          thread.runtime.status !== "completed" &&
-          thread.runtime.status !== "failed" &&
-          thread.runtime.status !== "cancelled" &&
-          thread.runtime.status !== "interrupted",
+        isActive: threadRuntimeIsActive(thread.runtime),
       };
     }
 
@@ -161,13 +156,7 @@ export async function ensureProjectDevAssistantThread(input: {
         modelSelection: thread.modelSelection,
         runtimeMode: thread.runtimeMode,
         interactionMode: thread.interactionMode,
-        isActive:
-          thread.runtime !== null &&
-          thread.runtime.status !== "idle" &&
-          thread.runtime.status !== "completed" &&
-          thread.runtime.status !== "failed" &&
-          thread.runtime.status !== "cancelled" &&
-          thread.runtime.status !== "interrupted",
+        isActive: threadRuntimeIsActive(thread.runtime),
       };
     }
 
