@@ -1,4 +1,4 @@
-import { FixedSidebarChrome } from "./ScrollChrome";
+import { FixedChrome } from "./ScrollChrome";
 import { useGT } from "gt-react-native";
 import { useOpenAssistant } from "../voice-input/AssistantButton";
 import { useStartQuickDictation } from "../voice-input/useQuickDictation";
@@ -1102,7 +1102,7 @@ function AdaptiveWorkspaceLayoutContent(
           ]}
         >
           <Animated.View className="flex-1" style={listPaneAnimatedStyle}>
-            <FixedSidebarChrome>
+            <FixedChrome>
               <PaneContext value="sidebar">
                 <RenderErrorBoundary
                   renderFallback={(fallback) => (
@@ -1126,7 +1126,7 @@ function AdaptiveWorkspaceLayoutContent(
                   onSelect={revealPrimarySidebar}
                 />
               ) : null}
-            </FixedSidebarChrome>
+            </FixedChrome>
           </Animated.View>
         </Animated.View>
       ) : null}

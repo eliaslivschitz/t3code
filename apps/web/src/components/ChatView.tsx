@@ -20,11 +20,9 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { ThreadAssistantButton } from "./chat/ThreadAssistantButton";
-import { SquarePenIcon } from "lucide-react";
-import { Button } from "./ui/button";
-import { useScrollChrome } from "../hooks/useScrollChrome";
-import { useLiveCall } from "../speech/liveCall";
+import { useScrollLinkedHeader } from "../hooks/useScrollLinkedHeader";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
+import type { TimelineViewport } from "./chat/timelineViewport";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import { useOpenOnThreadPage } from "./chat/useOpenOnThreadPage";
 import { useThreadPageUnseen } from "./chat/useThreadPage";
@@ -215,7 +213,6 @@ import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2T
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useAtomValue } from "@effect/atom-react";
 import {
-  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
   use,
@@ -1102,7 +1099,9 @@ export default function ChatView(props: ChatViewProps) {
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
-  const threadPanelPopoverAnchorRef = useRef<HTMLElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const headerFadeRef = useRef<HTMLDivElement | null>(null);
+  const [timelineViewport, setTimelineViewport] = useState<TimelineViewport | null>(null);
   const [terminalUiLaunchContext, setTerminalUiLaunchContext] =
     useState<TerminalLaunchContext | null>(null);
   // Overrides chosen before a server thread's first turn; they belong to that thread only.
@@ -3092,8 +3091,7 @@ export default function ChatView(props: ChatViewProps) {
     const mobileCollapsed = Boolean(
       stack?.querySelector('[data-chat-composer-mobile-collapsed="true"]'),
     );
-    const compact = composerOverlayElement?.querySelector("[data-expand-composer]");
-    if (!mobileCollapsed && !compact) composerExpandedHeightRef.current = expandedComposerHeight;
+    if (!mobileCollapsed) composerExpandedHeightRef.current = expandedComposerHeight;
     const reservedHeight = Math.max(composerExpandedHeightRef.current, expandedComposerHeight);
     if (composerReservedHeightRef.current !== reservedHeight) {
       composerReservedHeightRef.current = reservedHeight;
@@ -3105,7 +3103,7 @@ export default function ChatView(props: ChatViewProps) {
     const button =
       composerOverlayElement?.parentElement?.querySelector<HTMLElement>("[data-scroll-to-end]");
     const clearance =
-      composerOverlayElement && mainSurface && button && !compact
+      composerOverlayElement && mainSurface && button
         ? resolveScrollToEndClearance({
             overlayHeight: nextHeight,
             mainSurfaceTop: mainSurface.getBoundingClientRect().top,
@@ -4736,29 +4734,22 @@ export default function ChatView(props: ChatViewProps) {
     threadId,
   );
   const beadsOpen = rightPanelOpen && activeRightPanelSurface?.kind === "beads";
-  const liveCall = useLiveCall();
-  const lockComposer = useStableCallback(
-    () =>
-      Boolean(composerRef.current?.isVoiceInputActive()) ||
-      Boolean(composerDraftText && composerOverlayElement?.matches(":focus-within")),
-  );
-  const {
-    hidden: chromeHidden,
-    attach: attachChrome,
-    reveal: revealChrome,
-  } = useScrollChrome(
-    isDraftHeroState || studioOpen || isThreadFindActive || isWorkspaceFileDragActive
+  const onTimelineViewportAttach = useStableCallback((viewport: TimelineViewport) => {
+    const detach = attachTimelineViewport(viewport);
+    setTimelineViewport(viewport);
+    return () => {
+      detach();
+      setTimelineViewport((current) => (current === viewport ? null : current));
+    };
+  });
+  useScrollLinkedHeader(
+    headerRef,
+    headerFadeRef,
+    timelineViewport,
+    embedded || isDraftHeroState || studioOpen || isThreadFindActive || isWorkspaceFileDragActive
       ? null
       : activeThreadKey,
-    lockComposer,
   );
-  const compactComposer =
-    chromeHidden &&
-    composerMounted &&
-    !liveCall &&
-    !queuedRunEdit.isEditing &&
-    !activePendingApproval &&
-    !activePendingUserInput;
   if (!activeThread) {
     return embedded ? null : <NoActiveThreadState />;
   }
@@ -4907,27 +4898,22 @@ export default function ChatView(props: ChatViewProps) {
       {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
       <div
         className={cn(
-          "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
+          "relative flex min-h-0 min-w-0 flex-col overflow-x-hidden",
           rightPanelMaximized ? "w-0 flex-none" : "flex-1",
+          // The timeline runs under the header, so scrolling can slide the header off it.
+          embedded ? "[--chat-top-inset:0px]" : "[--chat-top-inset:var(--workspace-topbar-height)]",
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
-        style={
-          {
-            "--chat-header-height":
-              embedded || chromeHidden ? "0px" : "var(--workspace-topbar-height)",
-          } as CSSProperties
-        }
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
         {embedded ? null : (
           <header
-            ref={threadPanelPopoverAnchorRef}
+            ref={headerRef}
             data-chat-header
-            hidden={chromeHidden}
             className={cn(
-              "relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+              "absolute inset-x-0 top-0 z-41 bg-background data-away:invisible [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
               isElectron
                 ? cn(
                     "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
@@ -4978,7 +4964,7 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div className="relative flex min-h-0 min-w-0 flex-1 pt-(--chat-top-inset)">
           <ThreadFindCanvas
             findOptions={{
               skills: timelineSkills,
@@ -5025,14 +5011,15 @@ export default function ChatView(props: ChatViewProps) {
             {studioOpen ? <ThreadStudioSlot place={studioPlace} /> : null}
             <div
               {...conversationArea}
-              ref={attachChrome}
               hidden={studioOpen}
               onPointerDownCapture={(event) => {
                 if (!event.isPrimary || event.button !== 0) return;
                 lockSelectionDuringTimelineDrag(composerOverlayElement, view);
               }}
               className={
-                studioOpen ? "hidden" : "relative flex min-h-0 flex-1 flex-col bg-background"
+                studioOpen
+                  ? "hidden"
+                  : "relative -mt-(--chat-top-inset) flex min-h-0 flex-1 flex-col bg-background"
               }
             >
               <ThreadWorkspaceMutationIdProvider workspace={threadWorkspace}>
@@ -5160,18 +5147,27 @@ export default function ChatView(props: ChatViewProps) {
                   contentInsetEndAdjustment={composerTimelineInset}
                   liveFollowEnabled={timelineLiveFollowEnabled}
                   onIsAtEndChange={onIsAtEndChangeStable}
-                  onViewportAttach={attachTimelineViewport}
+                  onViewportAttach={onTimelineViewportAttach}
                   onFooterGrow={onTimelineFooterGrowStable}
                   hideEmptyPlaceholder={
                     isDraftHeroState || threadDetailLoading || threadWarmRefreshing
                   }
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
+                  runsUnderHeader={!embedded}
                   {...(threadHistoryControls === undefined
                     ? {}
                     : { historyControls: threadHistoryControls })}
                 />
               </ThreadWorkspaceMutationIdProvider>
+              {embedded ? null : (
+                <div
+                  ref={headerFadeRef}
+                  hidden={hasTimelineTopBanner || isDraftHeroState}
+                  aria-hidden
+                  className="pointer-events-none absolute top-(--chat-top-inset) right-(--app-scrollbar-width) left-0 h-(--workspace-titlebar-scroll-fade-height) bg-linear-to-b from-background to-transparent"
+                />
+              )}
 
               {showScrollToBottom && !isThreadFindActive && (
                 <ScrollToEndButton
@@ -5220,30 +5216,7 @@ export default function ChatView(props: ChatViewProps) {
                     : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
               )}
             >
-              {compactComposer ? (
-                <div className="chat-composer-lane mb-4 flex w-full justify-end pb-safe">
-                  <Button
-                    data-expand-composer
-                    className="pointer-events-auto"
-                    size="icon-xl"
-                    variant="glass"
-                    aria-label={gt`Expand composer`}
-                    onClick={() => {
-                      revealChrome();
-                      scheduleComposerFocusStable();
-                    }}
-                  >
-                    <SquarePenIcon />
-                  </Button>
-                </div>
-              ) : null}
-              <div
-                ref={draftHeroTransitionGroupRef}
-                className={cn("chat-composer-lane w-full", compactComposer && "h-0 overflow-clip")}
-                onFocusCapture={revealChrome}
-                onKeyDownCapture={revealChrome}
-                onBeforeInputCapture={revealChrome}
-              >
+              <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
                 <div
                   data-chat-composer-stack="true"
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
@@ -5717,7 +5690,7 @@ export default function ChatView(props: ChatViewProps) {
                 />
 
                 <ThreadDetailsPanelHost
-                  anchor={threadPanelPopoverAnchorRef}
+                  anchor={headerRef}
                   handle={threadPanelPopoverHandle}
                   defaultInlineOpen={defaultDetailsCardInlineOpen}
                   forceNewWorktree={multipleModelSelections !== null}

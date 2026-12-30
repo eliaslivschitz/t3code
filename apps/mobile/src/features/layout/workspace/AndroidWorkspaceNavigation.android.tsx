@@ -55,6 +55,11 @@ import {
 // Matches RAIL_WIDTH in the native rail.
 export const ANDROID_WORKSPACE_RAIL_WIDTH = 72;
 
+/** Material's navigation bar, and its short form for under a composer. */
+export function workspaceTabsHeight(scale: number, short = false) {
+  return (short ? 64 : 80) * Math.max(1, scale);
+}
+
 interface NativeNavigationProps extends ViewProps {
   readonly rail: boolean;
   readonly floating: boolean;
@@ -106,6 +111,9 @@ export function AndroidWorkspaceNavigation(props: {
   readonly onAssistant?: () => void;
   readonly rail?: boolean;
   readonly floating?: boolean;
+  readonly short?: boolean;
+  /** The screen moves the tabs with its scroll. They wait behind the keyboard instead of unmounting. */
+  readonly linked?: boolean;
   readonly fillWidth?: boolean;
   readonly paneWidth?: number;
   readonly onSelect?: () => void;
@@ -121,7 +129,8 @@ export function AndroidWorkspaceNavigation(props: {
   const toolbar = useToolbarLayout();
   const connectionState = useWorkspaceConnectionState();
   const keyboardVisible = useSoftKeyboardShowing();
-  const hidden = useChromeHidden() || keyboardVisible;
+  const chromeHidden = useChromeHidden();
+  const hidden = !props.linked && (chromeHidden || keyboardVisible);
   const { layout, dictateNewThread } = useAdaptiveWorkspaceLayout();
   const dictate = useStartQuickDictation();
   const notificationsUnread = useQuickDictationUnreadCount();
@@ -302,7 +311,7 @@ export function AndroidWorkspaceNavigation(props: {
                     width: metrics.pill + 2 * FLOATING_TABS.shadow,
                     height: metrics.height + 2 * FLOATING_TABS.shadow,
                   }
-                : { height: 80 * Math.max(1, scale) }
+                : { height: workspaceTabsHeight(scale, props.short) }
           }
         />
       </View>
@@ -319,6 +328,7 @@ export function AndroidWorkspaceNavigation(props: {
 
 export function FloatingWorkspaceTabs(props: {
   readonly fillWidth?: boolean;
+  readonly linked?: boolean;
   readonly onNewThread: () => void;
   readonly paneWidth?: number;
   readonly onSelect?: () => void;

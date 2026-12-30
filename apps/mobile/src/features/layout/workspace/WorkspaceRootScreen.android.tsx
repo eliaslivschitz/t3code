@@ -24,8 +24,14 @@ import { ListSearchToolbar } from "./ListSearchToolbar.android";
 import { IssuesScreen } from "../../issues/IssuesScreen";
 import { useAdaptiveWorkspaceLayout } from "../AdaptiveWorkspaceLayout";
 import { WorkspaceSettledContentWidthContext } from "../workspace-content-width";
-import { AndroidWorkspaceNavigation, FloatingWorkspaceTabs } from "./AndroidWorkspaceNavigation";
+import {
+  AndroidWorkspaceNavigation,
+  FloatingWorkspaceTabs,
+  workspaceTabsHeight,
+} from "./AndroidWorkspaceNavigation";
 import { FLOATING_TABS } from "./floating-workspace-tabs";
+import { FixedChrome } from "../ScrollChrome";
+import { ClearOfBars, ScrollLinkedChrome } from "../ScrollLinkedChrome";
 import {
   WorkspaceTabsContext,
   useWorkspaceTabControls,
@@ -63,13 +69,21 @@ function WorkspaceRoot() {
   );
   const enabled = useEnabledNavigationTabs();
   const insets = useSafeAreaInsets();
-  const { fabClearance, fabSize } = useAndroidControlSizing();
-  const paneInsets = useMemo(
+  const { fabClearance, fabSize, scale } = useAndroidControlSizing();
+  const conversationShown = tab === "whatsapp" && conversationOpen === true;
+  const tabsShown = !layout.usesSplitView && !conversationShown;
+  // A Material bar lies over the lists and beside the pages; the floating tabs lie over both.
+  const barHeight = tabsShown && !floatingTabsEnabled ? workspaceTabsHeight(scale) : 0;
+  const pageInsets = useMemo(
     () => (layout.usesSplitView || floatingTabsEnabled ? insets : { ...insets, bottom: 0 }),
     [layout.usesSplitView, floatingTabsEnabled, insets],
   );
+  const listInsets = useMemo(
+    () => (barHeight === 0 ? insets : { ...insets, bottom: insets.bottom + barHeight }),
+    [barHeight, insets],
+  );
   // Keep context references stable across tab switches so hidden panes do not re-render.
-  const paneContext = useMemo(() => {
+  const pageContext = useMemo(() => {
     const bottomClearance = layout.usesSplitView
       ? controls.bottomClearance
       : floatingTabsEnabled
@@ -77,6 +91,16 @@ function WorkspaceRoot() {
         : fabClearance + 16;
     return { ...controls, bottomClearance };
   }, [controls, layout.usesSplitView, floatingTabsEnabled, insets.bottom, fabClearance, fabSize]);
+  const listContext = useMemo(
+    () =>
+      barHeight === 0
+        ? pageContext
+        : {
+            ...pageContext,
+            bottomClearance: pageContext.bottomClearance + barHeight + insets.bottom,
+          },
+    [pageContext, barHeight, insets.bottom],
+  );
   const selectTab = useSelectWorkspaceTab();
   // Tabs are panes of Home, not routes, so Back has nothing to pop and would leave the app.
   // An open search keeps Back for itself.
@@ -141,49 +165,66 @@ function WorkspaceRoot() {
       />
     );
 
+  const renderTab = (tab: WorkspaceTab) => {
+    // The notification feed is not wired to the bars either, so it keeps clear of them like a page.
+    const page = isWorkspacePageTab(tab) || tab === "notifications";
+    const pane = (
+      <SafeAreaInsetsContext value={page ? pageInsets : listInsets}>
+        <WorkspaceTabsContext value={page ? pageContext : listContext}>
+          <AndroidHomeFabLayout
+            disabled={layout.usesSplitView || (tab === "whatsapp" && conversationOpen)}
+            reserveSafeAreaBottom={!workspaceUsesColumns(tab)}
+            onStartNewTask={startNewTask}
+          >
+            {tab === "whatsapp" && conversationOpen ? (
+              <SafeAreaInsetsContext value={insets}>{renderPane(tab)}</SafeAreaInsetsContext>
+            ) : (
+              renderPane(tab)
+            )}
+          </AndroidHomeFabLayout>
+        </WorkspaceTabsContext>
+      </SafeAreaInsetsContext>
+    );
+    // The lists run under the bars and move them with the finger. A page keeps beside them.
+    return page ? <ClearOfBars>{pane}</ClearOfBars> : <FixedChrome>{pane}</FixedChrome>;
+  };
+
   return (
-    <WorkspaceTabsContext value={paneContext}>
+    <WorkspaceTabsContext value={pageContext}>
       <View className={layout.usesSplitView ? "flex-1 bg-screen" : "flex-1 bg-header"}>
         {!layout.usesSplitView || tab === "whatsapp" ? (
           <NativeStackScreenOptions options={{ headerShown: false }} />
         ) : null}
-        {enabled.length === 0 ? (
-          <SafeAreaInsetsContext value={paneInsets}>
-            {layout.usesSplitView ? <View className="flex-1 bg-screen" /> : <WorkspaceNoTabs />}
-          </SafeAreaInsetsContext>
-        ) : (
-          <WorkspaceAppBarScope enabled={!layout.usesSplitView && tab !== "whatsapp"}>
-            <SafeAreaInsetsContext value={paneInsets}>
-              <WorkspaceTabPanes
-                tabs={TABS}
-                selected={tab}
-                renderTab={(tab) => (
-                  <WorkspaceTabsContext value={paneContext}>
-                    <AndroidHomeFabLayout
-                      disabled={layout.usesSplitView || (tab === "whatsapp" && conversationOpen)}
-                      reserveSafeAreaBottom={!workspaceUsesColumns(tab)}
-                      onStartNewTask={startNewTask}
-                    >
-                      {tab === "whatsapp" && conversationOpen ? (
-                        <SafeAreaInsetsContext value={insets}>
-                          {renderPane(tab)}
-                        </SafeAreaInsetsContext>
-                      ) : (
-                        renderPane(tab)
-                      )}
-                    </AndroidHomeFabLayout>
-                  </WorkspaceTabsContext>
-                )}
-              />
-            </SafeAreaInsetsContext>
-          </WorkspaceAppBarScope>
-        )}
-        {layout.usesSplitView ||
-        (tab === "whatsapp" && conversationOpen) ? null : floatingTabsEnabled ? (
-          <FloatingWorkspaceTabs fillWidth onNewThread={startNewTask} />
-        ) : (
-          <AndroidWorkspaceNavigation onNewThread={startNewTask} />
-        )}
+        <WorkspaceAppBarScope
+          enabled={enabled.length > 0 && !layout.usesSplitView && tab !== "whatsapp"}
+          renderFrame={(bar, panes) => (
+            <ScrollLinkedChrome
+              header={bar}
+              resetKey={tab}
+              bottomBarHeight={barHeight || fabSize + FLOATING_TABS.bottom}
+              bottomBarFloats={floatingTabsEnabled}
+              bottomBar={
+                !tabsShown ? undefined : floatingTabsEnabled ? (
+                  <FloatingWorkspaceTabs linked fillWidth onNewThread={startNewTask} />
+                ) : (
+                  <AndroidWorkspaceNavigation linked onNewThread={startNewTask} />
+                )
+              }
+            >
+              {panes}
+            </ScrollLinkedChrome>
+          )}
+        >
+          {enabled.length === 0 ? (
+            <ClearOfBars>
+              <SafeAreaInsetsContext value={pageInsets}>
+                {layout.usesSplitView ? <View className="flex-1 bg-screen" /> : <WorkspaceNoTabs />}
+              </SafeAreaInsetsContext>
+            </ClearOfBars>
+          ) : (
+            <WorkspaceTabPanes tabs={TABS} selected={tab} renderTab={renderTab} />
+          )}
+        </WorkspaceAppBarScope>
       </View>
     </WorkspaceTabsContext>
   );

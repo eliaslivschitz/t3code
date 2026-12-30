@@ -5,10 +5,11 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
+import Animated from "react-native-reanimated";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { AssistantButton } from "../voice-input/AssistantButton";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
-import { useChromeHidden } from "../layout/ScrollChrome";
+import { useLinkedBottomMotion } from "../layout/ScrollLinkedChrome";
 import { ScrollComposeButton } from "../../components/ScrollComposeButton.android";
 import {
   androidHomeFabPosition,
@@ -84,8 +85,9 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     suppressedCount === 0 &&
     (!props.sidebar || floatingTabsEnabled) &&
     state.hasConnections;
-  const chromeHidden = useChromeHidden();
-  const showFab = !chromeHidden && fabActive && !keyboardVisible && floatingWidth !== null;
+  const showFab = fabActive && !keyboardVisible && floatingWidth !== null;
+  // The floating tabs lie beside the buttons; only a bar under them leaves room to move into.
+  const bottomMotion = useLinkedBottomMotion();
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
   const assistantSize = Math.max(44, Math.round(size * 0.86));
   const assistantGap = 10;
@@ -125,34 +127,38 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
         </FabScrollContext>
       </WorkspaceTabsContext>
       {showFab ? (
-        <AssistantButton
-          size={assistantSize}
-          style={{
-            bottom: assistantBottom,
-            ...(floatingTabsEnabled && props.paneWidth !== undefined
-              ? { left: props.paneWidth - FLOATING_TABS.edge - (size + assistantSize) / 2 }
-              : {
-                  right:
-                    (floatingTabsEnabled ? FLOATING_TABS.edge : fabPosition.right) +
-                    (size - assistantSize) / 2,
-                }),
-          }}
-        />
-      ) : null}
-      {showFab ? (
-        <ScrollComposeButton
-          key={`${appearance.baseFontSize}:${fontScale}:${floatingWidth}`}
-          size={size}
-          expanded={floatingTabsEnabled ? false : expanded}
-          onPress={props.onStartNewTask}
-          onLongPress={dictateNewThread}
-          className="absolute"
-          style={
-            floatingTabsEnabled
-              ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth)
-              : fabPosition
-          }
-        />
+        <Animated.View
+          pointerEvents="box-none"
+          className="absolute inset-0"
+          style={floatingTabsEnabled ? undefined : bottomMotion}
+        >
+          <AssistantButton
+            size={assistantSize}
+            style={{
+              bottom: assistantBottom,
+              ...(floatingTabsEnabled && props.paneWidth !== undefined
+                ? { left: props.paneWidth - FLOATING_TABS.edge - (size + assistantSize) / 2 }
+                : {
+                    right:
+                      (floatingTabsEnabled ? FLOATING_TABS.edge : fabPosition.right) +
+                      (size - assistantSize) / 2,
+                  }),
+            }}
+          />
+          <ScrollComposeButton
+            key={`${appearance.baseFontSize}:${fontScale}:${floatingWidth}`}
+            size={size}
+            expanded={floatingTabsEnabled ? false : expanded}
+            onPress={props.onStartNewTask}
+            onLongPress={dictateNewThread}
+            className="absolute"
+            style={
+              floatingTabsEnabled
+                ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth)
+                : fabPosition
+            }
+          />
+        </Animated.View>
       ) : null}
     </View>
   );

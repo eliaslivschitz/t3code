@@ -66,6 +66,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
+import { scrollTopInset } from "../../lib/scrollTopInset";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   memo,
@@ -409,6 +410,8 @@ interface MessagesTimelineProps {
   /** Composer space to center the empty state against; held steady through collapse. */
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
+  /** The chat header lies over the list and draws the fade itself. */
+  runsUnderHeader?: boolean;
   historyControls?: MessagesTimelineHistoryControls | undefined;
   findExpanded?: boolean;
   findQuery?: string;
@@ -536,6 +539,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   hideEmptyPlaceholder = false,
   emptyPlaceholderInset,
   topFadeEnabled = false,
+  runsUnderHeader = false,
   historyControls,
 }: MessagesTimelineProps) {
   const m = useMessages();
@@ -589,6 +593,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
     () => new Map(),
   );
+  /** How far the chat header covers the top of the list while it is in place. */
+  const [topInset, setTopInset] = useState(0);
   const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);
   let paintedRunFolds = runFolds;
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
@@ -864,11 +870,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
         void listRef.current?.scrollToIndex({
           index,
           animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-          viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+          viewOffset: topInset + TIMELINE_MINIMAP_TARGET_OFFSET,
         });
         return true;
       }),
-    [rows, routeThreadKey, listRef],
+    [rows, routeThreadKey, listRef, topInset],
   );
   const [finishedReply] = useState(createFinishedReplies);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Starts the speech player when a run that was on screen finishes.
@@ -1125,7 +1131,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rows,
     anchorIsFollowUp ? null : anchorMessageId,
     (row) => (row.kind === "message" && row.message.role === "user" ? row.message.id : null),
-    { anchorOffset: CHAT_TIMELINE_ANCHOR_OFFSET },
+    { anchorOffset: topInset + CHAT_TIMELINE_ANCHOR_OFFSET },
   );
   const anchoredEndSpace = anchoredEndSpaceConfig
     ? {
@@ -1154,12 +1160,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const viewport = listRef.current?.getScrollableNode() ?? undefined;
     // Cached row positions exclude the header and pending scroll adjustments.
     const scroll =
-      firstBufferedRow && viewport && firstBufferedTop !== undefined
+      topInset +
+      (firstBufferedRow && viewport && firstBufferedTop !== undefined
         ? firstBufferedTop +
           viewport.getBoundingClientRect().top -
           firstBufferedRow.getBoundingClientRect().top
-        : state.scroll;
-    const visibleRange = resolveTimelineMinimapVisibleRange({ ...state, scroll });
+        : state.scroll);
+    const scrollLength = state.scrollLength - topInset;
+    const visibleRange = resolveTimelineMinimapVisibleRange({ ...state, scroll, scrollLength });
     // Long threads share a strip between items; it is in view if any of them is.
     const stripsInView = new Set<HTMLSpanElement>();
     for (const [index, item] of minimapItems.entries()) {
@@ -1186,7 +1194,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const currentRange = resolveTimelineMinimapVisibleRange({
       ...state,
       scroll: scroll + currentInset,
-      scrollLength: state.scrollLength - currentInset,
+      scrollLength: scrollLength - currentInset,
     });
     const nextCurrentIndex = resolveTimelineMinimapCurrentIndex({
       visibleStart: currentRange.start,
@@ -1740,6 +1748,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     );
   const listHeader = (
     <>
+      <div className="h-(--chat-top-inset,0px)" />
       {parentThreadLink === null ? listHeaderLeadingContent : null}
       {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}
@@ -1761,6 +1770,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const scrollNode: HTMLElement | null = list?.getScrollableNode() ?? null;
     registerTimeline?.(scrollNode);
     setTimelineScrollNode(scrollNode);
+    setTopInset(scrollTopInset(scrollNode));
     const viewport = scrollNode
       ? attachTimelineViewport(scrollNode, (frame) => {
           const rowId = frame.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
@@ -1853,6 +1863,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     toolCallVisibility,
     foldBackgroundUpdates,
     rows,
+    topInset,
     contentInsetEndAdjustment,
   });
 
@@ -1884,6 +1895,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     navigationId: findNavigationId,
     rowIndex: activeFindMatch ? rows.findIndex((row) => row.id === activeFindMatch.entryId) : -1,
     listRef,
+    topInset,
     contentInsetEndAdjustment,
   });
 
@@ -1893,6 +1905,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listRef,
     listReady: findListReady && !restoringThreadPosition,
     navigate: navigateTimeline,
+    topInset,
     historyControls,
   });
 
@@ -1994,12 +2007,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       <>
         {activityAnnouncer}
         <div
-          className="relative flex h-full min-h-0 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
+          className="relative flex h-full min-h-0 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end) pt-(--chat-top-inset,0px)"
           data-timeline-loading={hideEmptyPlaceholder ? "true" : undefined}
           style={{ paddingBottom: hideEmptyPlaceholder ? undefined : emptyPlaceholderInset }}
         >
           {footerStatus === null ? null : (
-            <div className="chat-composer-lane pointer-events-none absolute inset-x-0 top-0">
+            <div className="chat-composer-lane pointer-events-none absolute inset-x-0 top-(--chat-top-inset,0px)">
               {listHeaderLeadingContent}
               {footerStatus}
             </div>
@@ -2087,8 +2100,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
               // LegendList defaults this to true and writes inline overflowX: "auto", overriding overflow-x-hidden.
               showsHorizontalScrollIndicator={false}
               className={cn(
-                "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
-                topFadeEnabled && "topbar-scroll-fade",
+                "messages-timeline-scroll scrollbar-gutter-both isolate h-full min-h-0 scroll-pt-(--chat-top-inset,0px) overflow-x-hidden overscroll-y-contain [overflow-anchor:none] [&::-webkit-scrollbar-track]:mt-(--chat-top-inset,0px)",
+                topFadeEnabled && !runsUnderHeader && "topbar-scroll-fade",
                 // Scrolling to an unmeasured row lands a frame late; don't paint the rows it passes.
                 restoringThreadPosition &&
                   anchorLastUserMessage &&
@@ -2112,7 +2125,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   void listRef.current?.scrollToIndex({
                     index: item.rowIndex,
                     animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-                    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+                    viewOffset: topInset + TIMELINE_MINIMAP_TARGET_OFFSET,
                   });
                 }}
               />

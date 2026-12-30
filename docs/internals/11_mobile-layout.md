@@ -50,6 +50,13 @@ Platform splits live in layers 1, 2 and 4, as `.ios` and `.android` files.
 - Android renders `Home` twice: in the sidebar column and as the root of the content stack. The
   sidebar copy is never the focused route, so hooks that gate on focus (such as Back handling)
   must also accept `usePaneRole() === "sidebar"`.
+- On Android, the bars of a chat and of the workspace tabs lie over the content and leave with it,
+  pixel for pixel, through
+  [`ScrollLinkedChrome`](../../apps/mobile/src/features/layout/ScrollLinkedChrome.android.tsx).
+  A list there pads itself with `useLinkedTopInset` and `useLinkedBottomInset` and never changes
+  size while a bar moves, because Android answers a resize under a held finger with a reverse
+  scroll. Content that cannot pad itself goes in `ClearOfBars`. The bars move on the UI thread, so
+  no React state knows where they are.
 - Modals and full-screen pages are presented over the columns and render with no pane role, so
   they get no column chrome.
 - On iOS each inspector pane is a native screen of its own, and only the active one is attached.

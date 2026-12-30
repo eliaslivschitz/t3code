@@ -58,6 +58,7 @@ import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
+import { ClearOfBars } from "../layout/ScrollLinkedChrome";
 import { useOpenAssistant } from "../voice-input/AssistantButton";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 
@@ -261,86 +262,89 @@ export function HomeRouteScreen() {
         filter={filter}
         onOpenProjects={Platform.OS === "android" ? openProjects : undefined}
       />
-      {/* Android keeps its filters in the bar's menu, so a set one is named here, with its reset. */}
-      {Platform.OS === "android" && filter.customized ? (
-        <View>
-          <ThreadListFilters
-            gutter={0}
-            environments={environments}
-            projects={projectFilterOptions}
-            selectedEnvironmentId={selectedEnvironmentId}
-            selectedProjectKey={selectedProjectKey}
-            onEnvironmentChange={setSelectedEnvironmentId}
-            onProjectChange={setSelectedProjectKey}
-          />
-        </View>
-      ) : null}
+      {/* A named filter is a row of its own, so it and the list keep below the overlaid bar. */}
+      <ClearOfBars topOnly active={Platform.OS === "android" && filter.customized}>
+        {/* Android keeps its filters in the bar's menu, so a set one is named here, with its reset. */}
+        {Platform.OS === "android" && filter.customized ? (
+          <View>
+            <ThreadListFilters
+              gutter={0}
+              environments={environments}
+              projects={projectFilterOptions}
+              selectedEnvironmentId={selectedEnvironmentId}
+              selectedProjectKey={selectedProjectKey}
+              onEnvironmentChange={setSelectedEnvironmentId}
+              onProjectChange={setSelectedProjectKey}
+            />
+          </View>
+        ) : null}
 
-      <HomeScreen
-        bulkActions={threadListActions}
-        catalogState={catalogState}
-        environments={environments}
-        onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
-        onArchiveThread={archiveThread}
-        onDeleteThread={confirmDeleteThread}
-        onSettleThread={settleThread}
-        onSnoozeThread={snoozeThread}
-        onUnsnoozeThread={unsnoozeThread}
-        onUnsettleThread={unsettleThread}
-        onPinThread={pinThread}
-        onUnpinThread={unpinThread}
-        onSetThreadAutoSettle={setThreadAutoSettle}
-        onSetThreadSettings={setThreadSettings}
-        onOpenThreadMcp={openThreadMcp}
-        onOpenThreadSkills={openThreadSkills}
-        onMoveThread={moveThread}
-        onRenameThread={renameThread}
-        onRegenerateThreadTitle={regenerateThreadTitle}
-        onEnvironmentChange={setSelectedEnvironmentId}
-        onProjectChange={setSelectedProjectKey}
-        onOpenSettings={() => selectTab("settings")}
-        onOpenThread={selectThreadRoute}
-        onSearchQueryChange={setSearchQuery}
-        onSelectThread={handleSelectThread}
-        onSelectPendingTask={openPendingTask}
-        onDeletePendingTask={confirmDeletePendingTask}
-        onNewThreadOnBranch={handleNewThreadOnBranch}
-        onNewThreadInGroup={(group, projectRef) =>
-          selectThreadRoute({
-            draft: {
-              requestId: uuidv4(),
-              environmentId: String(projectRef.environmentId),
-              projectId: String(projectRef.projectId),
-              group,
-            },
-          })
-        }
-        onNewThreadInProject={(folderProject) => {
-          const project = readNewThreadProject(folderProject);
-          selectThreadRoute({
-            draft: {
-              requestId: uuidv4(),
-              environmentId: String(project.environmentId),
-              projectId: String(project.id),
-              title: project.title,
-            },
-          });
-        }}
-        onSelectionChange={setSelection}
-        onHasSelectableThreadsChange={setHasSelectableThreads}
-        onStartNewTask={startNewTask}
-        pendingTasks={pendingTasks}
-        projectGroupingMode={listOptions.projectGroupingMode}
-        projects={projects}
-        projectSortOrder={listOptions.projectSortOrder}
-        searchActive={searchActive}
-        searchQuery={searchQuery}
-        selectedEnvironmentId={selectedEnvironmentId}
-        selectedProjectKey={selectedProjectKey}
-        selection={effectiveSelection}
-        threads={threads}
-        visible={visible}
-      />
+        <HomeScreen
+          bulkActions={threadListActions}
+          catalogState={catalogState}
+          environments={environments}
+          onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
+          onArchiveThread={archiveThread}
+          onDeleteThread={confirmDeleteThread}
+          onSettleThread={settleThread}
+          onSnoozeThread={snoozeThread}
+          onUnsnoozeThread={unsnoozeThread}
+          onUnsettleThread={unsettleThread}
+          onPinThread={pinThread}
+          onUnpinThread={unpinThread}
+          onSetThreadAutoSettle={setThreadAutoSettle}
+          onSetThreadSettings={setThreadSettings}
+          onOpenThreadMcp={openThreadMcp}
+          onOpenThreadSkills={openThreadSkills}
+          onMoveThread={moveThread}
+          onRenameThread={renameThread}
+          onRegenerateThreadTitle={regenerateThreadTitle}
+          onEnvironmentChange={setSelectedEnvironmentId}
+          onProjectChange={setSelectedProjectKey}
+          onOpenSettings={() => selectTab("settings")}
+          onOpenThread={selectThreadRoute}
+          onSearchQueryChange={setSearchQuery}
+          onSelectThread={handleSelectThread}
+          onSelectPendingTask={openPendingTask}
+          onDeletePendingTask={confirmDeletePendingTask}
+          onNewThreadOnBranch={handleNewThreadOnBranch}
+          onNewThreadInGroup={(group, projectRef) =>
+            selectThreadRoute({
+              draft: {
+                requestId: uuidv4(),
+                environmentId: String(projectRef.environmentId),
+                projectId: String(projectRef.projectId),
+                group,
+              },
+            })
+          }
+          onNewThreadInProject={(folderProject) => {
+            const project = readNewThreadProject(folderProject);
+            selectThreadRoute({
+              draft: {
+                requestId: uuidv4(),
+                environmentId: String(project.environmentId),
+                projectId: String(project.id),
+                title: project.title,
+              },
+            });
+          }}
+          onSelectionChange={setSelection}
+          onHasSelectableThreadsChange={setHasSelectableThreads}
+          onStartNewTask={startNewTask}
+          pendingTasks={pendingTasks}
+          projectGroupingMode={listOptions.projectGroupingMode}
+          projects={projects}
+          projectSortOrder={listOptions.projectSortOrder}
+          searchActive={searchActive}
+          searchQuery={searchQuery}
+          selectedEnvironmentId={selectedEnvironmentId}
+          selectedProjectKey={selectedProjectKey}
+          selection={effectiveSelection}
+          threads={threads}
+          visible={visible}
+        />
+      </ClearOfBars>
     </>
   );
 }

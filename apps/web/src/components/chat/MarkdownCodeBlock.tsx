@@ -227,7 +227,7 @@ export function MarkdownCodeBlock({
       headerProps={{
         ...THREAD_FIND_IGNORE_PROPS,
         className: canWrap
-          ? "sticky top-0 z-10 bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height)"
+          ? "sticky top-0 z-10 bg-code transition-[top] duration-150 in-[.messages-timeline-scroll:not([data-header-away])]:top-[calc(var(--chat-top-inset,0px)+var(--workspace-titlebar-scroll-fade-height))] motion-reduce:transition-none"
           : undefined,
       }}
       actions={

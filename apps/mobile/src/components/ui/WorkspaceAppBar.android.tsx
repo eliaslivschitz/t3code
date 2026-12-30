@@ -22,11 +22,8 @@ import { NativeAppBar } from "./NativeAppBar.android";
 import { usePaneRole } from "./Pane";
 import { useControlTheme } from "./useControlTheme";
 import { useToolbarLayout } from "./useToolbarLayout";
-import {
-  DeferChromeUntilDragEndContext,
-  useChromeCollapseProgress,
-  useChromeHidden,
-} from "../../features/layout/ScrollChrome";
+import { useChromeCollapseProgress, useChromeHidden } from "../../features/layout/ScrollChrome";
+import { LinkedHeader, useHeaderBars } from "../../features/layout/ScrollLinkedChrome.android";
 
 const SEARCH_ICON = require("../../../assets/icons/search.xml");
 const FOLDER_ICON = require("../../../assets/icons/folder.xml");
@@ -104,16 +101,22 @@ export function WorkspaceAppBarScope(props: {
   readonly children: ReactNode;
   /** Off, panes draw their own bars; the children keep their place so toggling keeps their state. */
   readonly enabled?: boolean;
+  /** Places the bar and the panes; by default the bar sits above them. */
+  readonly renderFrame?: (bar: ReactNode, panes: ReactNode) => ReactNode;
 }) {
   const [store] = useState(createWorkspaceAppBarStore);
   const enabled = props.enabled ?? true;
+  const bar = enabled ? <WorkspaceAppBarHost /> : null;
   return (
     <WorkspaceAppBarStoreContext value={enabled ? store : null}>
-      {enabled ? <WorkspaceAppBarHost /> : null}
-      {/* Moving the bar under a held finger sends the list a reverse scroll. */}
-      <DeferChromeUntilDragEndContext value={enabled}>
-        {props.children}
-      </DeferChromeUntilDragEndContext>
+      {props.renderFrame ? (
+        props.renderFrame(bar, props.children)
+      ) : (
+        <>
+          {bar}
+          {props.children}
+        </>
+      )}
     </WorkspaceAppBarStoreContext>
   );
 }
@@ -159,12 +162,16 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
-  const hidden = useChromeHidden() && !searching;
+  const headerBars = useHeaderBars();
+  const hidden = useChromeHidden() && !searching && headerBars === null;
   const collapse = useChromeCollapseProgress(hidden);
-  const barMotion = useAnimatedStyle(() => ({
-    height: (height + paddingBottom) * (1 - collapse.get()),
-    opacity: 1 - collapse.get(),
-  }));
+  const barMotion = useAnimatedStyle(
+    () => ({
+      height: (height + paddingBottom) * (1 - collapse.get()),
+      opacity: 1 - collapse.get(),
+    }),
+    [height, paddingBottom, collapse],
+  );
   const projectsButton = projects ? (
     searching ? (
       <AndroidHeaderIconButton
@@ -212,8 +219,8 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
     </AndroidAnchoredMenu>
   ) : null;
   const trailingCount = (projects ? 1 : 0) + (filter ? 1 : 0);
-  return (
-    <View className="bg-header" style={{ paddingTop }}>
+  const bar = (
+    <>
       {searching ? (
         <View
           className="flex-row items-center gap-1"
@@ -328,6 +335,22 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           ) : null}
         </Animated.View>
       )}
+    </>
+  );
+  // The row pads its own bottom, so the frame adds none.
+  return headerBars ? (
+    <LinkedHeader
+      bars={headerBars}
+      paddingTop={paddingTop}
+      paddingBottom={0}
+      stays={searching}
+      hideBottomBorder
+    >
+      {bar}
+    </LinkedHeader>
+  ) : (
+    <View className="bg-header" style={{ paddingTop }}>
+      {bar}
     </View>
   );
 }

@@ -18,6 +18,7 @@ export function useThreadMessageJump({
   listRef,
   listReady,
   navigate,
+  topInset,
   historyControls,
 }: {
   threadKey: string;
@@ -25,6 +26,7 @@ export function useThreadMessageJump({
   listRef: RefObject<LegendListRef | null>;
   listReady: boolean;
   navigate: () => void;
+  topInset: number;
   historyControls?:
     | {
         readonly hasMoreHistory: boolean;
@@ -56,7 +58,7 @@ export function useThreadMessageJump({
       void listRef.current?.scrollToIndex({
         index: rowIndex,
         animated: false,
-        viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+        viewOffset: topInset + TIMELINE_MINIMAP_TARGET_OFFSET,
       });
       finishThreadMessageJump(threadKey);
       return;
@@ -73,5 +75,5 @@ export function useThreadMessageJump({
     if (requestedPageRef.current === page) return;
     requestedPageRef.current = page;
     historyControls.onLoadEarlier(messageId);
-  }, [messageId, rowIndex, rows, listReady, historyControls, listRef, threadKey]);
+  }, [messageId, rowIndex, rows, listReady, historyControls, listRef, threadKey, topInset]);
 }

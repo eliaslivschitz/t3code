@@ -16,6 +16,7 @@ interface RevealInputs {
   readonly listReady: boolean;
   readonly historyLoading: boolean;
   readonly historyError: string | null;
+  readonly topInset: number;
   readonly contentInsetEndAdjustment: number;
   readonly container: HTMLElement | null;
 }
@@ -51,6 +52,7 @@ function revealThreadFindMatch(
     listReady,
     historyLoading,
     historyError,
+    topInset,
     contentInsetEndAdjustment,
     container,
   } = inputs;
@@ -111,7 +113,7 @@ function revealThreadFindMatch(
       .scrollToIndex({
         index: rowIndex,
         animated: false,
-        viewOffset: FIND_MATCH_VIEW_MARGIN,
+        viewOffset: topInset + FIND_MATCH_VIEW_MARGIN,
       })
       .then(() => {
         if (state.positioning !== request || !stillCurrent()) return;
@@ -146,9 +148,9 @@ function revealThreadFindMatch(
   if (!viewport || rect.height === 0) return;
   const margin = Math.min(
     FIND_MATCH_VIEW_MARGIN,
-    Math.max(0, (viewport.height - contentInsetEndAdjustment - rect.height) / 2),
+    Math.max(0, (viewport.height - topInset - contentInsetEndAdjustment - rect.height) / 2),
   );
-  const top = viewport.top + margin;
+  const top = viewport.top + topInset + margin;
   const bottom = viewport.bottom - margin - contentInsetEndAdjustment;
   // A match taller than the space above the composer aligns its top; aligning its bottom would
   // push the top out and the next pass would scroll back, so the timeline would oscillate.
@@ -195,6 +197,7 @@ export function useThreadFindNavigation({
   rowIndex,
   entries,
   listRef,
+  topInset,
   contentInsetEndAdjustment,
   listReady,
   historyControls,
@@ -207,6 +210,7 @@ export function useThreadFindNavigation({
   rowIndex: number;
   entries: FindEntries;
   listRef: RefObject<LegendListRef | null>;
+  topInset: number;
   contentInsetEndAdjustment: number;
   listReady: boolean;
   historyControls?:
@@ -238,6 +242,7 @@ export function useThreadFindNavigation({
     listReady,
     historyLoading,
     historyError,
+    topInset,
     contentInsetEndAdjustment,
     container,
   }));
@@ -318,6 +323,7 @@ export function useThreadFindNavigation({
       listReady,
       historyLoading,
       historyError,
+      topInset,
       contentInsetEndAdjustment,
       container,
     });
@@ -329,6 +335,7 @@ export function useThreadFindNavigation({
     listReady,
     historyLoading,
     historyError,
+    topInset,
     contentInsetEndAdjustment,
   ]);
 }

@@ -309,6 +309,7 @@ import { Menu } from "../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useBarInset, useContentTopInset } from "../../components/ui/useBarInset";
 import { useScrollChrome } from "../layout/ScrollChrome";
+import { useLinkedScrollRef, useLinkedTopInset } from "../layout/ScrollLinkedChrome";
 import { copyPromptLink } from "../prompt-links/prompt-link-actions";
 import {
   parseReviewCommentMessageSegments,
@@ -4429,7 +4430,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const markdownContentWidth = Math.max(0, contentWidth - ASSISTANT_ROW_HORIZONTAL_PADDING * 2);
   const reviewCommentBubbleWidth = Math.min(Math.max(280, contentWidth * 0.85), contentWidth);
   const barInset = useBarInset();
-  const columnTopInset = useContentTopInset();
+  const columnTopInset = Math.max(useContentTopInset(), useLinkedTopInset());
   const bottomContentInset = props.contentBottomInset ?? 18;
   const usesNativeAutomaticInsets =
     props.usesAutomaticContentInsets === true && Platform.OS === "ios";
@@ -5714,6 +5715,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     revealAtEnd: true,
     deferUntilDragEnd: Platform.OS === "android",
   });
+  const linkedScrollRef = useLinkedScrollRef(props.contentInsetEndAdjustment);
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     chrome.onScroll(event);
     const { nativeEvent } = event;
@@ -6387,6 +6389,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- ThreadFeedScrollView is passed through the iOS-only spread below; the prop rejects undefined. */}
           <KeyboardAwareLegendList
             ref={attachList}
+            refScrollView={linkedScrollRef}
             dataKey={feedThreadKey}
             style={settling ? { flex: 1, opacity: 0 } : { flex: 1 }}
             // RN 0.81+ drops inset-area touches (facebook/react-native#54123), making blank post-send space unscrollable.

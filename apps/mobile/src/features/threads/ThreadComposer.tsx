@@ -2,11 +2,6 @@ import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import { useContext } from "react";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
-import {
-  useChromeCollapseProgress,
-  useChromeHidden,
-  useSetChromeHidden,
-} from "../layout/ScrollChrome";
 import type { VoicePopupAnchor } from "../voice-input/VoiceButtonPopup";
 import { MagicComposerQuickConfig } from "./MagicComposerQuickConfig";
 import { MagicRouteCard } from "./MagicRouteCard";
@@ -77,7 +72,6 @@ import {
   type RefObject,
 } from "react";
 import { Keyboard, Platform, Pressable, ScrollView, View } from "react-native";
-import { useKeyboardState } from "react-native-keyboard-controller";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -93,9 +87,6 @@ import Animated, {
   ReduceMotion,
   type SharedValue,
   useAnimatedReaction,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
 } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
@@ -223,6 +214,7 @@ import {
 
 export const COMPOSER_COLLAPSED_CHROME = 60;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
+const COMPOSER_FADE_HEIGHT = 24;
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
@@ -1609,99 +1601,32 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       />
     ) : null;
 
-  const setChromeHidden = useSetChromeHidden();
-  const [hasHeight, setHasHeight] = useState(false);
-  const measuredHeight = useSharedValue(0);
-  const openHeight = useSharedValue(0);
-  const keyboardVisible = useKeyboardState((state) => state.isVisible);
-  const collapsed =
-    useChromeHidden() &&
-    hasHeight &&
-    !magicAnchor &&
-    !isFocused &&
-    !keyboardVisible &&
-    !props.isDraft &&
-    !props.redirectsApproval &&
-    !isExpanded &&
-    !showsCommandMenu &&
-    !isDictationActive &&
-    !dictationError &&
-    isGeminiLiveIdle &&
-    queuedEdit === null;
-  // Animate around the pencil, with the editor still mounted. The backing must fade
-  // along with the editor or Android exposes the feed in the very first frame.
-  const collapse = useChromeCollapseProgress(collapsed);
-  const paddingTop = 6;
   const paddingBottom = (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER;
-  // The editor can reflow before its onLayout arrives. Keep the outer box
-  // independent of that reflow until both the collapse and resize have settled.
-  useAnimatedReaction(
-    () => measuredHeight.get(),
-    (height, previous) => {
-      const progress = collapse.get();
-      openHeight.set(
-        previous && progress > 0 && progress < 1
-          ? withTiming(height, {
-              duration: COMPOSER_TRANSITION_DURATION_MS,
-              reduceMotion: ReduceMotion.System,
-            })
-          : height,
-      );
-    },
-  );
-  const layoutMotion = useAnimatedStyle(() => {
-    const progress = collapse.get();
-    const height = openHeight.get();
-    return {
-      height:
-        progress === 0 && height === measuredHeight.get()
-          ? "auto"
-          : paddingTop + paddingBottom + height + (48 - height) * progress,
-    };
-  });
-  const editorMotion = useAnimatedStyle(() => {
-    const progress = collapse.get();
-    return {
-      opacity: 1 - progress,
-      transform: [{ scale: 1 - progress * 0.22 }],
-    };
-  });
-  const backingMotion = useAnimatedStyle(() => ({ opacity: 1 - collapse.get() }));
-  const pencilMotion = useAnimatedStyle(() => ({
-    opacity: collapse.get(),
-    transform: [{ scale: 0.65 + 0.35 * collapse.get() }],
-  }));
+  const panel = themeColorWithAlpha(composerPanel, 1);
   return (
-    <Animated.View
-      pointerEvents={collapsed ? "box-none" : "auto"}
+    <View
       onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
       className="justify-end px-[12px]"
-      style={[{ paddingTop, paddingBottom }, layoutMotion]}
+      style={{ paddingTop: 6, paddingBottom }}
     >
-      <Animated.View pointerEvents="none" className="absolute inset-0" style={backingMotion}>
-        {/* Reanimated drops experimental_backgroundImage on Android. */}
-        {Platform.OS === "android" ? (
+      {Platform.OS === "android" ? (
+        <View pointerEvents="none" className="absolute inset-0">
+          {/* The conversation fades out beside the pill's rounded top instead of being cut. */}
           <View
-            className="flex-1"
-            style={{ backgroundColor: themeColorWithAlpha(composerPanel, 1) }}
+            style={{
+              height: COMPOSER_FADE_HEIGHT,
+              experimental_backgroundImage: `linear-gradient(to bottom, ${themeColorWithAlpha(composerPanel, 0)}, ${panel})`,
+            }}
           />
-        ) : (
-          <View className="flex-1 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90" />
-        )}
-      </Animated.View>
-      {/* Keep the native editor mounted and measured so expanding restores its draft and caret. */}
-      <Animated.View
-        className="w-full shrink-0 self-center"
-        onLayout={(event) => {
-          const height = event.nativeEvent.layout.height;
-          measuredHeight.set(height);
-          setHasHeight(height > 0);
-        }}
-        accessibilityElementsHidden={collapsed}
-        importantForAccessibility={collapsed ? "no-hide-descendants" : "auto"}
-        pointerEvents={collapsed ? "none" : "auto"}
-        style={[{ maxWidth: props.contentMaxWidth, transformOrigin: "right bottom" }, editorMotion]}
-      >
+          <View className="flex-1" style={{ backgroundColor: panel }} />
+        </View>
+      ) : (
+        <View
+          pointerEvents="none"
+          className="absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90"
+        />
+      )}
+      <View className="w-full shrink-0 self-center" style={{ maxWidth: props.contentMaxWidth }}>
         {props.draftControls}
         {independent && props.canStopThread && !dictationOwnsSend ? (
           <View className="min-h-11 flex-row items-center gap-2 px-3">
@@ -2681,33 +2606,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             <T>This connection cannot control this task. You can still edit your draft.</T>
           </Text>
         ) : null}
-      </Animated.View>
-
-      <Animated.View
-        pointerEvents={collapsed ? "auto" : "none"}
-        accessibilityElementsHidden={!collapsed}
-        importantForAccessibility={collapsed ? "auto" : "no-hide-descendants"}
-        className="absolute end-3"
-        style={[{ bottom: paddingBottom }, pencilMotion]}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Expand composer`}
-          className="size-12 items-center justify-center self-end rounded-full bg-primary shadow-md active:opacity-80"
-          onPress={() => setChromeHidden(false)}
-        >
-          <SymbolView
-            name="square.and.pencil"
-            size={21}
-            tintColor={colors["--color-primary-foreground"]}
-          />
-          {hasContent ? (
-            <View className="absolute end-0 top-0 size-3 rounded-full border-2 border-primary bg-primary-foreground" />
-          ) : null}
-        </Pressable>
-      </Animated.View>
+      </View>
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
       <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
-    </Animated.View>
+    </View>
   );
 };

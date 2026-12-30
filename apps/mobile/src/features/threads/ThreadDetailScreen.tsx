@@ -265,6 +265,11 @@ import {
 } from "./pendingUserInputLayout";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import {
+  useLinkedBottomInset,
+  useLinkedBottomMotion,
+  useLinkedTopInset,
+} from "../layout/ScrollLinkedChrome";
+import {
   COMPOSER_COLLAPSED_CHROME,
   ThreadComposer,
   type ThreadComposerProps,
@@ -749,7 +754,7 @@ function ThreadDetailBody(
     }
   };
   const windowHeight = useWindowDimensions().height;
-  const navigationHeaderHeight = useBarOverlap();
+  const navigationHeaderHeight = Math.max(useBarOverlap(), useLinkedTopInset());
   const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
@@ -836,8 +841,9 @@ function ThreadDetailBody(
   const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);
   if (sendingWithKeyboard && !isKeyboardVisible) setSendingWithKeyboard(false);
   const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
-  const composerBottomInset = useComposerBottomInset();
+  const composerBottomInset = useComposerBottomInset() + useLinkedBottomInset();
   const composerKeyboardOffset = composerBottomInset;
+  const bottomMotion = useLinkedBottomMotion();
   const contentPresentationKind = props.contentPresentation.kind;
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, {
     reportFailure: false,
@@ -1442,8 +1448,7 @@ function ThreadDetailBody(
   const composerRowRef = useAnimatedRef<Animated.View>();
   // Null until the composer publishes it, which can be after the overlay's first layout.
   const composerRowHeight = useSharedValue<number | null>(null);
-  // Android lays the screen out below its opaque header and reports a zero
-  // header height, so the window height overstates the room by the header.
+  // The window is taller than this screen wherever a system bar or a split takes room from it.
   const [screenHeight, setScreenHeight] = useState<number | null>(null);
   const [screenWidth, setScreenWidth] = useState<number | null>(null);
   const handleScreenLayout = (event: LayoutChangeEvent) => {
@@ -2207,7 +2212,10 @@ function ThreadDetailBody(
               pointerEvents="box-none"
               style={
                 questionInFlow
-                  ? (columnComposerWidthStyle ?? (isSplitLayout ? composerWidthStyle : undefined))
+                  ? [
+                      columnComposerWidthStyle ?? (isSplitLayout ? composerWidthStyle : undefined),
+                      bottomMotion,
+                    ]
                   : columnComposerWidthStyle
                     ? [
                         {
@@ -2217,6 +2225,7 @@ function ThreadDetailBody(
                           paddingTop: FLOATING_WORKING_CONTROL_COVERAGE,
                         },
                         columnComposerWidthStyle,
+                        bottomMotion,
                       ]
                     : [
                         {
@@ -2227,6 +2236,7 @@ function ThreadDetailBody(
                           paddingTop: FLOATING_WORKING_CONTROL_COVERAGE,
                         },
                         composerWidthStyle,
+                        bottomMotion,
                       ]
               }
             >

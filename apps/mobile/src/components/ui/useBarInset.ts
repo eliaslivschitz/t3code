@@ -32,7 +32,8 @@ export function useBarInset(): number {
 
 /**
  * How far the bar covers the top of the body below it: the bar inset where the body runs under
- * the iOS bar, 0 on Android, where the bar sits above the body in flow.
+ * the iOS bar, 0 on Android, where the bar sits above the body in flow. A bar that leaves with the
+ * scroll lies over the body there too: `useLinkedTopInset` reports it.
  */
 export function useBarOverlap(): number {
   const barInset = useBarInset();

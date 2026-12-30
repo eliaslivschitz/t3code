@@ -83,6 +83,7 @@ import {
   useNativeColumnLayoutMetrics,
   useNativeLayoutMetrics,
 } from "../../native/native-layout-metrics";
+import { useLinkedScrollRef, useLinkedTopInset } from "../layout/ScrollLinkedChrome";
 import { useWorkspaceListEmptyTopInset } from "../layout/workspace/workspace-list-insets";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
@@ -244,11 +245,12 @@ const ANDROID_LIST_TOP_SPACER_HEIGHT = 16;
 function createListScrollAnchor() {
   let anchor: { readonly key: string; readonly viewOffset: number } | null = null;
   return {
-    record: (state: LegendListState | undefined) => {
+    record: (state: LegendListState | undefined, topInset: number) => {
       const row = state?.data[state.start] as { readonly key: string } | undefined;
       if (!state || !row) return;
-      // Row positions exclude the list header (the spacer below); the scroll offset includes it.
-      const top = state.positionAtIndex(state.start) + ANDROID_LIST_TOP_SPACER_HEIGHT;
+      // Row positions exclude the list's padding and header (the spacer below); the scroll offset
+      // includes both.
+      const top = state.positionAtIndex(state.start) + topInset + ANDROID_LIST_TOP_SPACER_HEIGHT;
       anchor = { key: row.key, viewOffset: top - state.scroll };
     },
     resolve: (rows: ReadonlyArray<{ readonly key: string }>): ListScrollTarget | undefined => {
@@ -326,7 +328,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const homeListGesture = useSimultaneousGestures(homeScrollGesture, threadListPinchGesture);
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
-  const emptyTopInset = useWorkspaceListEmptyTopInset();
+  const linkedTopInset = useLinkedTopInset();
+  const linkedScrollRef = useLinkedScrollRef();
+  const emptyTopInset = useWorkspaceListEmptyTopInset() + linkedTopInset;
   const fabTop = use(FabTopContext);
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const screenMetrics = useNativeLayoutMetrics();
@@ -416,7 +420,9 @@ export function HomeScreen(props: HomeScreenProps) {
         "threads",
         Math.max(0, event.nativeEvent.contentOffset.y + contentTopInset),
       );
-      if (Platform.OS === "android") scrollAnchor.record(listRef.current?.getState());
+      if (Platform.OS === "android") {
+        scrollAnchor.record(listRef.current?.getState(), linkedTopInset);
+      }
     }
     clearTimeout(activationTimerRef.current);
     activationTimerRef.current = setTimeout(
@@ -1034,7 +1040,7 @@ export function HomeScreen(props: HomeScreenProps) {
       contentInsetAdjustmentBehavior="never"
       contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
       contentContainerStyle={{
-        paddingTop: 8,
+        paddingTop: linkedTopInset + 8,
         paddingBottom: listPaddingBottom,
         paddingLeft: contentSideInsets?.left ?? 0,
         paddingRight: contentSideInsets?.right ?? 0,
@@ -1175,7 +1181,7 @@ export function HomeScreen(props: HomeScreenProps) {
           <View className="flex-1">
             <View
               className="flex-1 items-center justify-center px-4"
-              style={{ paddingBottom: insets.bottom }}
+              style={{ paddingTop: linkedTopInset, paddingBottom: insets.bottom }}
             >
               {listEmpty}
             </View>
@@ -1199,6 +1205,7 @@ export function HomeScreen(props: HomeScreenProps) {
               <AnimatedLegendList
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 ref={listRef}
+                refScrollView={linkedScrollRef}
                 onLayout={shelfAnchor.sync}
                 onLoad={() => {
                   settleLaunchSplashHomeRows();
@@ -1271,6 +1278,7 @@ export function HomeScreen(props: HomeScreenProps) {
                     (contentSideInsets?.left ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter,
                   paddingRight:
                     (contentSideInsets?.right ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter,
+                  paddingTop: linkedTopInset,
                   paddingBottom: listPaddingBottom,
                 }}
               />

@@ -1,4 +1,5 @@
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { scrollTopInset } from "../../lib/scrollTopInset";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { Debouncer } from "@tanstack/react-pacer";
@@ -331,7 +332,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const timelineRealContentOverflowsViewport = () =>
     timelineContentOverflowsViewport(legendListRef.current?.getState(), {
       composerInset: composerTimelineInset,
-      anchorOffset: CHAT_TIMELINE_ANCHOR_OFFSET,
+      anchorOffset: scrollTopInset(viewportRef.current?.scrollNode) + CHAT_TIMELINE_ANCHOR_OFFSET,
     });
   const pageScrollControllerRef = useRef<ReturnType<typeof createPageScrollController> | null>(
     null,
@@ -462,7 +463,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     const unsubscribe = viewport.subscribe(handleNavigationStable);
     const controller = createPageScrollController({
       getContainer: () => viewport.scrollNode,
-      getScrollPaddingBottomPx: followStore.readComposerOverlayHeight,
+      getCoveredHeightPx: () =>
+        followStore.readComposerOverlayHeight() + scrollTopInset(viewport.scrollNode),
       onScrollStart: handlePageScrollStart,
     });
     pageScrollControllerRef.current = controller;
@@ -515,7 +517,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
             index: anchorIndex,
             animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
             viewPosition: 0,
-            viewOffset: CHAT_LIST_ANCHOR_OFFSET,
+            viewOffset: scrollTopInset(viewportRef.current?.scrollNode) + CHAT_LIST_ANCHOR_OFFSET,
           })
           .then(() => {
             releaseHold();

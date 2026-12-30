@@ -24,8 +24,9 @@ export function ScrollChromeProvider(props: { route: string; children: ReactNode
   );
 }
 
-// The list and the detail scroll independently. Neither may hide the other pane's controls.
-export function FixedSidebarChrome({ children }: { children: ReactNode }) {
+// The list and the detail scroll independently. Neither may hide the other pane's controls, and a
+// screen whose bars ride its scroll has nothing left to hide.
+export function FixedChrome({ children }: { children: ReactNode }) {
   return (
     <SetHidden value={ignoreScroll}>
       <Hidden value={false}>{children}</Hidden>

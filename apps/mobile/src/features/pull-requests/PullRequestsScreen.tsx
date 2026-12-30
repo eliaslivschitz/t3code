@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { useContentTopInset } from "../../components/ui/useBarInset";
+import { ClearOfBars, useLinkedScrollRef, useLinkedTopInset } from "../layout/ScrollLinkedChrome";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
@@ -118,6 +119,8 @@ export function PullRequestsScreen(
   const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
+  const linkedTopInset = useLinkedTopInset();
+  const linkedScrollRef = useLinkedScrollRef();
   // UIKit insets the list by its column's safe area, which this context can report as 0.
   const columnSafeBottom = useNativeColumnLayoutMetrics()?.safeArea.bottom;
   const bottomSafeArea =
@@ -319,6 +322,9 @@ export function PullRequestsScreen(
     <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
       <LegendList
         ref={listRef}
+        refScrollView={linkedScrollRef}
+        // A bar that rides the scroll needs every frame of it.
+        scrollEventThrottle={linkedScrollRef ? 16 : undefined}
         data={entries}
         extraData={`${selectedKey}:${busyKey}`}
         keyExtractor={pullRequestKey}
@@ -334,7 +340,7 @@ export function PullRequestsScreen(
             refreshing={result.refreshing}
             onRefresh={() => void result.onRefresh()}
             // The list already accounts for the navigation header in its content inset.
-            progressViewOffset={Platform.OS === "ios" ? 60 : undefined}
+            progressViewOffset={Platform.OS === "ios" ? 60 : linkedTopInset}
           />
         }
         alwaysBounceVertical
@@ -351,6 +357,7 @@ export function PullRequestsScreen(
           initialScrollOffset > 0 ? initialScrollOffset - contentTopInset : undefined
         }
         contentContainerStyle={{
+          paddingTop: linkedTopInset,
           paddingBottom: Math.max(bottomSafeArea, workspace.bottomClearance),
         }}
         onScroll={(event) => {
@@ -490,21 +497,23 @@ export function PullRequestsScreen(
   );
   if (threadGraphEnabled && graphViewOpen) {
     const graphContent = (
-      <ThreadGraphWebView
-        environmentId={graphEnvironmentId ? EnvironmentId.make(graphEnvironmentId) : null}
-        projectId={controls.projectId ? ProjectId.make(controls.projectId) : undefined}
-        onBack={() => setGraphViewOpen(false)}
-        onOpenThread={(targetEnvId, targetThreadId) => {
-          setGraphViewOpen(false);
-          selectDetail({
-            name: "Thread",
-            params: {
-              environmentId: String(targetEnvId),
-              threadId: String(targetThreadId),
-            },
-          });
-        }}
-      />
+      <ClearOfBars topOnly>
+        <ThreadGraphWebView
+          environmentId={graphEnvironmentId ? EnvironmentId.make(graphEnvironmentId) : null}
+          projectId={controls.projectId ? ProjectId.make(controls.projectId) : undefined}
+          onBack={() => setGraphViewOpen(false)}
+          onOpenThread={(targetEnvId, targetThreadId) => {
+            setGraphViewOpen(false);
+            selectDetail({
+              name: "Thread",
+              params: {
+                environmentId: String(targetEnvId),
+                threadId: String(targetThreadId),
+              },
+            });
+          }}
+        />
+      </ClearOfBars>
     );
     return props.renderFrame ? props.renderFrame(null, graphContent) : graphContent;
   }

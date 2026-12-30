@@ -178,7 +178,7 @@ export function TimelineMinimap({
   const hitArea = (
     <div
       className={cn(
-        "pointer-events-none absolute bottom-0 h-[calc(100cqh+var(--chat-header-height,0px))] w-18",
+        "pointer-events-none absolute bottom-0 h-[100cqh] w-18",
         // Align to the viewport edge even when the scroller's lane insets differ.
         "left-[calc(50%-50cqw+(var(--chat-lane-inset-end,0px)-var(--chat-lane-inset-start,0px))/2)]",
         !hasPersistentGutter && "hidden [@media(pointer:fine)]:block",
@@ -304,7 +304,7 @@ export function TimelineMinimap({
       {/* Everything visible is painted outside the scroller, or macOS scroll bounce drags it with the messages. */}
       <div
         className={cn(
-          "pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40 select-none",
+          "pointer-events-none absolute inset-y-0 left-0 z-40 select-none",
           !hasPersistentGutter &&
             "hidden transition-opacity duration-150 [@media(pointer:fine)]:block",
           !hasPersistentGutter && hoveredControl === null && focus === null && "opacity-0",

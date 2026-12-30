@@ -65,6 +65,15 @@ Build new UI the same way. Compose or extend a component instead of copying its 
 When a call site repeats a treatment another one already uses, make it a variant or a slot on the
 shared component. A new composer banner or notice uses the `ComposerBanner` slots.
 
+## The chat header over the timeline
+
+The timeline runs under the chat header, so its top edge is not where reading starts. Anything that
+scrolls to a row, or asks which row is on top, adds
+[`scrollTopInset`](../../apps/web/src/lib/scrollTopInset.ts). A side chat has no header over it and
+reports 0. The header follows the reader's scroll by its transform alone. Do not turn that into React
+state or a height: the timeline would lay out again on every frame, and following new text would
+fight the reader.
+
 ## Handlers in large components
 
 V8 gives every closure created in one render a single shared scope. A memoized handler keeps

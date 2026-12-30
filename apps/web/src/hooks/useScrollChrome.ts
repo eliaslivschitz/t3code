@@ -18,7 +18,7 @@ function canScroll(target: EventTarget | null, root: HTMLElement) {
   return false;
 }
 
-// Read user intent, since the timeline follows streaming output and resizes when chrome moves.
+// Read user intent, since a list also scrolls by itself and resizes when chrome moves.
 function watchScroll(
   root: HTMLElement,
   change: (hide: boolean, target: EventTarget | null, root: HTMLElement) => void,
@@ -75,14 +75,14 @@ function watchScroll(
   return () => controller.abort();
 }
 
-export function useScrollChrome(scope: string | null = "", locked?: () => boolean) {
+export function useScrollChrome(scope: string | null = "") {
   const [hiddenFor, setHiddenFor] = useState<string | null>(null);
   if (hiddenFor !== null && hiddenFor !== scope) setHiddenFor(null);
   const reveal = () => setHiddenFor(null);
   const change = useStableCallback(
     (hide: boolean, target: EventTarget | null, root: HTMLElement) => {
       if (hide === (hiddenFor !== null)) return;
-      if (hide && (locked?.() || !canScroll(target, root))) return;
+      if (hide && !canScroll(target, root)) return;
       setHiddenFor(hide ? scope : null);
     },
   );

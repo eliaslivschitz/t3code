@@ -26,6 +26,7 @@ export function useThreadFindPositionReader({
   toolCallVisibility,
   foldBackgroundUpdates,
   rows,
+  topInset,
   contentInsetEndAdjustment,
 }: {
   readonly threadKey: string;
@@ -40,6 +41,7 @@ export function useThreadFindPositionReader({
   readonly toolCallVisibility: ToolCallVisibility;
   readonly foldBackgroundUpdates: boolean;
   readonly rows: MessagesTimelineRow[];
+  readonly topInset: number;
   readonly contentInsetEndAdjustment: number;
 }) {
   const m = useMessages();
@@ -100,10 +102,12 @@ export function useThreadFindPositionReader({
           return folded?.id;
         },
         contentInsetEndAdjustment,
+        topInset,
       );
     };
     return attachThreadFindTimeline({ threadKey, readPosition: read, navigate });
   }, [
+    topInset,
     contentInsetEndAdjustment,
     m,
     findFoldRunIds,

@@ -1,4 +1,5 @@
 import { observeResize } from "./observeResize";
+import { scrollTopInset } from "./scrollTopInset";
 
 function nodeEdgeRect(node: Node, scroller: HTMLElement, atEnd: boolean): DOMRect | null {
   if (node instanceof Element) return node !== scroller ? node.getBoundingClientRect() : null;
@@ -66,8 +67,10 @@ export function preserveReadingPosition(
     // A point near the top captures text rather than the paragraph's bounding box.
     const x = box.left + box.width / 2;
     // The first point can land in paragraph spacing. Look only within the first few lines.
-    for (let inset = Math.min(24, box.height / 2); inset < Math.min(64, box.height); inset += 8) {
-      const y = box.top + inset;
+    const viewTop = box.top + scrollTopInset(scroller);
+    const height = box.bottom - viewTop;
+    for (let inset = Math.min(24, height / 2); inset < Math.min(64, height); inset += 8) {
+      const y = viewTop + inset;
       const position = document.caretPositionFromPoint?.(x, y);
       const fallback = position ? null : document.caretRangeFromPoint?.(x, y);
       // Inside an <input> or <textarea> the caret node is the element and the offset indexes its value.

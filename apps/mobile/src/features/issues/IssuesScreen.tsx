@@ -38,6 +38,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { usePaneRole } from "../../components/ui/Pane";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useContentTopInset } from "../../components/ui/useBarInset";
+import { useLinkedScrollRef, useLinkedTopInset } from "../layout/ScrollLinkedChrome";
 import { type MessageResolver } from "../../i18n/messages";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
@@ -129,6 +130,8 @@ export function IssuesScreen(
   const projects = useProjects();
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
+  const linkedTopInset = useLinkedTopInset();
+  const linkedScrollRef = useLinkedScrollRef();
   // UIKit insets the list by its column's safe area, which this context can report as 0.
   const columnSafeBottom = useNativeColumnLayoutMetrics()?.safeArea.bottom;
   const bottomSafeArea =
@@ -402,6 +405,9 @@ export function IssuesScreen(
     <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
       <LegendList
         ref={listRef}
+        refScrollView={linkedScrollRef}
+        // A bar that rides the scroll needs every frame of it.
+        scrollEventThrottle={linkedScrollRef ? 16 : undefined}
         data={entries}
         extraData={selectedKey}
         keyExtractor={rowKey}
@@ -414,7 +420,7 @@ export function IssuesScreen(
             refreshing={list.isPending && (list.answers.length > 0 || !list.awaitingFirstAnswer)}
             onRefresh={list.refresh}
             // The list already accounts for the navigation header in its content inset.
-            progressViewOffset={Platform.OS === "ios" ? 60 : undefined}
+            progressViewOffset={Platform.OS === "ios" ? 60 : linkedTopInset}
           />
         }
         alwaysBounceVertical
@@ -427,6 +433,7 @@ export function IssuesScreen(
           initialScrollOffset > 0 ? initialScrollOffset - contentTopInset : undefined
         }
         contentContainerStyle={{
+          paddingTop: linkedTopInset,
           paddingBottom: Math.max(bottomSafeArea, workspace.bottomClearance),
         }}
         onScroll={(event) => {

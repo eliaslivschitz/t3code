@@ -9,6 +9,8 @@ import {
 import { View } from "react-native";
 
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { ClearOfBars } from "../layout/ScrollLinkedChrome";
+import { ThreadChrome } from "./ThreadChrome";
 import { ThreadDetailScreen, type ThreadDetailScreenProps } from "./ThreadDetailScreen";
 
 type ThreadScreenContent =
@@ -118,12 +120,20 @@ function ThreadScreenOutlet() {
   const screenProps = "props" in content ? content.props : null;
   const fallback = "fallback" in content ? content.fallback : null;
   return (
-    <>
-      {content.header}
+    <ThreadChrome
+      header={content.header}
+      threadKey={screenProps === null ? null : threadKey(screenProps)}
+      studioOpen={screenProps?.onCloseStudio !== undefined}
+      questionOpen={screenProps !== null && screenProps.activePendingUserInput !== null}
+    >
       <ScreenContent surface="canvas">
-        {screenProps === null ? fallback : <ThreadDetailScreen {...screenProps} />}
+        {screenProps === null ? (
+          <ClearOfBars>{fallback}</ClearOfBars>
+        ) : (
+          <ThreadDetailScreen {...screenProps} />
+        )}
       </ScreenContent>
-    </>
+    </ThreadChrome>
   );
 }
 

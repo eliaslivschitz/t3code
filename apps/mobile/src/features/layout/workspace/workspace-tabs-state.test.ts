@@ -148,7 +148,11 @@ vi.mock("react-native", () => ({
     return createElement("div", null, props.children);
   },
 }));
-vi.mock("react-native-reanimated", () => ({}));
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    View: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+  },
+}));
 vi.mock("react-native-safe-area-context", async () => {
   const { createContext, useContext } = await import("react");
   const Context = createContext({ top: 0, right: 0, bottom: 24, left: 0 });
@@ -213,12 +217,25 @@ vi.mock("./ListSearchToolbar.android", () => ({ ListSearchToolbar: () => null })
 vi.mock("./AndroidWorkspaceNavigation", () => ({
   AndroidWorkspaceNavigation: () => null,
   FloatingWorkspaceTabs: () => null,
+  workspaceTabsHeight: () => 80,
 }));
 vi.mock("./WorkspaceNoTabs", () => ({ WorkspaceNoTabs: () => null }));
 vi.mock("../../../components/ui/Pane", () => ({ usePaneRole: () => "screen" }));
 vi.mock("./AndroidWorkspaceSidebar.android", () => ({ AndroidWorkspaceSidebar: () => null }));
 vi.mock("../../../components/ui/WorkspaceAppBar.android", () => ({
-  WorkspaceAppBarScope: ({ children }: { children: ReactNode }) => children,
+  WorkspaceAppBarScope: (props: {
+    children: ReactNode;
+    renderFrame: (bar: ReactNode, panes: ReactNode) => ReactNode;
+  }) => props.renderFrame(null, props.children),
+}));
+vi.mock("../ScrollChrome", () => ({
+  FixedChrome: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("../ScrollLinkedChrome", () => ({
+  ClearOfBars: ({ children }: { children: ReactNode }) => children,
+  ScrollLinkedChrome: (props: { children: ReactNode; bottomBar?: ReactNode }) =>
+    createElement("div", null, props.children, props.bottomBar),
+  useLinkedBottomMotion: () => undefined,
 }));
 
 function setup(split: boolean, floating: boolean, state = selected("usage")) {
