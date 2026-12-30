@@ -1172,10 +1172,10 @@ it("waits through thinking pauses unless the caller picks quick turn-taking", ()
     realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 1600 } },
   });
   expect(setup("quick")).not.toHaveProperty("realtimeInputConfig");
-  const openai = (patience: "quick" | "balanced" | "patient") => {
+  const openai = (patience: "quick" | "balanced" | "patient", language = "") => {
     const options = {
       provider: "openai" as const,
-      preferences: { ...defaultLivePreferences, patience },
+      preferences: { ...defaultLivePreferences, patience, language },
     };
     return buildOpenAIRealtimeSetup(options, buildGeminiLiveSetupMessage(options).setup).session
       .audio.input.turn_detection;
@@ -1187,6 +1187,12 @@ it("waits through thinking pauses unless the caller picks quick turn-taking", ()
     interrupt_response: true,
   });
   expect(openai("patient")).toMatchObject({ type: "semantic_vad", eagerness: "low" });
+  expect(openai("balanced", "he-IL")).toEqual({
+    type: "server_vad",
+    silence_duration_ms: 1300,
+    interrupt_response: true,
+  });
+  expect(openai("patient", "he-IL")).toMatchObject({ type: "semantic_vad", eagerness: "low" });
 });
 
 it("keeps the call's last action through the reply and clears it when the caller speaks again", () => {

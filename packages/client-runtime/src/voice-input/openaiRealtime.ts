@@ -14,6 +14,11 @@ import {
   pcm16FrameFromBytes,
 } from "./livePcm.ts";
 
+/**
+ * Semantic detection misreads Hebrew: it waited up to 4.5 s after a short sentence, yet cut a third
+ * of the sentences with a pause of about a second. This silence outlasts such a pause.
+ */
+const HEBREW_SILENCE_MS = 1_300;
 const TRANSCRIPTION_MODEL = "gpt-transcribe";
 const KEYWORD_MAX_CHARS = 120;
 
@@ -59,12 +64,18 @@ export function buildOpenAIRealtimeSetup(
           turn_detection:
             !prefs || prefs.patience === "quick"
               ? { type: "server_vad", interrupt_response: prefs?.interruptible !== false }
-              : {
-                  // Semantic detection waits through a thinking pause instead of answering mid-sentence.
-                  type: "semantic_vad",
-                  eagerness: prefs.patience === "patient" ? "low" : "auto",
-                  interrupt_response: prefs.interruptible !== false,
-                },
+              : prefs.patience === "balanced" && hinted?.code === "he"
+                ? {
+                    type: "server_vad",
+                    silence_duration_ms: HEBREW_SILENCE_MS,
+                    interrupt_response: prefs.interruptible !== false,
+                  }
+                : {
+                    // Semantic detection waits through a thinking pause instead of answering mid-sentence.
+                    type: "semantic_vad",
+                    eagerness: prefs.patience === "patient" ? "low" : "auto",
+                    interrupt_response: prefs.interruptible !== false,
+                  },
           ...(setup.inputAudioTranscription && {
             transcription: {
               model: TRANSCRIPTION_MODEL,
