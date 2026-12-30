@@ -577,4 +577,42 @@ describe("GeminiLiveMobileSession", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(harness.session.getSnapshot().phase).toBe("idle");
   });
+
+  it("overlaps token minting and socket setup with native audio preparation and records audioReadyMs", async () => {
+    const prepare = Promise.withResolvers<boolean>();
+    const onRecord = vi.fn();
+    const mintToken = vi.fn(async () => ({ token: "parallel-token" }));
+    const harness = setup({ prepareAudio: vi.fn(() => prepare.promise) }, mintToken);
+
+    const starting = harness.session.start(owner, { onRecord }, notification);
+    await vi.waitFor(() => expect(mintToken).toHaveBeenCalledOnce());
+    // Connection has already opened while native prepareAudio is still running.
+    await vi.waitFor(() => expect(FakeSocket.last).not.toBeNull());
+    expect(harness.session.getSnapshot().phase).toBe("connecting");
+
+    const socket = answer();
+    expect(socket.url).toContain("access_token=parallel-token");
+    expect(harness.session.getSnapshot().phase).toBe("connecting");
+
+    prepare.resolve(true);
+    await starting;
+    expect(harness.session.getSnapshot().phase).toBe("active");
+    harness.session.hangUp();
+    expect(onRecord).toHaveBeenCalledOnce();
+    expect(onRecord.mock.calls[0]![0].timings.tapToAudioReadyMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("aborts the overlapped socket if prepareAudio reports audio_busy", async () => {
+    const prepare = Promise.withResolvers<boolean>();
+    const harness = setup({ prepareAudio: vi.fn(() => prepare.promise) });
+
+    const starting = harness.session.start(owner, {}, notification);
+    await vi.waitFor(() => expect(FakeSocket.last).not.toBeNull());
+    const socket = FakeSocket.last!;
+    prepare.resolve(false);
+    await starting;
+    expect(socket.readyState).toBe(3);
+    expect(harness.session.getSnapshot()).toMatchObject({ phase: "idle", error: "audio_busy" });
+    expect(harness.deps.releaseAudioSession).toHaveBeenCalledWith(harness.token);
+  });
 });

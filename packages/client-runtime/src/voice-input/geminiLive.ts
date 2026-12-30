@@ -44,6 +44,7 @@ import { liveQueueListing, type LiveQueueControl, type LiveUiControl } from "./l
 import type {
   LiveCallDrop,
   LiveCallRecord,
+  LiveCallTimings,
   LivePreferences,
   LiveProvider,
 } from "./geminiLiveHistory.ts";
@@ -77,6 +78,9 @@ const ACTING_TOOLS = new Set([
 const ANSWER_FIRST_MS = 8_000;
 /** Gemini cuts every socket after ten minutes, without a warning and even in the middle of a reply. */
 const GEMINI_SOCKET_MS = 9 * 60_000;
+/** Coalesce rapid text-mode pipeline chunks before sending a user turn so answers wait for the sentence. */
+export const TEXT_PIPELINE_COALESCE_MS = 450;
+const MAX_TURN_LATENCY_SAMPLES = 50;
 /** After this long without a word the caller has forgotten the call and its open microphone. */
 const QUIET_CALL_MS = 15 * 60_000;
 
@@ -139,6 +143,8 @@ function boundedActions(actions: readonly LiveAgentActionInfo[]) {
 
 export type LiveCallOptions = {
   assistantScreen?: string | undefined;
+  /** Wait for the caller's first speech/text before playing model audio. Defaults on for assistant calls. */
+  waitForCallerSpeech?: boolean | undefined;
   assistantIntent?: AssistantIntent | undefined;
   onOpenAssistantThread?: (() => void | Promise<void>) | undefined;
   assistantProject?:
@@ -387,6 +393,8 @@ export type GeminiLiveInboundEvent =
   | { type: "transcript"; speaker: "user" | "model"; text: string; item?: string }
   | { type: "failed"; failure: LiveCallFailure }
   | { readonly type: "setupComplete" }
+  | { readonly type: "speechStarted" }
+  | { readonly type: "speechStopped" }
   | { readonly type: "turnComplete" }
   | { readonly type: "interrupted" }
   | { readonly type: "audio"; readonly frame: GeminiLiveAudioFrame };
@@ -522,8 +530,10 @@ export function createGeminiLiveProtocolSession(
   const openai = input.provider === "openai";
   const pipeline = input.assistantPipeline;
   const audible = pipeline?.speak !== false;
+  const waitForCallerSpeech = input.waitForCallerSpeech ?? input.assistantScreen !== undefined;
   let stream: ReturnType<OpenAssistantInput> | undefined;
   const pendingText: string[] = [];
+  let cancelTextFlush = () => {};
   const silenceMs = SILENCE_MS[input.preferences?.patience ?? "quick"];
   const hearing = createLiveHearing(now, silenceMs);
   const emit = (event: LiveCallEvent) => {
@@ -585,6 +595,29 @@ export function createGeminiLiveProtocolSession(
   let noteAt = -Infinity;
   let wordsAt = -Infinity;
   const callerAt = () => Math.max(hearing.voiceAt(), wordsAt);
+  let callerHasSpoken = false;
+  let suppressedEarlyAudioChunks = 0;
+  let connectMs: number | undefined;
+  let firstAudioMs: number | undefined;
+  let lastTurnEndedAt: number | null = null;
+  const turnEndToFirstAudioMs: number[] = [];
+  const markCallerSpoken = () => {
+    callerHasSpoken = true;
+  };
+  const recordTurnEnd = () => {
+    lastTurnEndedAt = now();
+  };
+  const recordModelAudio = () => {
+    const time = now();
+    if (firstAudioMs === undefined) firstAudioMs = Math.max(0, time - record.started);
+    if (lastTurnEndedAt !== null) {
+      turnEndToFirstAudioMs.push(Math.max(0, time - lastTurnEndedAt));
+      if (turnEndToFirstAudioMs.length > MAX_TURN_LATENCY_SAMPLES) turnEndToFirstAudioMs.shift();
+      lastTurnEndedAt = null;
+    }
+  };
+  const shouldSuppressEarlyAudio = () =>
+    waitForCallerSpeech && !callerHasSpoken && drops.length === 0 && noteAt === -Infinity;
   let modelTurn = false;
   // The model has spoken since its turn began or since its last tool call.
   let spoke = false;
@@ -743,10 +776,13 @@ export function createGeminiLiveProtocolSession(
   }
 
   function flushText() {
+    cancelTextFlush();
     if (settled || paused || !pendingText.length) return;
     const socket = connection.socket();
     if (!socket) return;
     const text = pendingText.splice(0).join(" ");
+    markCallerSpoken();
+    recordTurnEnd();
     sendText(socket, text);
     wordsAt = activeAt = now();
     transcribe({ type: "transcript", speaker: "user", text: text + "\n" });
@@ -765,11 +801,14 @@ export function createGeminiLiveProtocolSession(
 
   function acceptedAudio(pcm: Int16Array, data: string): boolean {
     const { peak, wordsEnded } = hearing.hear(pcm, data);
+    if (hearing.waiting()) markCallerSpoken();
     meter("user", peak);
     checkQuiet();
     if (settled) return false;
     const sent = sendAudio(data);
     if (wordsEnded) {
+      markCallerSpoken();
+      recordTurnEnd();
       if (sent) endWords();
       else waitCue.start("connection");
     }
@@ -817,6 +856,7 @@ export function createGeminiLiveProtocolSession(
     emit({ type: "connection", state: "live" });
     if (!started) {
       started = true;
+      connectMs = Math.max(0, now() - record.started);
       input.onReady?.();
     }
     // This socket has not heard what the caller said while there was none, or what the last one
@@ -844,15 +884,23 @@ export function createGeminiLiveProtocolSession(
     resetPlaybackMeter();
     timers.clear();
     try {
-      if (started)
+      if (started) {
+        const timings: LiveCallTimings = {
+          ...(connectMs !== undefined && { connectMs }),
+          ...(firstAudioMs !== undefined && { firstAudioMs }),
+          ...(suppressedEarlyAudioChunks > 0 && { suppressedEarlyAudioChunks }),
+          ...(turnEndToFirstAudioMs.length > 0 && { turnEndToFirstAudioMs }),
+        };
         input.onRecord?.({
           ...record,
           ended: now(),
           failed: failure !== null && failure !== "quiet",
           ...(failure && { failure }),
           ...(drops.length > 0 && { drops }),
+          ...(Object.keys(timings).length > 0 && { timings }),
           transcript: record.transcript.filter(({ text }) => text.trim()),
         });
+      }
     } finally {
       input.onClose(failure);
     }
@@ -924,6 +972,7 @@ export function createGeminiLiveProtocolSession(
         record.usage.push(message.usage);
         return;
       case "words": {
+        markCallerSpoken();
         const last = record.transcript.at(-1);
         const line =
           repeating && last?.speaker === "user" ? last : { speaker: "user" as const, text: "" };
@@ -932,6 +981,13 @@ export function createGeminiLiveProtocolSession(
         wordLines.set(message.item, line);
         return;
       }
+      case "speechStarted":
+        markCallerSpoken();
+        return;
+      case "speechStopped":
+        markCallerSpoken();
+        recordTurnEnd();
+        return;
       case "transcript":
         return transcribe(message);
       case "turnComplete":
@@ -966,7 +1022,12 @@ export function createGeminiLiveProtocolSession(
         return;
       }
       case "audio":
+        if (shouldSuppressEarlyAudio()) {
+          suppressedEarlyAudioChunks += 1;
+          return;
+        }
         modelTurn = spoke = true;
+        recordModelAudio();
         if (!audible) return;
         waitCue.modelAudioStarting();
         meterPlayback(message.frame);
@@ -981,11 +1042,15 @@ export function createGeminiLiveProtocolSession(
     item,
   }: Extract<GeminiLiveInboundEvent, { type: "transcript" }>) {
     if (speaker === "model") {
+      if (shouldSuppressEarlyAudio()) return;
       modelTurn = true;
       if (!audible) spoke = true;
     }
     // Text trails the voice by seconds, so just after an update it can be words from before it.
-    else if (text.trim() && (!hearing.listening() || now() - noteAt > 3_000)) wordsAt = now();
+    else if (text.trim()) {
+      markCallerSpoken();
+      if (!hearing.listening() || now() - noteAt > 3_000) wordsAt = now();
+    }
     const last = record.transcript.at(-1);
     let line = item === undefined ? last : wordLines.get(item);
     if (line?.speaker !== speaker) {
@@ -1367,8 +1432,11 @@ export function createGeminiLiveProtocolSession(
         onText(text) {
           if (settled || paused || !text.trim()) return;
           if (pipeline.mode !== "text") return finish("pipeline");
+          markCallerSpoken();
           pendingText.push(text.trim());
-          flushText();
+          cancelTextFlush();
+          if (!connection.socket()) return;
+          cancelTextFlush = timers.after(TEXT_PIPELINE_COALESCE_MS, flushText);
         },
         onError: () => finish("pipeline"),
       });

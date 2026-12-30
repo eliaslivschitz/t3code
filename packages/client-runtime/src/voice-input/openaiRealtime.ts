@@ -164,7 +164,7 @@ export function createOpenAIRealtimeWire(
       }
       case "input_audio_buffer.speech_started": {
         callerSpeaking = true;
-        if (input.preferences?.interruptible === false) return [];
+        if (input.preferences?.interruptible === false) return [{ type: "speechStarted" }];
         const heard = Math.max(0, Math.floor(now() - itemStart));
         if (playbackItem && heard < itemDuration) {
           socket.send(
@@ -178,12 +178,12 @@ export function createOpenAIRealtimeWire(
         }
         interruptedItem = playbackItem || interruptedItem;
         playbackItem = "";
-        return [{ type: "interrupted" }];
+        return [{ type: "speechStarted" }, { type: "interrupted" }];
       }
       case "input_audio_buffer.speech_stopped":
         callerSpeaking = false;
         // Server VAD creates the reply to this utterance with the newly added result in context.
-        return [];
+        return [{ type: "speechStopped" }];
       case "input_audio_buffer.committed":
         return typeof event.item_id === "string" ? [{ type: "words", item: event.item_id }] : [];
       case "conversation.item.input_audio_transcription.completed":

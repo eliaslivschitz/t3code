@@ -157,6 +157,8 @@ type Run = {
   connected: boolean;
   /** The microphone and the speaker run. */
   audible: boolean;
+  /** Time from tapping Call until native audio capture/playback started. */
+  audioReadyMs?: number;
   /** Whether the call goes on when the app leaves the screen, once Android has answered. */
   keepsRunning: Promise<boolean>;
   /** Permission sheets and pickers background the app on Android; they must not hang up. */
@@ -221,6 +223,7 @@ export class GeminiLiveMobileSession {
     notification: LiveCallNotification,
   ): Promise<void> => {
     this.hangUp();
+    const tapAt = Date.now();
     const { environmentId } = owner;
     const provider = options.provider ?? "gemini";
     const activity = createLiveCaptionsStore();
@@ -280,15 +283,17 @@ export class GeminiLiveMobileSession {
       }
       if (!this.isCurrent(run)) return;
       run.undo.push(this.deps.keepAwake());
+      // Overlap token minting and WebSocket setup with native audio focus/device/AEC setup.
+      this.connect(run, call, { ...options, provider });
+      if (!this.isCurrent(run)) return;
       if (!(await this.deps.prepareAudio())) {
         this.end(run, "audio_busy");
         return;
       }
       if (!this.isCurrent(run)) return;
-      this.connect(run, call, { ...options, provider });
-      if (!this.isCurrent(run)) return;
       await this.deps.startAudio();
       if (!this.isCurrent(run)) return;
+      run.audioReadyMs = Math.max(0, Date.now() - tapAt);
       run.playback.start();
       run.audible = true;
       this.showPhase(run);
@@ -309,6 +314,22 @@ export class GeminiLiveMobileSession {
         signal,
       ),
       signal,
+      ...(options.onRecord
+        ? {
+            onRecord: (record) =>
+              options.onRecord!({
+                ...record,
+                ...(run.audioReadyMs !== undefined
+                  ? {
+                      timings: {
+                        ...record.timings,
+                        tapToAudioReadyMs: run.audioReadyMs,
+                      },
+                    }
+                  : {}),
+              }),
+          }
+        : {}),
       onLevel: call.levels.set,
       onEvent: (event) => {
         if (!this.isCurrent(run)) return;

@@ -40,6 +40,20 @@ export const defaultLivePreferences: LivePreferences = {
 /** A socket a call lost and replaced, with the code and reason it closed with. */
 export type LiveCallDrop = { at: number; code?: number; reason?: string };
 
+/** Lightweight startup and turn-taking timings saved with a call for performance tracking. */
+export type LiveCallTimings = {
+  /** Time from tapping Call until native audio capture/playback started. */
+  tapToAudioReadyMs?: number;
+  /** Time from protocol session start until setupComplete / session.updated. */
+  connectMs?: number;
+  /** Time from protocol session start until the first played model audio chunk. */
+  firstAudioMs?: number;
+  /** Unprompted model audio chunks suppressed before the caller first spoke. */
+  suppressedEarlyAudioChunks?: number;
+  /** Recent turn-end to first model audio chunk latencies (ms), capped at 50 samples. */
+  turnEndToFirstAudioMs?: number[];
+};
+
 export type LiveCallRecord = {
   provider?: LiveProvider;
   started: number;
@@ -48,6 +62,7 @@ export type LiveCallRecord = {
   failed: boolean;
   failure?: LiveCallFailure;
   drops?: LiveCallDrop[];
+  timings?: LiveCallTimings;
   visibleRowsAtStart?: number;
   threadSend?: {
     offered: boolean;

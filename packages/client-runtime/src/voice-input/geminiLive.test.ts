@@ -19,6 +19,7 @@ import {
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
   GEMINI_LIVE_VIDEO_MIME,
   LIVE_MAX_BUFFERED_BYTES,
+  TEXT_PIPELINE_COALESCE_MS,
   buildGeminiLiveSetupMessage,
   buildGeminiLiveSocketUrl,
   createGeminiLiveProtocolSession,
@@ -1144,4 +1145,149 @@ it("plays a wait cue while ask_thread is pending, then stops it for model audio,
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("suppresses unprompted assistant audio and captions until the caller speaks and records timing receipts", () => {
+  let time = 1_000;
+  const onRecord = vi.fn();
+  const onEvent = vi.fn();
+  const { session, socket, onAudio } = start({
+    now: () => time,
+    live: {
+      assistantScreen: "Home/threads",
+      visibleThread: ["user: earlier"],
+      onEvent,
+      onRecord,
+    },
+  });
+  time += 120;
+  ready(session, socket);
+  // Model attempts to greet before any caller speech or update note.
+  socket.receive({
+    serverContent: {
+      outputTranscription: { text: "Hi, how can I help?" },
+      modelTurn: {
+        parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: encodePcm16Base64(pcm) } }],
+      },
+      turnComplete: true,
+    },
+  });
+  expect(onAudio).not.toHaveBeenCalled();
+  expect(onEvent.mock.calls.some(([e]) => e.type === "caption" && e.speaker === "model")).toBe(
+    false,
+  );
+  // Caller speaks and finishes a turn.
+  const loud = new Int16Array(640).fill(8_000);
+  const quiet = new Int16Array(640);
+  for (let i = 0; i < 6; i++) {
+    time += 40;
+    session.sendAudioPcm16(loud);
+  }
+  // 13 * 40ms = 520ms >= quick silenceMs (500ms) -> wordsEnded fires on the 13th quiet frame.
+  for (let i = 0; i < 13; i++) {
+    time += 40;
+    session.sendAudioPcm16(quiet);
+  }
+  time += 320;
+  socket.receive({
+    serverContent: {
+      outputTranscription: { text: "Got it." },
+      modelTurn: {
+        parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: encodePcm16Base64(pcm) } }],
+      },
+    },
+  });
+  expect(onAudio).toHaveBeenCalledOnce();
+  expect(onEvent).toHaveBeenCalledWith({ type: "caption", speaker: "model", text: "Got it." });
+  session.close();
+  expect(onRecord).toHaveBeenCalledOnce();
+  expect(onRecord.mock.calls[0]![0].timings).toMatchObject({
+    connectMs: 120,
+    suppressedEarlyAudioChunks: 1,
+    turnEndToFirstAudioMs: [320],
+  });
+  expect(onRecord.mock.calls[0]![0].timings.firstAudioMs).toBeGreaterThan(120);
+});
+
+it.each(["gemini", "openai"] as const)(
+  "coalesces rapid text-mode pipeline chunks on %s before starting a reply",
+  (provider) => {
+    vi.useFakeTimers();
+    try {
+      const openAssistantInput = vi.fn<OpenAssistantInput>(() => ({
+        push: vi.fn(),
+        close: vi.fn(),
+      }));
+      const { session, socket } = start({
+        live: {
+          provider,
+          assistantScreen: "T3 Lite",
+          assistantPipeline: { ...pipeline, mode: "text", speak: false },
+          openAssistantInput,
+        },
+      });
+      socket.open();
+      socket.receive(provider === "openai" ? { type: "session.updated" } : { setupComplete: {} });
+      const [filter] = openAssistantInput.mock.calls[0]!;
+      const before = socket.sent.length;
+      filter.onText("I want");
+      vi.advanceTimersByTime(TEXT_PIPELINE_COALESCE_MS - 100);
+      filter.onText("to check tasks");
+      expect(socket.sent).toHaveLength(before);
+      vi.advanceTimersByTime(TEXT_PIPELINE_COALESCE_MS - 1);
+      expect(socket.sent).toHaveLength(before);
+      vi.advanceTimersByTime(1);
+      if (provider === "openai") {
+        expect(socket.sent.slice(before).map((raw) => JSON.parse(raw))).toEqual([
+          {
+            type: "conversation.item.create",
+            item: {
+              type: "message",
+              role: "user",
+              content: [{ type: "input_text", text: "I want to check tasks" }],
+            },
+          },
+          { type: "response.create" },
+        ]);
+      } else {
+        expect(socket.sent.slice(before).map((raw) => JSON.parse(raw))).toEqual([
+          { realtimeInput: { text: "I want to check tasks" } },
+        ]);
+      }
+      session.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("tracks OpenAI Realtime turn latency from speech_stopped to first audio chunk", () => {
+  let time = 2_000;
+  const onRecord = vi.fn();
+  const { session, socket, onAudio } = start({
+    now: () => time,
+    live: {
+      provider: "openai",
+      assistantScreen: "Home/threads",
+      onRecord,
+    },
+  });
+  time += 250;
+  socket.open();
+  socket.receive({ type: "session.updated" });
+  socket.receive({ type: "response.output_audio.delta", item_id: "early", delta: "AQI=" });
+  expect(onAudio).not.toHaveBeenCalled();
+  socket.receive({ type: "input_audio_buffer.speech_started" });
+  time += 500;
+  socket.receive({ type: "input_audio_buffer.speech_stopped" });
+  time += 410;
+  socket.receive({ type: "response.output_audio.delta", item_id: "reply", delta: "AQI=" });
+  expect(onAudio).toHaveBeenCalledOnce();
+  session.close();
+  expect(onRecord.mock.calls[0]![0].timings).toMatchObject({
+    connectMs: 250,
+    firstAudioMs: 1160,
+    suppressedEarlyAudioChunks: 1,
+    turnEndToFirstAudioMs: [410],
+  });
 });
