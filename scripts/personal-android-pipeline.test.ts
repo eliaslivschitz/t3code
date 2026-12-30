@@ -3513,6 +3513,28 @@ it("counts only APK-relevant commits in git history and returns undefined for no
       { c: c2.slice(0, 9), s: "Shorter list", p: ["threads"] },
       { c: c1.slice(0, 9) },
     ]);
+
+    const c5 = commit(
+      {
+        "apps/mobile/index.ts": 'import "./src/launch";\nrequire("./src/App");\n',
+        "apps/mobile/src/App.tsx":
+          'import "./features/home/List";\nimport "./shared";\nimport "./launch";\n',
+        "apps/mobile/src/LiteApp.tsx":
+          'import type { List } from "./features/home/List";\nimport "./shared";\n',
+      },
+      "two apps",
+    );
+    const c6 = commit(
+      {
+        "apps/mobile/src/features/home/List.tsx": "v2\n",
+        "apps/mobile/src/shared.ts": "v1\n",
+      },
+      "fix(mobile): a screen of T3Code+",
+    );
+    expect((await appChangesSince(repo, c5, c6, "plus"))?.[0]).toHaveProperty("s");
+    expect(await appChangesSince(repo, c5, c6, "lite")).toEqual([{ c: c6.slice(0, 9) }]);
+    const c7 = commit({ "apps/mobile/src/launch.ts": "v1\n" }, "fix(mobile): launch");
+    expect((await appChangesSince(repo, c6, c7, "lite"))?.[0]).toHaveProperty("s");
   } finally {
     NodeFS.rmSync(repo, { recursive: true, force: true });
   }
