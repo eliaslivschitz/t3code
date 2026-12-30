@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Cursor encoding and matching need a synchronous digest.
+import * as NodeCrypto from "node:crypto";
 import { NonNegativeInt, type ThreadId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   isProviderNativeSubagentThread,
@@ -98,17 +100,24 @@ export function normalizeDeferredWorkMode(
   return undefined;
 }
 
-const ThreadHistoryCursorPayloadSchema = Schema.Struct({
-  v: Schema.Literal(1),
+const cursorFields = {
   seq: NonNegativeInt,
   st: Schema.NonEmptyString,
-  si: Schema.NonEmptyString,
   p: NonNegativeInt,
   o: Schema.optionalKey(NonNegativeInt),
   inclusive: Schema.optionalKey(Schema.Boolean),
   dt: Schema.optionalKey(Schema.Boolean),
   ds: Schema.optionalKey(Schema.Boolean),
-});
+};
+
+const ThreadHistoryCursorPayloadSchema = Schema.Union([
+  Schema.Struct({ ...cursorFields, v: Schema.Literal(1), si: Schema.NonEmptyString }),
+  Schema.Struct({
+    ...cursorFields,
+    v: Schema.Literal(2),
+    si: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
+  }),
+]);
 
 export type ThreadHistoryCursorPayload = typeof ThreadHistoryCursorPayloadSchema.Type;
 
@@ -244,8 +253,19 @@ function renumberPositions<Row extends HistoryRow>(items: ReadonlyArray<Row>): R
   return items.map((row, position) => (row.position === position ? row : { ...row, position }));
 }
 
+export function historyItemDigest(id: string): string {
+  return NodeCrypto.hash("sha256", id);
+}
+
 function encodeCursorPayload(payload: ThreadHistoryCursorPayload): string {
-  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  // Provider tool-call IDs can exceed the entire HTTP request line.
+  if (payload.si.length <= THREAD_HISTORY_CURSOR_MAX_LENGTH) {
+    const cursor = Buffer.from(JSON.stringify(payload)).toString("base64url");
+    if (cursor.length <= THREAD_HISTORY_CURSOR_MAX_LENGTH) return cursor;
+  }
+  return Buffer.from(
+    JSON.stringify({ ...payload, v: 2, si: historyItemDigest(payload.si) }),
+  ).toString("base64url");
 }
 
 export function encodeThreadHistoryCursor(input: {
@@ -1051,7 +1071,12 @@ export function findCursorEndIndex(
   cursor: ThreadHistoryCursorPayload,
 ): number {
   const byIdentity = items.findIndex(
-    (row) => String(row.sourceThreadId) === cursor.st && String(row.sourceItemId) === cursor.si,
+    (row) =>
+      String(row.sourceThreadId) === cursor.st &&
+      (cursor.v === 1
+        ? String(row.sourceItemId) === cursor.si
+        : (cursor.o === undefined || row.item.ordinal === cursor.o) &&
+          historyItemDigest(row.sourceItemId) === cursor.si),
   );
   if (byIdentity !== -1) {
     return byIdentity + (cursor.inclusive ? 1 : 0);
@@ -1064,8 +1089,11 @@ export function findCursorEndIndex(
         row.visibility === "local" &&
         String(row.sourceThreadId) === cursor.st &&
         row.item.ordinal !== undefined &&
+        // A digest has no order, so rows tied with a hidden anchor are sent again; clients merge them.
         (row.item.ordinal > ordinal ||
-          (row.item.ordinal === ordinal && String(row.sourceItemId) >= cursor.si)),
+          (cursor.v === 1 &&
+            row.item.ordinal === ordinal &&
+            String(row.sourceItemId) >= cursor.si)),
     );
     return boundary === -1 ? items.length : boundary;
   }

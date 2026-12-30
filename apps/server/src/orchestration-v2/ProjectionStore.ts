@@ -168,6 +168,7 @@ import {
   decodeThreadHistoryCursor,
   deferWorkHistoryRows,
   findCursorEndIndex,
+  historyItemDigest,
   selectDeferredWorkPage,
   selectTurnFoldCandidateRuns,
   encodeThreadHistoryCursor,
@@ -11855,13 +11856,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const decoded = Result.try(() => decodeThreadHistoryCursor(input.cursor));
         if (Result.isFailure(decoded) || decoded.success.st !== threadId) return null;
         const cursor = decoded.success;
+        let cursorId = cursor.si;
+        if (cursor.v === 2) {
+          // Inclusive work cursors carry the source ordinal in p. Ordinals can tie.
+          const ordinal = cursor.o ?? (cursor.inclusive ? cursor.p : undefined);
+          if (ordinal === undefined) return null;
+          const candidates = yield* sql<{ turn_item_id: string }>`
+            SELECT turn_item_id FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId} AND ordinal = ${ordinal}`;
+          const anchor = candidates.find(
+            (row) => historyItemDigest(row.turn_item_id) === cursor.si,
+          );
+          if (!anchor) return null;
+          cursorId = anchor.turn_item_id;
+        }
         // Looked up by key alone: with the thread in the query, SQLite scans the thread's index.
         const ends = (yield* sql<{ turn_item_id: string; thread_id: string; ordinal: number }>`
           SELECT turn_item_id, thread_id, ordinal FROM orchestration_v2_projection_turn_items
-          WHERE turn_item_id IN (${cursor.si}, ${input.throughEntryId ?? cursor.si})`).filter(
+          WHERE turn_item_id IN (${cursorId}, ${input.throughEntryId ?? cursorId})`).filter(
           (row) => row.thread_id === threadId,
         );
-        const upper = ends.find((row) => row.turn_item_id === cursor.si)?.ordinal;
+        const upper = ends.find((row) => row.turn_item_id === cursorId)?.ordinal;
         if (upper === undefined) return null;
         /* Runs for each window this operation tries; the operation owns the span. */
         const indexFrom = Effect.fnUntraced(function* (
@@ -11875,7 +11890,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             canonicalPosition: base + offset,
           }));
         });
-        const isCursorRow = (row: TimelineIndexRow) => row.sourceItemId === cursor.si;
+        const isCursorRow = (row: TimelineIndexRow) => row.sourceItemId === cursorId;
         // A fork's inherited rows sit below its own. Without a local user turn below the window,
         // whether an older turn exists depends on them. Only the conversation view reads it.
         const localOlderUserTurn = Effect.fnUntraced(function* (ordinal: number) {
@@ -11950,7 +11965,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               items.length === 0
                 ? yield* local.read(
                     sql`AND (item.ordinal, item.turn_item_id) >= (${lower}, ${throughEntryId})
-                      AND (item.ordinal, item.turn_item_id) <= (${upper}, ${cursor.si})`,
+                      AND (item.ordinal, item.turn_item_id) <= (${upper}, ${cursorId})`,
                     sql`LIMIT ${chunkSize}`,
                     "DESC",
                   )
@@ -12787,11 +12802,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         if (forked.length > 0) return null;
         const ordinalOf = (rows: ReadonlyArray<{ ordinal: number }>) => rows[0]?.ordinal;
         const from =
-          ordinalOf(
-            yield* sql<{ ordinal: number }>`
+          decoded.success.v === 2
+            ? decoded.success.o
+            : (ordinalOf(
+                yield* sql<{ ordinal: number }>`
             SELECT ordinal FROM orchestration_v2_projection_turn_items
             WHERE turn_item_id = ${decoded.success.si} AND thread_id = ${threadId}`,
-          ) ?? decoded.success.o;
+              ) ?? decoded.success.o);
         const target =
           ordinalOf(
             yield* sql<{ ordinal: number }>`

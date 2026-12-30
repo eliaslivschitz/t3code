@@ -470,6 +470,12 @@ describe("threadHistoryPaging", () => {
 
   it("keeps cursor resolution stable when newer items append", () => {
     const initial = Array.from({ length: 20 }, (_, index) => makeRow(index));
+    // A tool call can share both its ordinal and a long ID prefix with its neighbor.
+    for (const index of [14, 15]) {
+      const row = initial[index]!;
+      const id = TurnItemId.make(`tool-${"x".repeat(32_000)}-${index}`);
+      initial[index] = { ...row, sourceItemId: id, item: { ...row.item, id, ordinal: 16 } };
+    }
     const recent = selectRecentTimelineWindow({
       items: initial,
       snapshotSequence: 2,
@@ -488,9 +494,17 @@ describe("threadHistoryPaging", () => {
       "item-11",
       "item-12",
       "item-13",
-      "item-14",
+      initial[14]!.sourceItemId,
     ]);
     expect(older.hasMoreHistory).toBe(true);
+
+    const withoutAnchor = selectHistoryPageFromCursor({
+      items: initial.toSpliced(15, 1),
+      cursor,
+      snapshotSequence: 6,
+      policy: { maxItems: 5, maxEncodedBytes: 10_000_000 },
+    });
+    expect(withoutAnchor.items.at(-1)?.sourceItemId).toBe(initial[14]!.sourceItemId);
   });
 
   it("builds a bounded projection that preserves non-timeline control state", () => {
