@@ -5111,6 +5111,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         ["thread:ordinary", {}],
         ["studio:standing", {}],
         ["thread:settings", { settingsThread }],
+        [
+          "thread:standing-subagent",
+          {
+            settingsThread: { standing: true },
+            lineage: {
+              parentThreadId: ThreadId.make("thread:settings"),
+              relationshipToParent: "subagent" as const,
+              rootThreadId: ThreadId.make("thread:settings"),
+            },
+          },
+        ],
       ] as const) {
         const threadId = ThreadId.make(id);
         yield* store.apply(
@@ -5124,7 +5135,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         });
       const ids = (listed: Effect.Success<ReturnType<typeof list>>) =>
         listed.threads.map((row) => String(row.threadId)).toSorted();
-      const every = ["studio:standing", "thread:ordinary", "thread:settings"];
+      const every = [
+        "studio:standing",
+        "thread:ordinary",
+        "thread:settings",
+        "thread:standing-subagent",
+      ];
       assert.deepStrictEqual(ids(yield* list()), every);
       assert.deepStrictEqual(ids(yield* list("all")), every);
       assert.deepStrictEqual(ids(yield* list("main")), ["thread:ordinary"]);

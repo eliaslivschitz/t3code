@@ -236,7 +236,8 @@ export function projectStandingThreads<
         thread.environmentId === environmentId &&
         thread.projectId === projectId &&
         !thread.deletedAt &&
-        !thread.archivedAt,
+        !thread.archivedAt &&
+        (!thread.lineage || isListedThreadLineage(thread.lineage)),
     )
     .map((thread) => {
       const own = tasks

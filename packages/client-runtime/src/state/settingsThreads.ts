@@ -50,10 +50,11 @@ export function hasSettingsThreadFeatureMetadata(
 export function settingsPlacement(
   thread: Pick<EnvironmentThreadShell, "id" | "lineage" | "settingsThread">,
 ): "list" | "settings" | "project" | null {
+  if (!isListedThreadLineage(thread.lineage)) return null;
   if (thread.settingsThread != null) {
     return thread.settingsThread.standing ? "project" : "settings";
   }
-  return isListedThreadLineage(thread.lineage) && isMainThread(thread) ? "list" : null;
+  return isMainThread(thread) ? "list" : null;
 }
 
 export function newestSettingsThreadFirst(

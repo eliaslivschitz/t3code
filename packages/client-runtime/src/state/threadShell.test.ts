@@ -118,6 +118,16 @@ describe("v2 thread shell lists", () => {
         id: ThreadId.make("runs-every-night"),
         settingsThread: { standing: true },
       },
+      {
+        ...v2ThreadShell,
+        id: ThreadId.make("inherited-standing-subagent"),
+        settingsThread: { standing: true },
+        lineage: {
+          parentThreadId: ThreadId.make("runs-every-night"),
+          relationshipToParent: "subagent" as const,
+          rootThreadId: ThreadId.make("runs-every-night"),
+        },
+      },
     ];
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,

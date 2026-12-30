@@ -1331,7 +1331,9 @@ export function createEnvironmentThreadShellAtoms(input: {
   const markedThreadsAtom = quietRows(
     Atom.make((get) => {
       const active = get(allThreadShellsAtom).filter((thread) => thread.archivedAt === null);
-      const marked = active.filter((thread) => thread.settingsThread != null);
+      const marked = active.filter(
+        (thread) => thread.settingsThread != null && isListedThreadLineage(thread.lineage),
+      );
       if (marked.length === 0) return EMPTY_THREAD_SHELLS;
       const hidden = get(hiddenThreadKeysAtom);
       const goneCopies = get(movedCopyKeysAtom);

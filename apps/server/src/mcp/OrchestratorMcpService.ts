@@ -16,6 +16,7 @@ import {
   isMovedThreadId,
   sideChatContextThreadId,
   idleCompactionOf,
+  isListedThreadLineage,
   isMainThread,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
@@ -4427,7 +4428,9 @@ const make = Effect.gen(function* () {
           .filter(
             (thread) =>
               visibility === "all" ||
-              (visibility === "settings" ? thread.settingsThread !== null : isMainThread(thread)),
+              (visibility === "settings"
+                ? thread.settingsThread !== null && isListedThreadLineage(thread.lineage)
+                : isMainThread(thread)),
           )
           .filter(
             (thread) =>
