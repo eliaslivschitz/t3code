@@ -1,6 +1,6 @@
 import { createScrollChromeTracker } from "@t3tools/client-runtime/scroll-chrome";
 import { createContext, use, useRef, useState, type ReactNode } from "react";
-import { Keyboard, type NativeScrollEvent, type ScrollViewProps } from "react-native";
+import { Keyboard, Platform, type NativeScrollEvent, type ScrollViewProps } from "react-native";
 import { Easing, ReduceMotion, useDerivedValue, withTiming } from "react-native-reanimated";
 import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
@@ -70,7 +70,9 @@ export function useScrollChrome(
   handlers: ScrollHandlers & { revealAtEnd?: boolean; deferUntilDragEnd?: boolean } = {},
 ) {
   const setHidden = useSetChromeHidden();
-  const deferUntilDragEnd = use(DeferChromeUntilDragEndContext) || handlers.deferUntilDragEnd;
+  const deferContext = use(DeferChromeUntilDragEndContext);
+  // Moving an in-flow Android bar under a held finger sends a reverse scroll.
+  const deferUntilDragEnd = Platform.OS === "android" || deferContext || handlers.deferUntilDragEnd;
   const sheet = use(RoutedFormSheetContext);
   const bottomSheet = use(BottomSheetContext);
   const [tracker] = useState(createScrollChromeTracker);
