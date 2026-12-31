@@ -50,7 +50,10 @@ export function useLinkedBottomInset(): number {
 
 /** Pass as the list's `refScrollView`. `endInset` is padding Android leaves out of the content. */
 // oxlint-disable-next-line t3code/no-hookless-use-function -- iOS stub of a hook; the .android.tsx file calls hooks.
-export function useLinkedScrollRef(_endInset?: SharedValue<number>): undefined {
+export function useLinkedScrollRef(
+  _content: "list" | "conversation",
+  _endInset?: SharedValue<number>,
+): undefined {
   return undefined;
 }
 

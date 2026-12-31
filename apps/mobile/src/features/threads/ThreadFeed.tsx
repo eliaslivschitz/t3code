@@ -5848,7 +5848,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     revealAtEnd: true,
     deferUntilDragEnd: Platform.OS === "android",
   });
-  const linkedScrollRef = useLinkedScrollRef(props.contentInsetEndAdjustment);
+  const linkedScrollRef = useLinkedScrollRef("conversation", props.contentInsetEndAdjustment);
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     chrome.onScroll(event);
     const { nativeEvent } = event;

@@ -329,7 +329,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
   const linkedTopInset = useLinkedTopInset();
-  const linkedScrollRef = useLinkedScrollRef();
+  const linkedScrollRef = useLinkedScrollRef("list");
   const emptyTopInset = useWorkspaceListEmptyTopInset() + linkedTopInset;
   const fabTop = use(FabTopContext);
   const floatingTabsEnabled = useAndroidFloatingTabs();

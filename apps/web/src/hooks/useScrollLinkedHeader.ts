@@ -1,7 +1,8 @@
 import {
+  conversationRestsOut,
+  readerHeading,
   readerTravel,
-  restsOut,
-  rideScroll,
+  rideConversation,
   type ScrollPosition,
 } from "@t3tools/client-runtime/scroll-chrome";
 import { useLayoutEffect, type RefObject } from "react";
@@ -16,9 +17,9 @@ const IDLE_MS = 150;
 const IN_USE = ":focus-visible, [data-popup-open]";
 
 /**
- * Slides the header off the top with the reader's scroll and back, pixel for pixel, and with it the
- * fade under it and the sidebar button over it. Nothing but their transform changes, so the timeline
- * never lays out again.
+ * Slides the header off the top as the reader scrolls up to older messages and back on the way down,
+ * pixel for pixel, and with it the fade under it and the sidebar button over it. Nothing but their
+ * transform changes, so the timeline never lays out again.
  */
 function linkHeader(header: HTMLElement, fade: HTMLElement | null, viewport: TimelineViewport) {
   const { scrollNode } = viewport;
@@ -29,7 +30,7 @@ function linkHeader(header: HTMLElement, fade: HTMLElement | null, viewport: Tim
   let out = 0;
   let settling: { readonly from: number; readonly animations: readonly Animation[] } | null = null;
   // Set while the reader moves the timeline. It also scrolls by itself, following new text.
-  let last: (ScrollPosition & { readonly travel: number }) | null = null;
+  let last: (ScrollPosition & { readonly travel: number; readonly heading: number }) | null = null;
   let idle: number | undefined;
 
   const readPosition = (): ScrollPosition => {
@@ -71,25 +72,28 @@ function linkHeader(header: HTMLElement, fade: HTMLElement | null, viewport: Tim
       place();
     };
   };
+  const isInUse = () => bars.some((bar) => bar.querySelector(IN_USE) !== null);
   const waitForIdle = () => {
     view.clearTimeout(idle);
     idle = view.setTimeout(() => {
+      const heading = last?.heading ?? 0;
       last = null;
       const size = header.offsetHeight;
-      settle(restsOut(out, size, readPosition()) ? size : 0);
+      const leaves = !isInUse() && conversationRestsOut(out, size, heading, readPosition());
+      settle(leaves ? size : 0);
     }, IDLE_MS);
   };
   const handleScroll = () => {
     const position = readPosition();
     const travel = last ? readerTravel(last, position, last.travel) : 0;
+    const ridden = isInUse() ? 0 : travel;
     seen = position;
     if (last) {
-      last = { ...position, travel };
+      last = { ...position, travel, heading: readerHeading(last.heading, ridden) };
       waitForIdle();
     }
     if (travel !== 0) interruptSettle();
-    const inUse = bars.some((bar) => bar.querySelector(IN_USE) !== null);
-    const next = rideScroll(out, header.offsetHeight, inUse ? 0 : travel, position);
+    const next = rideConversation(out, header.offsetHeight, ridden, position);
     if (next === out) return;
     interruptSettle();
     out = next;
@@ -102,17 +106,23 @@ function linkHeader(header: HTMLElement, fade: HTMLElement | null, viewport: Tim
     }
     if (navigation.source === "pointer" && !navigation.onScrollbar) return;
     // The browser can scroll before it reports the wheel that did it.
-    last ??= { ...seen, travel: 0 };
+    last ??= { ...seen, travel: 0, heading: 0 };
     waitForIdle();
   });
+  // A scroll still waiting to settle must not send the header away again.
+  const bringBack = () => {
+    view.clearTimeout(idle);
+    last = null;
+    settle(0);
+  };
   // A header that is away takes no focus, so Tab brings it back first.
   const handleKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Tab") settle(0);
+    if (event.key === "Tab") bringBack();
   };
   scrollNode.addEventListener("scroll", handleScroll, { passive: true });
   page.addEventListener("keydown", handleKeyDown, true);
   // Closing the sidebar widens the chat and puts the sidebar's button back over it.
-  const stopWatchingWidth = observeResize(header, () => settle(0));
+  const stopWatchingWidth = observeResize(header, () => bringBack());
   return () => {
     unsubscribe();
     view.clearTimeout(idle);

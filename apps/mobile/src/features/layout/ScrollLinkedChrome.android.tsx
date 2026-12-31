@@ -1,6 +1,9 @@
 import {
+  conversationRestsOut,
+  readerHeading,
   readerTravel,
   restsOut,
+  rideConversation,
   rideScroll,
   type ScrollPosition,
 } from "@t3tools/client-runtime/scroll-chrome";
@@ -285,9 +288,13 @@ export function useLinkedBottomMotion() {
 
 interface ReaderScroll extends ScrollPosition {
   readonly travel: number;
+  readonly heading: number;
 }
 
-export function useLinkedScrollRef(endInset?: SharedValue<number>) {
+export function useLinkedScrollRef(
+  content: "list" | "conversation",
+  endInset?: SharedValue<number>,
+) {
   const bars = use(BodyBarsContext);
   // Retained tabs stay mounted; a hidden list may still scroll by itself.
   const active = use(NativeWorkspaceTabActivityContext)?.active ?? true;
@@ -314,33 +321,39 @@ export function useLinkedScrollRef(endInset?: SharedValue<number>) {
     const from = last.get();
     // Without a finger or its fling, the list is following new text: only the ends move the bars.
     const travel = from === null ? 0 : readerTravel(from, position, from.travel);
-    if (from !== null) last.set({ ...position, travel });
     const ridden = keyboard.get() > 0 ? 0 : travel;
-    const top = rideScroll(topOut.get(), topSize.get(), ridden, position);
-    const bottom = rideScroll(bottomOut.get(), bottomSize, ridden, position);
+    if (from !== null) {
+      last.set({ ...position, travel, heading: readerHeading(from.heading, ridden) });
+    }
+    const ride = content === "conversation" ? rideConversation : rideScroll;
+    const top = ride(topOut.get(), topSize.get(), ridden, position);
+    const bottom = ride(bottomOut.get(), bottomSize, ridden, position);
     if (top !== topOut.get()) topOut.set(top);
     if (bottom !== bottomOut.get()) bottomOut.set(bottom);
   };
   const handler = useAnimatedScrollHandler(
     {
       onBeginDrag: (event) => {
-        last.set({ ...positionOf(event), travel: 0 });
+        last.set({ ...positionOf(event), travel: 0, heading: 0 });
       },
       onScroll: follow,
       // Android reports this after every drag, whether or not the finger left a fling behind.
       onMomentumEnd: (event) => {
         if (!topOut || !topSize || !bottomOut) return;
+        const heading = last.get()?.heading ?? 0;
         last.set(null);
-        const leaves = restsOut(
-          Math.max(topOut.get(), bottomOut.get()),
-          Math.max(topSize.get(), bottomSize),
-          positionOf(event),
-        );
+        const out = Math.max(topOut.get(), bottomOut.get());
+        const size = Math.max(topSize.get(), bottomSize);
+        const position = positionOf(event);
+        const leaves =
+          content === "conversation"
+            ? keyboard.get() <= 0 && conversationRestsOut(out, size, heading, position)
+            : restsOut(out, size, position);
         topOut.set(withTiming(leaves ? topSize.get() : 0, SETTLE));
         bottomOut.set(withTiming(leaves ? bottomSize : 0, SETTLE));
       },
     },
-    [topOut, topSize, bottomOut, bottomSize, endInset, keyboard],
+    [content, topOut, topSize, bottomOut, bottomSize, endInset, keyboard],
   );
   const linked = bars !== null && active;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the UI-thread handler to the native list, beside the list's own scroll handlers

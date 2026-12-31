@@ -120,7 +120,7 @@ export function PullRequestsScreen(
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
   const linkedTopInset = useLinkedTopInset();
-  const linkedScrollRef = useLinkedScrollRef();
+  const linkedScrollRef = useLinkedScrollRef("list");
   // UIKit insets the list by its column's safe area, which this context can report as 0.
   const columnSafeBottom = useNativeColumnLayoutMetrics()?.safeArea.bottom;
   const bottomSafeArea =
