@@ -9,6 +9,7 @@ import {
   type ClaudeCloudDriverEnv,
 } from "../cloudMachines/ClaudeCloudDriver.ts";
 import { CodexCloudDriver, type CodexCloudDriverEnv } from "../cloudMachines/CodexCloudDriver.ts";
+import { GrokCloudDriver, type GrokCloudDriverEnv } from "../cloudMachines/GrokCloudDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import { CopilotDriver, type CopilotDriverEnv } from "@t3tools/provider-copilot/server";
 import { CursorDriver, type CursorDriverEnv } from "@t3tools/provider-cursor/server";
@@ -32,6 +33,7 @@ export type BuiltInDriversEnv =
   | CopilotDriverEnv
   | CursorDriverEnv
   | FxDriverEnv
+  | GrokCloudDriverEnv
   | KiroDriverEnv
   | OpenCodeDriverEnv
   | PiDriverEnv
@@ -43,6 +45,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   ClaudeDriver,
   ClaudeCloudDriver,
   CursorDriver,
+  GrokCloudDriver,
   FxDriver,
   OpenCodeDriver,
   CopilotDriver,

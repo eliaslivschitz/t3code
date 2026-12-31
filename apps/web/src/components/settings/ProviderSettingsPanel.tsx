@@ -1155,12 +1155,12 @@ function ProviderInstanceEntry({
       cloud={
         cloudMachine ? (
           <SettingsRow
-            title={gt({ context: "where the agent runs" })`Cloud`}
+            title={resolveProviderInstanceDisplayName(cloudMachine)}
             description={
               !cloudMachine.enabled
-                ? gt`Off. Turn it on to choose Cloud in the model menu.`
+                ? gt`Off. Turn it on to choose it in the model menu.`
                 : (cloudMachine.message ??
-                  gt`Choose Cloud in the model menu to have ${{ machine: resolveProviderInstanceDisplayName(cloudMachine) }} do the work.`)
+                  gt`Choose it in the model menu to have it do the work instead of this environment.`)
             }
             control={
               <Button

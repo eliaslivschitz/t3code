@@ -21,6 +21,7 @@ const DRIVER_FAMILY: Readonly<Record<string, WrappedFamily>> = {
   codexCloud: "codex",
   antigravity: "gemini",
   cursor: "cursor",
+  grokCloud: "cursor",
   grok: "cursor",
   opencode: "opencode",
   kiro: "kiro",
@@ -35,6 +36,7 @@ const DRIVER_FAMILY: Readonly<Record<string, WrappedFamily>> = {
  */
 export const WRAPPED_VENDOR_NAMES: Readonly<Record<string, string>> = {
   cursor: "Grok Build",
+  grokCloud: "Grok Build",
   grok: "Grok Build",
   kiro: "Kiro",
   muse: "Muse Code",

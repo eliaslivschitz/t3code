@@ -3430,6 +3430,7 @@ it.layer(
                 ...disabledDefaultSlots(
                   "codexCloud",
                   "claudeCloud",
+                  "grokCloud",
                   "claudeAgent",
                   "cursor",
                   "grok",
@@ -3530,16 +3531,18 @@ it.layer(
           assert.strictEqual(initialCodex?.installed, false);
           assert.deepStrictEqual(spawnedCommands, [firstMissing]);
 
-          const pendingRebuild = yield* Stream.toPull(
-            codexSnapshots.pipe(
-              Stream.filter((provider) => provider.status === "warning" && !provider.installed),
-            ),
+          // Listens from here on: the rebuild can be published before the second probe starts.
+          const pendingRebuild = yield* codexSnapshots.pipe(
+            Stream.filter((provider) => provider.status === "warning" && !provider.installed),
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
           );
           yield* serverSettings.updateSettings({
             providerInstances: {
               ...disabledDefaultSlots(
                 "codexCloud",
                 "claudeCloud",
+                "grokCloud",
                 "claudeAgent",
                 "cursor",
                 "grok",
@@ -3555,7 +3558,7 @@ it.layer(
           yield* Deferred.succeed(allowLazySettingsStream, undefined);
 
           yield* Deferred.await(secondProbeStarted);
-          yield* pendingRebuild;
+          yield* Fiber.join(pendingRebuild);
           const rebuiltError = yield* Stream.toPull(
             codexSnapshots.pipe(Stream.filter((provider) => provider.status === "error")),
           );

@@ -129,6 +129,7 @@ export type CustomModelSetting = typeof CustomModelSetting.Type;
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
 const CODEX_CLOUD_DRIVER_KIND = ProviderDriverKind.make("codexCloud");
 const CLAUDE_CLOUD_DRIVER_KIND = ProviderDriverKind.make("claudeCloud");
+const GROK_CLOUD_DRIVER_KIND = ProviderDriverKind.make("grokCloud");
 const CLAUDE_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const COPILOT_DRIVER_KIND = ProviderDriverKind.make("githubCopilot");
 const CURSOR_DRIVER_KIND = ProviderDriverKind.make("cursor");
@@ -163,6 +164,7 @@ export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, strin
   [CLAUDE_DRIVER_KIND]: "claude-opus-5-6",
   [CLAUDE_CLOUD_DRIVER_KIND]: "claude-opus-5-6",
   [CURSOR_DRIVER_KIND]: "auto",
+  [GROK_CLOUD_DRIVER_KIND]: "default",
   [COPILOT_DRIVER_KIND]: "auto",
   [FX_DRIVER_KIND]: "default",
   // Keeps the Kiro session's current model; real models come from its `model` config option.
@@ -218,6 +220,7 @@ export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>>
   [CLAUDE_DRIVER_KIND]: "Claude",
   [CLAUDE_CLOUD_DRIVER_KIND]: "Claude Cloud",
   [CURSOR_DRIVER_KIND]: "Grok Build",
+  [GROK_CLOUD_DRIVER_KIND]: "Grok Cloud",
   [COPILOT_DRIVER_KIND]: "GitHub Copilot",
   [GROK_DRIVER_KIND]: "Grok Build (legacy ACP)",
   [FX_DRIVER_KIND]: "fx",

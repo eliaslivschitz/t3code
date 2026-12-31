@@ -1,3 +1,4 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
@@ -7,6 +8,7 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import {
   providerInstanceConfigEnabledFlag,
+  resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
   ServerSettings,
 } from "@t3tools/contracts/settings";
@@ -82,6 +84,21 @@ export const deriveProviderInstanceConfigMap = (
           ? { config: { ...(existing.config as Record<string, unknown>), enabled: true } }
           : {}),
       };
+    }
+  }
+
+  // A cloud whose own provider is off everywhere is off too, whatever its own switch says.
+  const scopes = [
+    null,
+    ...Object.keys(settings.projectSettingsOverrides),
+  ] as Array<ProjectId | null>;
+  for (const [rawInstanceId, instance] of Object.entries(merged)) {
+    const instanceId = rawInstanceId as ProviderInstanceId;
+    if (
+      resolveProviderInstanceEnabled(instance) &&
+      !scopes.some((scope) => resolveProjectProviderInstanceEnabled(settings, scope, instanceId))
+    ) {
+      merged[instanceId] = { ...instance, enabled: false };
     }
   }
 

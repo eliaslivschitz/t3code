@@ -377,12 +377,14 @@ export function deriveProviderInstanceRows(
   );
 }
 
-/** The cloud machine whose settings open from this provider's page. */
+/** The cloud machine whose settings open from this provider's page while the provider is on. */
 export function cloudMachineOf(
   providers: ReadonlyArray<ServerProvider>,
   instanceId: ProviderInstanceId,
 ): ServerProvider | undefined {
-  return providers.find(({ driver }) => cloudMachineParentId(driver) === instanceId);
+  return providers.some((provider) => provider.instanceId === instanceId && provider.enabled)
+    ? providers.find(({ driver }) => cloudMachineParentId(driver) === instanceId)
+    : undefined;
 }
 
 export function providerInstanceName(instance: ProviderInstanceConfig): string {

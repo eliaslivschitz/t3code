@@ -47,14 +47,14 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 
 ## Run on Codex Cloud
 
-In the model menu, next to the reasoning level, choose **Cloud** to have OpenAI's machine do the work instead of your computer. The model stays the same, and the model button shows **Cloud** while it is on. It uses the same ChatGPT sign-in and the same limits, and needs Codex 0.180.0 or newer. Choose **Regular** to go back.
+In the model menu, next to the reasoning level, choose **Codex Cloud** to have OpenAI's machine do the work instead of your computer. The model stays the same, and the model button shows **Codex Cloud** while it is on. It uses the same ChatGPT sign-in and the same limits, and needs Codex 0.180.0 or newer. Choose **Regular** to go back.
 
 - **What it can work on**: a public GitHub repository, from a commit that is already pushed. T3 Code sends your message, the repository's address, and the commit. It sends no files, and refuses private repositories, unpushed commits, and attachments.
 - **What comes back**: when files changed, T3 Code saves them as a new local branch named `codex-cloud/…` and says so in the reply. Nothing is merged or pushed.
 - **Stop** only stops T3 Code from listening. Work that already started can continue on OpenAI's machine, and your next message waits for it.
-- **Choosing Cloud in a started thread** sends only your new message. Earlier messages stay on your computer. The cloud keeps the model it started with.
+- **Choosing Codex Cloud in a started thread** sends only your new message. Earlier messages stay on your computer. The cloud keeps the model it started with.
 
-The machine cannot use your computer's files, tools, or MCP servers. To hide the choice, open **Settings → Providers → Codex**, then **Cloud**, and turn it off.
+The machine cannot use your computer's files, tools, or MCP servers. To hide the choice, open **Settings → Providers → Codex**, then **Codex Cloud**, and turn it off.
 
 ## Features and options
 

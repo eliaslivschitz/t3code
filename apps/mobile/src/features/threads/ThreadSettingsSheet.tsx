@@ -1130,7 +1130,7 @@ function ThreadSettingsOptionsItem(props: {
               label={gt`Where it runs`}
               value={
                 session.cloudChoice.isCloud
-                  ? gt({ context: "where the agent runs" })`Cloud`
+                  ? session.cloudChoice.label
                   : gt({ context: "where the agent runs" })`Regular`
               }
               choices={[false, true].map((cloud) => {
@@ -1139,7 +1139,7 @@ function ThreadSettingsOptionsItem(props: {
                 return {
                   id: cloud ? "cloud" : "regular",
                   label: cloud
-                    ? gt({ context: "where the agent runs" })`Cloud`
+                    ? (session.cloudChoice?.label ?? "")
                     : gt({ context: "where the agent runs" })`Regular`,
                   description: blocked
                     ? cloud

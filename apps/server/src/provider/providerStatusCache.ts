@@ -38,7 +38,7 @@ const BUILT_IN_DRIVER_ORDER: ReadonlyArray<string> = [
   "kiro",
 ];
 /** Clients fall back to the first usable provider, and work leaves this computer only when chosen. */
-const LAST_DRIVERS: ReadonlyArray<string> = ["codexCloud", "claudeCloud"];
+const LAST_DRIVERS: ReadonlyArray<string> = ["codexCloud", "claudeCloud", "grokCloud"];
 
 const driverRank = (driver: string): number => {
   if (LAST_DRIVERS.includes(driver)) {

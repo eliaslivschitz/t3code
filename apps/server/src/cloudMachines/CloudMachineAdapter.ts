@@ -15,9 +15,11 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
@@ -38,6 +40,9 @@ import {
 const USAGE_LIMIT =
   /\b(?:usage|rate) limit|\bhit your limit|\blimit reached|quota exceeded|too many requests/iu;
 
+/** T3 gives a Stop 15 seconds before it calls the provider unresponsive. */
+const STOP_WAIT = "10 seconds";
+
 const isMessagePhase = Schema.is(Schema.Literals(["commentary", "final_answer"]));
 
 interface ActiveTurn {
@@ -47,15 +52,20 @@ interface ActiveTurn {
   rows: number;
   /** Whether the cloud may have received the message. */
   sent: boolean;
-  /** The changes stored so far: a machine can hand over the same ones again. */
-  readonly stored: Map<string, string>;
+  branches: number;
+  /** Done once `nativeId`, the vendor's name for the conversation, is known. */
+  readonly named: Deferred.Deferred<void>;
+  nativeId?: string;
   fiber?: Fiber.Fiber<void>;
+  stopping?: Fiber.Fiber<boolean>;
 }
 
 /** One message handed to a vendor's machine. */
 export interface CloudMessage {
   /** An empty folder: nothing on this computer belongs to the machine's work. */
   readonly folder: string;
+  /** The public repository the task is about, if the thread's folder belongs to one. */
+  readonly repositoryUrl: string | undefined;
   readonly prompt: string;
   readonly modelSelection: ModelSelection;
   readonly title: string;
@@ -90,6 +100,8 @@ export interface CloudMachine<E extends { readonly message: string }> {
   readonly send: (
     message: CloudMessage,
   ) => Effect.Effect<{ readonly failure: string | undefined }, E, CloudServices>;
+  /** Ends what the vendor's machine is doing now, where the vendor has a way to. Fails unless it did. */
+  readonly stop?: (nativeThreadId: string) => Effect.Effect<void, E, CloudServices>;
 }
 
 export interface CloudMachineAdapterOptions<E extends { readonly message: string }> {
@@ -111,7 +123,7 @@ function firstPrompt(
           ...(repository.folder === undefined
             ? []
             : [`The user's project is the folder ${repository.folder} of that repository.`]),
-          "If the task needs the code and it is not on this machine yet, clone it and check out exactly that commit.",
+          "If the task needs the code, check out exactly that commit first. Clone the repository when it is not on this machine yet.",
           "Do not push, open pull requests or publish anything.",
           cloudPatchInstructions(repository.commit),
         ];
@@ -195,6 +207,10 @@ export const makeCloudMachineAdapter = Effect.fn("makeCloudMachineAdapter")(func
       yield* Effect.addFinalizer(() => Queue.shutdown(events));
       let thread: OrchestrationV2ProviderThread | undefined;
       let active: ActiveTurn | undefined;
+      /** A Stop that outlived its turn. */
+      let stopping: Fiber.Fiber<boolean> | undefined;
+      /** What was said about each stored change: a machine hands over the same ones again. */
+      const stored = new Map<string, string>();
 
       const updateSession = Effect.fnUntraced(function* (
         patch: Partial<OrchestrationV2ProviderSession>,
@@ -204,10 +220,17 @@ export const makeCloudMachineAdapter = Effect.fn("makeCloudMachineAdapter")(func
       });
       const updateThread = Effect.fnUntraced(function* (
         patch: Partial<OrchestrationV2ProviderThread>,
+        /** After its turn ended, only a change marked like this is saved. */
+        sessionScoped = false,
       ) {
         if (thread === undefined) return;
         thread = { ...thread, ...patch, updatedAt: yield* DateTime.now };
-        yield* emit({ type: "provider_thread.updated", driver, providerThread: thread });
+        yield* emit({
+          type: "provider_thread.updated",
+          driver,
+          providerThread: thread,
+          ...(sessionScoped ? { sessionScoped } : {}),
+        });
       });
 
       /** The fields every row of a turn shares, under an ID that stays unique across turns. */
@@ -274,14 +297,14 @@ export const makeCloudMachineAdapter = Effect.fn("makeCloudMachineAdapter")(func
         turn: ActiveTurn,
         change: NonNullable<ReturnType<typeof takeCloudPatch>["patch"]>,
       ) {
-        const known = turn.stored.get(change.tree);
+        const known = stored.get(change.tree);
         if (known !== undefined) return known;
         const cwd = turn.input.runtimePolicy.cwd;
-        const again = turn.stored.size === 0 ? "" : `-${turn.stored.size + 1}`;
+        const again = turn.branches === 0 ? "" : `-${turn.branches + 1}`;
         const threadKey = (thread?.nativeThreadRef?.nativeId ?? turn.input.threadId)
           .replaceAll(/[^a-z0-9]/giu, "")
           .slice(-8);
-        const stored =
+        const branch =
           cwd === null || cwd === undefined
             ? Result.fail("This thread has no project folder.")
             : yield* commitCloudPatch({
@@ -295,11 +318,12 @@ export const makeCloudMachineAdapter = Effect.fn("makeCloudMachineAdapter")(func
                 Effect.mapError((error) => error.message),
                 Effect.result,
               );
-        if (Result.isFailure(stored)) {
-          return `The changes did not become a branch. ${stored.failure} Here is what arrived:\n\n\`\`\`\`diff\n${change.patch}\`\`\`\``;
+        if (Result.isFailure(branch)) {
+          return `The changes did not become a branch. ${branch.failure} Here is what arrived:\n\n\`\`\`\`diff\n${change.patch}\`\`\`\``;
         }
-        const saved = `Saved as local branch \`${stored.success.branch}\`, ${stored.success.fileCount} ${stored.success.fileCount === 1 ? "file" : "files"}. Nothing was merged.`;
-        turn.stored.set(change.tree, saved);
+        const saved = `Saved as local branch \`${branch.success.branch}\`, ${branch.success.fileCount} ${branch.success.fileCount === 1 ? "file" : "files"}. Nothing was merged.`;
+        turn.branches += 1;
+        stored.set(change.tree, saved);
         return saved;
       });
 
@@ -422,7 +446,20 @@ export const makeCloudMachineAdapter = Effect.fn("makeCloudMachineAdapter")(func
           );
         }
         if (words.trim() === "") return yield* refuse(`${MACHINE} needs a message with text.`);
-        const started = turn.input.providerThread.nativeThreadRef !== null;
+        if (stopping !== undefined) {
+          // It can still be naming the conversation this message continues.
+          yield* publishNotice(turn, `Your message waits until ${MACHINE} has stopped.`);
+          const stopped = yield* Fiber.await(stopping);
+          stopping = undefined;
+          if (stopped._tag === "Failure" || !stopped.value) {
+            yield* publishNotice(
+              turn,
+              `${MACHINE} did not confirm that it stopped, so earlier work can continue there.`,
+            );
+          }
+        }
+        const nativeThreadId = thread?.nativeThreadRef?.nativeId ?? undefined;
+        const started = nativeThreadId !== undefined;
         if (!started && options.machine.startsForPeopleOnly && message.createdBy !== "user") {
           return yield* refuse(
             `${MACHINE} starts work only from a message a person sends, not from a schedule or an agent.`,
@@ -455,8 +492,10 @@ export const makeCloudMachineAdapter = Effect.fn("makeCloudMachineAdapter")(func
         }
         if (active !== turn) return;
         turn.sent = true;
+        if (nativeThreadId !== undefined) turn.nativeId = nativeThreadId;
         const { failure } = yield* options.machine.send({
           folder: emptyFolder,
+          repositoryUrl: place?.url,
           prompt: started
             ? place === undefined
               ? words
@@ -466,9 +505,14 @@ export const makeCloudMachineAdapter = Effect.fn("makeCloudMachineAdapter")(func
           // A later title can quote messages the cloud never received.
           title: turn.input.runOrdinal === 1 ? turn.input.appThread.title.trim() : "",
           attemptId: turn.input.attemptId,
-          nativeThreadId: thread?.nativeThreadRef?.nativeId ?? undefined,
-          onNativeThread: (nativeId) =>
-            updateThread({ nativeThreadRef: { driver, nativeId, strength: "strong" } }),
+          nativeThreadId,
+          onNativeThread: (nativeId) => {
+            turn.nativeId = nativeId;
+            return updateThread(
+              { nativeThreadRef: { driver, nativeId, strength: "strong" } },
+              active !== turn,
+            ).pipe(Effect.andThen(Deferred.succeed(turn.named, undefined)));
+          },
           onNotice: (message_) => publishNotice(turn, message_),
           onAnswer: (text, phase) => publishMessage(turn, text, phase),
         });
@@ -496,7 +540,8 @@ export const makeCloudMachineAdapter = Effect.fn("makeCloudMachineAdapter")(func
           startedAt,
           rows: 0,
           sent: false,
-          stored: new Map(),
+          branches: 0,
+          named: yield* Deferred.make<void>(),
           providerTurn: {
             id: idAllocator.derive.providerTurn({ driver, nativeTurnId }),
             providerThreadId: turnInput.providerThread.id,
@@ -601,6 +646,26 @@ export const makeCloudMachineAdapter = Effect.fn("makeCloudMachineAdapter")(func
         return thread;
       });
 
+      /** Whether the vendor's machine confirmed that it stopped. */
+      const stopMachine = Effect.fn("CloudMachineAdapter.stopMachine")(function* (
+        turn: ActiveTurn,
+        stop: NonNullable<CloudMachine<E>["stop"]>,
+      ) {
+        // Work whose name never arrived here could not be stopped at all.
+        if (turn.fiber !== undefined && turn.nativeId === undefined) {
+          yield* Effect.raceFirst(Deferred.await(turn.named), Fiber.await(turn.fiber));
+        }
+        if (turn.fiber !== undefined) yield* Fiber.interrupt(turn.fiber);
+        if (turn.nativeId === undefined) return false;
+        return yield* stop(turn.nativeId).pipe(
+          Effect.timeout("1 minute"),
+          Effect.as(true),
+          Effect.catch((cause) =>
+            Effect.logWarning("A cloud machine could not be stopped", cause).pipe(Effect.as(false)),
+          ),
+        );
+      });
+
       return {
         instanceId: options.instanceId,
         driver,
@@ -640,12 +705,26 @@ export const makeCloudMachineAdapter = Effect.fn("makeCloudMachineAdapter")(func
         interruptTurn: Effect.fn("CloudMachineAdapter.interruptTurn")(function* (args) {
           const turn = active;
           if (turn === undefined || turn.providerTurn.id !== args.providerTurnId) return;
-          if (turn.fiber !== undefined) yield* Fiber.interrupt(turn.fiber);
+          let stopped: boolean | undefined = false;
+          if (turn.sent && options.machine.stop !== undefined) {
+            turn.stopping ??= yield* stopMachine(turn, options.machine.stop).pipe(
+              Effect.provide(services),
+              Effect.forkIn(scope),
+            );
+            stopped = Option.getOrUndefined(
+              yield* Fiber.join(turn.stopping).pipe(Effect.timeoutOption(STOP_WAIT)),
+            );
+            if (stopped === undefined) stopping = turn.stopping;
+          } else if (turn.fiber !== undefined) {
+            yield* Fiber.interrupt(turn.fiber);
+          }
           if (active !== turn) return;
-          if (turn.sent) {
+          if (turn.sent && stopped !== true) {
             yield* publishNotice(
               turn,
-              `T3 Code stopped listening. ${MACHINE} has no stop command, so work it already started can continue there. Your next message waits for it and also brings back its changes.`,
+              stopped === undefined
+                ? `${MACHINE} has not confirmed yet that it stopped. T3 Code keeps trying, and your next message waits for that.`
+                : `T3 Code stopped listening, but ${MACHINE} was not stopped, so work it already started can continue there.${turn.nativeId === undefined ? "" : " Your next message waits for it and also brings back its changes."}`,
             );
           }
           yield* finish(turn, { status: "interrupted" });

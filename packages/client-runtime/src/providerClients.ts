@@ -5,6 +5,7 @@ import {
   ClaudeSettings,
   CodexCloudSettings,
   CodexSettings,
+  GrokCloudSettings,
 } from "@t3tools/contracts/settings";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
@@ -79,6 +80,14 @@ export const providerClients = makeProviderClientRegistry([
     settingsSchema: ClaudeSettings,
   },
   cursorClient,
+  {
+    driverKind: ProviderDriverKind.make("grokCloud"),
+    label: "Grok Cloud",
+    modelFamilies: cursorClient.modelFamilies,
+    settingsSchema: GrokCloudSettings,
+    cloudFor: cursorClient.driverKind,
+    icon: cursorClient.icon,
+  },
   fxClient,
   openCodeClient,
   copilotClient,

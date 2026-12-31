@@ -10,7 +10,8 @@ export interface CloudMachineProgram {
   readonly program: string;
   /** The first version checked with this machine. */
   readonly minimumVersion: string;
-  readonly effortOption: string;
+  /** The reasoning choice the machine follows, if it follows one. */
+  readonly effortOption?: string;
 }
 
 /** The program's own status, less what stays on this computer: skills, commands and limits. */

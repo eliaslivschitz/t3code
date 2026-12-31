@@ -3,6 +3,7 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 export const CODEX_CLOUD_DRIVER = ProviderDriverKind.make("codexCloud");
 export const CLAUDE_CLOUD_DRIVER = ProviderDriverKind.make("claudeCloud");
+export const GROK_CLOUD_DRIVER = ProviderDriverKind.make("grokCloud");
 
 /**
  * A vendor's machine reports messages and how a turn ended. Commands, edits, approvals and T3's

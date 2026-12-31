@@ -403,6 +403,7 @@ const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
   "codexCloud",
   "claudeAgent",
   "claudeCloud",
+  "grokCloud",
   "muse",
 ]);
 const LISTED_MODEL_LIMIT = 8;

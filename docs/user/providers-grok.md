@@ -21,8 +21,26 @@ Threads from the retired Grok Build ACP integration remain readable in T3 Code. 
 - Supports streaming text, reasoning, tool activity, plans, image attachments, mid-turn text steering (steers with attachments or mode changes restart the run), and **Edit from here** / checkpoint rewind (rewinding to the first message starts a fresh session).
 - **Subagents**: `task` subagents appear as read-only child threads; message the parent thread to interact.
 - **Forking**: Uses a [portable handoff](./portable-handoffs.md) into a fresh Grok Build session.
-- **Cloud agents**: Not yet supported—runs operate locally in your T3 Code workspace.
 - **Permissions**: **Full access** disables the SDK's sandbox; restricted modes enable it. On Windows, the Cursor SDK has no filesystem sandbox, so **Auto** and **Supervised** run without filesystem isolation when the SDK's Auto-review is enabled, while **Auto-accept edits** cannot start on Windows.
+
+## Run on Grok Cloud
+
+In the model menu, choose **Grok Cloud** to have a machine in the cloud do the work instead of your computer. The model stays the same, and the model button shows **Grok Cloud** while it is on. It uses the same Grok Build sign-in and plan. Choose **Regular** to go back.
+
+It also needs xAI's unified `grok` program, 2.0.1 or newer, on the environment's machine. You do not have to sign in to it. To install it, run:
+
+```bash
+curl -fsSL https://x.ai/cli/unified/install.sh | bash   # macOS and Linux
+irm https://x.ai/cli/unified/install.ps1 | iex          # Windows PowerShell
+```
+
+- **Models**: Auto, Grok, and Composer. In the cloud, models from other vendors need credit you buy separately, so T3 Code leaves them out. The cloud chooses the reasoning level itself.
+- **What it can work on**: a public GitHub repository, from a commit that is already pushed. T3 Code sends your message, the repository's address, and the commit. It sends no files, and refuses private repositories, unpushed commits, attachments, and folders without Git.
+- **What comes back**: when files changed, T3 Code saves them as a new local branch named `grok-cloud/…` and says so in the reply. Nothing is merged. You can also follow the agent on cursor.com/agents.
+- **Stop** also ends the work in the cloud. If the cloud does not confirm that, T3 Code says so in the thread.
+- **Choosing Grok Cloud in a started thread** sends only your new message. Earlier messages stay on your computer. The cloud keeps the model it started with.
+
+The machine cannot use your computer's files, tools, or MCP servers. To hide the choice, open **Settings → Providers → Grok Build**, then **Grok Cloud**, and turn it off.
 
 ## Sandbox blocked on Ubuntu
 

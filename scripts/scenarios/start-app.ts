@@ -34,6 +34,7 @@ const REAL_PROVIDERS = [
   "codex",
   "codexCloud",
   "claudeCloud",
+  "grokCloud",
   "claudeAgent",
   "cursor",
   "githubCopilot",

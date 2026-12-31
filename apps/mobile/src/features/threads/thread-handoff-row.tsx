@@ -217,9 +217,10 @@ function HandoffEndpoint(props: {
     model?.name ??
     props.model ??
     (provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId);
-  const label = isCloudMachineDriver(provider?.driver)
-    ? `${modelLabel} · ${gt({ context: "where the agent runs" })`Cloud`}`
-    : modelLabel;
+  const label =
+    provider !== undefined && isCloudMachineDriver(provider.driver)
+      ? `${modelLabel} · ${resolveProviderInstanceDisplayName(provider)}`
+      : modelLabel;
   const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, props.providers);
   return (
     <Pressable

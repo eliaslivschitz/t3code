@@ -1,3 +1,4 @@
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
 import {
@@ -451,7 +452,7 @@ function ProviderDetail(props: {
           <SettingsSection>
             <SettingsRow
               icon="cloud"
-              label={gt({ context: "where the agent runs" })`Cloud`}
+              label={resolveProviderInstanceDisplayName(cloudMachine)}
               value={
                 cloudMachine.enabled
                   ? gt({ context: "setting state" })`On`

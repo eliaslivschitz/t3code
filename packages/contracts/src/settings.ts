@@ -993,6 +993,28 @@ export const ClaudeCloudSettings = makeProviderSettingsSchema(
 );
 export type ClaudeCloudSettings = typeof ClaudeCloudSettings.Type;
 
+export const GrokCloudSettings = makeProviderSettingsSchema(
+  {
+    enabled: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(true)),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    binaryPath: makeBinaryPathSetting("grok").pipe(
+      Schema.annotateKey({
+        title: "Command",
+        description: "Program to run, as a name or a full path.",
+        providerSettingsForm: { placeholder: "grok", clearWhenEmpty: "omit" },
+      }),
+    ),
+    customModels: Schema.Array(CustomModelSetting).pipe(
+      Schema.withDecodingDefault(Effect.succeed([])),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+  },
+  { order: ["binaryPath"] },
+);
+export type GrokCloudSettings = typeof GrokCloudSettings.Type;
+
 const CLAUDE_AUTO_COMPACT_WINDOW_PATTERN = /^(?:|[1-9]\d{5}|1000000)$/;
 
 export const IDLE_COMPACTION_MODES = [
@@ -2301,13 +2323,17 @@ const DEFAULT_DISABLED_PROVIDER_DRIVERS: ReadonlySet<ProviderDriverKind> = new S
 );
 
 const DEFAULT_ENABLED_DEFAULT_INSTANCES: ReadonlySet<ProviderInstanceId> = new Set(
-  ["codex", "claudeAgent", "codexCloud", "claudeCloud"].map((instanceId) =>
+  ["codex", "claudeAgent", "codexCloud", "claudeCloud", "grokCloud"].map((instanceId) =>
     ProviderInstanceId.make(instanceId),
   ),
 );
 
-const isUnconfiguredDefaultInstanceEnabled = (instanceId: ProviderInstanceId): boolean =>
-  DEFAULT_ENABLED_DEFAULT_INSTANCES.has(instanceId);
+/** By driver: a vendor's cloud is part of its provider, so it is on only while that one is. */
+const CLOUD_PROVIDERS: ReadonlyMap<string, ProviderInstanceId> = new Map([
+  ["codexCloud", ProviderInstanceId.make("codex")],
+  ["claudeCloud", ProviderInstanceId.make("claudeAgent")],
+  ["grokCloud", ProviderInstanceId.make("cursor")],
+]);
 
 const defaultEnabledForDriver = (driver: ProviderDriverKind): boolean =>
   !DEFAULT_DISABLED_PROVIDER_DRIVERS.has(driver);
@@ -2336,10 +2362,17 @@ export const resolveProjectProviderInstanceEnabled = (
     projectId === null
       ? undefined
       : settings.projectSettingsOverrides[projectId]?.providerInstances?.[instanceId]?.enabled;
-  if (override !== undefined) return override;
-  return instanceConfig !== undefined
-    ? resolveProviderInstanceEnabled(instanceConfig)
-    : isUnconfiguredDefaultInstanceEnabled(instanceId);
+  const enabled =
+    override ??
+    (instanceConfig !== undefined
+      ? resolveProviderInstanceEnabled(instanceConfig)
+      : DEFAULT_ENABLED_DEFAULT_INSTANCES.has(instanceId));
+  // An unconfigured default instance is named after its driver.
+  const provider = CLOUD_PROVIDERS.get(instanceConfig?.driver ?? instanceId);
+  return (
+    enabled &&
+    (provider === undefined || resolveProjectProviderInstanceEnabled(settings, projectId, provider))
+  );
 };
 
 /**

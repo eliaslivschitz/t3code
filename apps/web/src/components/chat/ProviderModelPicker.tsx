@@ -320,7 +320,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     : undefined;
   const chosenLabel = props.triggerLabel ?? allModelNames ?? triggerLabel;
   const showsCloud = runsOnCloud && !selectedEntries && props.triggerLabel === undefined;
-  const cloudLabel = showsCloud ? gt({ context: "where the agent runs" })`Cloud` : null;
+  const cloudLabel = showsCloud ? (activeEntry?.displayName ?? null) : null;
   const triggerTooltipContent = [chosenLabel, props.triggerDetail, cloudLabel, shortcutLabel]
     .filter(Boolean)
     .join(" · ");

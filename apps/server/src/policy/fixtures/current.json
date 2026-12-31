@@ -265,6 +265,7 @@
         "muse",
         "codexCloud",
         "claudeCloud",
+        "grokCloud",
         "githubCopilot",
         "acpRegistry"
       ],

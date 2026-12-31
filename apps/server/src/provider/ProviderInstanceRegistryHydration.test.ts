@@ -3,6 +3,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   DEFAULT_SERVER_SETTINGS,
+  resolveProviderInstanceEnabled,
   SecretProviderKind,
   type ServerSettings,
 } from "@t3tools/contracts/settings";
@@ -55,6 +56,25 @@ describe("deriveProviderInstanceConfigMap", () => {
     const merged = deriveProviderInstanceConfigMap(settings);
 
     expect(merged[instanceId]).toBe(settings.providerInstances[instanceId]);
+  });
+
+  it("runs Grok Cloud only where Grok Build is on, for the machine or one project", () => {
+    const grokCloud = ProviderInstanceId.make("grokCloud");
+    const grokBuild = ProviderInstanceId.make("cursor");
+    const onMachine = settingsWith({
+      providerInstances: {
+        [grokBuild]: { driver: ProviderDriverKind.make("cursor"), enabled: true },
+      },
+    });
+    const inProject = settingsWith({
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [grokBuild]: { enabled: true } } },
+      },
+    });
+    const isOn = (settings: ServerSettings) =>
+      resolveProviderInstanceEnabled(deriveProviderInstanceConfigMap(settings)[grokCloud]!);
+
+    expect([settingsWith({}), onMachine, inProject].map(isOn)).toEqual([false, true, true]);
   });
 });
 

@@ -1,7 +1,8 @@
 import { isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useGT, useMessages } from "gt-react-native";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   buildTraitsTriggerDisplay,
   getPromptControlledTraits,
@@ -15,7 +16,7 @@ import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from ".
 export function ComposerModelControl(props: {
   readonly modelOption: ModelOption | null;
   readonly selection: ModelSelection | null;
-  readonly provider: ProviderDriverKind | undefined;
+  readonly provider: ServerProvider | null | undefined;
   readonly reportedSelection?: ModelSelection | null | undefined;
   readonly prompt: string;
   readonly surfaceColor: string;
@@ -46,7 +47,9 @@ export function ComposerModelControl(props: {
     : "";
   const summary = [
     traits,
-    isCloudMachineDriver(props.provider) ? gt({ context: "where the agent runs" })`Cloud` : "",
+    props.provider && isCloudMachineDriver(props.provider.driver)
+      ? resolveProviderInstanceDisplayName(props.provider)
+      : "",
   ]
     .filter(Boolean)
     .join(" · ");

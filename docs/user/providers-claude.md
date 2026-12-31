@@ -46,15 +46,15 @@ Add a second Claude instance with **Add provider** in **Settings → Providers**
 
 ## Run on Claude Cloud
 
-In the model menu, next to the reasoning level, choose **Cloud** to have Anthropic's machine do the work instead of your computer. The model stays the same, and the model button shows **Cloud** while it is on. It uses the same Claude subscription and limits, and needs Claude Code 2.1.358 or newer. Choose **Regular** to go back.
+In the model menu, next to the reasoning level, choose **Claude Cloud** to have Anthropic's machine do the work instead of your computer. The model stays the same, and the model button shows **Claude Cloud** while it is on. It uses the same Claude subscription and limits, and needs Claude Code 2.1.358 or newer. Choose **Regular** to go back.
 
 - **What it can work on**: a public GitHub repository, from a commit that is already pushed. T3 Code sends your message, the repository's address, and the commit. It sends no files, and refuses private repositories, unpushed commits, and attachments.
 - **What comes back**: when files changed, T3 Code saves them as a new local branch named `claude-cloud/…` and says so in the reply. Nothing is merged or pushed. You can also follow the session on claude.ai/code.
 - **Stop** only stops T3 Code from listening. Work that already started can continue on Anthropic's machine.
-- **Choosing Cloud in a started thread** sends only your new message. Earlier messages stay on your computer. The cloud keeps the model it started with.
+- **Choosing Claude Cloud in a started thread** sends only your new message. Earlier messages stay on your computer. The cloud keeps the model it started with.
 - Only a message you send yourself starts Claude Cloud. Schedules and other agents cannot.
 
-The machine cannot use your computer's files, tools, or MCP servers. To hide the choice, open **Settings → Providers → Claude**, then **Cloud**, and turn it off.
+The machine cannot use your computer's files, tools, or MCP servers. To hide the choice, open **Settings → Providers → Claude**, then **Claude Cloud**, and turn it off.
 
 ## Skills and MCP sign-in
 

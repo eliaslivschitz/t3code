@@ -13,7 +13,10 @@
     "./server/accountUsage": "./src/server/accountUsage.ts",
     "./server/CursorAccountReader": "./src/server/CursorAccountReader.ts",
     "./server/CursorUsageAccounts": "./src/server/CursorUsageAccounts.ts",
-    "./server/CursorSdk": "./src/server/CursorSdk.ts"
+    "./server/CursorSdk": "./src/server/CursorSdk.ts",
+    "./server/CursorSdkCatalog": "./src/server/CursorSdkCatalog.ts",
+    "./server/credentialStore": "./src/server/credentialStore.ts",
+    "./server/status": "./src/server/status.ts"
   },
   "dependencies": {
     "@cursor/sdk": "1.7.0",

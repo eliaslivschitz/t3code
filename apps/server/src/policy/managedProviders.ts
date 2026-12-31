@@ -14,6 +14,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   AntigravitySettings,
   ClaudeCloudSettings,
+  GrokCloudSettings,
   ClaudeSettings,
   CodexCloudSettings,
   CodexSettings,
@@ -79,6 +80,7 @@ const KNOWN_DRIVERS: ReadonlyMap<ProviderDriverKind, KnownDriver> = new Map([
   known("codexCloud", "Codex Cloud", CodexCloudSettings),
   known("claudeAgent", "Claude", ClaudeSettings),
   known("claudeCloud", "Claude Cloud", ClaudeCloudSettings),
+  known("grokCloud", "Grok Cloud", GrokCloudSettings),
   known("antigravity", "Antigravity", AntigravitySettings),
   ...PACKAGED_CLIENTS.map((client) =>
     known(client.driverKind, client.label, client.settingsSchema, client.hasDefaultInstance),

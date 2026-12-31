@@ -706,7 +706,7 @@ function MachineControl({ choice, blockedReason, onSwitch }: MachineControlProps
       {segment(false, gt({ context: "where the agent runs" })`Regular`, undefined)}
       {segment(
         true,
-        gt({ context: "where the agent runs" })`Cloud`,
+        choice.label,
         gt`${{ machine: choice.label }} does the work instead of this environment.`,
       )}
     </div>
