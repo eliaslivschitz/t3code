@@ -17,6 +17,7 @@ it("keeps a saved thread's three buttons in the bar at any width", () => {
     labels: { threadPage: "Thread page", actions: "Thread actions" },
     beads: { title: "Beads", icon: "circle.inset.filled", onPress: noop },
     threadPage: noop,
+    threadPageQuestions: 2,
     actionsPane: { selected: false, onPress: noop },
   });
   expect(actions.map((action) => action.pinned)).toEqual([true, true, true]);

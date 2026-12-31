@@ -13,7 +13,7 @@ Ask an agent for a visual (e.g. "show this as a chart" or "make a collage of the
 
 ## Thread pages
 
-Ask an agent for a page for the thread. It keeps that one page current with where the work stands, and you open it from the thread's header on web, desktop, and mobile.
+Ask an agent for a page for the thread. It keeps that one page current with where the work stands, and you open it from the thread's header on web, desktop, and mobile. The number on its button is how many questions on the page still wait for your answer.
 
 - **Answering on the page**: When the page asks something, pick or type your answer. It is saved at once, and the line under it says where it stands: saved, sent to the agent, in progress, or done. Items also take a reaction or a comment.
 - **When it reaches the agent**: Your choices go together, as one message in the thread, when you leave the page, three minutes after the last one, or when you press **Send now**. Until then you can change them.

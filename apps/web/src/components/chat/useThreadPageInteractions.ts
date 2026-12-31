@@ -9,6 +9,7 @@ import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { useThreadShell } from "../../state/entities";
+import { useThreadPageQuestionsStore } from "./useThreadPage";
 
 const REFRESH_MS = 5_000;
 const quiet = { reportFailure: false, reportDefect: false } as const;
@@ -38,6 +39,8 @@ export function useThreadPageInteractions(
       read: () => read({ environmentId, input: { threadId } }),
       interact: (interaction) => interact({ environmentId, input: { threadId, interaction } }),
       flush: () => flush({ environmentId, input: { threadId } }),
+      onState: ({ openQuestions = 0 }) =>
+        useThreadPageQuestionsStore.setState({ [threadKey]: openQuestions }),
     }),
   });
   // The panel stays mounted as the reader moves between threads; each has its own requests.

@@ -11,6 +11,8 @@ export interface IconButtonProps {
   readonly selected?: boolean;
   readonly variant?: "standard" | "primary" | "tonal" | "danger";
   readonly tintColorClassName?: string;
+  /** A count in the corner, which `accessibilityLabel` has to say too. */
+  readonly badge?: number;
   /** Android only. */
   readonly iconScale?: number;
 }

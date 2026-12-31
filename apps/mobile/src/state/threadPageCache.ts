@@ -11,6 +11,7 @@ import {
   MAX_THREAD_PAGE_CACHE_BYTES,
   createThreadPageSyncScheduler,
   selectEvictedThreadPages,
+  threadPageWorkMoved,
   type ThreadPageCacheEntry,
   type ThreadPageCacheMeta,
   type ThreadPageSyncOutcome,
@@ -158,6 +159,7 @@ async function ensureCatalogLoaded(): Promise<void> {
         if (!metaByKey.has(key)) {
           metaByKey.set(key, meta);
           scheduler.setInitialStamp(ref, meta.threadStamp);
+          for (const listener of listenersByKey.get(key) ?? []) listener();
         }
       }
       catalogLoaded = true;
@@ -341,7 +343,7 @@ const scheduler = createThreadPageSyncScheduler({
 
     if (hasSameRevision && existing !== null) {
       const nextState =
-        force || existing.state === undefined
+        force || existing.state === undefined || threadPageWorkMoved(existing.threadStamp, stamp)
           ? ((await fetchThreadPageState(ref)) ?? existing.state)
           : existing.state;
       if (syncVersion !== startVersion) return "unchanged";
@@ -470,6 +472,15 @@ export function useCachedThreadPage(ref: ScopedThreadRef | null): {
     entry,
     loaded: key !== null && (loadedKeys.has(key) || loadedKey === key),
   };
+}
+
+/** The state the device last had of a page, without loading the page itself. */
+export function useCachedThreadPageState(ref: ScopedThreadRef): ThreadPageState | undefined {
+  const key = scopedThreadKey(ref);
+  return useSyncExternalStore(
+    (listener) => subscribe(key, listener),
+    () => metaByKey.get(key)?.state,
+  );
 }
 
 export function clearThreadPageCacheMemory(environmentId?: EnvironmentId): void {

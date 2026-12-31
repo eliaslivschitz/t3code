@@ -25,7 +25,7 @@ import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import type { TimelineViewport } from "./chat/timelineViewport";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import { useOpenOnThreadPage } from "./chat/useOpenOnThreadPage";
-import { useThreadPageUnseen } from "./chat/useThreadPage";
+import { useThreadPageNews } from "./chat/useThreadPage";
 import {
   announcedRun,
   isDetailBehindShell,
@@ -4724,10 +4724,7 @@ export default function ChatView(props: ChatViewProps) {
   };
 
   const threadPageOpen = rightPanelOpen && activeRightPanelSurface?.kind === "thread-page";
-  const threadPageUpdated = useThreadPageUnseen(
-    isServerThread ? activeThreadRef : null,
-    isServerThread && !threadPageOpen,
-  );
+  const threadPageNews = useThreadPageNews(isServerThread ? activeThreadRef : null, threadPageOpen);
   const threadBeads = useSetUpThreadBeads(
     environmentId,
     isServerThread ? (activeProject?.id ?? null) : null,
@@ -4835,7 +4832,8 @@ export default function ChatView(props: ChatViewProps) {
     showThreadPageControl: isServerThread,
     threadPageAvailable: isServerThread && activeThreadRef !== null,
     threadPageOpen,
-    threadPageUpdated,
+    threadPageUpdated: threadPageNews.updated,
+    threadPageQuestions: threadPageNews.questions,
     threadPanelOpen,
     threadPanelPresentation,
     threadPanelPopoverHandle,

@@ -156,6 +156,7 @@ function convertToolbarChild(
           ? child.props.accessibilityLabel
           : undefined,
       axisBehavior: child.props.axisBehavior as NativeStackHeaderAxisBehavior,
+      badge: typeof child.props.badge === "number" ? { value: child.props.badge } : undefined,
       disabled: Boolean(child.props.disabled),
       icon: iconFromProp(child.props.icon),
       onPress: register(child.props.onPress),
@@ -287,6 +288,8 @@ function NativeHeaderToolbarRoot(props: {
 function NativeHeaderToolbarButton(_props: {
   readonly accessibilityLabel?: string;
   readonly axisBehavior?: NativeStackHeaderAxisBehavior;
+  /** Drawn from iOS 26 on. */
+  readonly badge?: number;
   readonly disabled?: boolean;
   readonly icon?: string | Extract<NativeStackHeaderIcon, { type: "image" }>;
   readonly label?: string;

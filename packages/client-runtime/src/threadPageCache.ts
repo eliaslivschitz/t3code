@@ -71,6 +71,15 @@ export function threadPageSyncStamp(
   ].join(":");
 }
 
+const withoutChangeTime = (stamp: string) => stamp.slice(0, stamp.lastIndexOf(":"));
+
+/**
+ * Whether the thread's work moved between two stamps. What the reader and the agent say about a
+ * page moves it too, so only then can the page's state differ while its file is the same.
+ */
+export const threadPageWorkMoved = (before: string, after: string) =>
+  withoutChangeTime(before) !== withoutChangeTime(after);
+
 function isThreadPageSyncWorking(
   thread: Pick<ThreadPageSyncThread, "status" | "pendingBackgroundTasks" | "runningSubagentCount">,
 ): boolean {

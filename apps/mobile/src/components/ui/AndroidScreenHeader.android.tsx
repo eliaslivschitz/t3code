@@ -27,6 +27,7 @@ export interface AndroidHeaderAction {
   readonly disabled?: boolean;
   readonly loading?: boolean;
   readonly selected?: boolean;
+  readonly badge?: number;
   readonly subtitle?: string;
   readonly destructive?: boolean;
   readonly iconScale?: number;
@@ -43,6 +44,7 @@ export function AndroidHeaderIconButton(props: {
   readonly longPressActionLabel?: string;
   readonly disabled?: boolean;
   readonly selected?: boolean;
+  readonly badge?: number;
   readonly iconScale?: number;
 }) {
   return <IconButton {...props} tintColorClassName="accent-header-foreground" />;
@@ -157,6 +159,7 @@ export function AndroidScreenHeader(props: {
                   accessibilityLabel={action.accessibilityLabel}
                   disabled={action.disabled}
                   selected={action.selected}
+                  badge={action.badge}
                   icon={action.icon}
                   iconScale={action.iconScale}
                   onPress={action.onPress}

@@ -1,4 +1,4 @@
-import { useGT, useMessages } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -29,6 +29,7 @@ import { useNowAfter } from "../../lib/clock";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
+import { useCachedThreadPageState } from "../../state/threadPageCache";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -415,8 +416,27 @@ export function ThreadHeader(props: {
     beads?.status.state === "running"
       ? beads.status.thread.filter((issue) => issue.status !== "closed").length
       : 0;
+  const { environmentId, threadId } = props;
+  const pageState = useCachedThreadPageState({ environmentId, threadId });
+  const canAnswerPage = useAtomValue(
+    serverEnvironment.threadPageInteract.permissionAtom(environmentId),
+  );
+  // A viewer who may not answer has no questions waiting.
+  const questions = canAnswerPage ? (pageState?.openQuestions ?? 0) : 0;
   const actions = buildThreadHeaderActions({
-    labels: { threadPage: gt`Thread page`, actions: gt`Thread actions` },
+    labels: {
+      threadPage:
+        questions > 0
+          ? gt`Thread page, ${plural(
+              { count: questions },
+              {
+                one: part`${{ count: questions }} question waits for you`,
+                other: part`${{ count: questions }} questions wait for you`,
+              },
+            )}`
+          : gt`Thread page`,
+      actions: gt`Thread actions`,
+    },
     beads:
       beads === null
         ? null
@@ -429,6 +449,7 @@ export function ThreadHeader(props: {
             onPress: beadsVisible ? toggleAuxiliaryPane : props.onOpenBeadsInspector,
           },
     threadPage: props.onOpenThreadPage,
+    threadPageQuestions: questions,
     actionsPane: {
       selected: actionsVisible,
       onPress: actionsVisible ? toggleAuxiliaryPane : props.onOpenActionsInspector,

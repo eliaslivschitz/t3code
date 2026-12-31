@@ -12,6 +12,7 @@ import { Pressable, View } from "react-native";
 import { useControlTheme } from "./useControlTheme";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { SymbolView } from "./AppSymbol";
+import { IconBadge } from "./IconBadge";
 
 export function IconButton(props: IconButtonProps) {
   const { colors } = useControlTheme();
@@ -68,6 +69,7 @@ export function IconButton(props: IconButtonProps) {
           tintColorClassName={iconTint}
           type="monochrome"
         />
+        <IconBadge count={props.badge} />
       </Pressable>
     );
   }
@@ -123,6 +125,7 @@ export function IconButton(props: IconButtonProps) {
           tintColorClassName={iconTint}
           type="monochrome"
         />
+        <IconBadge count={props.badge} />
       </View>
     </View>
   );

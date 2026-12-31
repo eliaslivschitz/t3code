@@ -10,6 +10,8 @@ export interface AppBarAction {
   readonly loading?: boolean;
   readonly selected?: boolean;
   readonly tintColor?: ColorValue;
+  /** A count on the bar's button, which `accessibilityLabel` has to say too. */
+  readonly badge?: number;
   /** Overflow menu: the row's second line. */
   readonly subtitle?: string;
   readonly destructive?: boolean;

@@ -18,6 +18,8 @@ export function buildThreadHeaderActions(input: {
   readonly labels: { readonly threadPage: string; readonly actions: string };
   readonly beads: (Omit<ThreadMenuRow, "icon"> & { readonly icon: AppSymbolName }) | null;
   readonly threadPage: (() => void) | undefined;
+  /** Questions on the page that wait for the reader. */
+  readonly threadPageQuestions: number;
   readonly actionsPane: { readonly selected: boolean; readonly onPress: () => void };
 }): ReadonlyArray<AppBarAction> {
   const actions: AppBarAction[] = [];
@@ -38,6 +40,7 @@ export function buildThreadHeaderActions(input: {
     actions.push({
       accessibilityLabel: input.labels.threadPage,
       icon: "doc.text",
+      ...(input.threadPageQuestions > 0 ? { badge: input.threadPageQuestions } : {}),
       separateBackground: false,
       pinned: true,
       onPress: input.threadPage,

@@ -7,7 +7,7 @@ import {
   Minimize2Icon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
@@ -43,6 +43,8 @@ export interface PanelLayoutControlsProps {
   threadPageOpen: boolean;
   /** The page changed since the reader last had it open. */
   threadPageUpdated?: boolean;
+  /** Questions on the page that wait for the reader. */
+  threadPageQuestions?: number;
   threadPanelOpen: boolean;
   threadPanelPresentation: ThreadPanelPresentation;
   threadPanelPopoverHandle?: ReturnType<typeof PopoverCreateHandle>;
@@ -65,6 +67,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   threadPageAvailable,
   threadPageOpen,
   threadPageUpdated = false,
+  threadPageQuestions = 0,
   threadPanelOpen,
   threadPanelPresentation,
   threadPanelPopoverHandle,
@@ -110,6 +113,16 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
     </SharedTooltipTrigger>
   );
 
+  const threadPageQuestionsLabel =
+    threadPageQuestions > 0
+      ? gt`Thread page, ${plural(
+          { count: threadPageQuestions },
+          {
+            one: part`${{ count: threadPageQuestions }} question waits for you`,
+            other: part`${{ count: threadPageQuestions }} questions wait for you`,
+          },
+        )}`
+      : null;
   const hasRightPanelControls =
     (showBeadsControl && beads !== null) || showThreadPageControl || showRightPanelControl;
 
@@ -156,9 +169,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           label={
             !threadPageAvailable
               ? gt`Thread page is unavailable`
-              : threadPageUpdated
-                ? gt`Thread page (updated)`
-                : gt`Thread page`
+              : (threadPageQuestionsLabel ??
+                (threadPageUpdated ? gt`Thread page (updated)` : gt`Thread page`))
           }
           side="bottom"
         >
@@ -166,15 +178,23 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             className="relative shrink-0 [-webkit-app-region:no-drag]"
             pressed={threadPageOpen}
             onPressedChange={onToggleThreadPage}
-            aria-label={gt`Toggle thread page`}
+            aria-label={threadPageQuestionsLabel ?? gt`Toggle thread page`}
             variant="ghost"
             size="sm"
             disabled={!threadPageAvailable}
           >
-            <LayoutTemplateIcon className="size-4" />
-            {/* desktop-only: mobile has no persistent page button; its menu item mints the page fresh each visit */}
-            {threadPageUpdated ? (
-              <span className="absolute top-1 right-1 size-1.5 rounded-full bg-info" aria-hidden />
+            <span className="relative flex">
+              <LayoutTemplateIcon className="size-4" />
+              {/* desktop-only: the phone's page button opens the page fresh each visit, so it does not say what changed */}
+              {threadPageUpdated ? (
+                <span
+                  className="absolute -top-px -right-0.75 size-1.5 rounded-full bg-info"
+                  aria-hidden
+                />
+              ) : null}
+            </span>
+            {threadPageQuestions > 0 ? (
+              <span className="font-mono text-xs tabular-nums">{threadPageQuestions}</span>
             ) : null}
           </Toggle>
         </SharedTooltipTrigger>

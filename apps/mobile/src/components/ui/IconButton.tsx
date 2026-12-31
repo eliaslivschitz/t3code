@@ -4,6 +4,7 @@ import { cn } from "../../lib/cn";
 import { Pressable } from "react-native";
 
 import { SymbolView } from "./AppSymbol";
+import { IconBadge } from "./IconBadge";
 
 const VARIANT_CLASS_NAMES = {
   standard: ["", "accent-foreground"],
@@ -57,6 +58,7 @@ export function IconButton(props: IconButtonProps) {
               : iconTintClassName
         }
       />
+      <IconBadge count={props.badge} />
     </Pressable>
   );
 }
