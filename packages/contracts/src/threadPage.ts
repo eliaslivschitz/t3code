@@ -90,6 +90,8 @@ export const ThreadPageState = Schema.Struct({
   patches: Schema.Array(Schema.Unknown),
   /** Items with something not sent yet. */
   pending: NonNegativeInt,
+  /** Questions of the page that wait for the reader's choice. An older server does not count them. */
+  openQuestions: Schema.optional(NonNegativeInt),
   /** Time left until the pending items send themselves; absent when nothing is pending. */
   autoSendInMs: Schema.optional(NonNegativeInt),
   /** The last send did not reach the thread; sending again retries the same batch. */

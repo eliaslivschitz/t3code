@@ -13,6 +13,8 @@ import type { ThreadPageItemDeclaration } from "@t3tools/shared/threadPage";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type { ThreadPageQuestion } from "./threadPageQuestions.ts";
+
 const AUTO_SEND_IDLE_MS = 3 * 60_000;
 const MAX_EVENTS = 500;
 const MAX_ITEM_COMMENTS = 20;
@@ -227,7 +229,21 @@ function foldItems(page: StoredPage): Map<string, ItemFold> {
   return folds;
 }
 
-export function viewState(page: StoredPage, now: number): ThreadPageState {
+/** Time left until what is waiting sends itself. */
+export const autoSendInMs = (page: StoredPage, now: number) =>
+  hasPending(page) && page.autoSendAt !== undefined
+    ? Math.max(0, Math.round(page.autoSendAt - now))
+    : undefined;
+
+/** The agent closed it though the reader said nothing on it: it was settled elsewhere. */
+const closedByAgent = (item: StoredPage["items"][string] | undefined) =>
+  item?.batchId === undefined && (item?.status === "done" || item?.status === "declined");
+
+export function viewState(
+  page: StoredPage,
+  now: number,
+  questions: ReadonlyArray<ThreadPageQuestion>,
+): ThreadPageState {
   const folds = foldItems(page);
   const ids = new Set([...folds.keys(), ...Object.keys(page.items)]);
   const items: Array<ThreadPageItemState> = [];
@@ -249,11 +265,14 @@ export function viewState(page: StoredPage, now: number): ThreadPageState {
       pending: fold?.pending ?? false,
     });
   }
-  const pending = items.filter((item) => item.pending).length;
   const drawn = {
     items,
     patches: [],
-    pending,
+    pending: items.filter((item) => item.pending).length,
+    openQuestions: questions.filter(
+      ({ itemId, preset }) =>
+        !preset && folds.get(itemId)?.answer === undefined && !closedByAgent(page.items[itemId]),
+    ).length,
     sendFailed: page.sendFailed,
     // An agent that never answers must not keep every viewer asking forever.
     awaiting: items.some(
@@ -262,11 +281,10 @@ export function viewState(page: StoredPage, now: number): ThreadPageState {
         now - (item.sentAt ?? 0) < AWAIT_AGENT_MS,
     ),
   };
+  const sendsIn = autoSendInMs(page, now);
   return {
     ...drawn,
-    ...(pending > 0 && page.autoSendAt !== undefined
-      ? { autoSendInMs: Math.max(0, Math.round(page.autoSendAt - now)) }
-      : {}),
+    ...(sendsIn === undefined ? {} : { autoSendInMs: sendsIn }),
     revision: fingerprint(JSON.stringify([drawn, page.autoSendAt ?? 0])),
   };
 }

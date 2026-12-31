@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { THREAD_PAGE_MESSAGE_RECORD } from "@t3tools/contracts/threadPage";
 
+import { readThreadPageQuestions } from "./threadPageQuestions.ts";
 import {
   applyAcks,
   beginFlush,
@@ -52,7 +53,7 @@ describe("thread page interactions", () => {
     expect(recordInteraction(page, press, known, 1_000)._tag).toBe("Nothing");
     page = record(page, "r-00000006", "Q1", "answer", "Ship it");
     page = record(page, "r-00000007", "Q1", "answer", "Wait");
-    expect(viewState(page, 1_000).items.find((item) => item.itemId === "Q1")).toMatchObject({
+    expect(viewState(page, 1_000, []).items.find((item) => item.itemId === "Q1")).toMatchObject({
       answer: "Wait",
       unsentAnswerId: "r-00000007",
       pending: true,
@@ -60,7 +61,7 @@ describe("thread page interactions", () => {
     page = record(page, "r-00000008", "Q1", "clear", "r-00000007");
     // On another device, which still showed it.
     page = record(page, "r-00000009", "Q1", "clear", "r-00000007");
-    expect(viewState(page, 1_000)).toMatchObject({ pending: 0 });
+    expect(viewState(page, 1_000, [])).toMatchObject({ pending: 0 });
     expect(beginFlush(page, declared, "thread_page_ack")).toBeUndefined();
   });
 
@@ -72,14 +73,14 @@ describe("thread page interactions", () => {
     expect(changed.flushing).toEqual(leaving.flushing);
     const sent = completeFlush(changed, 2_000);
     const undone = record(sent, "r-00000003", "Q1", "clear", "r-00000002");
-    expect(viewState(undone, 2_000).items[0]).toMatchObject({
+    expect(viewState(undone, 2_000, []).items[0]).toMatchObject({
       answer: "Ship it",
       status: "sent",
       pending: false,
     });
 
     const late = record(sent, "r-00000004", "Q1", "clear", "r-00000001");
-    expect(viewState(late, 2_000).items[0]!.answer).toBeUndefined();
+    expect(viewState(late, 2_000, []).items[0]!.answer).toBeUndefined();
     expect(beginFlush(late, declared, "thread_page_ack")!.flushing!.text).toContain(
       "cleared the answer",
     );
@@ -104,7 +105,7 @@ describe("thread page interactions", () => {
     expect(retried.flushing).toEqual(begun.flushing);
 
     const sent = completeFlush(retried, 5_000);
-    const state = viewState(sent, 5_000);
+    const state = viewState(sent, 5_000, []);
     expect(state.sendFailed).toBe(false);
     expect(state.items.find((item) => item.itemId === "Q1")).toMatchObject({
       status: "sent",
@@ -151,7 +152,7 @@ describe("thread page interactions", () => {
       sendFailed: false,
     });
     const page = readStoredPage(written);
-    expect(viewState(page, 2_000)).toMatchObject({
+    expect(viewState(page, 2_000, [])).toMatchObject({
       pending: 1,
       items: [{ itemId: "Q1", answer: "Ship it", unsentAnswerId: "r-00000001" }],
     });
@@ -171,7 +172,7 @@ describe("thread page interactions", () => {
       known,
     );
     expect(acked.unknown).toEqual(["NOPE"]);
-    expect(viewState(acked.page, 1_000).items[0]).toMatchObject({
+    expect(viewState(acked.page, 1_000, []).items[0]).toMatchObject({
       status: "done",
       note: "merged",
     });
@@ -194,5 +195,44 @@ describe("thread page interactions", () => {
     const lateAck = applyAcks(secondBatch, [{ itemId: "FIX-51", status: "done" }], known, first);
     expect(lateAck.stale).toEqual(["FIX-51"]);
     expect(lateAck.page.items["FIX-51"]).toMatchObject({ status: "sent" });
+  });
+
+  it("counts the questions that still wait for a choice", () => {
+    const questions = readThreadPageQuestions(`
+      <!-- <div data-t3-item="old"><input type="radio" name="old"></div> -->
+      <section data-t3-item="Q1" data-t3-label="Release path">
+        <h2>2. Which way?</h2>
+        <label><input type="radio" name="q1"> Ship&nbsp;<b>it</b></label>
+        <input type="radio" name="q1" id="wait"><label for="wait">Wait</label>
+        <div data-t3-item="FIX-51"><input type="checkbox" aria-label="Also on mobile"></div>
+      </section>
+      <div data-t3-item="note"><textarea></textarea></div>
+      <div data-t3-item="retired" style="color:red; display: none"><input type="radio"></div>
+      <div data-t3-item="view"><input type="radio" name="view" value="List" checked></div>
+      <div data-t3-item="when"><select><option value="">Choose</option><option>Now</option></select></div>
+      <div data-t3-item="who"><select><option>Me</option><option>You</option></select></div>`);
+    expect(questions.map(({ itemId, choices }) => [itemId, ...choices])).toEqual([
+      ["Q1", "Ship it", "Wait"],
+      ["FIX-51", "Also on mobile"],
+      ["view", "List"],
+      ["when", "Now"],
+      ["who", "Me", "You"],
+    ]);
+    const open = (page: StoredPage) => viewState(page, 1_000, questions).openQuestions;
+    // The page already comes with an answer to two of them.
+    expect(open(emptyPage)).toBe(3);
+    const asked = record(emptyPage, "r-00000001", "Q1", "comment", "explain");
+    const sent = completeFlush(beginFlush(asked, declared, "thread_page_ack")!, 2_000);
+    // "Done" with a comment is not an answer, but the agent may close what the reader never touched.
+    const acked = applyAcks(
+      sent,
+      [
+        { itemId: "Q1", status: "done" },
+        { itemId: "FIX-51", status: "done" },
+      ],
+      known,
+    ).page;
+    expect(open(acked)).toBe(2);
+    expect(open(record(acked, "r-00000002", "Q1", "answer", "Ship it"))).toBe(1);
   });
 });

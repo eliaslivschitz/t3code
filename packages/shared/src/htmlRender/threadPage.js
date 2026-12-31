@@ -547,6 +547,9 @@ function start(view) {
     for (const item of document.querySelectorAll(ITEM)) {
       const itemId = idOf(item);
       if (!views.has(itemId) || answerNow(itemId) !== "") continue;
+      // The agent closed it though the reader said nothing on it: it was settled elsewhere.
+      const { status, batchId } = items.get(itemId) ?? {};
+      if (batchId === undefined && (status === "done" || status === "declined")) continue;
       const controls = controlsOf(item);
       if (controls.every(isTyped) || answerOf(controls) !== "") continue;
       let node = item;

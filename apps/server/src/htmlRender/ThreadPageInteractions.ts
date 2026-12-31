@@ -7,11 +7,7 @@ import {
   type ThreadPageState,
 } from "@t3tools/contracts/threadPage";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import {
-  THREAD_PAGE_ACK_TOOL_NAME,
-  parseThreadPageItems,
-  type ThreadPageItemDeclaration,
-} from "@t3tools/shared/threadPage";
+import { THREAD_PAGE_ACK_TOOL_NAME, parseThreadPageItems } from "@t3tools/shared/threadPage";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -21,8 +17,10 @@ import * as Layer from "effect/Layer";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as HtmlRender from "./HtmlRender.ts";
+import { readThreadPageQuestions } from "./threadPageQuestions.ts";
 import {
   applyAcks,
+  autoSendInMs,
   beginFlush,
   completeFlush,
   failFlush,
@@ -93,11 +91,18 @@ const make = Effect.gen(function* () {
   });
 
   interface PageContext {
-    readonly declared: ReadonlyArray<ThreadPageItemDeclaration>;
-    readonly known: ReadonlySet<string>;
+    /** A page can hold megabytes of media, so each request reads only what it needs of it. */
     readonly source: string | undefined;
     readonly now: number;
   }
+
+  const declaredIn = ({ source }: PageContext) =>
+    source === undefined ? [] : parseThreadPageItems(source);
+  const knownIn = (context: PageContext) => new Set(declaredIn(context).map((item) => item.id));
+  const questionsIn = ({ source }: PageContext) =>
+    source === undefined ? [] : readThreadPageQuestions(source);
+  const view = (page: StoredPage, context: PageContext) =>
+    viewState(page, context.now, questionsIn(context));
 
   /** `change` returns its result and, when the page's state moved, the state to store. */
   const modify = <A>(
@@ -107,9 +112,7 @@ const make = Effect.gen(function* () {
     Clock.currentTimeMillis.pipe(
       Effect.flatMap((now) =>
         htmlRender.modifyThreadPageState(threadId, ({ state, source }) => {
-          const declared = source === undefined ? [] : parseThreadPageItems(source);
-          const known = new Set(declared.map((item) => item.id));
-          const [result, next] = change(readStoredPage(state), { declared, known, source, now });
+          const [result, next] = change(readStoredPage(state), { source, now });
           return [
             result,
             next === undefined ? undefined : writeStoredPage({ ...next, threadId }),
@@ -124,7 +127,7 @@ const make = Effect.gen(function* () {
 
   const sendBatch = Effect.fn("ThreadPageInteractions.sendBatch")(function* (threadId: ThreadId) {
     const begun = yield* modify(threadId, (page, context) => {
-      const next = beginFlush(page, context.declared, THREAD_PAGE_ACK_TOOL_NAME);
+      const next = beginFlush(page, declaredIn(context), THREAD_PAGE_ACK_TOOL_NAME);
       return [
         next?.flushing === undefined
           ? undefined
@@ -178,7 +181,7 @@ const make = Effect.gen(function* () {
   const autoSend = Effect.fn("ThreadPageInteractions.autoSend")(function* (threadId: ThreadId) {
     while (true) {
       const { page, context } = yield* read(threadId);
-      const dueIn = viewState(page, context.now).autoSendInMs;
+      const dueIn = autoSendInMs(page, context.now);
       if (dueIn === undefined || page.sendFailed) return;
       if (dueIn > 0) {
         yield* Effect.sleep(dueIn);
@@ -212,7 +215,7 @@ const make = Effect.gen(function* () {
 
   const state = Effect.fn("ThreadPageInteractions.state")(function* (threadId: ThreadId) {
     const { page, context } = yield* read(threadId);
-    const current = viewState(page, context.now);
+    const current = view(page, context);
     if (current.pending > 0) yield* armAutoSend(threadId);
     return current;
   });
@@ -226,11 +229,11 @@ const make = Effect.gen(function* () {
       threadId,
       (page, context) => {
         if (context.source === undefined) return ["no-page", undefined] as const;
-        const recorded = recordInteraction(page, interaction, context.known, context.now);
+        const recorded = recordInteraction(page, interaction, knownIn(context), context.now);
         if (recorded._tag === "UnknownItem") return ["unknown-item", undefined] as const;
         return recorded._tag === "Nothing"
-          ? ([viewState(page, context.now), undefined] as const)
-          : ([viewState(recorded.page, context.now), recorded.page] as const);
+          ? ([view(page, context), undefined] as const)
+          : ([view(recorded.page, context), recorded.page] as const);
       },
     );
     if (outcome === "no-page") return yield* fail("no-page", "This thread has no page yet.");
@@ -261,7 +264,7 @@ const make = Effect.gen(function* () {
       const applied = applyAcks(
         page,
         acks,
-        new Set([...context.known, THREAD_PAGE_WHOLE_PAGE_ITEM_ID]),
+        new Set([...knownIn(context), THREAD_PAGE_WHOLE_PAGE_ITEM_ID]),
         batchId,
       );
       return [
