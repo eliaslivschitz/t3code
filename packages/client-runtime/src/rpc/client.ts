@@ -335,7 +335,36 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   readonly resubscribe?: Stream.Stream<unknown, never, never>;
   /** Start subscribing while the socket is synchronizing initial config, before `session` publishes. */
   readonly includeOpeningSession?: boolean;
+  /**
+   * With `includeOpeningSession`, delivers nothing, failures included, until the opening socket
+   * becomes `session`. Until then it can still turn out to be another environment, or be dropped.
+   */
+  readonly holdUntilSession?: boolean;
 }
+
+/** Waits until `session` is the live one. A socket that fails to open never is, so race or scope this. */
+export const awaitLiveSession = (
+  supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+  session: RpcSession,
+): Effect.Effect<void> =>
+  SubscriptionRef.changes(supervisor.session).pipe(
+    Stream.filter((live) => Option.getOrNull(live) === session),
+    Stream.runHead,
+    Effect.asVoid,
+  );
+
+/** Sends the request at once, but keeps its first outcome back until `ready` completes. */
+const holdFirstPull = <A, E>(stream: Stream.Stream<A, E>, ready: Effect.Effect<void>) =>
+  Stream.transformPull(stream, (pull) =>
+    Effect.sync(() => {
+      let held = true;
+      return Effect.suspend(() => {
+        if (!held) return pull;
+        held = false;
+        return Effect.exit(pull).pipe(Effect.tap(ready), Effect.flatten);
+      });
+    }),
+  );
 
 function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
   tag: TTag,
@@ -407,10 +436,13 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         method: tag,
                         input,
                       });
+                      const values = Stream.suspend(() => method(input));
                       const stream = mapStream(
                         session,
                         input,
-                        Stream.suspend(() => method(input)),
+                        options?.holdUntilSession === true
+                          ? holdFirstPull(values, awaitLiveSession(supervisor, session))
+                          : values,
                       ).pipe(
                         Stream.onFirst(() =>
                           Effect.sync(() => {

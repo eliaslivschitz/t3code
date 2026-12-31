@@ -57,6 +57,7 @@ import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
+  awaitLiveSession,
   isAuthorizationFailure,
   request,
   subscribeDynamicWithInput,
@@ -1377,6 +1378,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         attempt = undefined;
         catchUp = [];
         pageSequence = 0;
+        markOnceLive = undefined;
       }),
     );
   });
@@ -1399,6 +1401,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
         }
         if (!matched) return "ignored" as const;
+        yield* markOpened;
         if (!completes && (yield* Ref.get(awaitingCompletion))) {
           const extended = (yield* Clock.monotonicTimeNanos) + THREAD_SYNC_COMPLETION_TIMEOUT_NANOS;
           if (extended > syncWatchdogDeadlineNanos) {
@@ -1935,7 +1938,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const foregroundResubscriptions = Option.match(wakeups, {
     onNone: () => Stream.never,
     onSome: (service) =>
-      service.changes.pipe(Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup)),
+      service.changes.pipe(
+        Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup),
+        // While a socket opens, its request is new already, and a second one repeats the work.
+        Stream.filterEffect(() =>
+          SubscriptionRef.get(supervisor.session).pipe(Effect.map(Option.isSome)),
+        ),
+      ),
   });
 
   // A cold open tries the socket snapshot once. Any later cold attempt, after a
@@ -1977,6 +1986,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       );
     });
 
+  // A socket can still fail to open, so an error stays until the socket asked on it is live. Marked
+  // once, before the first items apply: a later mark would undo the "live" they set.
+  let markOnceLive: RpcSession | undefined;
+  const markOpened = Effect.suspend(() => {
+    const session = markOnceLive;
+    markOnceLive = undefined;
+    return session === undefined ? Effect.void : markSynchronizing(session);
+  });
+
   yield* markSynchronizing();
   let defectRetries = 0;
   const backOffAfterDefect = Effect.suspend(() => {
@@ -2010,6 +2028,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
     const token = {};
     const fiber = yield* Effect.gen(function* () {
+      if (Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) !== session) {
+        // Requested while the socket opens, which has its own time limit.
+        yield* awaitLiveSession(supervisor, session);
+        if (attemptId !== syncAttemptId || attempt !== expectedAttempt) return;
+        syncWatchdogDeadlineNanos =
+          (yield* Clock.monotonicTimeNanos) + THREAD_SYNC_COMPLETION_TIMEOUT_NANOS;
+      }
+      yield* applyLock.withPermits(1)(markOpened);
       while (true) {
         const now = yield* Clock.monotonicTimeNanos;
         const remaining = syncWatchdogDeadlineNanos - now;
@@ -2095,6 +2121,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ORCHESTRATION_V2_WS_METHODS.subscribeThread,
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         yield* startAttempt;
+        // Only a plain resume or refresh of loaded data is asked for while the socket opens. The
+        // rest reads the server's config, asks HTTP, or uses up a retry, so it needs the live one.
+        let opening = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) !== session;
+        if (
+          opening &&
+          (Option.isNone((yield* SubscriptionRef.get(state)).data) ||
+            (yield* Ref.get(pendingDeltaResyncDelay)) !== undefined)
+        ) {
+          yield* awaitLiveSession(supervisor, session);
+          opening = false;
+        }
         const deltaRetryDelay = yield* Ref.getAndSet(pendingDeltaResyncDelay, undefined);
         if (deltaRetryDelay !== undefined) {
           yield* setStreamError(new ThreadSyncError());
@@ -2106,9 +2143,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const recheckDeletion =
           current.status === "deleted" && current.deletedConfirmed !== false && httpMisses === 0;
 
-        const config = yield* Effect.option(session.initialConfig);
+        const config = opening ? Option.none() : yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
-        yield* markSynchronizing(session);
+        if (opening) markOnceLive = session;
+        else yield* markSynchronizing(session);
 
         // A server that pages snapshots sends the same bounded window over the
         // socket, so a cold open can skip the HTTP round trip.
@@ -2237,6 +2275,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
+        includeOpeningSession: true,
+        holdUntilSession: true,
       },
     ).pipe(
       Stream.runForEachArray((items) => receiveItems(items)),

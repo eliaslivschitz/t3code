@@ -1,5 +1,7 @@
 import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -80,6 +82,85 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
       Thread.syncCache(box, 10, FINISHED),
       Thread.releaseGate(box, "late"),
       Thread.expectSave(box, 10),
+    );
+  });
+
+  it.effect("asks for an open thread while the socket opens and applies only a live socket", () => {
+    const box = Thread.box("env-thread-opening", { serverConfig: paginatedServerConfig });
+    const configGate = Deferred.makeUnsafe<void>();
+    const setConfigGate = (gate: Deferred.Deferred<void>) =>
+      Story.Host.configure(box, "gate the initial config", (host) =>
+        host.setDeferInitialConfig(gate),
+      );
+    return Story.make({ name: "thread-opening-socket", hosts: [box] })(
+      Thread.open(box),
+      Thread.mount(box),
+      Thread.acceptSub(box),
+      Thread.push(box, Thread.snapshot(7, THREAD), Thread.synced()),
+      Thread.await(box, THREAD_ID, { status: "live" }),
+
+      setConfigGate(Deferred.makeUnsafe<void>()),
+      Story.Host.dropSockets(box),
+      Story.Client.awaitPhase(box, "backoff"),
+      Story.Client.retryNow(box),
+      Thread.acceptSub(box, { match: { afterSequence: 7 } }),
+      Story.Client.expectPhase(box, "connecting"),
+      Story.Network.wakeup("application-active"),
+      Story.settle(),
+      Thread.expectHost(box, { subs: { opened: 2, active: 1 } }),
+      // The config never came, so this socket has not shown that it reached the right machine.
+      Thread.push(box, Thread.titleEvent(THREAD, 8, "Unproven socket"), Thread.synced()),
+      Story.settle(),
+      Thread.expect(box, THREAD_ID, { status: "synchronizing", title: "Cached thread" }),
+      Story.Host.dropSockets(box),
+      Story.Client.awaitPhase(box, "backoff"),
+      Thread.await(box, THREAD_ID, { status: "cached", title: "Cached thread", sequence: 7 }),
+
+      setConfigGate(configGate),
+      Story.Client.retryNow(box),
+      Thread.acceptSub(box, { match: { afterSequence: 7 } }),
+      Thread.push(box, Thread.titleEvent(THREAD, 9, "Live socket"), Thread.synced()),
+      Story.settle(),
+      Thread.expect(box, THREAD_ID, { status: "synchronizing", title: "Cached thread" }),
+      // The answer that came early applies as soon as its own socket is live, without asking again.
+      Story.do("send the config", () =>
+        Deferred.succeed(configGate, undefined).pipe(Effect.asVoid),
+      ),
+      Thread.await(box, THREAD_ID, { status: "live", title: "Live socket", sequence: 9 }),
+      Thread.expectHost(box, { subs: { opened: 3, active: 1 } }),
+      Thread.unmount(box),
+    );
+  });
+
+  it.effect("asks again when a server that took long to open leaves the thread unanswered", () => {
+    const box = Thread.box("env-thread-opening-silent", { serverConfig: paginatedServerConfig });
+    const configGate = Deferred.makeUnsafe<void>();
+    return Story.make({ name: "thread-opening-silent", hosts: [box] })(
+      Thread.open(box),
+      Thread.mount(box),
+      Thread.acceptSub(box),
+      Thread.push(box, Thread.snapshot(7, THREAD), Thread.synced()),
+      Thread.await(box, THREAD_ID, { status: "live" }),
+      Story.Host.configure(box, "gate the initial config", (host) =>
+        host.setDeferInitialConfig(configGate),
+      ),
+      Story.Host.dropSockets(box),
+      Story.Client.awaitPhase(box, "backoff"),
+      Story.Client.retryNow(box),
+      Thread.acceptSub(box),
+      // Longer than the thread's own time limit, which starts once the socket is live.
+      Story.advance("20 seconds"),
+      Story.do("send the config", () =>
+        Deferred.succeed(configGate, undefined).pipe(Effect.asVoid),
+      ),
+      Story.Client.awaitConnected(box),
+      Story.settle(),
+      Thread.expectHost(box, { subs: { opened: 2 } }),
+      Story.advance("16 seconds"),
+      Thread.acceptSub(box, { match: { afterSequence: 7 } }),
+      Thread.push(box, Thread.synced()),
+      Thread.await(box, THREAD_ID, { status: "live" }),
+      Thread.unmount(box),
     );
   });
 
