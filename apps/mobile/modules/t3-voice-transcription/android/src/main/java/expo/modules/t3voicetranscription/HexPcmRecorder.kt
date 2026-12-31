@@ -196,7 +196,7 @@ internal class HexPcmRecorder(
     val stuck = synchronized(this) {
       if (stopping || sourceReleased) return
       val recorder = audio ?: return
-      if (isSilenced(recorder)) return
+      if (manager.isSilencing(recorder)) return
       reopening = true
       recorder.takeIf { SystemClock.elapsedRealtime() - lastReadAt > STUCK_READ_MS }
     } ?: return
@@ -227,10 +227,10 @@ internal class HexPcmRecorder(
     lastReadAt = SystemClock.elapsedRealtime()
     while (true) {
       currentCoroutineContext().ensureActive()
-      if (reads++ % PAUSE_CHECK_READS == 0) paused = isSilenced(recorder)
+      if (reads++ % PAUSE_CHECK_READS == 0) paused = manager.isSilencing(recorder)
       if (reopening) {
         reopening = false
-        paused = isSilenced(recorder)
+        paused = manager.isSilencing(recorder)
         // Sound that came back in the meantime is worth more than a fresh microphone.
         if (!paused && metering == -160.0) recorder = reopenSource(recorder)
       }
@@ -239,7 +239,7 @@ internal class HexPcmRecorder(
         if (draining) break
         // Neither the new nor the old microphone started. The recording waits for it.
         delay(REOPEN_RETRY_MS)
-        paused = isSilenced(recorder)
+        paused = manager.isSilencing(recorder)
         if (!paused) startAgain(recorder)
         continue
       }
@@ -296,12 +296,6 @@ internal class HexPcmRecorder(
       metering = if (peak == 0) -160.0 else 20 * log10(peak / 32768.0)
     }
   }
-
-  private fun isSilenced(recorder: AudioRecord) =
-    manager.mode == AudioManager.MODE_IN_CALL || (
-      Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-        recorder.activeRecordingConfiguration?.isClientSilenced == true
-      )
 
   /** Pulls the next 100 ms PCM16 frame, or null once stop() has cleanly drained all audio. */
   suspend fun readFrame(): ByteArray? {
@@ -451,6 +445,12 @@ internal class HexPcmRecorder(
     const val STUCK_READ_MS = 1_000L
   }
 }
+
+internal fun AudioManager.isSilencing(recorder: AudioRecord) =
+  mode == AudioManager.MODE_IN_CALL || (
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+      recorder.activeRecordingConfiguration?.isClientSilenced == true
+    )
 
 /** Another microphone in place of `old`, or `old` itself when no other one starts. */
 @Suppress("TooGenericExceptionCaught")

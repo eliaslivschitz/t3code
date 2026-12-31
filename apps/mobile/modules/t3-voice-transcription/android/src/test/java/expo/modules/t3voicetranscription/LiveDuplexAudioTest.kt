@@ -5,6 +5,7 @@ import android.app.Activity
 import android.os.Looper
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioRecord
 import android.media.AudioTrack
 import android.util.Base64
 import java.nio.ByteBuffer
@@ -202,6 +203,78 @@ class LiveDuplexAudioTest {
     }
     assertEquals(originalMode, manager.mode)
     assertNotNull(shadowOf(manager).lastAbandonedAudioFocusRequest)
+  }
+
+  @Test @Config(shadows = [NoRecordingConfiguration::class])
+  fun reopensAnInitiallySilentMicrophoneOnceWithoutRestartingTheCall() = runTest {
+    val ended = CompletableDeferred<String>()
+    var lastFrame: Pair<String, Int>? = null
+    val audio = LiveDuplexAudio(RuntimeEnvironment.getApplication(),
+      { pcm, rate -> lastFrame = pcm to rate }, { ended.complete(it) }, {})
+    val speech = ByteArray(1920) { it.toByte() }
+    val reads = mutableMapOf<AudioRecord, Int>()
+    ShadowAudioRecord.setSourceProvider { input ->
+      object : ShadowAudioRecord.AudioRecordSource {
+        override fun readInDirectBuffer(buffer: ByteBuffer, size: Int, blocking: Boolean): Int {
+          val count = (reads[input] ?: 0) + 1
+          reads[input] = count
+          // Four seconds of digital zero on both handles. Only the second eventually delivers sound.
+          if (reads.size > 2) return 0
+          if (count <= 100) return size
+          if (reads.size != 2 || count != 101) return 0
+          buffer.duplicate().put(speech)
+          return speech.size
+        }
+      }
+    }
+    try {
+      audio.prepare(24_000)
+      audio.start()
+      assertEquals("capture-ended", ended.await())
+      assertEquals(2, reads.size)
+      val (pcm, rate) = checkNotNull(lastFrame)
+      assertEquals(24_000, rate)
+      assertArrayEquals(speech, Base64.decode(pcm, Base64.DEFAULT))
+    } finally {
+      audio.stop()
+      ShadowAudioRecord.clearSource()
+    }
+  }
+
+  @Test @Config(shadows = [NoRecordingConfiguration::class])
+  fun keepsTheMicrophoneDuringSystemMuteOrSilenceAfterSound() = runTest {
+    val context = RuntimeEnvironment.getApplication()
+    val manager = context.getSystemService(AudioManager::class.java)
+    suspend fun checkCapture(muted: Boolean) {
+      val ended = CompletableDeferred<String>()
+      val audio = LiveDuplexAudio(context, { _, _ -> }, { ended.complete(it) }, {})
+      val inputs = mutableSetOf<AudioRecord>()
+      var reads = 0
+      ShadowAudioRecord.setSourceProvider { input ->
+        inputs.add(input)
+        object : ShadowAudioRecord.AudioRecordSource {
+          override fun readInDirectBuffer(buffer: ByteBuffer, size: Int, blocking: Boolean): Int {
+            if (++reads > 110) return 0
+            buffer.put(0, if (!muted && reads == 1) 1 else 0)
+            return size
+          }
+        }
+      }
+      try {
+        audio.prepare()
+        manager.isMicrophoneMute = muted
+        audio.start()
+        assertEquals("capture-ended", ended.await())
+        assertEquals(111, reads)
+        assertEquals(1, inputs.size)
+      } finally {
+        manager.isMicrophoneMute = false
+        audio.stop()
+        ShadowAudioRecord.clearSource()
+      }
+    }
+    checkCapture(muted = true)
+    checkCapture(muted = false)
   }
 
   @Test fun recordsAtTheRateOfTheNewestCallAndKeepsItWhenRestarted() = runTest {

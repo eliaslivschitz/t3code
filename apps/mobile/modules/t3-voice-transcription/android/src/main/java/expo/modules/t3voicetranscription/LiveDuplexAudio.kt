@@ -29,6 +29,7 @@ import kotlin.concurrent.thread
 private const val DEFAULT_CAPTURE_RATE = 16_000
 private const val PLAYBACK_RATE = 24_000
 private const val CAPTURE_MS = 40
+private const val SILENT_START_MS = 4_000
 private const val PLAYBACK_FRAMES_PER_SECOND = 50
 private const val PLAYBACK_FRAME_BYTES = PLAYBACK_RATE * 2 / PLAYBACK_FRAMES_PER_SECOND
 private const val MAX_QUEUED_FRAMES = 3 * PLAYBACK_FRAMES_PER_SECOND
@@ -160,9 +161,9 @@ internal class LiveDuplexAudio(
     }
   }
 
-  private fun openMicrophone() {
-    val input = createRecorder()
+  private fun openMicrophone(input: AudioRecord = createRecorder()) {
     recorder = input
+    releaseEffects()
     if (AcousticEchoCanceler.isAvailable()) {
       echo = AcousticEchoCanceler.create(input.audioSessionId)
       echo?.enabled = true
@@ -230,27 +231,40 @@ internal class LiveDuplexAudio(
     }
   }
 
-  private fun startCapture(input: AudioRecord?) {
+  private fun startCapture(input: AudioRecord?, reopened: Boolean = false) {
     if (input != null) {
-      input.startRecording()
+      if (!reopened) input.startRecording()
       check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
     }
     captureThread = thread(start = false, name = "T3 voice capture") {
       val worker = Thread.currentThread()
+      var retry = false
       try {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-        if (input != null) capture(input) else sendSilence()
+        if (input != null) retry = capture(input, !reopened) else sendSilence()
       } catch (failure: Exception) {
         if (captureThread === worker) Log.w("T3LiveDuplexAudio", "Voice capture stopped.", failure)
       } finally {
-        if (captureThread === worker) control.execute {
-          synchronized(this@LiveDuplexAudio) {
-            if (captureThread === worker) end("capture-ended")
-          }
-        }
+        if (captureThread === worker) control.execute { captureEnded(worker, retry) }
       }
     }
     captureThread?.start()
+  }
+
+  @Synchronized private fun captureEnded(worker: Thread, retry: Boolean) {
+    if (captureThread !== worker) return
+    val input = recorder
+    if (retry && input != null) {
+      try {
+        val next = openedAgain(input, ::createRecorder)
+        if (next !== input) openMicrophone(next)
+        startCapture(next, reopened = true)
+        return
+      } catch (failure: Exception) {
+        Log.w("T3LiveDuplexAudio", "Could not resume silent microphone.", failure)
+      }
+    }
+    end("capture-ended")
   }
 
   // A competing call can silence or stall AudioRecord. Keep the provider clock independent.
@@ -275,24 +289,35 @@ internal class LiveDuplexAudio(
 
   private fun closeMicrophone() {
     stopCapture()
-    echo?.release()
-    echo = null
-    noise?.release()
-    noise = null
+    releaseEffects()
     recorder?.release()
     recorder = null
   }
 
-  private fun capture(input: AudioRecord) {
+  private fun releaseEffects() {
+    echo?.release()
+    echo = null
+    noise?.release()
+    noise = null
+  }
+
+  /** True requests a single new recorder without disturbing playback or the provider session. */
+  private fun capture(input: AudioRecord, checkStart: Boolean): Boolean {
     val raw = ByteBuffer.allocateDirect(input.sampleRate * 2 * CAPTURE_MS / 1000).order(ByteOrder.nativeOrder())
     val frame = ByteArray(captureFrameBytes)
     var used = 0
+    var checking = checkStart
+    var silentMs = 0
     RecordingPcmConverter(input.sampleRate, 1, captureRate) { bytes ->
       while (captureThread === Thread.currentThread() && bytes.hasRemaining()) {
         val count = minOf(frame.size - used, bytes.remaining())
         bytes.get(frame, used, count)
         used += count
         if (used == frame.size) {
+          if (checking) {
+            checking = frame.all { it == 0.toByte() }
+            if (checking) silentMs += CAPTURE_MS
+          }
           emitFrame(Base64.encodeToString(frame, Base64.NO_WRAP), captureRate)
           used = 0
         }
@@ -305,8 +330,13 @@ internal class LiveDuplexAudio(
         if (count <= 0 || captureThread !== Thread.currentThread()) break
         raw.limit(count)
         converter.write(raw)
+        if (checking && silentMs >= SILENT_START_MS) {
+          if (!manager.isMicrophoneMute && !manager.isSilencing(input)) return true
+          silentMs = 0
+        }
       }
     }
+    return false
   }
 
   @Synchronized fun write(encoded: String) {
