@@ -99,6 +99,7 @@ import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
 import {
   projectHeaderActions,
   useNewProjectThread,
+  useOpenProjectCheckout,
   useProjectHeaderData,
   useProjectThreadFilter,
 } from "./projectHeader";
@@ -385,6 +386,7 @@ export function ProjectDirectoryList({
     const threadCount = counts.threads(signals.count);
     const waiting = signals.waiting > 0 ? counts.needsYou(signals.waiting) : null;
     const active = signals.active > 0 ? counts.activeNow(signals.active) : null;
+    const standing = row.standingCount > 0 ? counts.standing(row.standingCount) : null;
     const iconSize = density === "compact" ? 20 : density === "expanded" ? 38 : 22;
     const expandedContext =
       density === "expanded"
@@ -405,7 +407,14 @@ export function ProjectDirectoryList({
               ? [signals.relative, expandedContext].filter(Boolean).join(" · ")
               : (signals.relative ?? undefined)
         }
-        accessibilityLabel={[isolateText(row.title), signals.relative, threadCount, waiting, active]
+        accessibilityLabel={[
+          isolateText(row.title),
+          signals.relative,
+          threadCount,
+          waiting,
+          active,
+          standing,
+        ]
           .filter(Boolean)
           .join(", ")}
         meta={
@@ -422,6 +431,11 @@ export function ProjectDirectoryList({
               </AppText>
               {waiting ? <AppText textRole="caption">{waiting}</AppText> : null}
               {active ? <AppText textRole="caption">{active}</AppText> : null}
+              {standing ? (
+                <AppText textRole="caption" className="text-foreground-muted">
+                  {standing}
+                </AppText>
+              ) : null}
             </View>
           )
         }
@@ -768,12 +782,6 @@ export function Dashboard({
   const [extraRows, setExtraRows] = useState(NO_EXTRA_TOPIC_ROWS);
   const [sinceLimits, setSinceLimits] = useState<Record<string, number>>({});
   const shells = useQuietThreadShells();
-  const { marked, standingThreads } = useStandingThreads(
-    environmentId,
-    projectId,
-    taskList.data?.tasks ?? [],
-    taskList.data?.timeZone,
-  );
   const project = useProjects().find(
     (candidate) => candidate.id === projectId && candidate.environmentId === environmentId,
   );
@@ -790,6 +798,14 @@ export function Dashboard({
     connected,
     shells,
   });
+  const { marked, standingThreads, standingElsewhere, showStanding } = useStandingThreads(
+    environmentId,
+    projectId,
+    header.checkouts,
+    taskList.data?.tasks ?? [],
+    taskList.data?.timeZone,
+  );
+  const openCheckout = useOpenProjectCheckout(embedded);
   const beadsStatus = useEnvironmentQuery(
     connected && serverConfig?.settings.beads.enabled === true
       ? serverEnvironment.beadsProjectStatus({ environmentId, input: { projectId } })
@@ -1021,8 +1037,11 @@ export function Dashboard({
               ]}
             />
           ) : null}
-          {standingThreads.length > 0 ? (
-            <ListSection title={labels.standingThreads}>
+          {showStanding ? (
+            <ListSection title={labels.standingThreads} footer={labels.standingExplanation}>
+              {standingThreads.length + standingElsewhere.length === 0 ? (
+                <Notice>{labels.noStandingThreads}</Notice>
+              ) : null}
               {standingThreads.map((thread) => (
                 <ListActionRow
                   key={thread.id}
@@ -1038,6 +1057,14 @@ export function Dashboard({
                     .filter(Boolean)
                     .join(" · ")}
                   onPress={() => openThread(thread.id)}
+                />
+              ))}
+              {standingElsewhere.map((checkout) => (
+                <ListActionRow
+                  key={`${checkout.environmentId}:${checkout.projectId}`}
+                  label={checkout.label}
+                  description={checkout.path ?? undefined}
+                  onPress={() => openCheckout(checkout)}
                 />
               ))}
             </ListSection>

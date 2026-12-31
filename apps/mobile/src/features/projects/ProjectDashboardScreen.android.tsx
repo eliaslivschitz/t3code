@@ -68,6 +68,7 @@ import {
   embeddedProjectSettingsOpenAtom,
   projectHeaderActions,
   useNewProjectThread,
+  useOpenProjectCheckout,
   useOpenProjectThread,
   useProjectHeaderData,
   useProjectThreadFilter,
@@ -329,9 +330,11 @@ function useDirectoryPage(
         threadCount: row.threadCount,
         activeCount: row.activeCount,
         waitingCount: row.waitingCount,
+        standingCount: row.standingCount,
         lastActiveAt: row.lastActiveAt,
         activeLabel: counts.activeNow(row.activeCount),
         waitingLabel: counts.needsYou(row.waitingCount),
+        standingLabel: counts.standing(row.standingCount),
       })),
       labels,
       query,
@@ -502,12 +505,6 @@ export function Dashboard({
   const taskList = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
-  const { marked, standingThreads } = useStandingThreads(
-    environmentId,
-    projectId,
-    taskList.data?.tasks ?? [],
-    taskList.data?.timeZone,
-  );
   const header = useProjectHeaderData({
     environmentId,
     projectId,
@@ -516,11 +513,19 @@ export function Dashboard({
     connected,
     shells,
   });
+  const { marked, standingThreads, standingElsewhere, showStanding } = useStandingThreads(
+    environmentId,
+    projectId,
+    header.checkouts,
+    taskList.data?.tasks ?? [],
+    taskList.data?.timeZone,
+  );
   usePublishEmbeddedProjectHeader(
     { environmentId, projectId, subtitle: header.subtitle },
     embedded,
   );
   const openThread = useOpenProjectThread(embedded);
+  const openCheckout = useOpenProjectCheckout(embedded);
   const newThread = useNewProjectThread(environmentId, projectId, embedded);
   const threadFilter = useProjectThreadFilter(environmentId, projectId);
   // A pull's spinner holds until its refetch settles, over data or a failed first read alike.
@@ -584,7 +589,8 @@ export function Dashboard({
       openPullRequests: header.openPullRequests,
       tasksSummary: projectTasksSummary(beadsStatus.data, work.page.tasks.data),
       scheduledTasks,
-      standingThreads,
+      standingThreads: showStanding ? standingThreads : undefined,
+      standingElsewhere,
       sinceVisit,
       pulseFilter,
       openOnly,
@@ -604,6 +610,15 @@ export function Dashboard({
           presented.data.threads.find((t) => t.threadId === action.threadId)?.threadId ??
           standingThreads.find((t) => t.id === action.threadId)?.id;
         if (threadId) openThread({ environmentId, threadId });
+        break;
+      }
+      case "project": {
+        const checkout = standingElsewhere.find(
+          (candidate) =>
+            candidate.environmentId === action.environmentId &&
+            candidate.projectId === action.projectId,
+        );
+        if (checkout) openCheckout(checkout);
         break;
       }
       case "open-only":

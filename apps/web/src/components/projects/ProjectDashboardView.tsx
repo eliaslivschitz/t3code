@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   presentedProjectDashboard,
+  projectStandingElsewhere,
   projectStandingThreads,
 } from "@t3tools/client-runtime/state/project-board";
 import {
@@ -245,6 +246,10 @@ export function ProjectDashboardView({
   });
   const standing = useAtomValue(environmentThreadShells.standingThreadsAtom);
   const marked = useAtomValue(environmentThreadShells.markedThreadsAtom);
+  const supportsStandingThreads = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.standingThreads === true,
+  );
   const timestampFormat = useClientSettings((client) => client.timestampFormat);
   const openAutomationHome = useOpenAutomationHome(
     environmentId,
@@ -307,6 +312,19 @@ export function ProjectDashboardView({
     filteredGroups[0]!.projectKey === projectGroup.projectKey &&
     !excludedEnvironmentIds.includes(environmentId);
   const counts = projectCountLabels(resolve);
+  const standingElsewhere = projectStandingElsewhere(
+    standing,
+    checkouts,
+    environmentId,
+    project.id,
+  ).map(({ checkout, count, path }) => ({
+    environmentId: checkout.environmentId,
+    projectId: checkout.id,
+    label: counts.standingOn(count, checkout.environmentLabel ?? checkout.environmentId),
+    path,
+  }));
+  const openCheckout = (environment: string, id: string) =>
+    void navigate({ to: "/projects", search: { environment, project: id }, replace: true });
   const taskLabels = projectTaskLabels(resolve);
   const beads = beadsStatus.data;
   const tasksSummary =
@@ -441,13 +459,7 @@ export function ProjectDashboardView({
           <CheckoutSelect
             value={projectKey}
             checkouts={checkouts}
-            onChange={(checkout) =>
-              void navigate({
-                to: "/projects",
-                search: { environment: checkout.environmentId, project: checkout.id },
-                replace: true,
-              })
-            }
+            onChange={(checkout) => openCheckout(checkout.environmentId, checkout.id)}
           />
         ) : null}
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
@@ -525,7 +537,11 @@ export function ProjectDashboardView({
             openPullRequests={projectOpenPullRequests(shells, environmentId, project.id)}
             tasksSummary={tasksSummary}
             scheduledTasks={scheduledTasks}
-            standingThreads={standingThreads}
+            standingThreads={
+              supportsStandingThreads || standingThreads.length > 0 ? standingThreads : undefined
+            }
+            standingElsewhere={standingElsewhere}
+            onOpenCheckout={(checkout) => openCheckout(checkout.environmentId, checkout.projectId)}
             sinceVisit={
               since
                 ? {

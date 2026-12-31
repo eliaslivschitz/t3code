@@ -41,7 +41,7 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 
 ## Standing threads
 
-For work that keeps coming back, such as a nightly check or a cleanup, choose **Move to project page** from the thread's menu. The thread leaves the thread list and search, and its project's page lists it with its scheduled task and next run. Open it there and choose **Return to thread list** to move it back. While one waits for your approval or answer, it also counts under **Needs you** on the project page and the project list.
+For work that keeps coming back, such as a nightly check or a cleanup, choose **Move to standing threads** from the thread's menu. The thread leaves the thread list and search, and its project's page lists it under **Standing threads** with its scheduled task and next run, if it has one. Open it there and choose **Return to thread list** to move it back. While one waits for your approval or answer, it also counts under **Needs you** on the project page and the project list. The project list also shows how many standing threads each project has.
 
 You can also ask an agent to do this, or to move an idle thread to another project.
 

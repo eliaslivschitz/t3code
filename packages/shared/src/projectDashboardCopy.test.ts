@@ -31,6 +31,8 @@ it("counts in whole messages so each language can pluralize", () => {
   expect(counts.threads(3)).toBe("3 threads");
   expect(counts.needsYou(1)).toBe("1 needs you");
   expect(counts.needsYou(2)).toBe("2 need you");
+  expect(counts.standing(2)).toBe("2 standing");
+  expect(counts.standingOn(1, "VPS")).toBe("1 standing on VPS");
   expect(counts.unread(1)).toBe("1 unread message");
   expect(counts.worktrees(1)).toBe("1 worktree");
   expect(counts.worktrees(2)).toBe("2 worktrees");

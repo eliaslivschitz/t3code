@@ -2052,7 +2052,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ? [
             { id: "move-to-settings", title: gt`Move to Settings threads`, image: "gearshape" },
             ...(supportsStandingThreads
-              ? [{ id: "move-to-project-page", title: gt`Move to project page`, image: "folder" }]
+              ? [
+                  {
+                    id: "move-to-project-page",
+                    title: gt`Move to standing threads`,
+                    image: "folder",
+                  },
+                ]
               : []),
           ]
         : settingsPlacement !== null

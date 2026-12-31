@@ -160,6 +160,15 @@ export type ProjectPulseStandingThread = {
   readonly paused: boolean;
 };
 
+/** Another checkout of the project that has standing threads; `label` counts them and names it. */
+export type ProjectStandingCheckout = {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly label: string;
+  /** Its folder, when the machine holds several checkouts. */
+  readonly path: string | null;
+};
+
 /** A row under the pulse strip; `mark` comes with a standing thread, which the page's marks omit. */
 export type ProjectPulseThread = Pick<
   OverviewThread,

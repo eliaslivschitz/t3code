@@ -83,14 +83,23 @@ export function projectNeedsAttention(thread: {
 const hasListRow = (thread: EnvironmentThreadShell) =>
   !thread.deletedAt && !thread.archivedAt && isListedThreadLineage(thread.lineage);
 
-/** `standing` threads are listed apart: they add only to what waits on the reader. */
+/**
+ * `standing` threads are listed apart: they have their own count and add to what waits on the
+ * reader. One that waits on nobody leaves `lastActiveAt` alone, so a nightly run moves no project.
+ */
 export function projectDirectoryActivity(
   threads: readonly EnvironmentThreadShell[],
   standing: readonly EnvironmentThreadShell[] = [],
 ) {
   const projects = new Map<
     string,
-    { threadCount: number; activeCount: number; waitingCount: number; lastActiveAt: string }
+    {
+      threadCount: number;
+      activeCount: number;
+      waitingCount: number;
+      standingCount: number;
+      lastActiveAt: string | null;
+    }
   >();
   for (const thread of threads) {
     if (!hasListRow(thread)) continue;
@@ -99,24 +108,31 @@ export function projectDirectoryActivity(
       threadCount: 0,
       activeCount: 0,
       waitingCount: 0,
+      standingCount: 0,
       lastActiveAt: thread.updatedAt,
     };
     activity.threadCount += 1;
     if (isThreadWorking(thread)) activity.activeCount += 1;
     if (projectNeedsAttention(thread)) activity.waitingCount += 1;
-    if (thread.updatedAt > activity.lastActiveAt) activity.lastActiveAt = thread.updatedAt;
+    if (activity.lastActiveAt === null || thread.updatedAt > activity.lastActiveAt)
+      activity.lastActiveAt = thread.updatedAt;
     projects.set(key, activity);
   }
   for (const thread of standing) {
-    if (!hasListRow(thread) || !projectNeedsAttention(thread)) continue;
+    if (!hasListRow(thread)) continue;
     const key = scopedProjectKey(thread);
     const activity = projects.get(key) ?? {
       threadCount: 0,
       activeCount: 0,
       waitingCount: 0,
-      lastActiveAt: thread.updatedAt,
+      standingCount: 0,
+      lastActiveAt: null,
     };
-    activity.waitingCount += 1;
+    activity.standingCount += 1;
+    if (projectNeedsAttention(thread)) {
+      activity.waitingCount += 1;
+      activity.lastActiveAt ??= thread.updatedAt;
+    }
     projects.set(key, activity);
   }
   return projects;

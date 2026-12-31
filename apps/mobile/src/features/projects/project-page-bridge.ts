@@ -67,6 +67,7 @@ export type ProjectPage =
         | "tasksSummary"
         | "scheduledTasks"
         | "standingThreads"
+        | "standingElsewhere"
         | "sinceVisit"
         | "pulseFilter"
         | "openOnly"

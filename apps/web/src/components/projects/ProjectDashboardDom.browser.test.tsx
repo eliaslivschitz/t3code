@@ -279,6 +279,41 @@ it("shows an empty project without automations", async () => {
   await expect.element(screen.getByRole("button", { name: /Automations/ })).not.toBeInTheDocument();
 });
 
+it("explains empty standing threads and points to the checkout that has some", async () => {
+  const onOpenCheckout = vi.fn();
+  const elsewhere = {
+    environmentId: "vps",
+    projectId: "p",
+    label: "1 standing on VPS",
+    path: null,
+  };
+  const watch = {
+    id: "watch",
+    title: "Nightly check",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    mark: { state: "open" as const, note: null },
+    schedule: null,
+    nextRunAt: null,
+    paused: false,
+  };
+  await using screen = await render(dashboard([]));
+  const heading = screen.getByRole("heading", { name: /^Standing threads/ });
+  const none = screen.getByText(/^None yet/);
+  await expect.element(screen.getByText("No threads yet.")).toBeVisible();
+  await expect.element(heading).not.toBeInTheDocument();
+  await screen.rerender(dashboard([], { standingThreads: [] }));
+  await expect.element(none).toBeVisible();
+  await screen.rerender(dashboard([], { standingThreads: [watch] }));
+  await expect.element(heading).toHaveTextContent("Standing threads 1");
+  await expect.element(none).not.toBeInTheDocument();
+  await screen.rerender(
+    dashboard([], { standingThreads: [], standingElsewhere: [elsewhere], onOpenCheckout }),
+  );
+  await expect.element(none).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "1 standing on VPS" }).click();
+  expect(onOpenCheckout).toHaveBeenCalledWith(elsewhere);
+});
+
 it("opens projects by recent activity and searches folder names without exposing paths in cards", async () => {
   const icon =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";

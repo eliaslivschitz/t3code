@@ -60,6 +60,7 @@ import {
   type ProjectPulseThread,
   type ProjectPulseTasksSummary,
   type ProjectSinceVisitSummary,
+  type ProjectStandingCheckout,
 } from "./overview.ts";
 
 export type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
@@ -73,6 +74,7 @@ export type {
   ProjectPulseStandingThread,
   ProjectPulseTasksSummary,
   ProjectSinceVisitSummary,
+  ProjectStandingCheckout,
 } from "./overview.ts";
 export * from "./ProjectTasksDom.tsx";
 
@@ -107,9 +109,11 @@ interface DirectoryProject {
   readonly threadCount?: number | undefined;
   readonly activeCount?: number | undefined;
   readonly waitingCount?: number | undefined;
+  readonly standingCount?: number | undefined;
   /** Counted labels the client resolved, so each language can pluralize them. */
   readonly activeLabel?: string | undefined;
   readonly waitingLabel?: string | undefined;
+  readonly standingLabel?: string | undefined;
   readonly archivedAt?: string | null | undefined;
   /** What a selection toggles; a logical project spans machines, so no single checkout names it. */
   readonly selectionKey?: string | undefined;
@@ -459,6 +463,9 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
                         <small>{labels.threads}</small> <b>{threadCount.toLocaleString(locale)}</b>
                       </span>
                     )}
+                    {Boolean(project.standingCount) && project.standingLabel && (
+                      <small>{project.standingLabel}</small>
+                    )}
                     {description && (
                       <small className="pd-destination" dir="auto">
                         {description}
@@ -613,12 +620,16 @@ const GroupThreads = memo(function GroupThreads({
 /** Recurring threads, which the thread lists leave out: what each is doing and when it runs next. */
 function StandingThreads({
   threads,
+  elsewhere,
+  onOpenCheckout,
   labels,
   now,
   relative,
   renderLink,
 }: {
   readonly threads: readonly ProjectPulseStandingThread[];
+  readonly elsewhere: readonly ProjectStandingCheckout[];
+  readonly onOpenCheckout: ((checkout: ProjectStandingCheckout) => void) | undefined;
   readonly labels: ProjectDashboardLabels;
   readonly now: number;
   readonly relative: Intl.RelativeTimeFormat;
@@ -628,36 +639,59 @@ function StandingThreads({
   return (
     <section className="pd-group pd-standing" aria-labelledby={headingId}>
       <h2 id={headingId} className="pd-standing-title">
-        {labels.standingThreads} <span className="pd-muted">{threads.length}</span>
+        {labels.standingThreads}
+        {threads.length > 0 && <span className="pd-muted"> {threads.length}</span>}
       </h2>
-      <ul className="pd-group-threads">
-        {threads.map((thread) => {
-          const state = stateWord(thread.mark, labels) ?? noteWord(thread.mark.note, labels);
-          const next = thread.nextRunAt && formatRelativeActivity(thread.nextRunAt, now, relative);
-          const meta = [
-            thread.paused && labels.paused,
-            thread.schedule ?? labels.noSchedule,
-            !thread.paused && next && fillLabel(labels.standingNextRun, "{time}", next),
-          ].filter(Boolean);
-          return (
-            <li key={thread.id}>
-              {renderLink(
-                { kind: "thread", threadId: thread.id },
-                <>
-                  <span className="pd-row-line">
-                    <span className="pd-row-title" dir="auto">
-                      {thread.title}
+      <p className="pd-group-cap">{labels.standingExplanation}</p>
+      {threads.length + elsewhere.length === 0 ? (
+        <p className="pd-group-cap">{labels.noStandingThreads}</p>
+      ) : (
+        <ul className="pd-group-threads">
+          {threads.map((thread) => {
+            const state = stateWord(thread.mark, labels) ?? noteWord(thread.mark.note, labels);
+            const next =
+              thread.nextRunAt && formatRelativeActivity(thread.nextRunAt, now, relative);
+            const meta = [
+              thread.paused && labels.paused,
+              thread.schedule ?? labels.noSchedule,
+              !thread.paused && next && fillLabel(labels.standingNextRun, "{time}", next),
+            ].filter(Boolean);
+            return (
+              <li key={thread.id}>
+                {renderLink(
+                  { kind: "thread", threadId: thread.id },
+                  <>
+                    <span className="pd-row-line">
+                      <span className="pd-row-title" dir="auto">
+                        {thread.title}
+                      </span>{" "}
+                      {state && <span className="pd-row-when">{state}</span>}
                     </span>{" "}
-                    {state && <span className="pd-row-when">{state}</span>}
-                  </span>{" "}
-                  <span className="pd-group-cap">{meta.join(" · ")}</span>
-                </>,
-                "pd-thread-row",
-              )}
+                    <span className="pd-group-cap">{meta.join(" · ")}</span>
+                  </>,
+                  "pd-thread-row",
+                )}
+              </li>
+            );
+          })}
+          {elsewhere.map((checkout) => (
+            <li key={`${checkout.environmentId}:${checkout.projectId}`}>
+              <button
+                type="button"
+                className="pd-thread-row"
+                onClick={() => onOpenCheckout?.(checkout)}
+              >
+                <span dir="auto">{checkout.label}</span>
+                {checkout.path && (
+                  <span className="pd-group-cap" dir="ltr">
+                    {checkout.path}
+                  </span>
+                )}
+              </button>
             </li>
-          );
-        })}
-      </ul>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -1025,7 +1059,10 @@ interface ProjectDashboardDomBaseProps {
   readonly openPullRequests?: readonly ProjectPulsePullRequest[] | undefined;
   readonly tasksSummary?: ProjectPulseTasksSummary | undefined;
   readonly scheduledTasks?: readonly ProjectPulseScheduledTask[] | undefined;
+  /** Empty shows how to add one; without it, as on a server that has none, the section is hidden. */
   readonly standingThreads?: readonly ProjectPulseStandingThread[] | undefined;
+  readonly standingElsewhere?: readonly ProjectStandingCheckout[] | undefined;
+  readonly onOpenCheckout?: ((checkout: ProjectStandingCheckout) => void) | undefined;
   readonly sinceVisit?: ProjectSinceVisitSummary | null | undefined;
   readonly onNewThread?: (() => void) | undefined;
   readonly onOpenPullRequest?: ((pr: ProjectPulsePullRequest) => void) | undefined;
@@ -1045,6 +1082,7 @@ const NO_SCRIPTS: readonly ProjectScript[] = [];
 const NO_PULL_REQUESTS: readonly ProjectPulsePullRequest[] = [];
 const NO_SCHEDULED: readonly ProjectPulseScheduledTask[] = [];
 const NO_STANDING: readonly ProjectPulseStandingThread[] = [];
+const NO_CHECKOUTS: readonly ProjectStandingCheckout[] = [];
 
 export function ProjectDashboardDom({
   title = "",
@@ -1075,7 +1113,9 @@ export function ProjectDashboardDom({
   openPullRequests = NO_PULL_REQUESTS,
   tasksSummary,
   scheduledTasks = NO_SCHEDULED,
-  standingThreads = NO_STANDING,
+  standingThreads,
+  standingElsewhere = NO_CHECKOUTS,
+  onOpenCheckout,
   sinceVisit,
   onNewThread,
   onOpenPullRequest,
@@ -1512,9 +1552,11 @@ export function ProjectDashboardDom({
             />
           </div>
           {renderLive()}
-          {standingThreads.length > 0 && (
+          {(standingThreads || standingElsewhere.length > 0) && (
             <StandingThreads
-              threads={standingThreads}
+              threads={standingThreads ?? NO_STANDING}
+              elsewhere={standingElsewhere}
+              onOpenCheckout={onOpenCheckout}
               labels={labels}
               now={now}
               relative={relative}

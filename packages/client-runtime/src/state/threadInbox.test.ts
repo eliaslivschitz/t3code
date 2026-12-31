@@ -86,19 +86,29 @@ it("counts the threads the list shows, and those that need you apart from ones s
   expect(projectDirectoryActivity(threads).get(`${environmentId}:app`)).toEqual({
     threadCount: 3,
     waitingCount: 2,
+    standingCount: 0,
     activeCount: 1,
     lastActiveAt: "2026-06-03T00:00:00.000Z",
   });
-  // A standing thread is listed apart: only one that waits on you is counted.
+  // A standing thread is listed apart: it has its own count, and only one that waits on you adds
+  // to another.
   const standing = [
     { ...thread("watch", true), ...listed },
     { ...thread("asks", false), ...listed, hasPendingApprovals: true },
+    { ...thread("helper", true), ...listed, lineage: { relationshipToParent: "subagent" } },
   ] as never;
   expect(projectDirectoryActivity(threads, standing).get(`${environmentId}:app`)).toEqual({
     threadCount: 3,
     waitingCount: 3,
+    standingCount: 2,
     activeCount: 1,
     lastActiveAt: "2026-06-03T00:00:00.000Z",
+  });
+  const quiet = [{ ...thread("watch", true), ...listed }] as never;
+  expect(projectDirectoryActivity([], quiet).get(`${environmentId}:app`)).toMatchObject({
+    standingCount: 1,
+    waitingCount: 0,
+    lastActiveAt: null,
   });
   expect(environmentWorkingThreadCounts(threads)).toEqual(new Map([[environmentId, 1]]));
   expect(environmentWorkingThreads(threads, environmentId).map((t) => t.id)).toEqual(["run"]);

@@ -194,7 +194,9 @@ vi.mock("../layout/workspace/useSelectWorkspaceTab", () => ({
   useSelectWorkspaceTab: () => selectTab,
 }));
 vi.mock("./projectHeader", () => ({
+  useOpenProjectCheckout: () => vi.fn(),
   useProjectHeaderData: () => ({
+    checkouts: [],
     repo: { branch: "main" },
     openPullRequests: [],
     worktreeCount: 0,
@@ -329,6 +331,7 @@ vi.mock("../../state/presentation", () => ({
 vi.mock("../../state/entities", () => ({
   useQuietThreadShells: () => [],
   useEnvironmentServerConfig: () => null,
+  useEnvironmentSupportsStandingThreads: () => true,
   useProjects: () => [
     {
       id: "a",

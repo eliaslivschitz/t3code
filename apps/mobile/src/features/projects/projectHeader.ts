@@ -25,6 +25,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { useProjectPane } from "../layout/useProjectPane";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { workspaceListFilterIcon } from "../layout/workspace/WorkspaceListHeader.types";
@@ -60,11 +61,10 @@ export function useProjectHeaderData(input: {
       (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
     ),
   );
-  const hosts = new Set(
-    group?.members
-      .filter(({ project }) => isPickableProjectMember(project))
-      .map(({ project }) => project.environmentId),
-  );
+  const members = (group?.members ?? [])
+    .map(({ project }) => project)
+    .filter(isPickableProjectMember);
+  const hosts = new Set(members.map((project) => project.environmentId));
   hosts.delete(environmentId);
   const machineLabels = [
     environmentLabel,
@@ -90,6 +90,15 @@ export function useProjectHeaderData(input: {
     worktreeCount,
   };
   return {
+    /** Every checkout of the project, with its machine's name. */
+    checkouts: members.map((project) => ({
+      environmentId: project.environmentId,
+      id: project.id,
+      workspaceRoot: project.workspaceRoot,
+      machine:
+        environments.find((entry) => entry.environmentId === project.environmentId)
+          ?.environmentLabel ?? project.environmentId,
+    })),
     repo,
     openPullRequests,
     worktreeCount,
@@ -151,6 +160,17 @@ export function useOpenProjectThread(embedded: boolean) {
   return (params: ReactNavigation.RootParamList["Thread"]) => {
     if (embedded) selectDetail({ name: "Thread", params });
     else navigation.dispatch(StackActions.push("Thread", params));
+  };
+}
+
+/** Opens another checkout of the project: in place in Home's pane, above this page elsewhere. */
+export function useOpenProjectCheckout(embedded: boolean) {
+  const navigation = useNavigation();
+  const { switchCheckout } = useProjectPane();
+  return (checkout: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId }) => {
+    const { environmentId, projectId } = checkout;
+    if (embedded) switchCheckout({ environmentId, id: projectId });
+    else navigation.dispatch(StackActions.push("ProjectDashboard", { environmentId, projectId }));
   };
 }
 

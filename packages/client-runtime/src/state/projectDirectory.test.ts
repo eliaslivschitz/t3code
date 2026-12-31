@@ -5,6 +5,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { buildHomeProjectScopes } from "./homeProjectScopes.ts";
 import { scopedProjectKey, scopeProjectRef } from "../environment/scoped.ts";
 import type { EnvironmentProject } from "./models.ts";
+import { projectStandingElsewhere } from "./projectBoard.ts";
+import { projectDirectoryActivity } from "./threadInbox.ts";
 import {
   buildProjectDirectoryRows,
   splitProjectDirectoryRows,
@@ -57,6 +59,7 @@ const signals = (lastActiveAt: string, threadCount: number, activeCount = 0) => 
   threadCount,
   activeCount,
   waitingCount: 0,
+  standingCount: threadCount * 10,
   lastActiveAt,
 });
 
@@ -104,7 +107,34 @@ describe("buildProjectDirectoryRows", () => {
       rows.find((row) => row.representative.id === "b-other")!.title,
     ]);
     expect(alpha.activeCount).toBe(1);
+    expect(alpha.standingCount).toBe(50);
     expect(alpha.lastActiveAt).toBe("2026-12-20T00:00:00.000Z");
+  });
+
+  it("counts another checkout's standing thread and names that checkout", () => {
+    const standing = [
+      {
+        id: "watch",
+        environmentId: vps,
+        projectId: ProjectId.make("a-vps"),
+        updatedAt: "2026-12-20T00:00:00.000Z",
+        lineage: { relationshipToParent: null },
+      },
+    ] as never;
+    const alpha = buildProjectDirectoryRows({
+      projects,
+      settings,
+      preferredEnvironmentId: pc,
+      activity: projectDirectoryActivity([], standing),
+    }).find((row) => row.title === "alpha")!;
+    expect(alpha.representative.id).toBe("a-pc");
+    expect(alpha.standingCount).toBe(1);
+    const elsewhere = (id: string, environmentId: EnvironmentId) =>
+      projectStandingElsewhere(standing, alpha.members, environmentId, id).map(
+        ({ checkout, count, path }) => [checkout.id, count, path],
+      );
+    expect(elsewhere("a-pc", pc)).toEqual([["a-vps", 1, null]]);
+    expect(elsewhere("a-vps", vps)).toEqual([]);
   });
 
   it("does not merge different repositories that share a name, or archived projects", () => {

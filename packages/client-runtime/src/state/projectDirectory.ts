@@ -21,7 +21,9 @@ export interface ProjectDirectoryActivity {
   readonly threadCount: number;
   readonly activeCount: number;
   readonly waitingCount: number;
-  readonly lastActiveAt: string;
+  readonly standingCount: number;
+  /** Null while the project has only standing threads and none waits on the reader. */
+  readonly lastActiveAt: string | null;
 }
 
 /** One logical project: every checkout of it, on any machine, as the sidebar groups them. */
@@ -35,6 +37,7 @@ export interface ProjectDirectoryRow<TProject extends EnvironmentProject = Envir
   readonly threadCount: number;
   readonly activeCount: number;
   readonly waitingCount: number;
+  readonly standingCount: number;
   /** The latest activity of any member, falling back to the newest creation time. */
   readonly lastActiveAt: string;
   readonly createdAt: string;
@@ -66,6 +69,7 @@ export function buildProjectDirectoryRows<TProject extends EnvironmentProject>(
     let threadCount = 0;
     let activeCount = 0;
     let waitingCount = 0;
+    let standingCount = 0;
     let lastActiveAt = "";
     let createdAt = "";
     for (const member of members) {
@@ -75,7 +79,8 @@ export function buildProjectDirectoryRows<TProject extends EnvironmentProject>(
       threadCount += signals?.threadCount ?? 0;
       activeCount += signals?.activeCount ?? 0;
       waitingCount += signals?.waitingCount ?? 0;
-      if (signals) lastActiveAt = latest(lastActiveAt, signals.lastActiveAt);
+      standingCount += signals?.standingCount ?? 0;
+      if (signals?.lastActiveAt) lastActiveAt = latest(lastActiveAt, signals.lastActiveAt);
       createdAt = latest(createdAt, member.createdAt);
     }
     return {
@@ -87,6 +92,7 @@ export function buildProjectDirectoryRows<TProject extends EnvironmentProject>(
       threadCount,
       activeCount,
       waitingCount,
+      standingCount,
       lastActiveAt: lastActiveAt || createdAt,
       createdAt,
     };

@@ -91,7 +91,7 @@ const SUMMARY = {
         one: part`${{ count }} thread`,
         other: part`${{ count }} threads`,
       },
-    )} to the project page`,
+    )} to standing threads`,
   ReturnedToList: ({ count }: { count: number }) =>
     msg`Returned ${plural(
       { count },

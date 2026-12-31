@@ -5,7 +5,7 @@ import { threadTopicFromTags } from "@t3tools/contracts/threadTags";
 import { projectThreadLane, type ProjectThreadMark } from "@t3tools/shared/projectThreadLane";
 
 import { isThreadWorking } from "./threadInbox.ts";
-import type { EnvironmentThreadShell } from "./models.ts";
+import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 
 type ProjectBoardShell = Pick<
   EnvironmentThreadShell,
@@ -245,6 +245,28 @@ export function projectStandingThreads<
         .sort((left, right) => rank(left) - rank(right) || 0);
       return { thread, mark: markOf(thread), task: own[0] ?? null };
     });
+}
+
+/**
+ * The project's other checkouts that have standing threads. A project card counts every checkout,
+ * so the page of one says where the rest are. `path` tells copies on one machine apart.
+ */
+export function projectStandingElsewhere<
+  Checkout extends Pick<EnvironmentProject, "environmentId" | "id" | "workspaceRoot">,
+>(
+  threads: readonly ProjectBoardShell[],
+  checkouts: readonly Checkout[],
+  environmentId: string,
+  projectId: string,
+) {
+  return checkouts.flatMap((checkout) => {
+    if (checkout.environmentId === environmentId && checkout.id === projectId) return [];
+    const count = projectStandingThreads(threads, [], checkout.environmentId, checkout.id).length;
+    if (count === 0) return [];
+    const shared =
+      checkouts.filter((other) => other.environmentId === checkout.environmentId).length > 1;
+    return [{ checkout, count, path: shared ? checkout.workspaceRoot : null }];
+  });
 }
 
 export function presentedProjectDashboard(

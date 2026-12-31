@@ -114,6 +114,9 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
       onOpenOnlyChange={(openOnly) => send({ kind: "open-only", openOnly })}
       onPulseFilterChange={(filter) => send({ kind: "pulse-filter", filter })}
       onOpenScheduledTask={(taskId) => send({ kind: "open-scheduled-task", taskId })}
+      onOpenCheckout={({ environmentId, projectId }) =>
+        send({ kind: "project", environmentId, projectId })
+      }
       onOpenLink={(url) => send({ kind: "open-link", url })}
     />,
   );

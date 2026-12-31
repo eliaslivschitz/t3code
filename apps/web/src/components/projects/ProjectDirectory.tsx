@@ -100,9 +100,11 @@ export function ProjectDirectory() {
     threadCount: row.threadCount,
     activeCount: row.activeCount,
     waitingCount: row.waitingCount,
+    standingCount: row.standingCount,
     lastActiveAt: row.lastActiveAt,
     activeLabel: counts.activeNow(row.activeCount),
     waitingLabel: counts.needsYou(row.waitingCount),
+    standingLabel: counts.standing(row.standingCount),
     machines: row.environmentIds.map((id) => machineLabels.get(id) ?? id),
   }));
   return (

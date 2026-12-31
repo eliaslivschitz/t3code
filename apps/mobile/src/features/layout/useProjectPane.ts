@@ -43,6 +43,9 @@ export function useProjectPane() {
       : undefined,
     enter: ({ environmentId, id }: EnvironmentProject, restoreFilter?: () => void) =>
       setOpened({ environmentId, id, restoreFilter }),
+    /** Another checkout of the open project, under the same thread filter. */
+    switchCheckout: ({ environmentId, id }: Pick<EnvironmentProject, "environmentId" | "id">) =>
+      setOpened({ environmentId, id, restoreFilter: opened?.restoreFilter }),
   };
 }
 
