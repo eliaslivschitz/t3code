@@ -29,6 +29,7 @@ import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.shadows.ShadowAudioRecord
 import org.robolectric.shadows.ShadowAudioTrack
 import org.robolectric.shadows.ShadowPowerManager
+import org.robolectric.shadows.ShadowSystemClock
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [31])
@@ -57,7 +58,9 @@ class LiveDuplexAudioTest {
       val manager = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
       fun text() = manager.allNotifications.single().extras.getCharSequence("android.text").toString()
       assertEquals("Paused", text())
+      ShadowSystemClock.advanceBy(Duration.ofSeconds(30))
       LiveCallService.paused(stop, null)
+      assertEquals(recording.`when`, manager.allNotifications.single().`when`)
       assertEquals("", text())
       val lock = ShadowPowerManager.getLatestWakeLock()
       val dismiss = shadowOf(recording.deleteIntent).savedIntent

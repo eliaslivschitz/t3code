@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   createFloatingDictation,
+  isFloatingDictation,
   resolveVoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import { requireOptionalNativeModule } from "expo";
@@ -107,6 +108,17 @@ function Panel({ ticket }: PanelProps) {
     });
     const listen = (enabled: boolean) =>
       ticket ? native.listenForDictation(enabled, ticket) : native.listenForDictation(enabled);
+    // The panel is in another app, which shows nothing of T3 but this.
+    let silent = false;
+    const tellSilence = () => {
+      const live = hexLiveSession.getSnapshot();
+      const { silentMicrophone, ownerKey } = live.ownerKey ? live : session.getSnapshot();
+      const next = silentMicrophone === true && isFloatingDictation(ownerKey);
+      if (next && !silent)
+        ToastAndroid.show(m(msg("Your microphone sends no sound")), ToastAndroid.LONG);
+      silent = next;
+    };
+    const unsubscribe = [session.subscribe(tellSilence), hexLiveSession.subscribe(tellSilence)];
     let mounted = true;
     void loadDraftCorrectionEnabled().then(() => {
       if (mounted) void listen(true);
@@ -114,6 +126,7 @@ function Panel({ ticket }: PanelProps) {
     return () => {
       mounted = false;
       subscription.remove();
+      for (const stop of unsubscribe) stop();
       bridge.dispose();
       void listen(false);
     };

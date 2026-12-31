@@ -40,6 +40,7 @@ class LiveCallService : Service() {
     val hangUp: () -> Unit,
     var started: ((Boolean) -> Unit)?,
   ) {
+    val startedAt = System.currentTimeMillis()
     var service: LiveCallService? = null
     var savingLabel: String? = null
     var pausedLabel: String? = null
@@ -157,6 +158,7 @@ class LiveCallService : Service() {
         if (call.savingLabel == null) {
           addAction(0, call.label, action)
           setDeleteIntent(action)
+          setWhen(call.startedAt)
           setUsesChronometer(call.pausedLabel == null)
         }
         // It says only that a dictation runs, never its words, and Stop has to work on a locked phone.

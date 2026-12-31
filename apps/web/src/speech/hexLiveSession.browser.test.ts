@@ -5,6 +5,7 @@ import {
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 
+import { toastManager } from "../components/ui/toast";
 import { fakeTimers, stubGlobal } from "../../test/render";
 import { HexLiveSession } from "./hexLiveSession";
 import { chooseAudioDestination, readAudioChoice } from "./voiceConsent";
@@ -81,12 +82,15 @@ type WorkletPort = {
 function hexSpeech(tailAfterMs: number | null) {
   const stack = new DisposableStack();
   let port: WorkletPort | undefined;
+  const tracks: Array<EventTarget & { readonly stop: () => void }> = [];
+  const toWorklet: string[] = [];
+  const sockets: HexSocket[] = [];
   stack.use(
     stubGlobal(
       "AudioContext",
       class {
         audioWorklet = { addModule: async () => {} };
-        createMediaStreamSource = () => ({ connect: () => {} });
+        createMediaStreamSource = () => ({ connect: () => {}, disconnect: () => {} });
         resume = async () => {};
         close = async () => {};
       },
@@ -101,6 +105,7 @@ function hexSpeech(tailAfterMs: number | null) {
           onmessage: undefined,
           close: () => void (this.open = false),
           postMessage: (message) => {
+            toWorklet.push(message);
             if (message !== "stop" || tailAfterMs === null) return;
             setTimeout(() => {
               if (!this.open) return;
@@ -118,22 +123,43 @@ function hexSpeech(tailAfterMs: number | null) {
     ),
   );
   stack.use(
-    vi
-      .spyOn(navigator.mediaDevices, "getUserMedia")
-      .mockResolvedValue({ getTracks: () => [] } as unknown as MediaStream),
+    vi.spyOn(navigator.mediaDevices, "getUserMedia").mockImplementation(async () => {
+      const track = Object.assign(new EventTarget(), {
+        stop: vi.fn(),
+        readyState: "live",
+        label: "Headset",
+        getSettings: () => ({ deviceId: "headset" }),
+      });
+      tracks.push(track);
+      return { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
+    }),
   );
   stack.use(
     stubGlobal("fetch", async () =>
       Response.json({ ticket: "ticket", expiresAt: "2099-01-01T00:00:00.000Z" }),
     ),
   );
-  stack.use(stubGlobal("WebSocket", HexSocket));
+  stack.use(
+    stubGlobal(
+      "WebSocket",
+      class extends HexSocket {
+        constructor() {
+          super();
+          sockets.push(this);
+        }
+      },
+    ),
+  );
   chooseAudioDestination({ kind: "environment", environmentId });
   stack.defer(() => chooseAudioDestination(null));
   const grant = readAudioChoice();
   if (!grant || grant === "off") throw new Error("The grant was not saved.");
   return {
     grantId: grant.id,
+    tracks,
+    sockets,
+    toWorklet,
+    hears: (event: "reopen" | "dead" | "back") => port?.onmessage?.({ data: event }),
     speak: (seconds: number) => port?.onmessage?.({ data: new Float32Array(16_000 * seconds) }),
     [Symbol.dispose]: () => stack.dispose(),
   };
@@ -209,6 +235,49 @@ it("goes on for as long as a speech step holds its text", async () => {
       await vi.advanceTimersByTimeAsync(10_000);
     }
     expect(session.state).toMatchObject({ phase: "recording" });
+  } finally {
+    session.dispose();
+  }
+});
+
+it("tells a silent microphone from a lost connection, and goes on through both in another thread", async () => {
+  using speech = hexSpeech(0);
+  using add = vi.spyOn(toastManager, "add").mockReturnValue("silent");
+  using close = vi.spyOn(toastManager, "close").mockImplementation(() => {});
+  const session = new HexLiveSession({ prepared, grantId: speech.grantId });
+  try {
+    await session.start({
+      ownerKey: "draft",
+      isEditorLive: () => false,
+      getEditorBridge: () => null,
+      readDraftText: () => "",
+      appendStoredTail: () => true,
+    });
+    speech.hears("reopen");
+    await vi.waitFor(() => expect(speech.toWorklet).toContain("reopened"));
+    expect(speech.tracks).toHaveLength(2);
+    expect(speech.tracks[0]!.stop).toHaveBeenCalled();
+    // A microphone that was let go of can still say that it ended.
+    speech.tracks[0]!.dispatchEvent(new Event("ended"));
+    expect(session.getSnapshot()).toMatchObject({
+      state: { phase: "recording" },
+      statusMessage: null,
+    });
+
+    session.leaveEditor(false);
+    speech.hears("dead");
+    await vi.waitFor(() => expect(add).toHaveBeenCalledOnce());
+    expect(session.getSnapshot().statusMessage).toBeNull();
+
+    await vi.waitFor(() => expect(speech.sockets).toHaveLength(1));
+    speech.sockets[0]!.dispatchEvent(new Event("close"));
+    await vi.waitFor(() => expect(session.getSnapshot().statusMessage).not.toBeNull());
+    expect(close).not.toHaveBeenCalled();
+    expect(session.state.phase).toBe("recording");
+
+    speech.hears("back");
+    expect(close).toHaveBeenCalledWith("silent");
+    expect(session.getSnapshot().statusMessage).not.toBeNull();
   } finally {
     session.dispose();
   }

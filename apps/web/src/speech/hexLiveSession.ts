@@ -9,6 +9,7 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { MicrophoneSilenceEvent } from "@t3tools/client-runtime/voice-input/microphone-silence";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import { useEffect, useSyncExternalStore } from "react";
@@ -16,6 +17,7 @@ import { mSource, msg } from "gt-react";
 
 import { getComposerDraftGeneration } from "~/composerDraftStore";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
+import { holdMicrophone, isMicrophoneEvent, type HeldMicrophone } from "./heldMicrophone";
 import workletUrl from "./pcmWorklet.ts?worker&url";
 import { requestMicrophone } from "./requestMicrophone";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
@@ -167,7 +169,7 @@ type ActiveRun = {
   readonly abortController: AbortController;
   readonly atOnce: boolean;
   stream: RecoveringStream | null;
-  mediaStream: MediaStream | null;
+  microphone: HeldMicrophone | null;
   audioContext: AudioContext | null;
   worklet: AudioWorkletNode | null;
   workletStopped: { readonly resolve: (complete: boolean) => void } | null;
@@ -266,8 +268,8 @@ export class HexLiveSession {
     run.worklet?.disconnect();
     run.worklet?.port.close();
     run.worklet = null;
-    run.mediaStream?.getTracks().forEach((track) => track.stop());
-    run.mediaStream = null;
+    run.microphone?.release();
+    run.microphone = null;
     void run.audioContext?.close();
     run.audioContext = null;
     run.workletStopped?.resolve(false);
@@ -465,7 +467,7 @@ export class HexLiveSession {
       abortController,
       atOnce: target.entersAtOnce === true,
       stream: null,
-      mediaStream: null,
+      microphone: null,
       audioContext: null,
       worklet: null,
       workletStopped: null,
@@ -553,18 +555,28 @@ export class HexLiveSession {
         await opened.promise;
       };
       const openMicrophone = async () => {
-        const microphoneId = await chooseRecordingMicrophone();
-        signal.throwIfAborted();
-        const media = await requestMicrophone(microphoneId, signal);
+        const open = async (openSignal: AbortSignal, chosenId?: string) => {
+          const microphoneId = chosenId ?? (await chooseRecordingMicrophone());
+          openSignal.throwIfAborted();
+          return requestMicrophone(microphoneId, openSignal);
+        };
+        const media = await open(signal);
         if (this.run !== run || run.ending !== null) {
           media.getTracks().forEach((track) => track.stop());
           return;
         }
-        run.mediaStream = media;
+        run.microphone = holdMicrophone({
+          stream: media,
+          open: (heldSignal, chosenId) => open(AbortSignal.any([signal, heldSignal]), chosenId),
+          onEnded: () => {
+            if (this.run === run && run.ending === null)
+              this.handleStreamError(run, new Error(mSource(msg("The microphone disconnected."))));
+          },
+        });
       };
       await Promise.all([openStream(), openMicrophone()]);
-      if (this.run !== run || run.ending !== null || !run.mediaStream || !run.stream) return;
-      const media = run.mediaStream;
+      if (this.run !== run || run.ending !== null || !run.microphone || !run.stream) return;
+      const { microphone } = run;
       const stream = run.stream;
 
       const context = new AudioContext();
@@ -579,14 +591,21 @@ export class HexLiveSession {
         processorOptions: {
           chunkSamples: HEX_LIVE_WORKLET_CHUNK_SAMPLES,
           unlimitedDuration: true,
+          watchSilence: true,
         },
       });
       run.worklet = node;
 
       node.port.onmessage = ({
         data,
-      }: MessageEvent<Float32Array<ArrayBuffer> | number | "stopped" | "limit">) => {
+      }: MessageEvent<
+        Float32Array<ArrayBuffer> | number | "stopped" | "limit" | MicrophoneSilenceEvent
+      >) => {
         if (abortController.signal.aborted || this.run !== run) return;
+        if (isMicrophoneEvent(data)) {
+          if (!run.captureStopped) microphone.handle(data);
+          return;
+        }
         if (data === "stopped") {
           run.workletStopped?.resolve(true);
           return;
@@ -610,19 +629,7 @@ export class HexLiveSession {
       node.onprocessorerror = () => {
         this.handleStreamError(run, new Error(mSource(msg("Microphone processing failed."))));
       };
-      for (const track of media.getTracks()) {
-        track.addEventListener(
-          "ended",
-          () => {
-            if (this.run === run && run.ending === null) {
-              this.handleStreamError(run, new Error(mSource(msg("The microphone disconnected."))));
-            }
-          },
-          { once: true },
-        );
-      }
-
-      context.createMediaStreamSource(media).connect(node);
+      microphone.connect(context, node);
       node.connect(context.destination);
       await context.resume();
       abortController.signal.throwIfAborted();

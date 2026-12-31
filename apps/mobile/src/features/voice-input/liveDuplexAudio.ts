@@ -12,6 +12,7 @@ export type ThreadRecordingNotification = {
   readonly stop: string;
   readonly saving: string;
   readonly paused?: string;
+  readonly silent?: string;
 };
 
 /** A picture of the screen, taken while a thread dictation runs. */
@@ -114,7 +115,7 @@ export function keepThreadRecording(
   let state: "starting" | "ready" | "refused" = "starting";
   let released = false;
   let saving = false;
-  let paused = false;
+  let told: string | undefined;
   let stillSaving: ReturnType<typeof setInterval> | undefined;
   const settle = (started: boolean) => {
     state = started ? "ready" : "refused";
@@ -150,10 +151,12 @@ export function keepThreadRecording(
   return {
     /** Still starting counts: `refused` tells if it does not work out. */
     ready: () => state !== "refused" && !released && !saving,
-    pause: (next: boolean) => {
-      if (paused === next || saving || released || !notification.paused) return;
-      paused = next;
-      void native.pauseThreadRecording?.(next ? notification.paused : null).catch(() => {});
+    /** One line for a user who is in another app, or null once all is well. */
+    tell: (what: "paused" | "silent" | null) => {
+      const line = what ? notification[what] : undefined;
+      if (told === line || saving || released) return;
+      told = line;
+      void native.pauseThreadRecording?.(line ?? null).catch(() => {});
     },
     save: () => {
       if (saving || released) return;

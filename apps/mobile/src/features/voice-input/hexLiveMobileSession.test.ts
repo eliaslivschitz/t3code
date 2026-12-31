@@ -992,3 +992,67 @@ it("keeps a picture where it was taken while the user edits the same phrase", as
     vi.unstubAllGlobals();
   }
 });
+
+it("opens a silent microphone again once, goes on with the same recording, and lets the person choose another", async () => {
+  vi.useFakeTimers();
+  const status = { canRecord: true, isRecording: true, durationMillis: 0, metering: -160 };
+  const listening = Promise.withResolvers<Uint8Array | null>();
+  const reopen = vi.fn(async () => {});
+  const setInput = vi.fn(async () => {});
+  const drop = vi.fn();
+  const selectInput = vi.fn((): string | null => null);
+  const stop = vi.fn(async () => {});
+  const finish = vi.fn(async () => ({ sessionId: "here", seq: 1, add: "", text: "" }));
+  const { session, target } = setup(
+    { getStatus: () => status, readFrame: () => listening.promise, reopen, setInput, stop },
+    {
+      prepared: null,
+      atOnce: false,
+      canSend: () => true,
+      open: () => ({ feedPcm16le: () => {}, cancel: () => {}, finish }),
+    },
+    { copies: { begin: () => "copy", keep: vi.fn(), drop }, selectInput },
+  );
+  const record = async (seconds: number) => {
+    for (let ticks = 0; ticks < seconds * 10; ticks++) {
+      status.durationMillis += 100;
+      await vi.advanceTimersByTimeAsync(100);
+    }
+  };
+  const silent = () => session.getSnapshot().silentMicrophone === true;
+  try {
+    await session.start(target);
+    await record(5);
+    expect(reopen).toHaveBeenCalledOnce();
+    expect(silent()).toBe(false);
+    await record(5);
+    expect(silent()).toBe(true);
+
+    // The settings are over the composer now, with another microphone first.
+    selectInput.mockReturnValue("usb");
+    await session.reopenMicrophone();
+    expect(setInput).toHaveBeenCalledExactlyOnceWith("usb");
+    expect(reopen).toHaveBeenCalledTimes(2);
+    expect(silent()).toBe(false);
+
+    status.metering = -40;
+    await record(1);
+    status.metering = -160;
+    session.setInBackground(true);
+    await record(17);
+    expect(silent()).toBe(true);
+    expect(reopen).toHaveBeenCalledTimes(2);
+    // A phone call has its own notice.
+    Object.assign(status, { paused: true });
+    await record(2);
+    expect(session.getSnapshot()).toMatchObject({ paused: true, silentMicrophone: false });
+
+    expect(session.getSnapshot().state.phase).toBe("recording");
+    expect(stop).not.toHaveBeenCalled();
+    expect(drop).not.toHaveBeenCalled();
+  } finally {
+    listening.resolve(null);
+    session.dispose();
+    vi.useRealTimers();
+  }
+});

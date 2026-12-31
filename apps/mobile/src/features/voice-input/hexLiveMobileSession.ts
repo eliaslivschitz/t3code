@@ -9,6 +9,7 @@ import {
   type StepsPageStream,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import { RecorderSilence } from "@t3tools/client-runtime/voice-input/microphone-silence";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import { mSource as m, msg } from "gt-react-native";
@@ -81,6 +82,11 @@ const joined = (...parts: ReadonlyArray<string>) =>
     .filter(Boolean)
     .join(" ");
 
+function openAgain(recorder: HexPcmRecorderHandle): void {
+  // One that did not open is silent, and that is told.
+  void recorder.reopen?.().catch(() => {});
+}
+
 async function openStream(route: HexLiveMobileRoute, input: LiveStreamInput) {
   if (route.open) return route.open(input);
   const { canSend } = route;
@@ -120,6 +126,8 @@ export type HexLiveMobileSnapshot = {
   readonly paused?: boolean;
   /** Words do not arrive now. The recording goes on and they follow. */
   readonly reconnecting?: boolean;
+  /** The microphone is on and sends nothing. The dictation goes on. */
+  readonly silentMicrophone?: boolean;
   readonly correctionState?: DraftCorrectionState | null;
   readonly correctionOwnerKey?: string;
   readonly correctionResetGeneration?: number;
@@ -156,6 +164,7 @@ type ActiveRun = {
   /** The words on screen that can still change. */
   tentative: string;
   recorder: HexPcmRecorderHandle | null;
+  readonly silence: RecorderSilence;
   stream: RecoveringStream | null;
   copyId: string | null;
   pullPromise: Promise<void> | null;
@@ -274,16 +283,44 @@ export class HexLiveMobileSession {
     // Hex Live has no 5-minute duration clamp.
     const elapsedSeconds = Math.max(0, Math.floor(status.durationMillis / 1_000));
     const paused = status.paused === true;
+    const silentMicrophone = run.silence.look(status, performance.now());
     if (
+      silentMicrophone !== (this.snapshot.silentMicrophone === true) ||
       elapsedSeconds !== this.snapshot.elapsedSeconds ||
       paused !== (this.snapshot.paused === true)
     ) {
-      this.publish({ ...this.snapshot, elapsedSeconds, paused });
+      this.publish({ ...this.snapshot, elapsedSeconds, paused, silentMicrophone });
       if (elapsedSeconds % STORAGE_CHECK_SECONDS === 1 && this.deps.isStorageLow?.()) {
         run.captureError = m(STORAGE_LOW);
         void this.stop();
       }
     }
+  }
+
+  private async chooseInput(recorder: HexPcmRecorderHandle): Promise<void> {
+    try {
+      const preferredUid = this.deps.selectInput(recorder.getAvailableInputs());
+      if (preferredUid) await recorder.setInput(preferredUid);
+    } catch {
+      // The default microphone is still there.
+    }
+  }
+
+  get canReopenMicrophone(): boolean {
+    return this.run?.recorder?.reopen !== undefined;
+  }
+
+  /** The person tries a silent microphone again, or another one that is first in their list now. */
+  async reopenMicrophone(): Promise<void> {
+    const { run } = this;
+    const recorder = run?.recorder;
+    if (!run || run.ending !== null || !recorder?.reopen || !run.silence.silent) return;
+    run.silence.silent = false;
+    this.publish({ ...this.snapshot, silentMicrophone: false });
+    await this.chooseInput(recorder);
+    if (this.run !== run || run.ending !== null) return;
+    openAgain(recorder);
+    run.silence.reopened();
   }
 
   private async releaseRunResources(run: ActiveRun, cancelRecorder: boolean): Promise<void> {
@@ -460,6 +497,7 @@ export class HexLiveMobileSession {
       picturesSettled: false,
       tentative: "",
       recorder,
+      silence: new RecorderSilence(recorder.reopen && (() => openAgain(recorder))),
       stream: null,
       copyId: null,
       pullPromise: null,
@@ -523,17 +561,7 @@ export class HexLiveMobileSession {
       }
 
       await recorder.prepareToRecordAsync();
-      try {
-        const inputs = recorder.getAvailableInputs();
-        const preferredUid = this.deps.selectInput(inputs);
-        if (preferredUid) {
-          await recorder.setInput(preferredUid).catch(() => {
-            // Fall back to default microphone if preferred headset is unavailable.
-          });
-        }
-      } catch {
-        // Ignore input enumeration errors and use default mic.
-      }
+      await this.chooseInput(recorder);
       if (this.run !== run || abortController.signal.aborted) {
         await this.releaseRunResources(run, true);
         return;

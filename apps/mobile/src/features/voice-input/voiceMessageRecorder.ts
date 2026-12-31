@@ -17,7 +17,10 @@ export function voiceMessageRecorder(
   unavailable?: () => void,
   preview?: (pcm: Uint8Array) => void,
   beforeStart?: (uri: string) => void,
-): NativeVoiceRecorder<RecordingStatus, RecorderState & { readonly paused?: boolean }> | null {
+): NativeVoiceRecorder<
+  RecordingStatus,
+  RecorderState & { readonly paused?: boolean; readonly lastSoundMillis?: number }
+> | null {
   if (!recorder.prepareVoiceMessageAsync) {
     recorder.release();
     return null;

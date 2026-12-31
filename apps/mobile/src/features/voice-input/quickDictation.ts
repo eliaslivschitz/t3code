@@ -395,6 +395,7 @@ async function startCapture(delivery: QuickDictationDelivery, audio: boolean) {
             stop: mSource(msg("Stop recording")),
             saving: mSource(msg("Saving…")),
             paused: mSource(msg("Paused while a call uses the microphone")),
+            silent: mSource(msg("Your microphone sends no sound")),
           }
         : undefined,
     ...(delivery.kind === "new-thread" ? { open: () => openDraft(delivery) } : {}),

@@ -664,6 +664,36 @@ describe("global voice input", () => {
     }
   });
 
+  it("tells about a silent microphone and keeps the recording as it is", async () => {
+    vi.useFakeTimers();
+    try {
+      let durationMillis = 0;
+      let metering = -160;
+      const { session, recorder } = createSession({
+        sampleRecording: () => ({ durationMillis: (durationMillis += 80), metering }),
+      });
+      await session.start(createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }));
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(session.getSnapshot().silentMicrophone).toBe(false);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(session.getSnapshot()).toMatchObject({
+        silentMicrophone: true,
+        state: { phase: "recording" },
+      });
+      expect(recorder.prepareToRecordAsync).toHaveBeenCalledOnce();
+      metering = -50;
+      await vi.advanceTimersByTimeAsync(200);
+      expect(session.getSnapshot().silentMicrophone).toBe(false);
+      metering = -160;
+      await vi.advanceTimersByTimeAsync(70_000);
+      expect(session.getSnapshot().silentMicrophone).toBe(true);
+      await session.controller.stop();
+      expect(session.getSnapshot().silentMicrophone).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("puts screenshots between the words of a recording, and removes them when it is cancelled", async () => {
     vi.useFakeTimers({ now: 100_000, toFake: ["Date"] });
     try {

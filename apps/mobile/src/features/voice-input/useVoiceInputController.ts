@@ -134,6 +134,7 @@ export function useVoiceInputController(input: {
               stop: gt`Stop recording`,
               saving: gt`Saving…`,
               paused: gt`Paused while a call uses the microphone`,
+              silent: gt`Your microphone sends no sound`,
             }
           : undefined;
       // T3 Lite has no floating button on purpose, so its dictation takes no pictures either.

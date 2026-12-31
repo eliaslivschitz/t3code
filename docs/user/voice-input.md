@@ -141,6 +141,7 @@ Tap the microphone to review a draft. With the double check selected and an empt
 ## Microphones and testing
 
 - **Microphone priority**: Rank built-in, wired, Bluetooth, and CarPlay (iOS) devices—T3 Code uses the first connected device in the list. On web and desktop the list is in **Settings → Dictation → Advanced → Microphone**; on mobile it is in **Settings → Dictation → Advanced**.
+- **A microphone that sends no sound**: T3 Code tells you, keeps recording, and takes the notice away when sound returns. In another Android app, the dictation notification says it. **Try again** opens the microphone again within the same dictation, and you can choose another one (not in T3 Lite). A phone recording that is transcribed at the end only shows the notice. Stop and start again if the sound does not return.
 - **Test**: Use **Test microphone** (local 10-second loopback, no transcription) to verify input, and **Test model** to preview raw transcription without cleanup.
 - Browser recording requires **HTTPS** or `localhost`—for plain-HTTP remote servers, use the desktop app.
 

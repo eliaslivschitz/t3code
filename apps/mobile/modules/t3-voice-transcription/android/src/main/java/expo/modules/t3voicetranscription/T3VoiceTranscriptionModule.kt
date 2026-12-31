@@ -316,6 +316,9 @@ class T3VoiceTranscriptionModule : Module() {
       }
       Function("keepCopy") { recorder: HexPcmRecorder, uri: String -> recorder.keepCopy(uri) }
       Function("start") { recorder: HexPcmRecorder -> recorder.start() }
+      AsyncFunction("reopen") Coroutine { recorder: HexPcmRecorder ->
+        withContext(Dispatchers.IO) { recorder.reopen() }
+      }
       AsyncFunction("readFrame") Coroutine { recorder: HexPcmRecorder -> recorder.readFrame() }
       AsyncFunction("stop") Coroutine { recorder: HexPcmRecorder -> recorder.stop() }
       AsyncFunction("cancel") Coroutine { recorder: HexPcmRecorder -> recorder.cancel() }

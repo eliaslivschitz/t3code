@@ -1,4 +1,5 @@
 import type { TakenPicture, ThreadRecordingNotification } from "./liveDuplexAudio";
+import { RecorderSilence } from "@t3tools/client-runtime/voice-input/microphone-silence";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import {
   VoiceInputController,
@@ -71,11 +72,14 @@ export type VoiceInputSnapshot = {
   readonly captionUnavailable?: boolean;
   /** A phone call has the microphone. */
   readonly paused?: boolean;
+  /** The microphone is on and sends nothing. The recording goes on. */
+  readonly silentMicrophone?: boolean;
 };
 
 export type VoiceRecordingSample = {
   readonly durationMillis: number;
   readonly metering: number | undefined;
+  readonly lastSoundMillis?: number | undefined;
   readonly paused?: boolean | undefined;
 };
 
@@ -160,6 +164,7 @@ export class VoiceInputSession {
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
   private inBackground = false;
+  private silence = new RecorderSilence();
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(dependencies: VoiceInputSessionDependencies) {
@@ -503,6 +508,7 @@ export class VoiceInputSession {
       ownerKey: this.ownerKey,
       label: this.label,
       elapsedSeconds,
+      silentMicrophone: false,
       pendingSendOwnerKey: this.pendingSend?.ownerKey ?? null,
     });
     if (sendStep === "send") pendingSend?.send();
@@ -513,6 +519,8 @@ export class VoiceInputSession {
 
   private startRecordingActivity(): void {
     this.releaseKeepAwake = this.dependencies.keepAwake();
+    // One recording is one file, and it is transcribed at the end, so the microphone stays as it is.
+    this.silence = new RecorderSilence();
     this.sampleRecording();
     this.meter();
   }
@@ -550,11 +558,13 @@ export class VoiceInputSession {
 
     const elapsedSeconds = Math.max(0, Math.floor(sample.durationMillis / 1_000));
     const paused = sample.paused === true;
+    const silentMicrophone = this.silence.look(sample, performance.now());
     if (
+      silentMicrophone !== (this.snapshot.silentMicrophone === true) ||
       elapsedSeconds !== this.snapshot.elapsedSeconds ||
       paused !== (this.snapshot.paused === true)
     ) {
-      this.publish({ ...this.snapshot, elapsedSeconds, paused });
+      this.publish({ ...this.snapshot, elapsedSeconds, paused, silentMicrophone });
       if (elapsedSeconds % STORAGE_CHECK_SECONDS === 1 && this.dependencies.isStorageLow?.())
         void this.controller.interruptRecording(translatableMessage(STORAGE_LOW));
     }

@@ -204,7 +204,11 @@ export const voiceInputAtom = Atom.make((get) => {
   const selectInput = (
     inputs: ReadonlyArray<{ readonly uid: string; readonly name: string; readonly type: string }>,
   ) => {
-    const known = recordingMicrophoneOrder;
+    // The person can put another microphone first while they record.
+    const current = registry.get(mobilePreferencesAtom);
+    const known = AsyncResult.isSuccess(current)
+      ? deviceMicrophoneOrder(current.value.microphones)
+      : recordingMicrophoneOrder;
     if (!known) return null;
     const order = rememberMicrophones(known, inputs);
     if (order !== known) {
@@ -326,6 +330,10 @@ export const voiceInputAtom = Atom.make((get) => {
         ? {
             durationMillis: status.durationMillis,
             metering: status.metering,
+            lastSoundMillis:
+              "lastSoundMillis" in status && typeof status.lastSoundMillis === "number"
+                ? status.lastSoundMillis
+                : undefined,
             paused: "paused" in status && status.paused === true,
           }
         : null;
@@ -405,7 +413,10 @@ export const voiceInputAtom = Atom.make((get) => {
         return;
       }
     }
-    if (owner) service?.pause(owner.getSnapshot().paused === true);
+    if (owner) {
+      const { paused, silentMicrophone } = owner.getSnapshot();
+      service?.tell(paused ? "paused" : silentMicrophone ? "silent" : null);
+    }
     if (owner === recording) return;
     service?.release();
     registry.set(picturesOfferedAtom, false);
@@ -498,6 +509,11 @@ export function useGlobalVoiceInput() {
     label: activeLabel,
     elapsedSeconds: activeElapsedSeconds,
     paused: (hexActive ? hexSnapshot : batchSnapshot).paused === true,
+    silentMicrophone: (hexActive ? hexSnapshot : batchSnapshot).silentMicrophone === true,
+    reopenMicrophone:
+      hexActive && hexLiveSession.canReopenMicrophone
+        ? () => void hexLiveSession.reopenMicrophone()
+        : undefined,
     reconnecting: hexActive && hexSnapshot.reconnecting === true,
     takesPictures: wantsScreenshots && picturesOffered && activeState.phase === "recording",
     ownerFocused: activeOwnerKey !== null && batchSnapshot.focusedOwners.has(activeOwnerKey),

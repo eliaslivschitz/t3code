@@ -18,8 +18,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FullWindowOverlay } from "react-native-screens";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { Toast } from "../../components/ui/Toast";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { rootNavigationRef } from "../../lib/rootNavigation";
 import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictationControl";
 import { threadPicture } from "./liveDuplexAudio";
 import { LIVE_CALL_PRESENTER, liveCallSession } from "./geminiLiveMobileSession";
@@ -58,6 +61,52 @@ function AssistantNotice() {
           {assistantActionLabel(activity.action, m)}
         </Text>
       </View>
+    </Animated.View>
+  );
+}
+
+const MICROPHONE_LIST = "SettingsVoiceAdvanced";
+const subscribeRoute = (listener: () => void) => rootNavigationRef.addListener("state", listener);
+const currentRoute = () =>
+  rootNavigationRef.isReady() ? rootNavigationRef.getCurrentRoute()?.name : undefined;
+/** T3 Lite has no such list. */
+const hasMicrophoneList = () =>
+  rootNavigationRef.isReady() &&
+  rootNavigationRef.getRootState()?.routeNames.includes(MICROPHONE_LIST) === true;
+
+/** Over every screen, because a dictation goes on in all of them. */
+function SilentMicrophoneNotice(props: { readonly onReopen: (() => void) | undefined }) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const [dismissed, setDismissed] = useState(false);
+  // The list has to be free to use, and Try again is back after it.
+  const choosing = useSyncExternalStore(subscribeRoute, currentRoute) === MICROPHONE_LIST;
+  if (dismissed || choosing) return null;
+  const offersList = props.onReopen !== undefined && hasMicrophoneList();
+  return (
+    <Animated.View
+      entering={ENTERING}
+      pointerEvents="box-none"
+      className="absolute inset-x-3"
+      style={{ top: insets.top + 8 }}
+    >
+      <Toast
+        tone="warning"
+        message={gt`Your microphone sends no sound`}
+        description={gt`What you already said is kept. Check that the microphone is on and not muted.`}
+        onDismiss={() => setDismissed(true)}
+        expanded={offersList}
+        {...(props.onReopen ? { action: { label: gt`Try again`, onPress: props.onReopen } } : {})}
+      >
+        {offersList ? (
+          <Button
+            label={gt`Choose microphone`}
+            tone="text"
+            size="compact"
+            onPress={() => rootNavigationRef.navigate(MICROPHONE_LIST)}
+          />
+        ) : null}
+      </Toast>
     </Animated.View>
   );
 }
@@ -115,6 +164,7 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
       <PhoneStepsPage />
       <QuickDictationFlow />
       <AssistantNotice />
+      {voice.silentMicrophone ? <SilentMicrophoneNotice onReopen={voice.reopenMicrophone} /> : null}
       {pill && Platform.OS === "ios" ? <FullWindowOverlay>{pill}</FullWindowOverlay> : pill}
     </>
   );

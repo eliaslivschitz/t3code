@@ -1,5 +1,5 @@
-import { expect, it } from "vite-plus/test";
-import { MicrophoneSilence } from "./microphoneSilence.ts";
+import { expect, it, vi } from "vite-plus/test";
+import { MicrophoneSilence, RecorderSilence } from "./microphoneSilence.ts";
 
 const RATE = 16_000;
 const FRAME = 128;
@@ -109,4 +109,82 @@ it("remembers the microphone's habits when it is opened again, and waits for one
   silence.reopened(false);
   expect(untilEvent()).toBeNull();
   expect(second(quietSpeech)).toBe("back");
+});
+
+/** Looks at a recorder every 80 ms, whose sound arrives every 100 ms. */
+function watch(
+  silence: RecorderSilence,
+  seconds: number,
+  decibels: number,
+  grows = true,
+  from = 0,
+) {
+  for (let at = from * 1_000; at < (from + seconds) * 1_000; at += 80)
+    silence.look(
+      { durationMillis: grows ? Math.floor(at / 100) * 100 : 20_000, metering: decibels },
+      at,
+    );
+  return silence.silent;
+}
+
+it("opens a silent recorder again once at the start, and later only tells", () => {
+  const reopen = vi.fn();
+  const silence = new RecorderSilence(reopen);
+  expect(watch(silence, 3.9, -160)).toBe(false);
+  expect(reopen).not.toHaveBeenCalled();
+  expect(watch(silence, 3, -160, true, 4)).toBe(false);
+  expect(reopen).toHaveBeenCalledOnce();
+  expect(watch(silence, 3, -160, true, 7)).toBe(true);
+  expect(watch(silence, 30, -70, true, 10)).toBe(false);
+  expect(watch(silence, 90, -160, true, 40)).toBe(true);
+  expect(reopen).toHaveBeenCalledOnce();
+});
+
+it("tells about a recorder that never opens again as late as about the others, and not for a low level", () => {
+  const silence = new RecorderSilence();
+  expect(watch(silence, 7.5, -120)).toBe(false);
+  expect(watch(silence, 2, -120, true, 7.5)).toBe(true);
+  expect(watch(new RecorderSilence(), 60, -110)).toBe(false);
+});
+
+it("tells about a recorder that stops growing, whatever its last level was", () => {
+  const silence = new RecorderSilence();
+  expect(watch(silence, 20, -40)).toBe(false);
+  expect(watch(silence, 13, -40, false, 20)).toBe(false);
+  expect(watch(silence, 6, -40, false, 33)).toBe(true);
+  // Trying again starts the count anew.
+  silence.reopened();
+  expect(watch(silence, 1.9, -40, false, 39)).toBe(false);
+  expect(watch(silence, 5, -40, true, 41)).toBe(false);
+});
+
+it("hears what was said between two looks of a phone in the background", () => {
+  const silence = new RecorderSilence();
+  for (let second = 1; second <= 90; second++) {
+    // A headset that cuts silence off, looked at in a gap every time.
+    const durationMillis = second * 1_000;
+    silence.look(
+      { durationMillis, metering: -160, lastSoundMillis: durationMillis - 300 },
+      durationMillis,
+    );
+    expect(silence.silent).toBe(false);
+  }
+});
+
+it("counts the time that passed, and not how often it looked", () => {
+  const reopen = vi.fn();
+  const silence = new RecorderSilence(reopen);
+  silence.look({ durationMillis: 100, metering: -40 }, 0);
+  // Delayed looks come all at once.
+  for (let look = 0; look < 500; look++)
+    silence.look({ durationMillis: 100, metering: -160 }, 1_000 + look / 10);
+  expect(silence.silent).toBe(false);
+  // The phone held the app back for a minute.
+  silence.look({ durationMillis: 100, metering: -160 }, 61_000);
+  // A call paused the recording.
+  for (let at = 61_000; at < 120_000; at += 1_000)
+    expect(silence.look({ durationMillis: 100, metering: -160, paused: true }, at)).toBe(false);
+  silence.look({ durationMillis: 200, metering: -40 }, 121_000);
+  expect(silence.silent).toBe(false);
+  expect(reopen).not.toHaveBeenCalled();
 });
