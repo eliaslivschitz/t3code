@@ -1,3 +1,4 @@
+import { isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -313,6 +314,17 @@ export function ComposerModelPicker({
   const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
     const current = multipleModelSelections ?? [selectedModelSelection];
     const entry = instanceEntries.find((entry) => entry.instanceId === instanceId);
+    // Several models at once start one worktree each on this machine, so a cloud runs alone.
+    const runsAlone = instanceEntries.some(
+      (candidate) =>
+        isCloudMachineDriver(candidate.driverKind) &&
+        (candidate === entry || current.some((s) => s.instanceId === candidate.instanceId)),
+    );
+    if (runsAlone) {
+      onMultipleModelSelectionsChange(null);
+      onProviderModelSelect(instanceId, model, { focusComposer: false });
+      return;
+    }
     const matchesModel = (selection: ModelSelection) => {
       if (selection.instanceId !== instanceId) return false;
       const resolvedModel = resolveModelPickerSelectedModel({

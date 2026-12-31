@@ -3721,6 +3721,9 @@ export const layer: Layer.Layer<
                   ...(text === ownText
                     ? {}
                     : { inlineContextLength: text.length - ownText.length }),
+                  ...(missedAttachments.length === 0
+                    ? {}
+                    : { inlineAttachmentCount: missedAttachments.length }),
                   ...(delivery.inlineHandoffs.length === 0 ? {} : { onPromptOffer }),
                   ...(bareCommand === undefined ? {} : { bareCommand }),
                 });

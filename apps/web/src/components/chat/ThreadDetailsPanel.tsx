@@ -8,7 +8,11 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 
 import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
-import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
+import {
+  type CloudMachineChoice,
+  type EnvMode,
+  type EnvironmentOption,
+} from "../BranchToolbar.logic";
 import { BranchToolbar } from "../BranchToolbar";
 import GitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
@@ -82,6 +86,7 @@ interface ThreadDetailsPanelProps extends Pick<
   envLocked: boolean;
   machineLocked?: boolean;
   availableEnvironments: readonly EnvironmentOption[];
+  cloudMachines?: CloudMachineChoice | undefined;
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
@@ -227,6 +232,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         const runContextProps = {
           layout: "panel",
           availableEnvironments: props.availableEnvironments,
+          cloudMachines: props.cloudMachines,
           ...(props.onEnvironmentChange ? { onEnvironmentChange: props.onEnvironmentChange } : {}),
           autoEnvironmentLabel: props.autoEnvironmentLabel,
           onAutoEnvironment: props.onAutoEnvironment,

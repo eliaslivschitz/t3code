@@ -45,6 +45,17 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 - **Use existing CLI** on the connection's settings switches it to the Codex CLI.
 - Signing out stops running threads while preserving history.
 
+## Run on Codex Cloud
+
+Under **Run on** in a new thread, choose **Codex Cloud** to have OpenAI's machine do the work instead of your computer. It uses the same ChatGPT sign-in and the same limits, and needs Codex 0.180.0 or newer. Choose a computer of yours to go back.
+
+- **What it can work on**: a public GitHub repository, from a commit that is already pushed. T3 Code sends your message, the repository's address, and the commit. It sends no files, and refuses private repositories, unpushed commits, and attachments.
+- **What comes back**: when files changed, T3 Code saves them as a new local branch named `codex-cloud/…` and says so in the reply. Nothing is merged or pushed.
+- **Stop** only stops T3 Code from listening. Work that already started can continue on OpenAI's machine, and your next message waits for it.
+- **Moving a started thread to Codex Cloud** sends only your new message. Earlier messages stay on your computer. The cloud keeps the model it started with.
+
+The machine cannot use your computer's files, tools, or MCP servers. To hide Codex Cloud, turn it off in **Settings → Providers**.
+
 ## Features and options
 
 - Choose **Persistent** under **Reasoning** in the model picker to let Codex work longer on a task. This can use up your limits faster. Choose another level to turn it off. Only models and accounts that offer Persistent show it.

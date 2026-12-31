@@ -13,6 +13,7 @@
     "./provider-advanced": "./src/providerAdvanced.ts",
     "./created-pairing-links": "./src/createdPairingLinks.ts",
     "./cloud-link": "./src/cloudLink.ts",
+    "./cloud-machines": "./src/cloudMachines.ts",
     "./t3-connect-state": "./src/t3ConnectState.ts",
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",

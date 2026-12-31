@@ -4,6 +4,7 @@ import {
   composerRequiresModifier,
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
+import { resolveCloudMachines } from "@t3tools/client-runtime/cloud-machines";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -984,6 +985,11 @@ export default function ChatView(props: ChatViewProps) {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft ? composerDraftHasNonPromptContent(draft) : false;
   });
+  const stickyModelSelection = useComposerDraftStore((store) =>
+    store.stickyActiveProvider === null
+      ? null
+      : (store.stickyModelSelectionByProvider[store.stickyActiveProvider] ?? null),
+  );
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setComposerDraftModelSelection = useComposerDraftStore((store) => store.setModelSelection);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
@@ -1643,10 +1649,6 @@ export default function ChatView(props: ChatViewProps) {
     logicalProjectEnvironments.find(
       (environment) => environment.environmentId === activeThread?.environmentId,
     ) ?? null;
-  const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
-    activeEnvironment: activeEnvironmentOption,
-    canPickEnvironment: hasMultipleEnvironments,
-  });
 
   const pullRequestLinking = usePullRequestLinking(environmentId);
   // Best effort: the thread already exists, so a failed link is only logged.
@@ -1733,8 +1735,23 @@ export default function ChatView(props: ChatViewProps) {
   // onEnvironmentChange only retargets an unsent draft. machineLocked alone does not
   // rule out a started thread: one whose machine is offline never loads its
   // messages, so it would otherwise be offered a machine picker that does nothing.
-  const canChangeEnvironment =
-    hasMultipleEnvironments && !machineLocked && draftId !== null && !draftThread?.promotedTo;
+  const canChangeMachine = !machineLocked && draftId !== null && !draftThread?.promotedTo;
+  const canChangeEnvironment = hasMultipleEnvironments && canChangeMachine;
+  const { localSelection, ...cloudMachines } = resolveCloudMachines(
+    providerStatuses,
+    (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
+      activeThread?.modelSelection ??
+      null,
+    stickyModelSelection,
+  );
+  // Several models at once start one worktree each on this machine.
+  const canChooseCloudMachine = canChangeMachine && multipleModelSelections === null;
+  const offersCloudMachine = canChooseCloudMachine && cloudMachines.options.length > 0;
+  const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
+    activeEnvironment: activeEnvironmentOption,
+    canPickEnvironment:
+      hasMultipleEnvironments || offersCloudMachine || cloudMachines.selected !== null,
+  });
 
   const loadBalancingSettings = useClientSettings((settings) => ({
     loadBalancingEnabled: settings.loadBalancingEnabled,
@@ -1754,6 +1771,7 @@ export default function ChatView(props: ChatViewProps) {
   const automaticEnvironment = Boolean(
     clientSettingsHydrated &&
     canAutoBalanceDraft &&
+    cloudMachines.selected === null &&
     draftThread?.environmentSelection !== "manual" &&
     (!composerHasAttachments || Boolean(draftThread?.loadBalancedEnvironmentId)) &&
     (!draftThread?.branch || draftThread.environmentSelection === "auto") &&
@@ -2367,9 +2385,41 @@ export default function ChatView(props: ChatViewProps) {
     projectGroupingSettings,
     sendInFlightRef,
   });
-
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
+  const chooseCloudMachine = (instanceId: ProviderInstanceId) => {
+    const machine = cloudMachines.options.find((option) => option.instanceId === instanceId);
+    if (!canChooseCloudMachine || machine === undefined) return;
+    setComposerDraftModelSelection(composerDraftTarget, machine.selection, {
+      explicit: true,
+      replaceOptions: true,
+    });
+    scheduleComposerFocusStable();
+  };
+  const chooseCloudMachineStable = useStableCallback(chooseCloudMachine);
+  const leaveCloudMachine = () => {
+    if (!canChangeMachine || localSelection === null) return;
+    setComposerDraftModelSelection(composerDraftTarget, localSelection, {
+      explicit: true,
+      replaceOptions: true,
+    });
+  };
+  const chooseEnvironment = (nextEnvironmentId: EnvironmentId) => {
+    leaveCloudMachine();
+    if (nextEnvironmentId !== environmentId || readPendingEnvironmentChange() !== null) {
+      onEnvironmentChangeStable(nextEnvironmentId);
+    }
+  };
+  const chooseEnvironmentStable = useStableCallback(chooseEnvironment);
+  const chooseAutoEnvironment = () => {
+    leaveCloudMachine();
+    onAutoEnvironmentStable();
+  };
+  const chooseAutoEnvironmentStable = useStableCallback(chooseAutoEnvironment);
+  const cloudMachineChoice = {
+    ...cloudMachines,
+    onSelect: canChooseCloudMachine ? chooseCloudMachineStable : undefined,
+  };
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
@@ -3734,7 +3784,7 @@ export default function ChatView(props: ChatViewProps) {
           (env) => env.environmentId === currentId,
         );
         const next = logicalProjectEnvironments[(index + 1) % logicalProjectEnvironments.length];
-        if (next) onEnvironmentChangeStable(next.environmentId);
+        if (next) chooseEnvironment(next.environmentId);
       },
       "thread.steerQueuedMessage": ({ event }) => {
         if (event.isComposing || event.keyCode === 229) return false;
@@ -5610,8 +5660,8 @@ export default function ChatView(props: ChatViewProps) {
                                   {...(canCheckoutPullRequestIntoThread
                                     ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
                                     : {})}
-                                  {...(canChangeEnvironment
-                                    ? { onEnvironmentChange: onEnvironmentChangeStable }
+                                  {...(canChangeEnvironment || offersCloudMachine
+                                    ? { onEnvironmentChange: chooseEnvironmentStable }
                                     : {})}
                                   autoEnvironmentLabel={autoEnvironmentLabel}
                                   onAutoEnvironment={
@@ -5619,10 +5669,11 @@ export default function ChatView(props: ChatViewProps) {
                                     !machineLocked &&
                                     canAutoBalanceEnvironments &&
                                     loadBalancingSettings.loadBalancingEnabled
-                                      ? onAutoEnvironmentStable
+                                      ? chooseAutoEnvironmentStable
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
+                                  cloudMachines={cloudMachineChoice}
                                   {...(isServerThread
                                     ? {}
                                     : {
@@ -5721,17 +5772,18 @@ export default function ChatView(props: ChatViewProps) {
                   envLocked={workspaceLocked}
                   machineLocked={machineLocked}
                   availableEnvironments={logicalProjectEnvironments}
+                  cloudMachines={cloudMachineChoice}
                   autoEnvironmentLabel={autoEnvironmentLabel}
                   onAutoEnvironment={
                     draftId &&
                     !machineLocked &&
                     canAutoBalanceEnvironments &&
                     loadBalancingSettings.loadBalancingEnabled
-                      ? onAutoEnvironmentStable
+                      ? chooseAutoEnvironmentStable
                       : undefined
                   }
-                  {...(canChangeEnvironment
-                    ? { onEnvironmentChange: onEnvironmentChangeStable }
+                  {...(canChangeEnvironment || offersCloudMachine
+                    ? { onEnvironmentChange: chooseEnvironmentStable }
                     : {})}
                   onEnvModeChange={onEnvModeChangeStable}
                   envMode={envMode}

@@ -125,6 +125,7 @@ const PROPER_NOUNS = [
   "Grok",
   "Grok Build",
   "GitHub Copilot",
+  "Codex Cloud",
   "OpenCode",
   "Antigravity",
   "Kiro",

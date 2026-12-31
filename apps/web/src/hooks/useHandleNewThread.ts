@@ -1,3 +1,4 @@
+import { isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -178,7 +179,20 @@ export function createNewThreadHandler(router: AnyRouter) {
     const composerModelSelection = composerActiveProvider
       ? (carrySourceComposer?.modelSelectionByProvider[composerActiveProvider] ?? null)
       : null;
-    const carryModelSelection = composerModelSelection ?? carrySourceShell?.modelSelection ?? null;
+    const sourceModelSelection = composerModelSelection ?? carrySourceShell?.modelSelection ?? null;
+    const sourceEnvironmentId =
+      currentRouteTarget?.kind === "server"
+        ? currentRouteTarget.threadRef.environmentId
+        : carrySourceDraft?.environmentId;
+    const sourceProvider = (
+      sourceEnvironmentId === undefined
+        ? undefined
+        : environmentServerConfigs.get(sourceEnvironmentId)
+    )?.providers.find(({ instanceId }) => instanceId === sourceModelSelection?.instanceId);
+    // A cloud machine is chosen per thread, never carried into the next one.
+    const carryModelSelection = isCloudMachineDriver(sourceProvider?.driver)
+      ? null
+      : sourceModelSelection;
     const carryInteractionMode =
       carrySourceComposer?.interactionMode ??
       carrySourceShell?.interactionMode ??

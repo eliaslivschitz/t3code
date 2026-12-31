@@ -43,6 +43,8 @@ export interface ProviderClientDefinition {
   /** Model-name family prefixes the provider's own icon already shows, e.g. "Claude ". */
   readonly modelFamilies?: ReadonlyArray<string>;
   readonly settingsSchema: ProviderSettingsSchema;
+  /** Runs on the vendor's machines, so "Run on" lists it. Names the driver that runs here instead. */
+  readonly cloudFor?: ProviderDriverKind;
   readonly signInKey?: ProviderSignInKey;
   /** Installs the provider's program in any terminal, where one command does. */
   readonly installCommand?: string;

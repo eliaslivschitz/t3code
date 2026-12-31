@@ -14,6 +14,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   AntigravitySettings,
   ClaudeSettings,
+  CodexCloudSettings,
   CodexSettings,
   disallowedProviderMessage,
   resolveProviderInstanceEnabled,
@@ -74,6 +75,7 @@ const PIN_BYPASS_FIELDS: ReadonlyMap<
 /** Drivers this build knows, by the names users see; a policy naming any other is refused. */
 const KNOWN_DRIVERS: ReadonlyMap<ProviderDriverKind, KnownDriver> = new Map([
   known("codex", "Codex", CodexSettings),
+  known("codexCloud", "Codex Cloud", CodexCloudSettings),
   known("claudeAgent", "Claude", ClaudeSettings),
   known("antigravity", "Antigravity", AntigravitySettings),
   ...PACKAGED_CLIENTS.map((client) =>
@@ -203,6 +205,7 @@ const HOME_VARIABLES: ReadonlyMap<
     ProviderDriverKind.make("codex"),
     { variable: "CODEX_HOME", fields: ["homePath", "shadowHomePath"] },
   ],
+  [ProviderDriverKind.make("codexCloud"), { variable: "CODEX_HOME", fields: ["homePath"] }],
 ]);
 
 const configRecord = (instance: ProviderInstanceConfig | undefined): Record<string, unknown> =>

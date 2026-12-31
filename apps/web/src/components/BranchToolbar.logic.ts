@@ -1,6 +1,8 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, WorktreeSubmodules } from "@t3tools/contracts/environment";
 import type { VcsRef } from "@t3tools/contracts/git";
+import type { CloudMachineOption } from "@t3tools/client-runtime/cloud-machines";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { gitCommandErrorDetail, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
@@ -70,6 +72,14 @@ export function shouldShowEnvironmentIndicator(input: {
 }): boolean {
   if (input.canPickEnvironment) return true;
   return input.activeEnvironment !== null && !input.activeEnvironment.isPrimary;
+}
+
+/** The vendor machines "Run on" lists, such as Codex Cloud, and the one this thread uses. */
+export interface CloudMachineChoice {
+  readonly options: ReadonlyArray<Pick<CloudMachineOption, "instanceId" | "label">>;
+  readonly selected: Pick<CloudMachineOption, "instanceId" | "label"> | null;
+  /** Absent once the thread started. */
+  readonly onSelect?: ((instanceId: ProviderInstanceId) => void) | undefined;
 }
 
 /** Whether a new thread here may choose between Current checkout and New worktree. */

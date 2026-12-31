@@ -1,3 +1,4 @@
+import { isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
 import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
@@ -3849,9 +3850,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   [instanceKey]: rememberedByModel,
                 };
               }
-              nextStickyActiveProvider = options.instanceId
-                ? instanceKey
-                : (base.activeProvider ?? instanceKey);
+              // A cloud machine is chosen per thread, never carried into the next one.
+              if (!isCloudMachineDriver(normalizedProvider)) {
+                nextStickyActiveProvider = options.instanceId
+                  ? instanceKey
+                  : (base.activeProvider ?? instanceKey);
+              }
             }
 
             const { modelSelectionExplicit: _previousExplicit, ...restBase } = base;

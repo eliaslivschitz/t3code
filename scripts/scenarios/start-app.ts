@@ -32,6 +32,7 @@ const REPLAY = { instanceId: "devReplay", model: "showcase" };
 // Mirror of TEXT_GENERATION_FALLBACK_DRIVERS in shared/serverSettings.
 const REAL_PROVIDERS = [
   "codex",
+  "codexCloud",
   "claudeAgent",
   "cursor",
   "githubCopilot",

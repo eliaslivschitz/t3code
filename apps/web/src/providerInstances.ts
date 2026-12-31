@@ -1,4 +1,5 @@
 import * as Function from "effect/Function";
+import { isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -243,9 +244,11 @@ export function resolveSelectableProviderInstanceEntry(
       return requested;
     }
   }
+  // Work leaves the user's computer only when they choose that.
+  const fallbacks = entries.filter((entry) => !isCloudMachineDriver(entry.driverKind));
   return (
-    entries.find(isProviderInstanceHealthy) ??
-    entries.find((entry) => isSelectableProviderInstanceEntry(entry) && entry.status !== "error")
+    fallbacks.find(isProviderInstanceHealthy) ??
+    fallbacks.find((entry) => isSelectableProviderInstanceEntry(entry) && entry.status !== "error")
   );
 }
 

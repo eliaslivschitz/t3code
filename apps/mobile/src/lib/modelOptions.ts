@@ -1,3 +1,4 @@
+import { isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
 import {
   createProviderInstanceBadgeResolver,
   type ProviderInstanceBadge,
@@ -296,12 +297,16 @@ export function resolveNewTaskModelSelection(input: {
   readonly stickySelection: ModelSelection | null;
   readonly modelOptions: ReadonlyArray<ModelOption>;
 }): ModelSelection | null {
+  // Work leaves the user's computer only when they choose that.
+  const fallbacks = input.modelOptions.filter(
+    (option) => !option.isUnavailable && !isCloudMachineDriver(option.providerDriver),
+  );
   return (
     input.draftSelection ??
     input.projectDefaultSelection ??
     input.stickySelection ??
-    input.modelOptions.find((option) => option.isDefault && !option.isUnavailable)?.selection ??
-    input.modelOptions.find((option) => !option.isUnavailable)?.selection ??
+    fallbacks.find((option) => option.isDefault)?.selection ??
+    fallbacks[0]?.selection ??
     null
   );
 }
