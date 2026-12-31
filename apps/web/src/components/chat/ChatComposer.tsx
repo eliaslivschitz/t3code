@@ -1,4 +1,6 @@
 import { copySnapshot } from "./copySnapshot";
+import { withoutCloudMachines } from "@t3tools/client-runtime/cloud-machines";
+import type { ProviderModelSelectOptions } from "./useComposerSelection";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { GeminiLiveButton } from "./GeminiLiveButton";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -689,7 +691,7 @@ export interface ChatComposerProps {
   onProviderModelSelect: (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    options?: ProviderModelSelectOptions,
   ) => void;
   onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
@@ -1665,7 +1667,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
     questionAttachmentTarget,
-    modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
+    modelMentions: {
+      instanceEntries: withoutCloudMachines(providerInstanceEntries, (entry) => ({
+        instanceId: entry.instanceId,
+        driver: entry.driverKind,
+        enabled: entry.enabled,
+      })),
+      modelOptionsByInstance,
+    },
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- search results from the server decide whether text typed past a space is still a name

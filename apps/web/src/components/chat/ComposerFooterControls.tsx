@@ -1,4 +1,4 @@
-import { isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
+import { cloudMachineParentId, isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -14,7 +14,7 @@ import { focusRequestedPermission, useComposerMenuProps } from "./composerEventS
 import { ComposerPrimaryActions, type ComposerStopHandle } from "./ComposerPrimaryActions";
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
-import { rememberedModelOptions } from "./useComposerSelection";
+import { type ProviderModelSelectOptions, rememberedModelOptions } from "./useComposerSelection";
 import { resolveRuntimeModeOption } from "./runtimeModeConfig";
 import { useComposerMenuState } from "./useComposerMenuState";
 import {
@@ -307,22 +307,29 @@ export function ComposerModelPicker({
   readonly onProviderModelSelect: (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    options?: ProviderModelSelectOptions,
   ) => void;
 }) {
   const { instanceEntries, modelOptionsByInstance } = pickerProps;
+  const cloudEntry = instanceEntries.find(
+    (entry) =>
+      entry.instanceId === selectedModelSelection.instanceId &&
+      cloudMachineParentId(entry.driverKind) !== undefined,
+  );
+  // The menu lists a cloud's models under its provider, so another of them keeps the cloud.
+  const onSameMachine = (instanceId: ProviderInstanceId, model: string) =>
+    cloudEntry !== undefined &&
+    cloudMachineParentId(cloudEntry.driverKind) === instanceId &&
+    cloudEntry.models.some(({ slug }) => slug === model)
+      ? cloudEntry.instanceId
+      : instanceId;
   const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
     const current = multipleModelSelections ?? [selectedModelSelection];
     const entry = instanceEntries.find((entry) => entry.instanceId === instanceId);
     // Several models at once start one worktree each on this machine, so a cloud runs alone.
-    const runsAlone = instanceEntries.some(
-      (candidate) =>
-        isCloudMachineDriver(candidate.driverKind) &&
-        (candidate === entry || current.some((s) => s.instanceId === candidate.instanceId)),
-    );
-    if (runsAlone) {
+    if (cloudEntry !== undefined || isCloudMachineDriver(entry?.driverKind)) {
       onMultipleModelSelectionsChange(null);
-      onProviderModelSelect(instanceId, model, { focusComposer: false });
+      onProviderModelSelect(onSameMachine(instanceId, model), model, { focusComposer: false });
       return;
     }
     const matchesModel = (selection: ModelSelection) => {
@@ -368,7 +375,7 @@ export function ComposerModelPicker({
         : {})}
       onInstanceModelChange={(instanceId, model) => {
         onMultipleModelSelectionsChange(null);
-        onProviderModelSelect(instanceId, model);
+        onProviderModelSelect(onSameMachine(instanceId, model), model);
       }}
     />
   );

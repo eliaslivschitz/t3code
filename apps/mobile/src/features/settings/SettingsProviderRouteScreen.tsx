@@ -3,6 +3,7 @@ import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-
 import {
   canManageProviderAccount,
   classifyProviderEnvironmentAccess,
+  cloudMachineOf,
   describeProviderInstance,
   isProviderSwitchFixed,
   providerEnvironmentUnavailableText,
@@ -356,6 +357,7 @@ function ProviderDetail(props: {
     .filter(Boolean)
     .join("\n");
   const color = normalizeProviderAccentColor(instance.accentColor);
+  const cloudMachine = cloudMachineOf(providers, instanceId);
 
   return (
     <>
@@ -440,6 +442,25 @@ function ProviderDetail(props: {
                   environmentId: environment.environmentId,
                   instanceId,
                   ...(projectIds?.[0] === undefined ? {} : { projectId: projectIds[0] }),
+                })
+              }
+            />
+          </SettingsSection>
+        ) : null}
+        {cloudMachine ? (
+          <SettingsSection>
+            <SettingsRow
+              icon="cloud"
+              label={gt({ context: "where the agent runs" })`Cloud`}
+              value={
+                cloudMachine.enabled
+                  ? gt({ context: "setting state" })`On`
+                  : gt({ context: "setting state" })`Off`
+              }
+              onPress={() =>
+                pushSettingsPage(navigation, "SettingsProvider", {
+                  environmentId: environment.environmentId,
+                  instanceId: cloudMachine.instanceId,
                 })
               }
             />

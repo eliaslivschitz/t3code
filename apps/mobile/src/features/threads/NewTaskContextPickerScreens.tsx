@@ -391,10 +391,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
             void Haptics.selectionAsync();
             void onSetEnvironmentPinned(environment.environmentId, !environment.isPinned);
           }}
-          selected={
-            flow.cloudMachines.selected === null &&
-            flow.selectedEnvironmentId === environment.environmentId
-          }
+          selected={flow.selectedEnvironmentId === environment.environmentId}
           title={environment.environmentLabel}
         />
       ))}
@@ -436,47 +433,6 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           ) : (
             renderRows(flow.environments)
           )}
-          {flow.cloudMachines.options.length > 0 ? (
-            <View className="gap-2">
-              <Text className="px-1 text-xs font-t3-bold text-foreground-muted">
-                {gt({ context: "section heading for vendor machines" })`Cloud`.toUpperCase()}
-              </Text>
-              <PickerSurface>
-                {flow.cloudMachines.options.map((machine) => {
-                  const selected = flow.cloudMachines.selected?.instanceId === machine.instanceId;
-                  return (
-                    <Pressable
-                      key={machine.instanceId}
-                      accessibilityRole="radio"
-                      accessibilityLabel={machine.label}
-                      accessibilityState={{ checked: selected }}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        flow.selectCloudMachine(machine);
-                        navigation.goBack();
-                      }}
-                      className="min-h-16 flex-row items-center gap-3 px-4 py-3 active:bg-subtle"
-                    >
-                      <EnvironmentMachineSymbol
-                        kind="cloud"
-                        size={20}
-                        tintColorClassName="accent-icon-muted"
-                      />
-                      <Text
-                        className="min-w-0 flex-1 text-base font-t3-medium text-foreground"
-                        numberOfLines={1}
-                      >
-                        {machine.label}
-                      </Text>
-                      {selected ? (
-                        <SymbolView name="checkmark" size={16} tintColorClassName="accent-icon" />
-                      ) : null}
-                    </Pressable>
-                  );
-                })}
-              </PickerSurface>
-            </View>
-          ) : null}
           {missingEnvironments.length > 0 && sourceProject !== null ? (
             <View className="gap-2">
               <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">

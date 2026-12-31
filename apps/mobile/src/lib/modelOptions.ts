@@ -1,4 +1,4 @@
-import { isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
+import { isCloudMachineDriver, withoutCloudMachines } from "@t3tools/client-runtime/cloud-machines";
 import {
   createProviderInstanceBadgeResolver,
   type ProviderInstanceBadge,
@@ -533,6 +533,17 @@ function computeModelOptions(
   return [...options.values()];
 }
 
+/** The options a menu lists: a cloud machine is a choice on its provider, not one of its own. */
+export function withoutCloudModelOptions(
+  options: ReadonlyArray<ModelOption>,
+): ReadonlyArray<ModelOption> {
+  return withoutCloudMachines(options, (option) => ({
+    instanceId: option.providerKey,
+    driver: option.providerDriver,
+    enabled: option.isUnavailable !== true,
+  }));
+}
+
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {
   const groups = new Map<
     string,
@@ -543,7 +554,7 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
       subProviders: ModelOption["providerSubProviders"];
     }
   >();
-  for (const option of options) {
+  for (const option of withoutCloudModelOptions(options)) {
     const existing = groups.get(option.providerKey);
     if (existing) {
       existing.models.push(option);

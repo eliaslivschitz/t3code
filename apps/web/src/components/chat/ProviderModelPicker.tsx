@@ -1,9 +1,15 @@
+import {
+  cloudMachineParentId,
+  isCloudMachineDriver,
+  withoutCloudMachines,
+} from "@t3tools/client-runtime/cloud-machines";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { RegistryContext } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react";
+import { CloudIcon } from "lucide-react";
 import {
   createContext,
   memo,
@@ -196,11 +202,23 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerLabel = selectedModel
     ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
     : triggerTitle;
-  const showInstanceBadge =
-    activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
+  // A cloud machine is a choice on its provider, not a provider of its own.
+  const menuEntries = withoutCloudMachines(props.instanceEntries, (entry) => ({
+    instanceId: entry.instanceId,
+    driver: entry.driverKind,
+    enabled: entry.enabled,
+  }));
+  const menuEntry =
+    activeEntry === null || menuEntries.includes(activeEntry)
+      ? activeEntry
+      : (menuEntries.find(
+          (entry) => entry.instanceId === cloudMachineParentId(activeEntry.driverKind),
+        ) ?? activeEntry);
+  const runsOnCloud = isCloudMachineDriver(activeEntry?.driverKind);
+  const showInstanceBadge = menuEntry !== null && shouldShowInstanceBadge(menuEntry, menuEntries);
   const instanceBadgeText =
-    activeEntry !== null && showInstanceBadge
-      ? resolveProviderInstanceInitials(activeEntry, props.instanceEntries)
+    menuEntry !== null && showInstanceBadge
+      ? resolveProviderInstanceInitials(menuEntry, menuEntries)
       : undefined;
 
   const setIsMenuOpen = (open: boolean) => {
@@ -301,7 +319,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || gt`Choose models`
     : undefined;
   const chosenLabel = props.triggerLabel ?? allModelNames ?? triggerLabel;
-  const triggerTooltipContent = [chosenLabel, props.triggerDetail, shortcutLabel]
+  const showsCloud = runsOnCloud && !selectedEntries && props.triggerLabel === undefined;
+  const cloudLabel = showsCloud ? gt({ context: "where the agent runs" })`Cloud` : null;
+  const triggerTooltipContent = [chosenLabel, props.triggerDetail, cloudLabel, shortcutLabel]
     .filter(Boolean)
     .join(" · ");
 
@@ -320,7 +340,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       searchInputRef={searchInputRef}
       environmentId={props.environmentId}
       workspaceCwd={props.workspaceCwd ?? null}
-      activeInstanceId={activeInstanceId}
+      activeInstanceId={menuEntry?.instanceId ?? activeInstanceId}
       model={props.model}
       {...(props.selectedModels !== undefined ? { selectedModels: props.selectedModels } : {})}
       {...(props.onToggleModel
@@ -332,7 +352,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         : {})}
       lockedProvider={props.lockedProvider}
       lockedContinuationGroupKey={props.lockedContinuationGroupKey ?? null}
-      instanceEntries={props.instanceEntries}
+      instanceEntries={menuEntries}
       {...(props.keybindings ? { keybindings: props.keybindings } : {})}
       modelOptionsByInstance={props.modelOptionsByInstance}
       terminalOpen={props.terminalOpen ?? false}
@@ -391,6 +411,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 ? gt`${{ label: props.settingLabel }}: ${{ value: chosenLabel }}`
                 : chosenLabel,
               props.triggerDetail,
+              cloudLabel,
             ]
               .filter(Boolean)
               .join(", ")}
@@ -449,15 +470,15 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 </span>
               ) : null}
             </span>
-          ) : activeEntry && props.triggerLabel === undefined ? (
+          ) : menuEntry && props.triggerLabel === undefined ? (
             // Narrow compacted composers hide the provider icon before truncating the name.
             <span data-chat-provider-model-picker-icon className="contents">
               <ProviderInstanceIcon
-                driverKind={activeEntry.driverKind}
-                displayName={activeEntry.displayName}
-                accentColor={activeEntry.accentColor}
-                acpRegistryAgentId={activeEntry.acpRegistryAgentId}
-                acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
+                driverKind={menuEntry.driverKind}
+                displayName={menuEntry.displayName}
+                accentColor={menuEntry.accentColor}
+                acpRegistryAgentId={menuEntry.acpRegistryAgentId}
+                acpRegistryIconUrl={menuEntry.acpRegistryIconUrl}
                 showBadge={showInstanceBadge}
                 badgeText={instanceBadgeText}
                 className="h-4"
@@ -479,6 +500,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </SharedTooltipTrigger>
           )}
           {props.triggerSuffix}
+          {cloudLabel ? (
+            <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+              <CloudIcon aria-hidden="true" data-composer-control-icon className="size-3" />
+              <span data-composer-control-label data-composer-secondary-trait className="text-xs">
+                {cloudLabel}
+              </span>
+            </span>
+          ) : null}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">
               <T context="badge on a model that cannot be selected">Unavailable</T>

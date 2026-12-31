@@ -656,16 +656,10 @@ export function NewTaskDraftScreen(props: {
     loadBranches();
   }, [loadBranches, selectedProject]);
 
-  const cloudMachine = flow.cloudMachines.selected;
-  const selectedMachineKind =
-    cloudMachine === null
-      ? resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)
-      : "cloud";
   const selectedEnvironmentLabel =
     flow.environments.find(
       (environment) => environment.environmentId === flow.selectedEnvironmentId,
     )?.environmentLabel ?? gt`Environment`;
-  const runOnLabel = cloudMachine?.label ?? selectedEnvironmentLabel;
   const availableCurrentBranchName =
     flow.availableBranches.find((branch) => branch.current)?.name ??
     flow.availableBranches.find((branch) => branch.isDefault)?.name ??
@@ -954,8 +948,8 @@ export function NewTaskDraftScreen(props: {
     <DraftEnvironmentControl
       connected={environmentConnected}
       showsOffline={showsOffline}
-      label={runOnLabel}
-      machineKind={selectedMachineKind}
+      label={selectedEnvironmentLabel}
+      machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
       disabled={isComposerInteractionLocked}
       onChooseEnvironment={() => openContextPicker("NewTaskEnvironment")}
     />
@@ -1115,21 +1109,21 @@ export function NewTaskDraftScreen(props: {
         <ComposerInlineControl
           accessibilityLabel={
             showsOffline
-              ? gt`Choose environment, ${{ label: runOnLabel }}, Offline`
+              ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
               : environmentConnected
-                ? gt`Choose environment, ${{ label: runOnLabel }}, Connected`
+                ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
                 : undefined
           }
           chevronDirection="right"
           disabled={isComposerInteractionLocked}
           renderIcon={(size) => (
             <EnvironmentMachineSymbol
-              kind={selectedMachineKind}
+              kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
               size={size}
               tintColorClassName="accent-icon-muted"
             />
           )}
-          label={runOnLabel}
+          label={selectedEnvironmentLabel}
           maxWidth="100%"
           onPress={() => openContextPicker("NewTaskEnvironment")}
           suffix={

@@ -1,6 +1,7 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
 import {
   resolveHandoffEndpoints,
   resolveModelSwitchLabel,
@@ -211,11 +212,14 @@ function HandoffEndpoint(props: {
   const gt = useGT();
   const provider = props.providers.find((candidate) => candidate.instanceId === props.instanceId);
   const model = provider?.models.find((candidate) => candidate.slug === props.model);
-  const label =
+  const modelLabel =
     (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
     model?.name ??
     props.model ??
     (provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId);
+  const label = isCloudMachineDriver(provider?.driver)
+    ? `${modelLabel} · ${gt({ context: "where the agent runs" })`Cloud`}`
+    : modelLabel;
   const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, props.providers);
   return (
     <Pressable

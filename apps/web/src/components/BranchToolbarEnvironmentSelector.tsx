@@ -4,7 +4,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { PlusIcon, ScaleIcon } from "lucide-react";
 import { Fragment, memo, useState } from "react";
 import { T, useGT } from "gt-react";
@@ -15,11 +14,7 @@ import {
   useSetEnvironmentPinned,
 } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
-import {
-  ADD_TO_MACHINE_LABEL_CLASS,
-  type CloudMachineChoice,
-  type EnvironmentOption,
-} from "./BranchToolbar.logic";
+import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { useComposerMenuProps } from "./chat/composerEventScope";
@@ -41,7 +36,6 @@ interface BranchToolbarEnvironmentSelectorProps {
   envLocked: boolean;
   environmentId: EnvironmentId;
   availableEnvironments: readonly EnvironmentOption[];
-  cloudMachines?: CloudMachineChoice | undefined;
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
   onAddToMachine?: (() => void) | undefined;
 }
@@ -50,7 +44,6 @@ interface BranchToolbarEnvironmentSelectorProps {
 const AUTO_VALUE = "action:auto";
 const ADD_MACHINE_VALUE = "action:add-machine";
 const environmentValue = (id: EnvironmentId) => `env:${id}`;
-const cloudValue = (id: ProviderInstanceId) => `cloud:${id}`;
 
 export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvironmentSelector({
   autoEnvironmentLabel,
@@ -58,7 +51,6 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   envLocked,
   environmentId,
   availableEnvironments,
-  cloudMachines,
   onEnvironmentChange,
   onAddToMachine,
 }: BranchToolbarEnvironmentSelectorProps) {
@@ -76,8 +68,6 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   );
   const activeEnvironment =
     availableEnvironments.find((env) => env.environmentId === environmentId) ?? null;
-  const cloud = cloudMachines?.selected ?? null;
-  const cloudOptions = cloudMachines?.onSelect ? cloudMachines.options : [];
 
   const environmentItems = [
     ...(onAutoEnvironment
@@ -87,49 +77,40 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       value: environmentValue(env.environmentId),
       label: env.label,
     })),
-    ...cloudOptions.map(({ instanceId, label }) => ({ value: cloudValue(instanceId), label })),
     ...(onAddToMachine ? [{ value: ADD_MACHINE_VALUE, label: gt`Add to another machine` }] : []),
   ];
 
   // Match the xs control's height and padding: the composer strip has no min-height,
   // and its glass seam assumes that height even when this label is the only control.
-  if (
-    envLocked ||
-    (onEnvironmentChange === undefined && onAddToMachine === undefined && cloudOptions.length === 0)
-  ) {
-    const lockedLabel = cloud?.label ?? activeEnvironment?.label;
+  if (envLocked || (onEnvironmentChange === undefined && onAddToMachine === undefined)) {
     const lockedRow = (
       <span
         className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
         data-composer-context-control
       >
         <EnvironmentMachineIcon
-          kind={cloud ? "cloud" : (activeEnvironment?.machine ?? "server")}
+          kind={activeEnvironment?.machine ?? "server"}
           className="size-3 shrink-0"
         />
         <ComposerContextLabel>
-          <span dir={lockedLabel ? textDirection(lockedLabel) : undefined}>
-            {lockedLabel ?? gt`Run on`}
+          <span dir={activeEnvironment ? textDirection(activeEnvironment.label) : undefined}>
+            {activeEnvironment?.label ?? gt`Run on`}
           </span>
         </ComposerContextLabel>
       </span>
     );
-    return <SharedTooltipTrigger render={lockedRow} label={lockedLabel ?? gt`Run on`} />;
+    return (
+      <SharedTooltipTrigger render={lockedRow} label={activeEnvironment?.label ?? gt`Run on`} />
+    );
   }
 
-  const triggerLabel = cloud?.label ?? autoEnvironmentLabel ?? activeEnvironment?.label;
+  const triggerLabel = autoEnvironmentLabel ?? activeEnvironment?.label;
   return (
     <Select
       modal={false}
       open={open}
       onOpenChange={setOpen}
-      value={
-        cloud
-          ? cloudValue(cloud.instanceId)
-          : autoEnvironmentLabel
-            ? AUTO_VALUE
-            : environmentValue(environmentId)
-      }
+      value={autoEnvironmentLabel ? AUTO_VALUE : environmentValue(environmentId)}
       onValueChange={(value) => {
         if (value === ADD_MACHINE_VALUE) {
           onAddToMachine?.();
@@ -137,8 +118,6 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           onAutoEnvironment?.();
         } else if (value?.startsWith("env:")) {
           onEnvironmentChange?.(value.slice(4) as EnvironmentId);
-        } else if (value?.startsWith("cloud:")) {
-          cloudMachines?.onSelect?.(value.slice(6) as ProviderInstanceId);
         }
       }}
       items={environmentItems}
@@ -155,16 +134,16 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         }
         label={
           <>
-            {triggerLabel ?? gt`Run on`}
+            {autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
           </>
         }
       >
-        {autoEnvironmentLabel && !cloud ? (
+        {autoEnvironmentLabel ? (
           <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
         ) : (
           <EnvironmentMachineIcon
-            kind={cloud ? "cloud" : (activeEnvironment?.machine ?? "server")}
+            kind={activeEnvironment?.machine ?? "server"}
             className="size-3 shrink-0"
           />
         )}
@@ -236,17 +215,6 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
               </Fragment>
             );
           })}
-          {cloudOptions.length > 0 ? <SelectSeparator /> : null}
-          {cloudOptions.map(({ instanceId, label }) => (
-            <SelectItem key={instanceId} value={cloudValue(instanceId)}>
-              <span className="flex min-w-0 items-center gap-1.5">
-                <EnvironmentMachineIcon kind="cloud" className="size-3 shrink-0" />
-                <span className="min-w-0 truncate" dir={textDirection(label)}>
-                  {label}
-                </span>
-              </span>
-            </SelectItem>
-          ))}
           {onAddToMachine ? (
             <SelectItem value={ADD_MACHINE_VALUE}>
               <span className={ADD_TO_MACHINE_LABEL_CLASS}>

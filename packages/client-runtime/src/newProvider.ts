@@ -100,7 +100,9 @@ const CHATGPT_OPTION: NewProviderOption = {
 
 /** The providers Add provider offers by name; ACP Registry agents are found by searching. */
 export const NEW_PROVIDER_DEFINITIONS: ReadonlyArray<ProviderClientDefinition> =
-  providerClients.definitions.filter(({ driverKind }) => driverKind !== ACP_REGISTRY_DRIVER);
+  providerClients.definitions.filter(
+    ({ driverKind, cloudFor }) => driverKind !== ACP_REGISTRY_DRIVER && cloudFor === undefined,
+  );
 
 const ACP_AGENT_KEY = "acp";
 const ACP_MANUAL_KEY = "acp-manual";

@@ -197,6 +197,7 @@ export function ProviderInstanceDetail({
   projectOverride,
   secretSources,
   account,
+  cloud,
   managedRuntime,
   acpProjects = NO_PROJECTS,
   hiddenModels,
@@ -229,6 +230,8 @@ export function ProviderInstanceDetail({
     /** Shown in place of the account while a key is used instead. */
     readonly keyRow: ReactNode;
   }) => ReactNode;
+  /** Opens the settings of the provider's cloud machine. */
+  readonly cloud: ReactNode;
   /** Replaces the launch fields where T3 Code manages the runtime itself. */
   readonly managedRuntime: ReactNode;
   readonly acpProjects?: typeof NO_PROJECTS | undefined;
@@ -633,6 +636,7 @@ export function ProviderInstanceDetail({
             }
           />
         ) : null}
+        {cloud}
       </SettingsSection>
 
       <SettingsSection title={gt`Launch settings`} {...inertWhenReadOnly}>

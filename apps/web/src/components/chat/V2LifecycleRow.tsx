@@ -27,6 +27,7 @@ import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogButton, WorkLogRow } from "./WorkLog";
+import { isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
 import {
   resolveHandoffEndpoints,
   type HandoffEndpoints,
@@ -904,6 +905,7 @@ function HandoffEndpoint(props: {
   readonly instanceId: ProviderInstanceId;
   readonly model?: string | undefined;
 }) {
+  const gt = useGT();
   const entry = props.entries.find((candidate) => candidate.instanceId === props.instanceId);
   const showBadge = entry !== undefined && shouldShowInstanceBadge(entry, props.entries);
   const model = props.model?.trim();
@@ -911,12 +913,15 @@ function HandoffEndpoint(props: {
     model === undefined || model.length === 0
       ? undefined
       : entry?.models.find((candidate) => candidate.slug === model);
-  const label =
+  const modelLabel =
     providerModel !== undefined
       ? getTriggerDisplayModelName(providerModel, entry?.driverKind)
       : model !== undefined && model.length > 0
         ? model
         : (entry?.displayName ?? props.instanceId);
+  const label = isCloudMachineDriver(entry?.driverKind)
+    ? `${modelLabel} · ${gt({ context: "where the agent runs" })`Cloud`}`
+    : modelLabel;
   const labelColor = providerTextColor(
     entry?.driverKind ?? ProviderDriverKind.make(props.instanceId),
   );

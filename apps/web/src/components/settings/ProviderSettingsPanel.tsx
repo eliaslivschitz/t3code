@@ -44,6 +44,7 @@ import {
   canManageProviderAccount,
   canWriteProviderOverride,
   classifyProviderEnvironmentAccess,
+  cloudMachineOf,
   deriveProviderInstanceRows,
   planProviderInstanceUpdate,
   type ProviderEnvironmentAccess,
@@ -126,6 +127,7 @@ import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, useProviderProgramActions } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { providerClients } from "./providerDriverMeta";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { CompactIdleThreadsRow } from "./SettingsPanels";
@@ -704,6 +706,8 @@ export function EnvironmentProviderSettings({
         modelPreferences={modelSettings.providerModelPreferences?.[row.instanceId]}
         favorites={favorites}
         actions={actions}
+        cloudMachine={cloudMachineOf(serverProviders, row.instanceId)}
+        onOpenInstance={onOpenInstance}
       />
     );
   };
@@ -970,6 +974,8 @@ function ProviderInstanceEntry({
   modelPreferences,
   favorites,
   actions,
+  cloudMachine,
+  onOpenInstance,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
@@ -992,6 +998,8 @@ function ProviderInstanceEntry({
     | undefined;
   readonly favorites: UnifiedSettings["favorites"];
   readonly actions: ProviderInstanceRowActions;
+  readonly cloudMachine: ServerProvider | undefined;
+  readonly onOpenInstance: (instanceId: ProviderInstanceId) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1144,6 +1152,28 @@ function ProviderInstanceEntry({
       projectOverride={projectOverride}
       secretSources={secretSources}
       account={account}
+      cloud={
+        cloudMachine ? (
+          <SettingsRow
+            title={gt({ context: "where the agent runs" })`Cloud`}
+            description={
+              !cloudMachine.enabled
+                ? gt`Off. Turn it on to choose Cloud in the model menu.`
+                : (cloudMachine.message ??
+                  gt`Choose Cloud in the model menu to have ${{ machine: resolveProviderInstanceDisplayName(cloudMachine) }} do the work.`)
+            }
+            control={
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onOpenInstance(cloudMachine.instanceId)}
+              >
+                <T>Cloud settings</T>
+              </Button>
+            }
+          />
+        ) : null
+      }
       managedRuntime={
         codexSetupMode === "managed" ? (
           <CodexManagedRuntimeFields

@@ -31,6 +31,7 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -80,6 +81,11 @@ import {
   rememberModelOptions,
   withRememberedModelOptions,
 } from "../../state/use-model-option-memory";
+import {
+  type CloudChoice,
+  isCloudMachineDriver,
+  resolveCloudChoice,
+} from "@t3tools/client-runtime/cloud-machines";
 import { ChatGptSharingStatus } from "./ChatGptSharingStatus";
 import { environmentCatalog } from "../../connection/catalog";
 import { useEnvironmentQuery } from "../../state/query";
@@ -152,6 +158,7 @@ const THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION = LinearTransition.duration(180)
 const THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION = LinearTransition.duration(180);
 const THREAD_SETTINGS_OPTION_ENTER_TRANSITION = FadeIn.duration(140);
 const THREAD_SETTINGS_OPTION_EXIT_TRANSITION = FadeOut.duration(100);
+const EMPTY_MODEL_OPTIONS: ReadonlyArray<ModelOption> = [];
 const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
   readonly provider: ProviderInstanceId;
   readonly model: string;
@@ -329,6 +336,8 @@ type ThreadSettingsSessionProps = {
   readonly magicComposerAvailability?: "attachments" | "permission" | "ready";
   /** With the Magic Composer rules of an open thread; without it, those of the project. */
   readonly magicSettings?: ServerSettings | undefined;
+  /** Offers to run on the provider's cloud; only a person's own message can start one. */
+  readonly offersCloud?: boolean;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -372,6 +381,9 @@ type ThreadSettingsSessionValue = {
   readonly magicComposerEnabled: boolean;
   readonly magicComposerAvailability?: "attachments" | "permission" | "ready";
   readonly rotationNote: (option: ModelOption) => string | null;
+  readonly cloudChoice: CloudChoice | null;
+  /** Moves between Regular and Cloud; null while the other one can't take work. */
+  readonly switchMachine: (() => void) | null;
 };
 
 const ThreadSettingsSessionContext = createContext<ThreadSettingsSessionValue | null>(null);
@@ -399,9 +411,51 @@ function ThreadSettingsSessionProvider(
   const pendingFavorites = useRef(
     new Map<string, { favorite: boolean; settings: ServerSettings; pending: boolean }>(),
   );
+  const everyOption = config
+    ? buildModelOptions(
+        serverConfigForCwd(config, props.cwd),
+        props.selectedModel,
+        props.lockedProviderInstanceId,
+        props.projectId,
+        true,
+      )
+    : EMPTY_MODEL_OPTIONS;
+  const optionFor = (instanceId: string, model: string) =>
+    everyOption.find((option) => option.providerKey === instanceId && option.slug === model);
+  const usableInstances = new Set(
+    everyOption
+      .filter((option) => option.isUnavailable !== true)
+      .map((option) => option.providerKey),
+  );
+  const cloudChoice = props.offersCloud
+    ? resolveCloudChoice(
+        (serverConfigForCwd(config, props.cwd)?.providers ?? []).filter(({ instanceId }) =>
+          usableInstances.has(instanceId),
+        ),
+        props.selectedModel,
+        (instanceId, model) =>
+          withRememberedModelOptions<ModelSelection>({ instanceId, model }).options,
+        (instanceId, model) => optionFor(instanceId, model)?.isHidden === true,
+      )
+    : null;
+  const selectedCloudOption =
+    props.selectedModel &&
+    everyOption.find(
+      (option) =>
+        isCloudMachineDriver(option.providerDriver) &&
+        option.providerKey === props.selectedModel?.instanceId &&
+        option.selection.model === props.selectedModel.model,
+    );
+  // The menu lists a cloud's models under its provider. Once the cloud can't work, that provider's
+  // own row is the way back, so it must not read as already chosen.
+  const menuInstanceId =
+    cloudChoice?.isCloud === true &&
+    props.providerGroups.some((group) => group.providerKey === cloudChoice.parentId)
+      ? cloudChoice.parentId
+      : props.selectedModel?.instanceId;
   const isApplied = (option: ModelOption) =>
-    option.selection.instanceId === props.selectedModel?.instanceId &&
-    option.selection.model === props.selectedModel.model;
+    option.selection.instanceId === menuInstanceId &&
+    option.selection.model === props.selectedModel?.model;
   const needsHiddenSelection =
     props.selectedModel && !props.providerGroups.some((group) => group.models.some(isApplied));
   const providerGroups =
@@ -478,8 +532,7 @@ function ThreadSettingsSessionProvider(
       : shownMagicModels.length > 0 ||
           favoriteCatalogModels(providerGroups, favoriteKeys).length > 0
         ? FAVORITES_SECTION_KEY
-        : (providerGroups.find((group) => group.providerKey === props.selectedModel?.instanceId)
-            ?.providerKey ??
+        : (providerGroups.find((group) => group.providerKey === menuInstanceId)?.providerKey ??
           providerGroups[0]?.providerKey ??
           FAVORITES_SECTION_KEY);
   const toggleFavorite = async (option: ModelOption) => {
@@ -541,7 +594,9 @@ function ThreadSettingsSessionProvider(
     () => new Set(),
   );
   const appliedModel =
-    providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ?? null;
+    selectedCloudOption ??
+    providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ??
+    null;
   const displayedDescriptors = resolveProviderOptionDescriptors({
     capabilities: appliedModel?.capabilities,
     selections: props.selectedModel?.options,
@@ -602,13 +657,42 @@ function ThreadSettingsSessionProvider(
     });
   };
 
+  const switchedOption = cloudChoice?.other
+    ? optionFor(cloudChoice.other.instanceId, cloudChoice.other.model)
+    : undefined;
+  const switchMachine =
+    cloudChoice?.other && switchedOption
+      ? () =>
+          props.onSelectModel({
+            ...switchedOption,
+            selection: { ...cloudChoice.other!, options: cloudChoice.other!.options ?? [] },
+          })
+      : null;
+
   const pressModel = (option: ModelOption) => {
+    // Another model of the provider keeps the cloud, where the cloud has it.
+    const cloudModel =
+      cloudChoice?.isCloud === true && option.providerKey === cloudChoice.parentId
+        ? optionFor(cloudChoice.cloudId, option.slug)
+        : undefined;
+    // A model new to the cloud starts with the options it has on its own provider.
+    const cloudOption = cloudModel && {
+      ...cloudModel,
+      selection: normalizeSelectionOptions(
+        {
+          ...cloudModel.selection,
+          options: withRememberedModelOptions(option.selection).options ?? [],
+        },
+        cloudModel.providerDriver,
+        cloudModel.capabilities,
+      ),
+    };
     const selection = pendingModelAfterPress({
-      pressed: option,
+      pressed: cloudOption ?? option,
       pressedIsApplied: isApplied(option),
       restoreSelection: props.restoreSelection,
     });
-    if (selection && !canCommitPendingModel(selection, props.providerGroups)) {
+    if (selection && !canCommitPendingModel(option, props.providerGroups)) {
       Dialog.alert(
         gt`Model unavailable`,
         gt`Set up this provider on web or desktop, or select another model.`,
@@ -618,6 +702,8 @@ function ThreadSettingsSessionProvider(
     void Haptics.selectionAsync();
     if (selection) {
       props.onSelectModel(selection);
+      // The cloud has one mode of its own; the thread keeps the user's for work done here.
+      if (cloudOption) return props.onClose();
       const mode = compatibleRuntimeModeForChoices(
         props.runtimeMode,
         runtimeModeChoicesForSupportedModes(selection.supportedRuntimeModes),
@@ -629,7 +715,7 @@ function ThreadSettingsSessionProvider(
 
   const environmentId = props.environmentId;
   // Like the web picker's open tab: scanning every provider would spawn a probe per provider.
-  const providerInstanceId = props.selectedModel?.instanceId;
+  const providerInstanceId = menuInstanceId;
   const scannedInstanceId =
     rail === FAVORITES_SECTION_KEY ? providerInstanceId : ProviderInstanceId.make(rail);
   const [openedAt] = useState(() => Date.now());
@@ -676,6 +762,8 @@ function ThreadSettingsSessionProvider(
       ? { magicComposerAvailability: props.magicComposerAvailability }
       : {}),
     rotationNote,
+    cloudChoice,
+    switchMachine,
   } satisfies ThreadSettingsSessionValue;
 
   return (
@@ -1036,6 +1124,40 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
+        {session.cloudChoice ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <OptionMenu
+              label={gt`Where it runs`}
+              value={
+                session.cloudChoice.isCloud
+                  ? gt({ context: "where the agent runs" })`Cloud`
+                  : gt({ context: "where the agent runs" })`Regular`
+              }
+              choices={[false, true].map((cloud) => {
+                const selected = session.cloudChoice?.isCloud === cloud;
+                const blocked = !selected && session.switchMachine === null;
+                return {
+                  id: cloud ? "cloud" : "regular",
+                  label: cloud
+                    ? gt({ context: "where the agent runs" })`Cloud`
+                    : gt({ context: "where the agent runs" })`Regular`,
+                  description: blocked
+                    ? cloud
+                      ? gt`This model is not available in the cloud.`
+                      : gt`Turn this provider on in Settings to work here.`
+                    : cloud
+                      ? gt`${{ machine: session.cloudChoice?.label ?? "" }} does the work instead of this environment.`
+                      : undefined,
+                  disabled: blocked,
+                  selected,
+                  onPress: () => {
+                    if (!selected) session.switchMachine?.();
+                  },
+                };
+              })}
+            />
+          </Animated.View>
+        ) : null}
         <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <OptionMenu
             isLast
@@ -1216,7 +1338,12 @@ function ThreadSettingsMainContent(props: {
   const [height, setHeight] = useState(0);
   const searching = session.searchQuery.trim().length > 0;
   const pinsOptions =
-    !searching && height >= Math.max(400, 200 + session.displayedDescriptors.length * 50);
+    !searching &&
+    height >=
+      Math.max(
+        400,
+        200 + (session.displayedDescriptors.length + (session.cloudChoice ? 1 : 0)) * 50,
+      );
   const showModel = !catalogItems.some(
     (item) => item.kind === "model" && session.isApplied(item.option),
   );
@@ -1566,6 +1693,7 @@ export function ExistingThreadSettingsRouteScreen({
 
   return (
     <ExistingThreadSettingsPicker
+      offersCloud
       // A pick staged for a queued edit that has since ended must not land on the thread's draft.
       key={draftKey}
       magicRankingInput={{
@@ -1610,6 +1738,7 @@ export function NewTaskThreadSettingsRouteScreen() {
 
   return (
     <ThreadSettingsPickerScreen
+      offersCloud
       environmentId={flow.selectedEnvironmentId}
       projectId={flow.selectedProject?.id ?? null}
       cwd={flow.workspaceCwd}

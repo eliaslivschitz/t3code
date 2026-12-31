@@ -1,5 +1,6 @@
 import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
+import { resolveCloudChoice } from "@t3tools/client-runtime/cloud-machines";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
@@ -26,6 +27,7 @@ import {
   ComposerPickerFooter,
   describeComposerEffort,
 } from "./ComposerModelEffort";
+import { rememberedModelOptions } from "./useComposerSelection";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 import type { MagicRankingSource } from "./magicModelRanking";
@@ -168,6 +170,34 @@ export function ComposerControlsBar(props: {
     onPromptEdit,
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
+  // Several models at once start one worktree each here, so none of them runs on a cloud.
+  const cloudChoice =
+    multipleModelSelections === null
+      ? resolveCloudChoice(
+          providerInstanceEntries.filter(({ enabled }) => enabled).map(({ snapshot }) => snapshot),
+          selectedModelSelection,
+          rememberedModelOptions,
+          (instanceId, model) =>
+            modelOptionsByInstance.get(instanceId)?.some(({ slug }) => slug === model) !== true,
+        )
+      : null;
+  const otherMachine = cloudChoice?.other ?? null;
+  const machine = cloudChoice && {
+    choice: cloudChoice,
+    blockedReason:
+      otherMachine === null
+        ? cloudChoice.isCloud
+          ? gt`Turn this provider on in Settings to work here.`
+          : gt`This model is not available in the cloud.`
+        : (getModelDisabledReason?.(otherMachine.instanceId, otherMachine.model) ?? null),
+    onSwitch: () => {
+      if (otherMachine === null) return;
+      onProviderModelSelect(otherMachine.instanceId, otherMachine.model, {
+        focusComposer: false,
+        modelOptions: otherMachine.options ?? [],
+      });
+    },
+  };
   const magicRanking: MagicRankingSource | undefined =
     props.magicComposerCanRank && routeKind === "server"
       ? {
@@ -252,6 +282,7 @@ export function ComposerControlsBar(props: {
           runtimeMode={compatibleRuntimeMode}
           runtimeModeOptions={compatibleRuntimeModeOptions}
           onRuntimeModeChange={handleRuntimeModeChange}
+          machine={machine}
         />
       }
       terminalOpen={terminalOpen}

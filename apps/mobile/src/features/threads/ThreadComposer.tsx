@@ -158,6 +158,7 @@ import {
   findSelectedModel,
   isModelSelectionUnavailable,
   serverConfigForCwd,
+  withoutCloudModelOptions,
 } from "../../lib/modelOptions";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import type { RemoteClientConnectionState } from "../../lib/connection";
@@ -923,11 +924,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
 
   const mentionableEnvironments = useMentionableEnvironments();
   // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.
-  const mentionModelOptions = buildModelOptions(
-    props.serverConfig,
-    currentModelSelection,
-    undefined,
-    props.selectedThread.projectId,
+  const mentionModelOptions = withoutCloudModelOptions(
+    buildModelOptions(
+      props.serverConfig,
+      currentModelSelection,
+      undefined,
+      props.selectedThread.projectId,
+    ),
   );
   const supportsPastedSecretFiles = useAtomValue(
     serverEnvironment.configValueAtom(props.environmentId),

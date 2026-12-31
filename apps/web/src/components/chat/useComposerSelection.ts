@@ -1,6 +1,7 @@
-import { isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
+import { cloudMachineParentId } from "@t3tools/client-runtime/cloud-machines";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -58,6 +59,12 @@ interface ComposerSelectionInput {
     SetStateAction<Record<string, boolean>>
   >;
   readonly scheduleComposerFocus: () => void;
+}
+
+export interface ProviderModelSelectOptions {
+  readonly focusComposer?: boolean;
+  /** The options to use in place of the ones remembered for the model. */
+  readonly modelOptions?: ReadonlyArray<ProviderOptionSelection>;
 }
 
 export function rememberedModelOptions(instanceId: ProviderInstanceId, model: string) {
@@ -137,7 +144,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const onProviderModelSelect = (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    options?: ProviderModelSelectOptions,
   ) => {
     if (!activeThread) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
@@ -204,7 +211,11 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
-    const rememberedOptions = rememberedModelOptions(instanceId, resolvedModel);
+    const cloudParentId = cloudMachineParentId(entry?.driver);
+    const rememberedOptions =
+      options?.modelOptions ??
+      rememberedModelOptions(instanceId, resolvedModel) ??
+      (cloudParentId && rememberedModelOptions(cloudParentId, resolvedModel));
     const threadSelection = activeThread.modelSelection;
     // This pick replaces the stored options, so the thread's own model carries them over.
     const pickOptions =
@@ -247,7 +258,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       explicit: true,
       replaceOptions: true,
     });
-    if (!isCloudMachineDriver(entry?.driver)) setStickyComposerModelSelection(nextModelSelection);
+    if (cloudParentId === undefined) setStickyComposerModelSelection(nextModelSelection);
     if (!isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
     if (options?.focusComposer !== false) scheduleComposerFocus();
   };

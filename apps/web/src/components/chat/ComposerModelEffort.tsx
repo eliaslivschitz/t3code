@@ -1,3 +1,4 @@
+import type { CloudChoice } from "@t3tools/client-runtime/cloud-machines";
 import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
@@ -601,6 +602,7 @@ function SpeedSegment(props: {
   label: string;
   speed: "fast" | "ultrafast" | null;
   description?: string | undefined;
+  disabled?: boolean;
   onPick: () => void;
 }) {
   const { speed } = props;
@@ -609,8 +611,10 @@ function SpeedSegment(props: {
     role: "radio",
     "aria-checked": props.checked,
     "data-checked": props.checked || undefined,
-    className: FOOTER_SEGMENT,
-    onClick: props.onPick,
+    // Not `disabled`: its tooltip says why it can't be picked.
+    "aria-disabled": props.disabled || undefined,
+    className: cn(FOOTER_SEGMENT, props.disabled && "cursor-not-allowed opacity-50"),
+    onClick: props.disabled ? undefined : props.onPick,
   } as const;
   const content = (
     <>
@@ -666,6 +670,45 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
               />
             ))
           : null}
+    </div>
+  );
+}
+
+interface MachineControlProps {
+  readonly choice: CloudChoice;
+  /** Why the other choice can't be picked now. */
+  readonly blockedReason: string | null;
+  readonly onSwitch: () => void;
+}
+
+/** Whether the provider works here or on its vendor's machine. */
+function MachineControl({ choice, blockedReason, onSwitch }: MachineControlProps) {
+  const gt = useGT();
+  const segment = (cloud: boolean, label: string, description: string | undefined) => (
+    <SpeedSegment
+      key={label}
+      checked={choice.isCloud === cloud}
+      speed={null}
+      label={label}
+      description={(choice.isCloud === cloud ? null : blockedReason) ?? description}
+      disabled={choice.isCloud !== cloud && blockedReason !== null}
+      onPick={() => {
+        if (choice.isCloud !== cloud) onSwitch();
+      }}
+    />
+  );
+  return (
+    <div
+      role="radiogroup"
+      aria-label={gt`Where the agent runs`}
+      className="flex rounded-lg bg-input/40 p-0.5"
+    >
+      {segment(false, gt({ context: "where the agent runs" })`Regular`, undefined)}
+      {segment(
+        true,
+        gt({ context: "where the agent runs" })`Cloud`,
+        gt`${{ machine: choice.label }} does the work instead of this environment.`,
+      )}
     </div>
   );
 }
@@ -765,9 +808,11 @@ export function ComposerPickerFooter(props: {
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
+  machine: MachineControlProps | null;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-2">
+      {props.machine ? <MachineControl {...props.machine} /> : null}
       {props.traits ? <SpeedControl traits={props.traits} /> : null}
       {props.traits ? <UltracodeControl traits={props.traits} /> : null}
       <PermissionsMenu

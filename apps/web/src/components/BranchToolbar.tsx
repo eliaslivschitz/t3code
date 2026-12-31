@@ -13,7 +13,6 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
 import {
@@ -48,7 +47,6 @@ import { useProject } from "../state/entities";
 import { environmentThreadShells } from "../state/threads";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
-  type CloudMachineChoice,
   type EnvMode,
   type EnvironmentOption,
   type PreviousWorktreeSeed,
@@ -171,7 +169,6 @@ interface BranchToolbarProps {
   /** Shown at the end of the composer strip, such as the new thread's permissions. */
   trailing?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
-  cloudMachines?: CloudMachineChoice | undefined;
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
 }
 
@@ -222,7 +219,6 @@ interface RunContextSelectorProps {
   envModeLocked: boolean;
   environmentId: EnvironmentId;
   availableEnvironments: readonly EnvironmentOption[] | undefined;
-  cloudMachines: CloudMachineChoice | undefined;
   showEnvironmentPicker: boolean;
   showEnvironmentIndicator: boolean;
   onEnvironmentChange: ((environmentId: EnvironmentId) => void) | undefined;
@@ -236,9 +232,6 @@ interface RunContextSelectorProps {
   onAddToMachine: (environmentId: EnvironmentId) => void;
 }
 
-// Environment IDs are server-minted and never start with this.
-const cloudValue = (id: ProviderInstanceId) => `cloud:${id}`;
-
 const RunContextSelector = memo(function RunContextSelector({
   mode = "toolbar",
   badgeWorkspaceMode = false,
@@ -251,7 +244,6 @@ const RunContextSelector = memo(function RunContextSelector({
   envModeLocked,
   environmentId,
   availableEnvironments,
-  cloudMachines,
   showEnvironmentPicker,
   showEnvironmentIndicator: showToolbarMachine,
   onEnvironmentChange,
@@ -278,8 +270,6 @@ const RunContextSelector = memo(function RunContextSelector({
   );
   const activeEnvironment =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
-  const cloud = cloudMachines?.selected ?? null;
-  const cloudOptions = cloudMachines?.onSelect ? cloudMachines.options : [];
   // A folder no worktree can come from runs threads in place, whatever mode was requested.
   const forceNewWorktree = offersWorkspaceModes && requestedForceNewWorktree;
   const effectiveEnvMode = offersWorkspaceModes ? requestedEnvMode : "local";
@@ -303,8 +293,7 @@ const RunContextSelector = memo(function RunContextSelector({
   const isLocked =
     envLocked || (mode === "machine" ? !showMachineMenu : envModeLocked || !showWorkspaceMenu);
   const showEnvironmentIndicator = mode === "machine" || (mode === "toolbar" && showToolbarMachine);
-  const machineLabel =
-    cloud?.label ?? autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
+  const machineLabel = autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
   const context = showEnvironmentIndicator ? machineLabel : workspaceLabel;
   const panelLabel = isPanel ? gt`Run context: ${{ context }}` : undefined;
   const workspacePath =
@@ -341,14 +330,14 @@ const RunContextSelector = memo(function RunContextSelector({
       render={<span className="relative inline-flex shrink-0" />}
       label={badgeWorkspaceMode ? `${machineLabel} · ${workspaceLabel}` : machineLabel}
     >
-      {autoEnvironmentLabel && !cloud ? (
+      {autoEnvironmentLabel ? (
         <ScaleIcon
           className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"}
           aria-hidden="true"
         />
       ) : (
         <EnvironmentMachineIcon
-          kind={cloud ? "cloud" : (activeEnvironment?.machine ?? "server")}
+          kind={activeEnvironment?.machine ?? "server"}
           // Wide machine glyphs need a little more box to match the square row icons.
           className={
             isPanel ? cn(THREAD_DETAILS_PANEL_ICON_CLASS, "-mx-px size-4.5") : "size-3 shrink-0"
@@ -448,19 +437,12 @@ const RunContextSelector = memo(function RunContextSelector({
                 <T>Run on</T>
               </MenuGroupLabel>
               <MenuRadioGroup
-                value={
-                  cloud
-                    ? cloudValue(cloud.instanceId)
-                    : autoEnvironmentLabel
-                      ? "auto"
-                      : environmentId
+                value={autoEnvironmentLabel ? "auto" : environmentId}
+                onValueChange={(value) =>
+                  value === "auto"
+                    ? onAutoEnvironment?.()
+                    : onEnvironmentChange?.(value as EnvironmentId)
                 }
-                onValueChange={(value: string) => {
-                  if (value === "auto") onAutoEnvironment?.();
-                  else if (value.startsWith("cloud:"))
-                    cloudMachines?.onSelect?.(value.slice(6) as ProviderInstanceId);
-                  else onEnvironmentChange?.(value as EnvironmentId);
-                }}
               >
                 {onAutoEnvironment && (
                   <MenuRadioItem
@@ -512,22 +494,6 @@ const RunContextSelector = memo(function RunContextSelector({
                     </Fragment>
                   );
                 })}
-                {cloudOptions.length > 0 ? <MenuSeparator /> : null}
-                {cloudOptions.map(({ instanceId, label }) => (
-                  <MenuRadioItem
-                    key={instanceId}
-                    disabled={envLocked}
-                    value={cloudValue(instanceId)}
-                    closeOnClick
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <EnvironmentMachineIcon kind="cloud" className="size-3 shrink-0" />
-                      <span className="min-w-0 truncate" dir={textDirection(label)}>
-                        {label}
-                      </span>
-                    </span>
-                  </MenuRadioItem>
-                ))}
               </MenuRadioGroup>
               {addTargets.length > 0 ? (
                 <MenuSub>
@@ -798,7 +764,6 @@ export const BranchToolbar = memo(function BranchToolbar({
   onComposerFocusRequest,
   composerTarget,
   availableEnvironments,
-  cloudMachines,
   onEnvironmentChange,
   trailing,
 }: BranchToolbarProps) {
@@ -857,13 +822,8 @@ export const BranchToolbar = memo(function BranchToolbar({
   const addTargets = machineLocked ? [] : cloneTargets;
   const onAddToMachine = (targetEnvironmentId: EnvironmentId | null) =>
     openAddProjectToMachine({ projectRef: activeProjectRef, targetEnvironmentId });
-  // A project on one machine still gets the picker when it can be added to another or run in a cloud.
-  const hasMultipleEnvironments =
-    (availableEnvironments?.length ?? 0) > 1 ||
-    addTargets.length > 0 ||
-    (cloudMachines !== undefined &&
-      (cloudMachines.selected !== null ||
-        (cloudMachines.onSelect !== undefined && cloudMachines.options.length > 0)));
+  // A project on one machine still gets the picker when it can be added to another.
+  const hasMultipleEnvironments = (availableEnvironments?.length ?? 0) > 1 || addTargets.length > 0;
   const showEnvironmentPicker =
     !machineLocked && hasMultipleEnvironments && onEnvironmentChange !== undefined;
   const activeEnvironmentOption =
@@ -897,7 +857,6 @@ export const BranchToolbar = memo(function BranchToolbar({
     envModeLocked,
     environmentId,
     availableEnvironments,
-    cloudMachines,
     showEnvironmentPicker,
     showEnvironmentIndicator,
     onEnvironmentChange,
@@ -988,7 +947,6 @@ export const BranchToolbar = memo(function BranchToolbar({
                 envLocked={machineLocked}
                 environmentId={environmentId}
                 availableEnvironments={availableEnvironments}
-                cloudMachines={cloudMachines}
                 {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
                 {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
               />

@@ -1,9 +1,4 @@
-import {
-  type CloudMachineOption,
-  type CloudMachines,
-  isCloudMachineDriver,
-  resolveCloudMachines,
-} from "@t3tools/client-runtime/cloud-machines";
+import { isCloudMachineDriver } from "@t3tools/client-runtime/cloud-machines";
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -249,9 +244,6 @@ type NewTaskFlowContextValue = {
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
   ) => void;
-  /** The vendor machines this draft may run on, such as Codex Cloud, and the one it uses. */
-  readonly cloudMachines: CloudMachines;
-  readonly selectCloudMachine: (machine: CloudMachineOption) => void;
   readonly setWorkspaceMode: (mode: WorkspaceMode) => void;
   readonly selectBranch: (branch: VcsRef) => void;
   readonly setStartFromOrigin: (value: boolean) => void;
@@ -671,6 +663,13 @@ export function NewTaskFlowProvider(
     selectedEnvironmentServerConfig?.providers.find(
       (provider) => provider.instanceId === selectedModel?.instanceId,
     ) ?? null;
+  // Work leaves the user's computer only when they choose that, so no draft starts there by itself.
+  const rememberForNextDraft = (selection: ModelSelection) => {
+    const provider = selectedEnvironmentServerConfig?.providers.find(
+      ({ instanceId }) => instanceId === selection.instanceId,
+    );
+    if (!isCloudMachineDriver(provider?.driver)) setStickyComposerModelSelection(selection);
+  };
   const setSelectedModelKey = (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
@@ -682,43 +681,23 @@ export function NewTaskFlowProvider(
     if (!option) {
       return;
     }
-    applyModelSelection(
-      selectedProjectDraftKey,
-      normalizeSelectionOptions(
-        options ? { ...option.selection, options } : withRememberedModelOptions(option.selection),
-        option.providerDriver,
-        option.capabilities,
-      ),
+    const selection = normalizeSelectionOptions(
+      options ? { ...option.selection, options } : withRememberedModelOptions(option.selection),
+      option.providerDriver,
+      option.capabilities,
     );
-  };
-  const applyModelSelection = (draftKey: string, selection: ModelSelection) => {
     rememberModelOptions(selection);
     const effort = selection.options?.find((option) =>
       REASONING_EFFORT_OPTION_IDS.includes(option.id),
     );
     const effortValue = typeof effort?.value === "string" ? effort.value : undefined;
-    markExplicitMagicChoice(draftKey, {
+    markExplicitMagicChoice(selectedProjectDraftKey, {
       model: true,
       ...(effort ? { effort: true } : {}),
       ...(effortValue !== undefined ? { effortValue } : {}),
     });
-    updateComposerDraftSettings(draftKey, { modelSelection: selection });
+    updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
     rememberForNextDraft(selection);
-  };
-  const cloudMachines = resolveCloudMachines(
-    selectedEnvironmentServerConfig?.providers ?? [],
-    selectedModel,
-    storedStickyModelSelection,
-  );
-  // Work leaves the user's computer only when they choose that, so no draft starts there by itself.
-  const rememberForNextDraft = (selection: ModelSelection) => {
-    const provider = selectedEnvironmentServerConfig?.providers.find(
-      ({ instanceId }) => instanceId === selection.instanceId,
-    );
-    if (!isCloudMachineDriver(provider?.driver)) setStickyComposerModelSelection(selection);
-  };
-  const selectCloudMachine = (machine: CloudMachineOption) => {
-    if (selectedProjectDraftKey) applyModelSelection(selectedProjectDraftKey, machine.selection);
   };
   const setSelectedModelOptions = (options: ReadonlyArray<ProviderOptionSelection> | undefined) => {
     if (!selectedModel || !selectedProjectDraftKey) {
@@ -931,9 +910,6 @@ export function NewTaskFlowProvider(
   );
   const latestSwitchRef = useRef<object | null>(null);
   const switchEnvironment = async (environmentId: EnvironmentId): Promise<boolean> => {
-    if (selectedProjectDraftKey && cloudMachines.localSelection !== null) {
-      applyModelSelection(selectedProjectDraftKey, cloudMachines.localSelection);
-    }
     if (routeDraftAwaitsProject || environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);
@@ -1319,8 +1295,6 @@ export function NewTaskFlowProvider(
     switchEnvironment,
     switchingToEnvironmentId,
     setSelectedModelKey,
-    cloudMachines,
-    selectCloudMachine,
     setWorkspaceMode,
     selectBranch,
     setStartFromOrigin,

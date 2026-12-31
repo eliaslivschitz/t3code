@@ -38,6 +38,7 @@ import {
   type EnvironmentConnectionPhase,
   type EnvironmentConnectionPresentation,
 } from "./connection/index.ts";
+import { cloudMachineParentId } from "./cloudMachines.ts";
 import { thrownErrorMessage } from "./errors/index.ts";
 import { providerClients } from "./providerClients.ts";
 import { providerEnvironmentWithoutNames } from "./providerEnvironmentVariables.ts";
@@ -317,7 +318,10 @@ export interface ProviderInstanceRow {
   readonly isDefault: boolean;
 }
 
-/** Every instance Settings → Providers lists for an environment; `targetInstanceId` always shows. */
+/**
+ * Every instance Settings → Providers lists for an environment; `targetInstanceId` always shows.
+ * A cloud machine opens from its own provider's page instead.
+ */
 export function deriveProviderInstanceRows(
   settings: Pick<ServerSettings, "providerInstances">,
   serverProviders: ReadonlyArray<Pick<ServerProvider, "instanceId">>,
@@ -367,7 +371,18 @@ export function deriveProviderInstanceRows(
     byDriver.delete(driver);
   }
   // Drivers this build does not know keep their rows, so a fork's instances stay reachable.
-  return [...rows, ...[...byDriver.values()].flat()];
+  return [...rows, ...[...byDriver.values()].flat()].filter(
+    ({ driver, instanceId }) =>
+      cloudMachineParentId(driver) === undefined || instanceId === targetInstanceId,
+  );
+}
+
+/** The cloud machine whose settings open from this provider's page. */
+export function cloudMachineOf(
+  providers: ReadonlyArray<ServerProvider>,
+  instanceId: ProviderInstanceId,
+): ServerProvider | undefined {
+  return providers.find(({ driver }) => cloudMachineParentId(driver) === instanceId);
 }
 
 export function providerInstanceName(instance: ProviderInstanceConfig): string {
