@@ -3,7 +3,10 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("expo-constants", () => ({ default: { expoConfig: { extra: { appVariant: "plus" } } } }));
-vi.mock("gt-react-native", () => ({ useGT: () => (parts: TemplateStringsArray) => parts[0] }));
+vi.mock("gt-react-native", () => ({
+  msg: (text: string) => text,
+  useGT: () => (parts: TemplateStringsArray) => parts[0],
+}));
 
 vi.mock("expo", () => ({
   requireNativeModule: () => ({}),
@@ -45,6 +48,13 @@ vi.mock("@react-navigation/native", () => ({
   useRoute: () => ({ key: "route-1", name: "Thread", params: undefined }),
   useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]),
 }));
+vi.mock("./keptRecordings", () => {
+  const none: ReadonlyArray<never> = [];
+  return {
+    keptRecordings: { subscribe: () => () => {}, list: () => none },
+    keptRecordingUri: () => "",
+  };
+});
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");
   return {

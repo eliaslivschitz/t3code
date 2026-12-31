@@ -23,6 +23,7 @@ import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
+import expo.modules.t3voicetranscription.ReactTimerPulse
 
 class ThreadSyncService : Service() {
     private val handler = Handler(Looper.getMainLooper())
@@ -56,7 +57,7 @@ class ThreadSyncService : Service() {
             ) {
                 finishHeadless()
             }
-            if (context != null && ThreadSyncTimers.pulse(context)) {
+            if (context != null && ReactTimerPulse.pulse(context)) {
                 ThreadSyncService.lastPulseAtMs = System.currentTimeMillis()
             } else if (taskId == null && context != null) {
                 startHeadless(context)

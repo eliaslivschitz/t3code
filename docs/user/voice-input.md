@@ -15,7 +15,7 @@ Hold **New thread** or **T3 Assistant** for half a second, then let go and speak
 
 Set **Settings → Dictation → Output** to **Audio recording** on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your typed text and recording go together in one message. Once sent, the recording stays in the thread for playback.
 
-On Android, the phone shows a private live caption above the composer when the local speech model is ready. The last visible words stay with the recording on this phone. They are never added to your typed message or sent to the agent. The phone skips the caption if the model is unavailable and does not transcribe the file again after sending. Leaving the app while recording stops the microphone and saves the recording in its original draft for review.
+On Android, the phone shows a private live caption above the composer when the local speech model is ready. The last visible words stay with the recording on this phone. They are never added to your typed message or sent to the agent. The phone skips the caption if the model is unavailable and does not transcribe the file again after sending. The recording goes on while you use another thread or another app.
 
 Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` or `.m4a` file.
 
@@ -30,8 +30,8 @@ These destinations apply to dictation. With **Audio recording**, the recording c
 Dictation runs through the pipeline in [Studio](./studio.md). Pick where it runs in **Settings → Dictation** and choose the recognizer on the canvas.
 
 - On **web and desktop**, choose a connected computer under **Transcribe on**. When T3 Code runs on the computer you are using, the first microphone press can set up that computer automatically. A previous Apple Speech or direct cloud selection stays off until you choose a computer.
-- On **iOS and Android**, **Transcribe on → This device** keeps microphone audio on the phone. The initial pipeline connects the microphone to Zipformer and then to your draft. The first use downloads the model. Open Studio to choose a different local pipeline. A text rewrite or draft correction can send words to a connected computer. Keep T3 Code open while dictating on Android.
-- To use a computer from your phone, choose it under **Transcribe on** and confirm that T3 Code may send it recordings. A previous direct cloud selection needs a new choice. If the chosen computer is unavailable, dictation stops.
+- On **iOS and Android**, **Transcribe on → This device** keeps microphone audio on the phone. The initial pipeline connects the microphone to Zipformer and then to your draft. The first use downloads the model. Open Studio to choose a different local pipeline. A text rewrite or draft correction can send words to a connected computer.
+- To use a computer from your phone, choose it under **Transcribe on** and confirm that T3 Code may send it recordings. A previous direct cloud selection needs a new choice. If its connection drops while you speak, keep going: T3 Code records on, and the words follow when the computer is back.
 
 A host that receives M4A recordings needs FFmpeg on its PATH to decode them.
 
@@ -57,10 +57,31 @@ With live dictation enabled, words appear at the cursor as you speak. You can ed
 ## Dictate and shortcuts
 
 - You can keep typing, paste text, or mention files in the chat composer while you dictate. Cancelling dictation keeps your edits.
-- Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
+- Press the microphone button or `mod+shift+d` to start (`Esc` discards). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
 - Configure tap vs. hold behavior in **Settings → Dictation → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
 - To dictate through another pipeline from the [studio](./studio.md), long-press the microphone (or right-click it on web and desktop), open **Dictation pipeline** and choose one. With a model that accepts audio, the same menu switches between **Text** and **Audio recording**. Your saved canvases come first. T3 Code saves an unsaved canvas under a new name before switching.
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
+
+## Keep dictating while you move around
+
+Dictation goes on until you stop it. Open another thread, a settings page or, on Android, another app or the lock screen: the words still go into the draft you started in. On Android a notification stays visible with a **Stop** button. On web and desktop a small pill names the thread, with **Stop** beside it. If the connection to a computer that runs Hex drops, keep talking for up to ten minutes. The words follow when it is back.
+
+During a phone call, Android gives the microphone to the call. T3 Code pauses and goes on after it.
+
+If something still interrupts a dictation on Android, such as a voice call in T3 Code or Android closing the app, the recording waits above the composer of its thread. Choose **Transcribe** to add the words to your draft, or **Delete**. T3 Code never sends it for you. **Settings → Dictation** lists every saved recording with their total size, and you can share one as an audio file. When the phone's storage is almost full, dictation stops and says so, and what you said is kept. Recordings for a T3 Connect computer are hidden when you sign out and come back when you sign in again.
+
+### Show what you are talking about (T3 Plus)
+
+When a dictation goes on in another app, two buttons float above it: **Stop** and a camera. The buttons do not show until T3Code+ accessibility is on, which **Settings → Dictation** opens for you. On other T3 screens, the camera is in the small dictation pill.
+
+- **Tap the camera** for a screenshot. It lands in your draft at the point you had reached.
+- **Hold the camera while you talk** to say what the screenshot shows. The words you say until you let go follow the picture in brackets.
+
+Take as many as the message can hold. Each one is in your draft as soon as you take it, and you can remove any of them before you send. Cancelling the dictation removes them too. With **Audio recording** on, each screenshot shows its time in the recording instead.
+
+T3 Code takes a picture only when you press the camera. It takes none of a screen with a password field, and it tells you when an app blocks screenshots. Screenshots of other apps need Android 11 or later.
+
+Turn the buttons off under **Settings → Dictation → Floating button while dictating**, or only the camera under **Screenshots while dictating**.
 
 ## Dictate in another Android app
 

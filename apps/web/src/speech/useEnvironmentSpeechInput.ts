@@ -57,7 +57,11 @@ import {
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
-import { useEnvironmentScope, usePreparedConnection } from "../state/session";
+import {
+  readPreparedConnection,
+  useEnvironmentScope,
+  usePreparedConnection,
+} from "../state/session";
 import { webTranscripts } from "./recordingTranscripts";
 import { readCorrectionTerms } from "./correctionTerms";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
@@ -71,6 +75,7 @@ import {
 } from "./voiceConsent";
 import {
   clearUnrecoveredHexDictation,
+  hexLiveActive,
   readUnrecoveredHexDictation,
   useHexLiveSessionLevel,
   useHexLiveSessionSnapshot,
@@ -78,8 +83,16 @@ import {
   type HexLiveEditorBridge,
   type HexLiveTarget,
 } from "./hexLiveSession";
+import {
+  adoptHexDictation,
+  leaveHexDictation,
+  leaveHexEditor,
+  startHexDictation,
+  useRunningHexDictation,
+} from "./runningHexDictation";
 import type { VoiceCorrectionState } from "./hexLiveSession";
 import {
+  activeVoiceInputTarget,
   IDLE_VOICE_STATE,
   presentVoiceOwner,
   useRetainedVoiceInputSession,
@@ -144,6 +157,8 @@ type HookInput = {
   readonly projectName?: string | null | undefined;
   readonly ownerKey: string;
   readonly disabled?: boolean | undefined;
+  /** Something else records now, so a running dictation has to end. */
+  readonly microphoneTaken?: boolean | undefined;
   /**
    * Until a destination is chosen, voice input is offered and its first gesture opens Voice
    * settings. False hides it instead, for editors whose draft would not survive the navigation.
@@ -281,7 +296,20 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     prepared !== null &&
     destination.hexVoiceSupported === true &&
     hexSettings.speechEngine === "hex";
-  const hexLiveMode = hexEngineActive && hexSettings.hexLive && input.liveEditor !== undefined;
+  const runningHex = useRunningHexDictation();
+  const runningHexState = useHexLiveSessionSnapshot(runningHex?.session ?? null).state;
+  // What another draft's live dictation left behind is no business of this editor.
+  const hexElsewhere =
+    runningHex !== null &&
+    runningHex.target.ownerKey !== input.ownerKey &&
+    voiceInputBlocksSubmission(runningHexState);
+  const shownHex =
+    runningHex && (hexElsewhere || runningHex.target.ownerKey === input.ownerKey)
+      ? runningHex
+      : null;
+  const hexLiveMode =
+    input.liveEditor !== undefined &&
+    (shownHex !== null || (hexEngineActive && hexSettings.hexLive));
   const [status, setStatus] = useState<{
     readonly prepared: PreparedConnection;
     readonly value: EnvironmentSpeechStatus | null;
@@ -311,11 +339,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     prepared,
     grantId,
   });
-  const hexSession = useRetainedHexLiveSession({
+  const destinationHexSession = useRetainedHexLiveSession({
     enabled: hexLiveMode,
     prepared,
     grantId,
   });
+  const hexSession = shownHex?.session ?? destinationHexSession;
   const snapshot = useVoiceInputSessionSnapshot(session);
   const hexSnapshot = useHexLiveSessionSnapshot(hexSession);
   const owns = snapshot.target?.ownerKey === input.ownerKey;
@@ -349,19 +378,21 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       ? Boolean(snapshot.target?.attachRecording)
       : !retryingDictation && rawAudioChoice === true && input.acceptsAudio === true;
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
-  const busyElsewhere = hexLiveMode
-    ? !hexOwns && voiceInputBlocksSubmission(hexSnapshot.state)
-    : !owns && voiceInputBlocksSubmission(snapshot.state);
+  const busyElsewhere = hexElsewhere || (!owns && voiceInputBlocksSubmission(snapshot.state));
 
   const [unrecoveredOwner, setUnrecoveredOwner] = useState(input.ownerKey);
-  const [hexUnrecoveredText, setHexUnrecoveredText] = useState<string | null>(() =>
-    hexLiveMode ? readUnrecoveredHexDictation(input.ownerKey) : null,
-  );
+  // A dictation that still listens writes its own words into the draft when it ends.
+  const readUnrecovered = () =>
+    hexLiveMode && !(hexOwns && voiceInputBlocksSubmission(hexSnapshot.state))
+      ? readUnrecoveredHexDictation(input.ownerKey)
+      : null;
+  const [hexUnrecoveredText, setHexUnrecoveredText] = useState(readUnrecovered);
   if (unrecoveredOwner !== input.ownerKey) {
     setUnrecoveredOwner(input.ownerKey);
-    setHexUnrecoveredText(hexLiveMode ? readUnrecoveredHexDictation(input.ownerKey) : null);
+    setHexUnrecoveredText(readUnrecovered());
   }
 
+  const closedForNow = input.disabled === true && input.persistentDraft !== undefined;
   const startRequestRef = useRef(0);
   const correctionSeqRef = useRef(0);
   const activeCorrectionIdRef = useRef<string | null>(null);
@@ -384,6 +415,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     destinationSession,
     rawAudio,
     hexSession,
+    destinationHexSession,
     hexLiveMode,
   };
   const latestRef = useRef(latest);
@@ -402,16 +434,21 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return () => {
       mountedRef.current = false;
       startRequestRef.current += 1;
-      hexSession?.onOwnerChanged(latestRef.current.input.ownerKey);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new destination runs the cleanup, which drops setup requests for the old one
-  }, [destinationSession, hexSession]);
+  }, [destinationSession, destinationHexSession]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads where the open phrase is before the editor swaps its draft or unmounts
+  useLayoutEffect(() => () => leaveHexEditor(input.ownerKey), [input.ownerKey]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a live dictation goes on without the editor that unmounts
+  useEffect(() => () => leaveHexDictation(latestRef.current.input.ownerKey), []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a recording that cannot outlive its editor, even when it belongs to a previous destination
   useEffect(() => () => session?.ownerChanged(latestRef.current.input.ownerKey), [session]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the global indicator this draft is on screen
   useEffect(
-    () => (input.presented === false ? undefined : presentVoiceOwner(input.ownerKey)),
-    [input.ownerKey, input.presented],
+    // A composer that is closed for now may hide its controls, so the indicator offers Stop.
+    () =>
+      input.presented === false || closedForNow ? undefined : presentVoiceOwner(input.ownerKey),
+    [input.ownerKey, input.presented, closedForNow],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes the chosen environment's speech status once its connection is available
@@ -471,22 +508,37 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (previous !== input.ownerKey) {
       activeCorrectionIdRef.current = null;
       session?.ownerChanged(previous);
-      hexSession?.onOwnerChanged(previous);
-    } else if (session?.ownerKey === input.ownerKey) {
-      session.cancel();
-    } else if (hexSession?.activeOwnerKey === input.ownerKey) {
-      hexSession.cancel();
+      leaveHexDictation(previous);
+      return;
     }
-  }, [input.ownerKey, input.disabled, session, hexSession]);
+    // An approval or a lost connection closes this editor. A stored draft still gets the words.
+    const stored = latestRef.current.input.persistentDraft !== undefined;
+    const microphoneTaken = input.microphoneTaken === true;
+    if (session?.ownerKey === input.ownerKey) {
+      if (!stored || !voiceInputBlocksSubmission(session.state)) session.cancel();
+      else if (microphoneTaken && session.state.phase === "recording") void session.stop();
+    } else if (hexSession?.activeOwnerKey === input.ownerKey) {
+      if (!stored) hexSession.cancel();
+      else {
+        hexSession.leaveEditor(true);
+        if (microphoneTaken) void hexSession.stop();
+      }
+    }
+  }, [input.ownerKey, input.disabled, input.microphoneTaken, session, hexSession]);
 
   const createHexTarget = useStableCallback((): HexLiveTarget => {
     const owner = latestRef.current.input.ownerKey;
-    const correctionSession = latestRef.current.hexSession;
+    const { hexSession: shown, destinationHexSession: next } = latestRef.current;
+    const correctionSession = shown?.activeOwnerKey === owner ? shown : next;
     const persistent = latestRef.current.input.persistentDraft ?? null;
-    const isEditorLive = () => mountedRef.current && latestRef.current.input.ownerKey === owner;
+    const isEditorLive = () =>
+      mountedRef.current &&
+      latestRef.current.input.ownerKey === owner &&
+      !(latestRef.current.input.disabled && persistent);
     return {
       ownerKey: owner,
       entersAtOnce: hexSettings.atOnce,
+      readConnection: readPreparedConnection,
       isEditorLive,
       getEditorBridge: () =>
         isEditorLive() ? (latestRef.current.input.liveEditor?.() ?? null) : null,
@@ -601,6 +653,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           }
           return "failed" as const;
         }
+      },
+      cutStoredPhrase: ({ text, from, to }) => {
+        if (persistent?.readStoredText() === text)
+          persistent.commitStoredText(text.slice(0, from) + text.slice(to));
       },
       appendStoredTail: (tail: string, expectedTentative?: string) => {
         if (persistent?.appendStoredTail)
@@ -728,11 +784,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         return text == null ? null : { text, selection: { start: text.length, end: text.length } };
       },
       commitDraft: (text, selection) => {
-        if (!live()) {
+        if (!live() || latestRef.current.input.disabled) {
           persistent?.commitStoredText(text);
           return;
         }
-        if (latestRef.current.input.disabled) return;
         latestRef.current.input.commitDraft(text, selection);
       },
       readContext: () => (live() ? readContext() : startContext),
@@ -744,6 +799,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (session?.ownerKey === input.ownerKey && voiceInputBlocksSubmission(session.state))
       session.adopt(createTarget());
   }, [session, input.ownerKey, createTarget]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a live dictation writes into the editor that shows its draft now, not the one it began in
+  useEffect(() => {
+    if (!input.disabled && hexSession?.activeOwnerKey === input.ownerKey)
+      adoptHexDictation(createHexTarget());
+  }, [hexSession, input.ownerKey, input.disabled, createHexTarget]);
   // `modelId` is passed when setup has only just chosen the model and state has not caught up.
   const downloadSetupModel = useStableCallback(async (chosenModelId?: string) => {
     const modelId = chosenModelId ?? setupModelId;
@@ -892,7 +952,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   });
 
   const start = useStableCallback(async () => {
-    if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
+    if (latestRef.current.input.disabled || activeVoiceInputTarget() !== null || hexLiveActive())
       return;
     activeCorrectionIdRef.current = null;
     dismissCorrection();
@@ -928,9 +988,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (latestRef.current.hexLiveMode) {
-      const currentHex = latestRef.current.hexSession;
-      if (!currentHex || voiceInputBlocksSubmission(currentHex.state)) return;
-      await currentHex.start(createHexTarget());
+      const { hexSession: shown, destinationHexSession: next } = latestRef.current;
+      if (shown !== next) shown?.cancel();
+      if (!next) return;
+      await startHexDictation({
+        session: next,
+        target: createHexTarget(),
+        label: latestRef.current.input.label ?? null,
+        open: latestRef.current.input.persistentDraft?.open ?? null,
+      });
       return;
     }
     if (!destinationSession) return;
@@ -1044,7 +1110,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const { inline: inlineSetup, ...setupState } = setup;
   return {
     available:
-      (rawAudio || destinationReady) &&
+      (rawAudio || destinationReady || voiceInputBlocksSubmission(state)) &&
       !busyElsewhere &&
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&

@@ -18,8 +18,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
-import android.text.InputType
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -33,21 +33,9 @@ import com.t3tools.dictation.DictationHost
 import com.t3tools.dictation.DictationService
 import expo.modules.t3voicetranscription.LiveCallService
 import expo.modules.t3voicetranscription.R as VoiceR
+import expo.modules.t3voicetranscription.ThreadPictures
+import expo.modules.t3voicetranscription.isPasswordInputType
 import java.util.UUID
-
-internal fun isPasswordInputType(inputType: Int): Boolean {
-    val klass = inputType and InputType.TYPE_MASK_CLASS
-    val variation = inputType and InputType.TYPE_MASK_VARIATION
-    return when (klass) {
-        InputType.TYPE_CLASS_TEXT ->
-            variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-        InputType.TYPE_CLASS_NUMBER ->
-            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        else -> false
-    }
-}
 
 internal fun isSafeEditableInput(
     editable: Boolean,
@@ -212,6 +200,9 @@ internal object FloatingDictationOverlay : DictationHost {
     private var draft: AccessibilityDictationDraft? = null
 
     private var backgroundControl: LiveCallService.BackgroundControl? = null
+    private var shownPictures: ThreadPictures? = null
+    private var picture: ThreadPictures.Picture? = null
+    private var takingPicture = false
     private val refreshRunnable = Runnable { refreshVisibility() }
     private val timeoutRunnable = Runnable { unavailable() }
 
@@ -224,7 +215,8 @@ internal object FloatingDictationOverlay : DictationHost {
             service = connected
             DictationService.registerHost(this)
             LiveCallService.observeBackgroundControl { control ->
-                if (backgroundControl !== control && ticket == null) hideBubble()
+                val changed = backgroundControl !== control || shownPictures !== control?.pictures
+                if (changed && ticket == null) hideBubble()
                 backgroundControl = control
                 refreshVisibility()
             }
@@ -238,6 +230,8 @@ internal object FloatingDictationOverlay : DictationHost {
             backgroundControl = null
             endSession("")
             hideBubble()
+            // A picture that was on its way may never answer.
+            takingPicture = false
             DictationService.registerHost(null)
             service = null
         }
@@ -245,12 +239,8 @@ internal object FloatingDictationOverlay : DictationHost {
 
     fun onPreferenceChanged(context: Context) {
         runOnMain {
-            if (!FloatingDictationStore.isEnabled(context)) {
-                endSession("")
-                hideBubble()
-            } else {
-                refreshVisibility()
-            }
+            if (!FloatingDictationStore.isEnabled(context) && ticket != null) endSession("")
+            refreshVisibility()
         }
     }
 
@@ -384,10 +374,14 @@ internal object FloatingDictationOverlay : DictationHost {
     }
 
     private fun shouldShowBubble(current: BbAccessibilityService): Boolean {
-        if (!FloatingDictationStore.isEnabled(current)) return false
-        val keyguard = current.getSystemService(KeyguardManager::class.java)
-        if (keyguard?.isDeviceLocked == true || keyguard?.isKeyguardLocked == true) return false
-        return backgroundControl != null || findFocusedEditableNode(current) != null
+        if (isLocked(current)) return false
+        if (backgroundControl != null) return FloatingDictationStore.hasThreadButton(current)
+        return FloatingDictationStore.isEnabled(current) && findFocusedEditableNode(current) != null
+    }
+
+    private fun isLocked(context: Context): Boolean {
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        return keyguard?.isDeviceLocked == true || keyguard?.isKeyguardLocked == true
     }
 
     /** Only accepts the actively focused editable non-password field in the active app window. */
@@ -440,11 +434,12 @@ internal object FloatingDictationOverlay : DictationHost {
         if (bubbleView != null) return
         val wm = current.getSystemService(WindowManager::class.java) ?: return
         val control = backgroundControl?.takeIf { ticket == null }
+        val pictures = control?.pictures?.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.R }
         val view = BubbleView(current).apply {
             if (control == null) ready() else {
                 recording(active = true, description = control.label)
-                secondary.visibility = View.GONE
                 primary.contentDescription = control.label
+                if (pictures == null) secondary.visibility = View.GONE else camera()
             }
             primary.setOnClickListener {
                 if (control != null) {
@@ -458,6 +453,7 @@ internal object FloatingDictationOverlay : DictationHost {
             }
             secondary.setOnClickListener {
                 if (ticket != null) endSession("")
+                else if (pictures != null) takePicture(current, pictures, System.currentTimeMillis(), held = false)
             }
         }
         val key = displayKeyOf(current)
@@ -476,17 +472,61 @@ internal object FloatingDictationOverlay : DictationHost {
             this.y = y
         }
         attachDrag(current, wm, view, view.primary, params)
+        if (pictures != null) {
+            attachDrag(
+                current, wm, view, view.secondary, params,
+                onHold = { since -> takePicture(current, pictures, since, held = true) },
+                onHoldEnd = {
+                    picture?.release(System.currentTimeMillis())
+                    picture = null
+                },
+            )
+        }
         runCatching {
             wm.addView(view, params)
             bubbleView = view
+            shownPictures = control?.pictures
             layoutParams = params
             shownDisplayKey = key
         }
     }
 
+    private fun takePicture(
+        current: BbAccessibilityService,
+        pictures: ThreadPictures,
+        atMillis: Long,
+        held: Boolean,
+    ) {
+        val view = bubbleView ?: return
+        if (takingPicture || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (!pictures.hasRoom) return tell(current, VoiceR.string.t3_picture_full)
+        if (isLocked(current)) return
+        val next = pictures.begin(atMillis, held)
+        if (held) picture = next
+        takingPicture = true
+        // Its window stays, because removing it would end the touch that holds the button.
+        view.alpha = 0f
+        ScreenPicture.take(
+            current,
+            taken = { view.alpha = 1f },
+            save = { bitmap -> !isLocked(current) && next.save(bitmap) },
+        ) { refusal ->
+            view.alpha = 1f
+            takingPicture = false
+            if (refusal == null) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            else tell(current, refusal)
+        }
+    }
+
+    private fun tell(context: Context, message: Int) =
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+
     private fun hideBubble() {
         val view = bubbleView ?: return
         bubbleView = null
+        shownPictures = null
+        picture?.release(System.currentTimeMillis())
+        picture = null
         layoutParams = null
         shownDisplayKey = null
         val wm = service?.getSystemService(WindowManager::class.java) ?: return
@@ -499,7 +539,20 @@ internal object FloatingDictationOverlay : DictationHost {
         container: View,
         handle: View,
         params: WindowManager.LayoutParams,
+        onHold: ((Long) -> Unit)? = null,
+        onHoldEnd: () -> Unit = {},
     ) {
+        var downAtMillis = 0L
+        var holding = false
+        val startHold = Runnable {
+            holding = true
+            handle.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            onHold?.invoke(downAtMillis)
+        }
+        val endHold = {
+            main.removeCallbacks(startHold)
+            if (holding) onHoldEnd()
+        }
         var downX = 0f
         var downY = 0f
         var startX = 0
@@ -514,13 +567,19 @@ internal object FloatingDictationOverlay : DictationHost {
                     startX = params.x
                     startY = params.y
                     dragging = false
+                    holding = false
+                    downAtMillis = System.currentTimeMillis()
+                    if (onHold != null) {
+                        main.postDelayed(startHold, ViewConfiguration.getLongPressTimeout().toLong())
+                    }
                     view.isPressed = true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX
                     val dy = event.rawY - downY
-                    if (!dragging && dx * dx + dy * dy > slop * slop) {
+                    if (!dragging && !holding && dx * dx + dy * dy > slop * slop) {
                         dragging = true
+                        main.removeCallbacks(startHold)
                         view.isPressed = false
                     }
                     if (dragging) {
@@ -532,10 +591,15 @@ internal object FloatingDictationOverlay : DictationHost {
                         runCatching { wm.updateViewLayout(container, params) }
                     }
                 }
-                MotionEvent.ACTION_CANCEL -> view.isPressed = false
+                MotionEvent.ACTION_CANCEL -> {
+                    view.isPressed = false
+                    endHold()
+                }
                 MotionEvent.ACTION_UP -> {
                     view.isPressed = false
-                    if (dragging) {
+                    endHold()
+                    if (holding) Unit
+                    else if (dragging) {
                         val key = displayKeyOf(context)
                         shownDisplayKey = key
                         FloatingDictationStore.savePosition(context, key, params.x, params.y)
@@ -757,6 +821,11 @@ internal object FloatingDictationOverlay : DictationHost {
             primary.background = circle(context, 0xff8064df, 0xff48308d)
             primary.setImageResource(VoiceR.drawable.t3_dictation_mic)
             primary.contentDescription = context.getString(VoiceR.string.t3_dictation)
+        }
+
+        fun camera() {
+            secondary.setImageResource(VoiceR.drawable.t3_dictation_camera)
+            secondary.contentDescription = context.getString(VoiceR.string.t3_picture_take)
         }
 
         fun recording(active: Boolean, description: String) {

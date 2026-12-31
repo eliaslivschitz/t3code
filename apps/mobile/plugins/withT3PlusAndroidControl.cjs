@@ -9,18 +9,6 @@ const {
 const withT3PlusAndroidBuildPaths = require("./withT3PlusAndroidBuildPaths.cjs");
 const patchSource = require("./patchOnce.cjs");
 
-const FOLD_CONFIG_CHANGES = [
-  "orientation",
-  "screenSize",
-  "screenLayout",
-  "smallestScreenSize",
-  "keyboard",
-  "keyboardHidden",
-  "navigation",
-  "uiMode",
-  "density",
-];
-
 function patchOnce(contents, options) {
   return patchSource(contents, { ...options, plugin: "withT3PlusAndroidControl" });
 }
@@ -68,13 +56,6 @@ module.exports = function withT3PlusAndroidControl(config) {
       );
     }
     mainActivity.$["android:launchMode"] = "singleTask";
-    const currentChanges = (mainActivity.$["android:configChanges"] ?? "")
-      .split("|")
-      .map((part) => part.trim())
-      .filter(Boolean);
-    mainActivity.$["android:configChanges"] = Array.from(
-      new Set([...currentChanges, ...FOLD_CONFIG_CHANGES]),
-    ).join("|");
     addIntentFilter(mainActivity, "android.intent.action.MAIN", [
       "android.intent.category.HOME",
       "android.intent.category.DEFAULT",

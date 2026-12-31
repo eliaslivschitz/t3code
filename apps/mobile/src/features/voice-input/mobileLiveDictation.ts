@@ -80,7 +80,8 @@ function mapPosition(
 function needsLeadingSpace(charBefore: string, incoming: string): boolean {
   if (!incoming || /^\s/.test(incoming)) return false;
   if (!charBefore || /\s/.test(charBefore)) return false;
-  return !/^[.,!?;:)\]}]/.test(incoming);
+  // A picture's `![name](…)` is no exclamation mark.
+  return !/^(?!!\[)[.,!?;:)\]}]/.test(incoming);
 }
 
 function needsTrailingSpace(outgoing: string, charAfter: string): boolean {

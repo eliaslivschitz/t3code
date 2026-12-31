@@ -54,7 +54,9 @@ private suspend fun decodeRecording(context: Context, uri: Uri, output: File) {
     } else {
       0L
     }
-    withTimeout(30000 + durationMillis) { decodeTrack(extractor, format, output) }
+    // An unfinished recording does not say how long it is. At 64 kbps, 8 bytes are a millisecond.
+    val sizeMillis = uri.path?.let { File(it).length() / 8 } ?: 0L
+    withTimeout(30000 + maxOf(durationMillis, sizeMillis)) { decodeTrack(extractor, format, output) }
   }
 }
 

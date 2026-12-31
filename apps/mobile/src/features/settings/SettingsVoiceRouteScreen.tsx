@@ -24,8 +24,10 @@ import {
   isAndroidAccessibilityEnabled,
   isFloatingDictationBubbleAvailable,
   isFloatingDictationBubbleEnabled,
+  isThreadDictationButtonEnabled,
   openAndroidAccessibilitySettings,
   setFloatingDictationBubbleEnabled,
+  setThreadDictationButtonEnabled,
 } from "../../lib/native/android-control";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -55,6 +57,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { StudioSettingsRow } from "./components/StudioSettingsRow";
 import { hasStudio } from "../studio/openStudio";
 import { useDictationPipelines } from "../voice-input/DictationPipelinesList";
+import { KeptRecordingsSection } from "../voice-input/KeptRecordingNotice";
 import { drawnStepsAtom, runsDrawnSteps } from "../voice-input/phoneSteps";
 import { deviceMicrophoneOrder } from "../voice-input/VoiceInputProvider";
 
@@ -312,6 +315,7 @@ export function SettingsVoiceRouteScreen() {
         {hasStudio() ? (
           <DictationPipelineSection environmentId={studioEnvironment?.environmentId} />
         ) : null}
+        <KeptRecordingsSection />
         <SettingsSection title={gt`Shortcuts`}>
           {Platform.OS === "android" ? <FloatingDictationBubbleRows /> : null}
           {Platform.OS === "android" && Number(Platform.Version) >= 33 && appVariant !== "lite" ? (
@@ -361,12 +365,16 @@ function FloatingDictationBubbleRows() {
   const gt = useGT();
   const available = isFloatingDictationBubbleAvailable();
   const [enabled, setEnabled] = useState(isFloatingDictationBubbleEnabled);
+  const [threadButton, setThreadButton] = useState(isThreadDictationButtonEnabled);
   const [accessibilityOn, setAccessibilityOn] = useState(isAndroidAccessibilityEnabled);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
 
   useFocusEffect(
     useCallback(() => {
       if (!available) return;
       setEnabled(isFloatingDictationBubbleEnabled());
+      setThreadButton(isThreadDictationButtonEnabled());
       setAccessibilityOn(isAndroidAccessibilityEnabled());
     }, [available]),
   );
@@ -386,11 +394,31 @@ function FloatingDictationBubbleRows() {
             .catch(() => setEnabled(isFloatingDictationBubbleEnabled()));
         }}
       />
-      {enabled && !accessibilityOn ? (
+      <SettingsSwitchRow
+        label={gt`Floating button while dictating`}
+        subtitle={gt`When a dictation goes on in another app, show a button that stops it.`}
+        value={threadButton}
+        onValueChange={(next) => {
+          setThreadButton(next);
+          void setThreadDictationButtonEnabled(next).catch(() =>
+            setThreadButton(isThreadDictationButtonEnabled()),
+          );
+        }}
+      />
+      <SettingsSwitchRow
+        label={gt`Screenshots while dictating`}
+        subtitle={gt`Add a camera to the floating button. Tap it for a screenshot, or hold it while you talk about one.`}
+        value={
+          AsyncResult.isSuccess(preferences) &&
+          preferences.value.dictationScreenshotsEnabled !== false
+        }
+        onValueChange={(next) => void savePreferences({ dictationScreenshotsEnabled: next })}
+      />
+      {(enabled || threadButton) && !accessibilityOn ? (
         <ListRow
           icon="slider.horizontal.3"
           label={gt`Enable T3Code+ accessibility`}
-          description={gt`Required so the floating microphone can appear above your keyboard and insert text.`}
+          description={gt`The floating buttons do not show until this is on. It also inserts text and takes screenshots of other apps.`}
           onPress={openAndroidAccessibilitySettings}
         />
       ) : null}

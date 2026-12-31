@@ -52,6 +52,13 @@ class LiveDuplexAudioTest {
     try {
       start()
       val recording = state.lastForegroundNotification
+      assertEquals(android.app.Notification.VISIBILITY_PUBLIC, recording.visibility)
+      LiveCallService.paused(stop, "Paused")
+      val manager = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+      fun text() = manager.allNotifications.single().extras.getCharSequence("android.text").toString()
+      assertEquals("Paused", text())
+      LiveCallService.paused(stop, null)
+      assertEquals("", text())
       val lock = ShadowPowerManager.getLatestWakeLock()
       val dismiss = shadowOf(recording.deleteIntent).savedIntent
       val button = shadowOf(recording.actions.single().actionIntent).savedIntent

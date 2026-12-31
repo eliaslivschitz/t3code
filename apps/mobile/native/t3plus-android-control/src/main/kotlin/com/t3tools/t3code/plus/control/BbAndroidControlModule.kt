@@ -458,6 +458,16 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     @ReactMethod(isBlockingSynchronousMethod = true)
     fun isFloatingDictationBubbleEnabled(): Boolean = FloatingDictationStore.isEnabled(reactContext)
 
+    @ReactMethod
+    fun setThreadDictationButtonEnabled(enabled: Boolean, promise: Promise) {
+        FloatingDictationStore.setThreadButton(reactContext, enabled)
+        FloatingDictationOverlay.onPreferenceChanged(reactContext)
+        promise.resolve(enabled)
+    }
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun isThreadDictationButtonEnabled(): Boolean = FloatingDictationStore.hasThreadButton(reactContext)
+
     @ReactMethod(isBlockingSynchronousMethod = true)
     fun isAccessibilityServiceEnabled(): Boolean = BbAccessibilityService.isEnabled(reactContext)
 

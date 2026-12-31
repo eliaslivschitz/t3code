@@ -1,12 +1,16 @@
-import type { ThreadRecordingNotification } from "./liveDuplexAudio";
+import type { TakenPicture, ThreadRecordingNotification } from "./liveDuplexAudio";
 import {
   getEnvironmentSpeechStreamUrl,
+  isFloatingDictation,
   openHexLiveStream,
+  openRecoveringStream,
   type LiveDraftUpdate,
+  type RecoveringStream,
   type StepsPageStream,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { translatableError } from "@t3tools/client-runtime/errors";
 import { mSource as m, msg } from "gt-react-native";
 
 import {
@@ -22,6 +26,11 @@ import {
   type MobileLiveDictationState,
   type TextSpan,
 } from "./mobileLiveDictation";
+import {
+  DictationPictures,
+  type DictationPicture,
+  type DictationPictureTarget,
+} from "./dictationPictures";
 import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { clearComposerCorrectionUndo, composerCorrectionUndo } from "./composerRangeReplace";
 import {
@@ -30,8 +39,12 @@ import {
   type DraftCorrectionState,
 } from "./scheduleDraftCorrection";
 import { runSpeech } from "./voiceDestination";
+import { STORAGE_LOW } from "./voiceInputSession";
 
 const VOICE_METERING_INTERVAL_MS = 80;
+/** Nobody sees the level then, but the time and a phone call still reach the notification. */
+const BACKGROUND_METERING_INTERVAL_MS = 1_000;
+const STORAGE_CHECK_SECONDS = 30;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
 
@@ -48,7 +61,12 @@ export type HexLiveMobileRoute = {
   readonly atOnce: boolean;
   readonly onDraft?: (sessionId: string, ownerKey: string, text: string) => void;
 } & (
-  | { readonly prepared: PreparedConnection; readonly open?: undefined }
+  | {
+      readonly prepared: PreparedConnection;
+      readonly open?: undefined;
+      /** The same computer's connection now, or null while it is away. */
+      readonly reconnect?: () => PreparedConnection | null;
+    }
   | {
       /** The computer that corrects the words. */
       readonly prepared: PreparedConnection | null;
@@ -65,7 +83,9 @@ const joined = (...parts: ReadonlyArray<string>) =>
 
 async function openStream(route: HexLiveMobileRoute, input: LiveStreamInput) {
   if (route.open) return route.open(input);
-  const { prepared, canSend } = route;
+  const { canSend } = route;
+  const prepared = route.reconnect ? route.reconnect() : route.prepared;
+  if (!prepared) throw translatableError(msg("The computer that transcribes is not connected."));
   const url = await runSpeech(getEnvironmentSpeechStreamUrl(prepared), input.signal, canSend);
   input.signal.throwIfAborted();
   return openHexLiveStream({ ...input, url, canSend });
@@ -81,7 +101,13 @@ export type HexLiveMobileTarget = {
   readonly readSelection: () => TextSpan;
   readonly readResetGeneration: () => number;
   readonly previewDraft?: (text: string) => void;
-  readonly commitDraft: (text: string, selection: TextSpan) => void;
+  /** `pictures` are named in the text, and the draft may not have them yet. */
+  readonly commitDraft: (
+    text: string,
+    selection: TextSpan,
+    pictures?: ReadonlyArray<DictationPicture>,
+  ) => void;
+  readonly pictures?: DictationPictureTarget | null | undefined;
 };
 
 export type HexLiveMobileSnapshot = {
@@ -90,6 +116,10 @@ export type HexLiveMobileSnapshot = {
   readonly ownerKey: string | null;
   readonly label: string | null;
   readonly elapsedSeconds: number;
+  /** A phone call has the microphone. */
+  readonly paused?: boolean;
+  /** Words do not arrive now. The recording goes on and they follow. */
+  readonly reconnecting?: boolean;
   readonly correctionState?: DraftCorrectionState | null;
   readonly correctionOwnerKey?: string;
   readonly correctionResetGeneration?: number;
@@ -103,6 +133,16 @@ export type HexLiveMobileSessionDependencies = {
   readonly selectInput: (inputs: ReadonlyArray<HexPcmRecorderInput>) => string | null;
   readonly publishAudioLevels: (levels: ReadonlyArray<number>) => void;
   readonly keepAwake: () => () => void;
+  readonly isStorageLow?: () => boolean;
+  /** The recording itself, for when words do not reach the draft. */
+  readonly copies?: {
+    readonly begin: (
+      recorder: HexPcmRecorderHandle,
+      target: Pick<HexLiveMobileTarget, "ownerKey" | "label">,
+    ) => string | null;
+    readonly keep: (id: string, fromMillis: number) => void;
+    readonly drop: (id: string) => void;
+  };
 };
 
 type ActiveRun = {
@@ -110,11 +150,19 @@ type ActiveRun = {
   readonly route: HexLiveMobileRoute;
   readonly initialResetGen: number;
   readonly abortController: AbortController;
+  readonly pictures: DictationPictures | null;
+  /** The last words are written, so a picture that comes now has no place. */
+  picturesSettled: boolean;
+  /** The words on screen that can still change. */
+  tentative: string;
   recorder: HexPcmRecorderHandle | null;
-  stream: StepsPageStream | null;
+  stream: RecoveringStream | null;
+  copyId: string | null;
   pullPromise: Promise<void> | null;
   liveState: MobileLiveDictationState;
   quietStop: boolean;
+  /** Why the microphone stopped by itself. The words up to then still reach the draft. */
+  captureError: string | null;
   leftDraft: boolean;
   ending: "finish" | "cancel" | null;
   finishPromise: Promise<boolean> | null;
@@ -145,6 +193,7 @@ export class HexLiveMobileSession {
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
+  private inBackground = false;
   private openTarget?: () => void;
   private correctionToken = 0;
   private dismissedCorrectionToken: number | null = null;
@@ -187,10 +236,21 @@ export class HexLiveMobileSession {
   private startRecordingActivity(run: ActiveRun): void {
     this.releaseKeepAwake = this.deps.keepAwake();
     this.sampleRecording(run);
+    this.meter(run);
+  }
+
+  private meter(run: ActiveRun): void {
+    if (this.meteringInterval !== null) clearInterval(this.meteringInterval);
     this.meteringInterval = setInterval(
       () => this.sampleRecording(run),
-      VOICE_METERING_INTERVAL_MS,
+      this.inBackground ? BACKGROUND_METERING_INTERVAL_MS : VOICE_METERING_INTERVAL_MS,
     );
+  }
+
+  setInBackground(inBackground: boolean): void {
+    if (this.inBackground === inBackground) return;
+    this.inBackground = inBackground;
+    if (this.run && this.meteringInterval !== null) this.meter(this.run);
   }
 
   private stopRecordingActivity(): void {
@@ -213,8 +273,16 @@ export class HexLiveMobileSession {
     }
     // Hex Live has no 5-minute duration clamp.
     const elapsedSeconds = Math.max(0, Math.floor(status.durationMillis / 1_000));
-    if (elapsedSeconds !== this.snapshot.elapsedSeconds) {
-      this.publish({ ...this.snapshot, elapsedSeconds });
+    const paused = status.paused === true;
+    if (
+      elapsedSeconds !== this.snapshot.elapsedSeconds ||
+      paused !== (this.snapshot.paused === true)
+    ) {
+      this.publish({ ...this.snapshot, elapsedSeconds, paused });
+      if (elapsedSeconds % STORAGE_CHECK_SECONDS === 1 && this.deps.isStorageLow?.()) {
+        run.captureError = m(STORAGE_LOW);
+        void this.stop();
+      }
     }
   }
 
@@ -239,12 +307,37 @@ export class HexLiveMobileSession {
     await releaseRecording?.().catch(() => {});
   }
 
-  private handleUpdate(run: ActiveRun, update: LiveDraftUpdate): void {
+  get pictureTarget() {
+    return this.run?.target.pictures ?? null;
+  }
+
+  /** False when no dictation takes it any more. */
+  addPicture(taken: TakenPicture): boolean {
+    const { run } = this;
+    if (!run?.pictures || run.picturesSettled || run.ending === "cancel") return false;
+    if (run.target.readResetGeneration() !== run.initialResetGen) return false;
+    run.pictures.add(taken, this.recordingNow(run));
+    return true;
+  }
+
+  releasePicture(picture: string, atMillis: number): void {
+    const { run } = this;
+    if (run) run.pictures?.release(picture, atMillis, this.recordingNow(run));
+  }
+
+  private recordingNow(run: ActiveRun) {
+    const status = run.recorder?.getStatus();
+    return status?.isRecording ? status : null;
+  }
+
+  private handleUpdate(run: ActiveRun, update: LiveDraftUpdate, heardMillis: number): void {
     if (this.run !== run || run.ending === "cancel") return;
-    if (run.sessionId && update.sessionId && update.sessionId !== run.sessionId) return;
     if (update.seq <= run.lastSeq) return;
     run.sessionId = update.sessionId;
     run.lastSeq = update.seq;
+    run.tentative = update.tentative;
+    run.pictures?.forgetRemoved();
+    run.pictures?.spoken.hear(update, heardMillis);
     if (run.route.atOnce) {
       run.held = { add: joined(run.held.add, update.add), tentative: update.tentative };
       // The IME can show a composing span without committing a single word of a held draft.
@@ -253,7 +346,10 @@ export class HexLiveMobileSession {
       this.publish({ ...this.snapshot, preview });
       return;
     }
-    this.writeDraft(run, update);
+    this.writeDraft(
+      run,
+      run.pictures ? { ...update, add: run.pictures.spoken.write(update.add) } : update,
+    );
   }
 
   private writeDraft(
@@ -271,16 +367,51 @@ export class HexLiveMobileSession {
       currentSelection,
     );
     run.liveState = applied.nextState;
-    if (applied.changed) {
-      run.target.commitDraft(applied.nextText, applied.nextSelection);
+    if (applied.changed) this.commit(run, applied.nextText, applied.nextSelection);
+  }
+
+  private commit(run: ActiveRun, text: string, selection: TextSpan): void {
+    run.target.commitDraft(text, selection, ...(run.pictures ? [run.pictures.list] : []));
+    run.pictures?.land(text);
+  }
+
+  /** A phrase the user edited drops its words, but never the pictures among them. */
+  private landRest(run: ActiveRun): void {
+    const rest = run.pictures?.rest();
+    if (rest) this.writeDraft(run, { add: rest, tentative: "", unsaid: true });
+    run.picturesSettled = true;
+  }
+
+  private leaveCopy(run: ActiveRun, fromMillis: number | undefined): void {
+    if (fromMillis === undefined) return this.dropCopy(run);
+    const id = run.copyId;
+    run.copyId = null;
+    if (id) this.deps.copies?.keep(id, fromMillis);
+  }
+
+  private dropCopy(run: ActiveRun): void {
+    const id = run.copyId;
+    run.copyId = null;
+    if (id) this.deps.copies?.drop(id);
+  }
+
+  /** Words that were heard stay, as they do when they enter one by one. Says what did not make it. */
+  private keepHeardWords(run: ActiveRun): number | undefined {
+    let heard = joined(run.held.add, run.held.tentative);
+    run.held = { add: "", tentative: "" };
+    if (run.pictures?.spoken.waiting) {
+      heard = run.pictures.spoken.end(run.route.atOnce ? heard : run.tentative);
     }
+    if (heard) this.writeDraft(run, { add: heard, tentative: "" });
+    this.landRest(run);
+    const hasDraft =
+      run.target.readResetGeneration() === run.initialResetGen && run.target.readText() !== null;
+    return run.stream && hasDraft ? run.stream.unansweredFromMillis() : 0;
   }
 
   private failRun(run: ActiveRun, message: string): Promise<void> | null {
     if (this.run !== run || run.ending === "cancel") return run.failurePromise;
-    // Words that were heard stay, as they do when they enter one by one.
-    const heard = joined(run.held.add, run.held.tentative);
-    if (heard) this.writeDraft(run, { add: heard, tentative: "" });
+    const missingFromMillis = this.keepHeardWords(run);
     run.ending = "cancel";
     run.abortController.abort();
     run.stream?.cancel();
@@ -288,6 +419,7 @@ export class HexLiveMobileSession {
     run.pendingSubmit = null;
     run.sendState = "idle";
     run.failurePromise = this.releaseRunResources(run, true).then(() => {
+      this.leaveCopy(run, missingFromMillis);
       if (this.run !== run) return;
       this.run = null;
       this.publish({
@@ -324,11 +456,16 @@ export class HexLiveMobileSession {
       route,
       initialResetGen: target.readResetGeneration(),
       abortController,
+      pictures: target.pictures ? new DictationPictures(target.pictures) : null,
+      picturesSettled: false,
+      tentative: "",
       recorder,
       stream: null,
+      copyId: null,
       pullPromise: null,
       liveState: createMobileLiveDictationState(initialText, initialSelection),
       quietStop: false,
+      captureError: null,
       leftDraft: false,
       ending: null,
       finishPromise: null,
@@ -403,6 +540,7 @@ export class HexLiveMobileSession {
       }
 
       if (run.ending !== null) return;
+      run.copyId = this.deps.copies?.begin(recorder, target) ?? null;
       recorder.start();
       this.publish({
         state: { phase: "recording", error: null, errorAction: null },
@@ -418,23 +556,28 @@ export class HexLiveMobileSession {
 
       const isCancelled = () => run.ending === "cancel";
       run.pullPromise = (async () => {
+        const stream = openRecoveringStream({
+          signal: abortController.signal,
+          onUpdate: (update, heardMillis) => this.handleUpdate(run, update, heardMillis),
+          onConnected: (connected) => {
+            if (this.run === run && run.ending !== "cancel")
+              this.publish({ ...this.snapshot, reconnecting: !connected });
+          },
+          open: (handlers) =>
+            openStream(route, {
+              ...handlers,
+              stopOnQuiet: !!target.sendAfterQuiet && !initialText && !!route.onDraft,
+              onQuietLimit: () => {
+                // A pause to think never ends a dictation that somebody still has to stop.
+                if (!target.sendAfterQuiet && !isFloatingDictation(target.ownerKey)) return;
+                if (this.run !== run || run.ending !== null) return;
+                run.quietStop = true;
+                void this.stop();
+              },
+            }),
+        });
+        run.stream = stream;
         try {
-          const stream = await openStream(route, {
-            signal: abortController.signal,
-            onUpdate: (update) => this.handleUpdate(run, update),
-            stopOnQuiet: !!target.sendAfterQuiet && !initialText && !!route.onDraft,
-            onQuietLimit: () => {
-              if (this.run !== run || run.ending !== null) return;
-              run.quietStop = true;
-              void this.stop();
-            },
-            onError: (error) => {
-              void this.failRun(run, error.message || m(msg("Hex live dictation failed.")));
-            },
-          });
-          if (abortController.signal.aborted || this.run !== run) return stream.cancel();
-          run.stream = stream;
-
           for (;;) {
             if (abortController.signal.aborted || isCancelled()) break;
             const frame = await recorder.readFrame();
@@ -443,19 +586,24 @@ export class HexLiveMobileSession {
             stream.feedPcm16le(frame);
           }
         } catch (error) {
-          if (this.run === run && !isCancelled() && !abortController.signal.aborted) {
-            void this.failRun(
-              run,
-              error instanceof Error && error.message
-                ? error.message
-                : m(msg("Microphone capture failed.")),
-            );
+          if (this.run !== run || isCancelled() || abortController.signal.aborted) return;
+          if (run.copyId && recorder.getStatus().isRecording) {
+            // The words fell behind the microphone. The recording is still complete.
+            stream.stopListening();
+            this.publish({ ...this.snapshot, reconnecting: true });
+            return;
           }
+          run.captureError =
+            error instanceof Error && error.message
+              ? error.message
+              : m(msg("Microphone capture failed."));
+          void this.stop();
         }
       })();
     } catch (error) {
       if (this.run !== run) return;
       const wasCancelled = run.ending === "cancel";
+      this.dropCopy(run);
       run.abortController.abort();
       run.stream?.cancel();
       run.stream = null;
@@ -508,19 +656,16 @@ export class HexLiveMobileSession {
     run.finishPromise = (async (): Promise<boolean> => {
       try {
         await run.recorder?.stop();
-        await run.pullPromise;
       } catch (error) {
-        if (this.run === run && !isCancelled()) {
-          await this.failRun(
-            run,
-            error instanceof Error && error.message
-              ? error.message
-              : m(msg("Could not stop the microphone.")),
-          );
-        }
-        await run.failurePromise;
-        return false;
+        run.captureError ??=
+          error instanceof Error && error.message
+            ? error.message
+            : m(msg("Could not stop the microphone."));
       }
+      await run.pullPromise;
+      // The last words can take a minute. A voice call that waits for the microphone gets it now.
+      await run.releaseRecording?.().catch(() => {});
+      run.releaseRecording = null;
       if (this.run !== run || isCancelled()) {
         await run.failurePromise;
         return false;
@@ -529,12 +674,42 @@ export class HexLiveMobileSession {
       let finalAdd = "";
       let unsaid = false;
       let verifiedText = "";
+      let missingFromMillis: number | undefined;
+      let restarted: number | undefined;
+      const hasCopy = run.copyId !== null;
+      const missingWords = (error?: Error) =>
+        hasCopy
+          ? m(
+              msg(
+                "The connection was lost. The rest of what you said is saved here as a recording.",
+              ),
+            )
+          : error?.message || m(msg("Could not finish Hex live dictation."));
       try {
         if (run.stream) {
-          const drained = await run.stream.finish();
+          const finished = await run.stream.finish();
+          missingFromMillis = finished.missingFromMillis;
+          const drained = finished.result;
+          if (this.run !== run || isCancelled()) {
+            await run.failurePromise;
+            return false;
+          }
+          if (!drained) {
+            await this.failRun(
+              run,
+              missingFromMillis === undefined && finished.error
+                ? finished.error.message
+                : missingWords(finished.error),
+            );
+            return false;
+          }
           run.sessionId = drained.sessionId;
           if (run.quietStop && drained.verifiedQuiet) verifiedText = drained.text;
+          restarted = finished.restartedFromMillis;
+          run.pictures?.forgetRemoved();
+          run.pictures?.spoken.hear({ ...drained, tentative: "" }, run.stream.heardMillis());
           finalAdd = joined(run.held.add, drained.add);
+          if (run.pictures) finalAdd = run.pictures.spoken.end(finalAdd);
           unsaid = drained.unsaid === true;
         }
       } catch (error) {
@@ -566,18 +741,50 @@ export class HexLiveMobileSession {
             unsaid,
           );
           finishedDictation = finished;
-          if (finished.changed) {
-            run.target.commitDraft(finished.nextText, finished.nextSelection);
-          }
+          if (finished.changed) this.commit(run, finished.nextText, finished.nextSelection);
           writeConfirmed = true;
         }
       }
+      // Rewriting words around a picture could change its name, so those drafts stay as spoken.
+      const hasPictures = Boolean(run.pictures?.list.length);
+      this.landRest(run);
 
       let submit = run.pendingSubmit;
       let correctionState: DraftCorrectionState = "skipped";
 
+      if (!writeConfirmed) this.leaveCopy(run, 0);
+      else this.leaveCopy(run, missingFromMillis ?? restarted);
+      const trouble =
+        run.captureError ??
+        (missingFromMillis !== undefined
+          ? missingWords()
+          : restarted !== undefined && hasCopy
+            ? m(
+                msg(
+                  "Dictation started again in the middle. If words are missing, the recording is saved here.",
+                ),
+              )
+            : null);
+      if (trouble) {
+        run.pendingSubmit = null;
+        run.sendState = "idle";
+        this.run = null;
+        this.publish({
+          state: {
+            phase: "error",
+            error: trouble,
+            errorAction: "retry",
+            errorCode: run.captureError ? "microphone-failed" : "transcription-failed",
+          },
+          ownerKey: run.target.ownerKey,
+          label: run.target.label ?? null,
+          elapsedSeconds: 0,
+        });
+        return writeConfirmed;
+      }
+
       const { prepared } = run.route;
-      if (prepared && finishedDictation && writeConfirmed) {
+      if (prepared && finishedDictation && writeConfirmed && !hasPictures) {
         const token = this.correctionToken;
         this.dismissedCorrectionToken = null;
         correctionState = await scheduleDraftCorrection({
@@ -756,6 +963,13 @@ export class HexLiveMobileSession {
     void this.stop();
   }
 
+  /** Something else in the app needs the microphone now. The words so far still reach the draft. */
+  yieldMicrophone(): void {
+    if (!this.run || this.run.ending !== null) return;
+    this.ownerBlurred(this.run.target.ownerKey);
+    void this.stop();
+  }
+
   dismissCorrection(ownerKey?: string | null, correctionId?: string | null): void {
     if (ownerKey != null && this.snapshot.correctionOwnerKey !== ownerKey) return;
     if (correctionId != null && this.snapshot.correctionPreview?.id !== correctionId) return;
@@ -823,6 +1037,7 @@ export class HexLiveMobileSession {
     run.abortController.abort();
     run.stream?.cancel();
     run.stream = null;
+    this.dropCopy(run);
 
     if (run.target.readResetGeneration() === run.initialResetGen) {
       const currentText = run.target.readText();
@@ -837,6 +1052,7 @@ export class HexLiveMobileSession {
         }
       }
     }
+    run.pictures?.discard();
 
     void this.releaseRunResources(run, true);
     this.run = null;
@@ -853,7 +1069,17 @@ export class HexLiveMobileSession {
   }
 
   dispose(): void {
-    this.cancel();
+    const { run } = this;
+    if (run) {
+      const missingFromMillis = this.keepHeardWords(run);
+      run.ending = "cancel";
+      this.run = null;
+      run.abortController.abort();
+      run.stream?.cancel();
+      this.stopRecordingActivity();
+      // Its file is complete only once the recorder has closed it.
+      void this.releaseRunResources(run, true).then(() => this.leaveCopy(run, missingFromMillis));
+    }
     this.publish({
       state: IDLE_STATE,
       ownerKey: null,

@@ -1,4 +1,7 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import {
+  voiceInputBlocksSubmission,
+  type VoiceInputState,
+} from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
@@ -566,7 +569,7 @@ export function ComposerSpeechNotice(props: {
           {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
         </Button>
       </VoiceInputPill>
-    ) : props.statusMessage && !brief && (phase === "preparing" || phase === "transcribing") ? (
+    ) : props.statusMessage && !brief && voiceInputBlocksSubmission(props.state) ? (
       <VoiceInputPill>
         <div role="status" className="flex min-w-0 items-center gap-2 px-3">
           <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />

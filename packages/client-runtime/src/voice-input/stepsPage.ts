@@ -94,8 +94,9 @@ const MOST_BYTES = 5 * 2 * 16_000;
 /** What a live dictation changes in the draft. */
 export type LiveDraftUpdate = Pick<
   HexLiveUpdate,
-  "sessionId" | "seq" | "add" | "tentative" | "unsaid"
->;
+  "sessionId" | "seq" | "add" | "tentative" | "unsaid" | "heldMs"
+> &
+  Partial<Pick<HexLiveUpdate, "open">>;
 type StepsPageResult = HexLiveFinishResult & {
   readonly previewPcm?: Uint8Array;
   readonly verifiedQuiet?: boolean;
@@ -108,6 +109,8 @@ export type StepsPageStream = {
   readonly feedPcm16le: (pcm: Uint8Array) => void;
   /** A single microphone frame already encoded for the page. */
   readonly feedBase64?: (pcm: string) => void;
+  /** Sound that was fed and not sent yet, from a stream that paces what it sends. */
+  readonly bufferedBytes?: () => number;
   readonly finish: () => Promise<StepsPageResult>;
   readonly cancel: () => void;
 };

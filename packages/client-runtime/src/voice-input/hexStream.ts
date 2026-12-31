@@ -31,6 +31,8 @@ export type HexLiveUpdate = {
   readonly soonMs: number;
   readonly open: boolean;
   readonly quietMs: number;
+  /** Sound that has no final words yet, back from the last that was answered. */
+  readonly heldMs?: number;
 };
 
 export type HexLiveFinishResult = {
@@ -41,7 +43,7 @@ export type HexLiveFinishResult = {
   readonly text: string;
 };
 
-function float32ToPcm16Bytes(pcm: Float32Array): Uint8Array<ArrayBuffer> {
+export function float32ToPcm16Bytes(pcm: Float32Array): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(pcm.length * 2);
   const view = new DataView(bytes.buffer);
   for (let i = 0; i < pcm.length; i += 1) {
@@ -275,6 +277,7 @@ export function openHexLiveStream(input: {
             soonMs: message.soonMs,
             open: message.open,
             quietMs: message.quietMs,
+            ...(message.heldMs !== undefined && { heldMs: message.heldMs }),
           });
           if (message.activity) input.trial?.onActivity(message.activity);
           if (!finishing && !quietTriggered && message.quietMs >= quietLimitMs) {
@@ -360,6 +363,7 @@ export function openHexLiveStream(input: {
       owned.set(pcm16.subarray(0, evenLen));
       enqueuePcm16le(owned);
     },
+    bufferedBytes: () => bufferedBytes,
     finish(): Promise<HexLiveFinishResult> {
       if (closed) return finalPromise;
       finishing = true;

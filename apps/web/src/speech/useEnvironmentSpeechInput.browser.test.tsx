@@ -1,9 +1,12 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Atom from "effect/reactivity/Atom";
+import { create, useStore } from "zustand";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { HexLiveUpdate, openHexLiveStream } from "@t3tools/client-runtime/voice-input";
 import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type {
@@ -14,10 +17,16 @@ import type {
 } from "@t3tools/contracts/speech";
 
 import { act, render, stubGlobal } from "../../test/render";
+import {
+  ComposerPromptEditorTiptap,
+  type ComposerPromptEditorHandle,
+} from "../components/ComposerPromptEditorTiptap";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
+import type { HexLiveEditorBridge } from "./hexLiveSession";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
+import { backgroundVoiceInput, hasActiveVoiceInput } from "./voiceInputSession";
 import { chooseAudioDestination, chooseTranscriptCleanup, bindAudioGrant } from "./voiceConsent";
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
 
@@ -54,14 +63,25 @@ const mocks = vi.hoisted(() => ({
   storedDraft: "" as string | null,
   renders: 0,
   onLevel: undefined as ((level: number) => void) | undefined,
+  hexUpdate: undefined as ((update: HexLiveUpdate) => void) | undefined,
+  hexFail: undefined as ((error: Error) => void) | undefined,
+  hexStreams: 0,
+  hexQuiet: undefined as (() => void) | undefined,
+  hexEnd: undefined as Error | undefined,
 }));
 
 vi.mock("../components/sidebar/mainAppLocation", () => ({
   useCloseAppModal: () => () => Promise.resolve(),
 }));
+vi.mock("./requestMicrophone", () => ({
+  requestMicrophone: async () => new AudioContext().createMediaStreamDestination().stream,
+}));
+vi.mock("./browserMicrophones", () => ({ chooseRecordingMicrophone: async () => "default" }));
 vi.mock("./quickDictation", () => ({ useQuickDictation: () => ({ delivery: null, sent: null }) }));
 vi.mock("../components/chat/QuickDictationPill", () => ({ QuickDictationPill: () => null }));
 vi.mock("../state/session", () => ({
+  environmentSession: { initialConfigValueAtom: () => Atom.make(Option.none()) },
+  readPreparedConnection: (environmentId: string) => mocks.prepared.get(environmentId) ?? null,
   useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
   usePreparedConnection: (environmentId: string | null) => {
     if (!environmentId || !mocks.connected.has(environmentId)) return Option.none();
@@ -91,6 +111,7 @@ vi.mock("../state/presentation", async () => {
                     capabilities: {
                       voiceTranscription: mocks.voiceCapable.has(environmentId),
                       cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
+                      hexVoice: mocks.settings.speechEngine === "hex",
                     },
                   },
                 },
@@ -125,6 +146,7 @@ vi.mock("../hooks/useSettings", () => ({
   ) =>
     selector({
       ...DEFAULT_SERVER_SETTINGS,
+      ...mocks.settings,
       projectSettingsOverrides: Object.fromEntries(
         Object.entries(environmentId === THREAD_ENV ? mocks.projectWords : {}).map(
           ([projectId, words]) => [projectId, { speechProjectCustomWords: words }],
@@ -136,6 +158,23 @@ vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromi
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
+  getEnvironmentSpeechStreamUrl: () => Effect.succeed("ws://hex.test"),
+  openHexLiveStream: (input: Parameters<typeof openHexLiveStream>[0]) => {
+    mocks.hexUpdate = input.onUpdate;
+    mocks.hexFail = input.onError;
+    mocks.hexQuiet = input.onQuietLimit;
+    mocks.hexStreams += 1;
+    input.onReady?.("hex");
+    return {
+      feedPcm16le() {},
+      bufferedBytes: () => 0,
+      cancel() {},
+      finish: async () => {
+        if (mocks.hexEnd) throw mocks.hexEnd;
+        return { sessionId: "hex", seq: 9, add: "the end", text: "" };
+      },
+    };
+  },
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
     Effect.sync(() => {
       mocks.statusRequests.push(prepared.environmentId);
@@ -232,6 +271,8 @@ const THREAD_ENV = "thread-env";
 
 function setup(options: { readonly destination?: string | null } = {}) {
   mocks.settings = {};
+  mocks.hexStreams = 0;
+  mocks.hexEnd = undefined;
   setDestination(options.destination ?? null);
   if (!options.destination) localStorage.removeItem("t3code:voice-audio-grant:v1");
   chooseTranscriptCleanup(false);
@@ -279,12 +320,17 @@ function Probe(props: {
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
+  readonly live?: boolean | HexLiveEditorBridge;
+  readonly disabled?: boolean;
+  readonly microphoneTaken?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
     cleanup: props.cleanup,
+    disabled: props.disabled,
+    microphoneTaken: props.microphoneTaken,
     ownerKey: props.ownerKey ?? "draft",
     acceptsAudio: props.acceptsAudio === true,
     attachAudio: mocks.committed,
@@ -302,6 +348,9 @@ function Probe(props: {
       selection: { start: mocks.draft.length, end: mocks.draft.length },
     }),
     commitDraft: mocks.committed,
+    ...(props.live
+      ? { liveEditor: () => (typeof props.live === "object" ? props.live : null) }
+      : {}),
   });
   useLayoutEffect(() => {
     mocks.voice = value;
@@ -458,6 +507,289 @@ it.each([["a stored thread draft keeps recording into it", true]])(
     expect(mocks.committed).not.toHaveBeenCalled();
   },
 );
+
+function say(add: string, tentative = "") {
+  mocks.hexUpdate?.({
+    sessionId: "hex",
+    seq: 1,
+    add,
+    tentative,
+    hexMs: 0,
+    soonMs: 0,
+    open: true,
+    quietMs: 0,
+  });
+}
+
+/** An editor over the stored draft, as the composer's is: it forgets a dictation when it unmounts. */
+function storedEditor(): HexLiveEditorBridge {
+  let base: string | null = null;
+  let said = "";
+  const write = (tentative: string) => {
+    mocks.storedDraft = [base, said, tentative].filter(Boolean).join(" ");
+  };
+  return {
+    start: () => {
+      base = mocks.storedDraft ?? "";
+      said = "";
+      return true;
+    },
+    isActive: () => base !== null,
+    update: ({ add, tentative }) => {
+      said = [said, add].filter(Boolean).join(" ");
+      write(tentative);
+      return "applied";
+    },
+    finish: () => {
+      write("");
+      base = null;
+      return { committed: true, text: mocks.storedDraft ?? "" };
+    },
+    applyCorrection: () => false,
+    undoCorrection: () => false,
+    cancel: () => {
+      base = null;
+    },
+    openPhrase: () => {
+      const text = mocks.storedDraft ?? "";
+      return { text, from: [base, said].filter(Boolean).join(" ").length, to: text.length };
+    },
+  };
+}
+
+function hexSetup() {
+  setup({ destination: "env-a" });
+  mocks.settings = { speechEngine: "hex", hexLive: true };
+}
+
+it("writes into the composer that shows the thread again, and no word twice", async () => {
+  hexSetup();
+  const view = (thread: boolean) => (
+    <>
+      {thread ? <Probe ownerKey="thread-a" persistent live={storedEditor()} /> : null}
+      <GlobalVoiceInputIndicator />
+    </>
+  );
+  await using screen = await render(view(true));
+  await act(() => mocks.voice.start());
+  say("one", "two thr");
+  expect(mocks.storedDraft).toBe("one two thr");
+
+  await screen.rerender(view(false));
+  expect(mocks.storedDraft).toBe("one");
+  say("two three", "four");
+  await screen.rerender(view(true));
+  expect(mocks.voice.state.phase).toBe("recording");
+  say("", "four five");
+  expect(mocks.storedDraft).toBe("one two three four five");
+  await act(() => mocks.voice.stop());
+  expect(mocks.storedDraft).toBe("one two three the end");
+});
+
+const storedDraft = (text: string) => create(() => ({ text, cursor: 0 }));
+
+type Shown = { readonly ownerKey: "thread-a" | "thread-b"; readonly disabled: boolean };
+
+/** The composer's own editor over a stored draft. */
+function StoredComposer(props: {
+  readonly ownerKey: string;
+  readonly disabled: boolean;
+  readonly store: ReturnType<typeof storedDraft>;
+}) {
+  const { ownerKey, store } = props;
+  const editorRef = useRef<ComposerPromptEditorHandle>(null);
+  const draft = useStore(store);
+  const readDraft = () => ({
+    text: draft.text,
+    selection: { start: draft.cursor, end: draft.cursor },
+  });
+  const voice = useEnvironmentSpeechInput({
+    environmentId: THREAD_ENV as EnvironmentId,
+    ownerKey,
+    disabled: props.disabled,
+    persistentDraft: {
+      readStoredText: () => store.getState().text,
+      // A draft that changed outside its editor gets the caret at its end.
+      commitStoredText: (text) => store.setState({ text, cursor: text.length }),
+      open: () => {},
+    },
+    readDraft,
+    commitDraft: mocks.committed,
+    liveEditor: () => editorRef.current?.liveDictation ?? null,
+  });
+  useLayoutEffect(() => {
+    mocks.voice = voice;
+  });
+  return (
+    <ComposerPromptEditorTiptap
+      editorRef={editorRef}
+      draftKey={ownerKey}
+      value={draft.text}
+      cursor={draft.cursor}
+      contextRecords={new Map()}
+      skills={[]}
+      disabled={props.disabled}
+      placeholder="Message"
+      onChange={(text, cursor) => store.setState({ text, cursor })}
+      onPaste={() => {}}
+    />
+  );
+}
+
+it.each<[string, Shown | null, string]>([
+  [
+    "an approval closes",
+    { ownerKey: "thread-a", disabled: true },
+    "one two three the end fix the bug",
+  ],
+  [
+    "another thread takes",
+    { ownerKey: "thread-b", disabled: false },
+    "one fix the bug two three the end",
+  ],
+  ["a page change removes", null, "one fix the bug two three the end"],
+])("keeps every word and the user's own text when %s the editor", async (_, away, ends) => {
+  hexSetup();
+  const drafts = { "thread-a": storedDraft("fix the bug"), "thread-b": storedDraft("") };
+  const stored = () => drafts["thread-a"].getState().text;
+  const view = (shown: Shown | null) => (
+    <>
+      {shown ? <StoredComposer {...shown} store={drafts[shown.ownerKey]} /> : null}
+      <GlobalVoiceInputIndicator />
+    </>
+  );
+  const here: Shown = { ownerKey: "thread-a", disabled: false };
+  await using screen = await render(view(here));
+  // A page that nobody clicked yet gets no sound.
+  await page.getByRole("textbox").click({ position: { x: 1, y: 1 } });
+  await act(() => mocks.voice.start());
+  await act(async () => say("one", "the"));
+  expect(stored()).toBe("one the fix the bug");
+
+  await screen.rerender(view(away));
+  expect(stored()).toBe("one fix the bug");
+  await screen.rerender(view(here));
+  await act(async () => say("two three"));
+  await act(() => mocks.voice.stop());
+  expect(stored()).toBe(ends);
+});
+
+it("keeps one microphone and leaves a finished live dictation to its own thread", async () => {
+  hexSetup();
+  // A field without a live editor uses the other engine and still has to wait.
+  const view = (ownerKey: string, live: boolean) => (
+    <>
+      <Probe ownerKey={ownerKey} persistent live={live} />
+      <GlobalVoiceInputIndicator />
+    </>
+  );
+  await using screen = await render(view("thread-a", true));
+  await act(() => mocks.voice.start());
+  await screen.rerender(view("question", false));
+  expect(mocks.voice.busyElsewhere).toBe(true);
+  await act(() => mocks.voice.start());
+  expect(mocks.microphoneRequests).toEqual([]);
+  expect(hasActiveVoiceInput("thread-a")).toBe(true);
+  expect(backgroundVoiceInput()).not.toBeNull();
+
+  mocks.hexEnd = new Error("gone");
+  await page.getByRole("button", { name: "Stop voice input" }).click();
+  await expect.element(page.getByRole("status", { name: "gone" })).toBeInTheDocument();
+  expect(backgroundVoiceInput()).toBeNull();
+  mocks.settings = { speechEngine: "model" };
+  await screen.rerender(view("thread-b", true));
+  expect(mocks.voice).toMatchObject({ busyElsewhere: false, hexLiveMode: false });
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  await act(() => mocks.voice.stop());
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
+});
+
+it("does not end live dictation for silence, a closed composer or a dropped connection", async () => {
+  hexSetup();
+  const view = (disabled: boolean, microphoneTaken = false) => (
+    <>
+      <Probe
+        ownerKey="thread-a"
+        persistent
+        live
+        disabled={disabled}
+        microphoneTaken={microphoneTaken}
+      />
+      <GlobalVoiceInputIndicator />
+    </>
+  );
+  await using screen = await render(view(false));
+  await act(() => mocks.voice.start());
+  say("one");
+  mocks.hexQuiet?.();
+  expect(mocks.voice.state.phase).toBe("recording");
+
+  await screen.rerender(view(true));
+  expect(mocks.voice.state.phase).toBe("recording");
+  await expect.element(page.getByRole("button", { name: "Stop voice input" })).toBeInTheDocument();
+  await screen.rerender(view(false));
+
+  await act(async () => mocks.hexFail?.(new Error("gone")));
+  expect(mocks.voice.state.phase).toBe("recording");
+  expect(mocks.voice.statusMessage).toBe("Reconnecting…");
+  // The microphone keeps sending, and its sound brings the connection back.
+  await vi.waitFor(() => expect(mocks.hexStreams).toBe(2), { timeout: 5_000 });
+  await act(async () => say("two"));
+  expect(mocks.voice.statusMessage).toBeNull();
+
+  await screen.rerender(view(true, true));
+  await vi.waitFor(() => expect(mocks.storedDraft).toBe("one two the end"));
+});
+
+it("reconnects a dictation whose thread came back while the computer was away", async () => {
+  hexSetup();
+  const view = (ownerKey: string) => (
+    <>
+      <Probe ownerKey={ownerKey} persistent live />
+      <GlobalVoiceInputIndicator />
+    </>
+  );
+  await using screen = await render(view("thread-a"));
+  await act(() => mocks.voice.start());
+  await screen.rerender(view("thread-b"));
+  const connection = mocks.prepared.get("env-a");
+  mocks.connected.delete("env-a");
+  mocks.prepared.delete("env-a");
+  await screen.rerender(view("thread-a"));
+  await act(async () => mocks.hexFail?.(new Error("gone")));
+  expect(mocks.voice.statusMessage).toBe("Reconnecting…");
+
+  mocks.prepared.set("env-a", connection);
+  await vi.waitFor(() => expect(mocks.hexStreams).toBe(2), { timeout: 5_000 });
+});
+
+it("goes on writing into the thread that live dictation left", async () => {
+  hexSetup();
+  mocks.storedDraft = "Earlier text";
+  const view = (ownerKey: string) => (
+    <>
+      <Probe ownerKey={ownerKey} persistent live />
+      <GlobalVoiceInputIndicator />
+    </>
+  );
+  await using screen = await render(view("thread-a"));
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  say("before");
+
+  await screen.rerender(view("thread-b"));
+  expect(mocks.voice.busyElsewhere).toBe(true);
+  say("after");
+  // A new connection to the same computer is no reason to stop either.
+  mocks.prepared.delete("env-a");
+  await screen.rerender(view("thread-a"));
+  expect(mocks.voice.state.phase).toBe("recording");
+  await screen.rerender(view("thread-b"));
+  await page.getByRole("button", { name: "Stop voice input" }).click();
+  await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text before after the end"));
+  expect(mocks.voice.busyElsewhere).toBe(false);
+});
 
 function catalogModel(
   id: string,

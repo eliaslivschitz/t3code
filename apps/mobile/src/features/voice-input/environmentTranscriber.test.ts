@@ -76,3 +76,29 @@ it("uploads an odd-length M4A intact and rechecks the grant after reading it", a
   expect(upload).toHaveBeenCalledTimes(1);
   expect(decode).not.toHaveBeenCalled();
 });
+
+it("cuts a recording in the quiet next to a picture and never asks for words in silence", async () => {
+  const sound = new Int16Array(16_000 * 6);
+  // One voice from 1 s to 2.2 s, another from 2.4 s to 4 s, then silence.
+  sound.fill(3_000, 16_000, 35_200);
+  sound.fill(5_000, 38_400, 64_000);
+  const upload = vi.fn(async (pcm: SpeechUpload) => {
+    const samples = new Int16Array("s16le" in pcm ? pcm.s16le.slice().buffer : []);
+    return [3_000, 5_000].filter((level) => samples.includes(level)).join("+");
+  });
+  const transcriber = createEnvironmentTranscriber({
+    canSend: () => true,
+    prepare: async () => "en",
+    decode: async () => new Uint8Array(sound.buffer),
+    upload,
+  });
+  const options = { signal: new AbortController().signal };
+  const recording = await transcriber.prepare(options);
+  await expect(
+    recording.transcribeParts?.("file:///draft.m4a", {
+      ...options,
+      cutsMillis: [2_000, 5_000, Infinity],
+    }),
+  ).resolves.toEqual(["3000", "5000", "", ""]);
+  expect(upload).toHaveBeenCalledTimes(2);
+});

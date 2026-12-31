@@ -99,6 +99,7 @@ import {
   getComposerDraftSnapshot,
   rememberComposerDraftSelection,
   setComposerDraftText,
+  setComposerDraftTextWithPictures,
   composerContextImportsAtom,
   getComposerDraftAfterSelection,
   useComposerDraft,
@@ -182,6 +183,7 @@ import { watchShownPage } from "./threadForkNavigation";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { KeptRecordingNotice } from "../voice-input/KeptRecordingNotice";
 import { ComposerCorrectionBar } from "../voice-input/ComposerCorrectionBar";
 import {
   ComposerDictationButton,
@@ -197,6 +199,7 @@ import {
 } from "../voice-input/GeminiLiveComposerControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { useLiveItemControls } from "../voice-input/useLiveItemControls";
+import { draftPictures } from "../voice-input/draftPictures";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { mobileTranscripts } from "../voice-input/recordingTranscripts";
 import { recordingEditorText } from "@t3tools/client-runtime/voice-input";
@@ -1028,6 +1031,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
       ?.supportsAudioInput === true;
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
+  const readKeptAttachmentCount = () => {
+    if (!queuedEdit) return 0;
+    const edit = getQueuedRunEdit(composerOwnerKey);
+    if (edit?.runId !== queuedEdit.edit.runId) return null;
+    return keptQueuedEditAttachments(edit, getComposerDraftSnapshot(composerDraftKey).context)
+      .length;
+  };
   const voiceInput = useVoiceInputController({
     disabled: composerLocked,
     ownerKey: composerDraftKey,
@@ -1051,15 +1061,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               uri,
               signal,
               maxBytes: maxAudioBytes,
-              readExistingCount: () => {
-                if (!queuedEdit) return 0;
-                const edit = getQueuedRunEdit(composerOwnerKey);
-                if (edit?.runId !== queuedEdit.edit.runId) return null;
-                return keptQueuedEditAttachments(
-                  edit,
-                  getComposerDraftSnapshot(composerDraftKey).context,
-                ).length;
-              },
+              readExistingCount: readKeptAttachmentCount,
             })
         : null,
     label: props.selectedThread.title || gt`Untitled thread`,
@@ -1067,14 +1069,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     waitForDraft: (signal) => waitForComposerContextImport(composerDraftKey, signal),
     readResetGeneration,
     supportsLive: true,
+    pictures: draftPictures(composerDraftKey, readKeptAttachmentCount),
     selection: composerMenu.selection,
     readSelection: () => captureComposerDraftInsertion(composerDraftKey),
     hidden: props.hidden,
-    onChangeDraftMessage: (text, selection) => {
+    onChangeDraftMessage: (text, selection, pictures = []) => {
       if (getComposerDraftSnapshot(composerDraftKey).text !== text) {
         magicRevisionRef.current += 1;
       }
-      setComposerDraftText(composerDraftKey, text);
+      setComposerDraftTextWithPictures(
+        composerDraftKey,
+        text,
+        pictures.map(({ attachment }) => attachment),
+      );
       rememberComposerDraftSelection(composerDraftKey, text, selection);
     },
     onChangeSelection: composerMenu.onSelectionChange,
@@ -1724,7 +1731,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
-        {voiceInput.captionUnavailable && isRecordingDictation ? (
+        {voiceInput.keptRecording && voiceInput.state.phase !== "error" ? (
+          <KeptRecordingNotice
+            recording={voiceInput.keptRecording}
+            rawAudio={acceptsAudio && rawAudioEnabled === true}
+            disabled={composerLocked || voiceInput.isBusy || !voiceInput.isAvailable}
+            onUse={() => {
+              if (voiceInput.keptRecording) voiceInput.takeKeptRecording(voiceInput.keptRecording);
+            }}
+          />
+        ) : null}
+        {voiceInput.paused && isRecordingDictation ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            className="mb-1 px-3 text-xs text-foreground-muted"
+          >
+            {gt`Paused while a call uses the microphone. Dictation goes on after the call.`}
+          </Text>
+        ) : null}
+        {(voiceInput.captionUnavailable || voiceInput.reconnecting) && isRecordingDictation ? (
           <Text
             accessibilityLiveRegion="polite"
             className="mb-1 px-3 text-xs text-foreground-muted"

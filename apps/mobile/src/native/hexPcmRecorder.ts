@@ -3,6 +3,8 @@ export type HexPcmRecorderStatus = {
   readonly isRecording: boolean;
   readonly durationMillis: number;
   readonly metering: number;
+  /** A phone call has the microphone, so nothing is recorded now. */
+  readonly paused?: boolean;
 };
 
 export type HexPcmRecorderInput = {
@@ -14,6 +16,8 @@ export type HexPcmRecorderInput = {
 export type HexPcmRecorderHandle = {
   prepareToRecordAsync(): Promise<void>;
   prepareVoiceMessageAsync?(): Promise<string>;
+  /** Also writes the sound to a file that stays readable if Android stops the app. */
+  keepCopy?(uri: string): void;
   start(): void;
   readFrame(): Promise<Uint8Array | null>;
   stop(): Promise<void>;

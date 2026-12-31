@@ -203,17 +203,21 @@ describe("Hex pure logic (BB parity)", () => {
     const r1 = await session.push(tonePcm16(400), false, hear);
     expect(r1.add).toBe("");
     expect(r1.tentative).toBe("");
+    expect(r1.heldMs).toBe(400);
     expect(r1.soonMs).toBeGreaterThan(0);
     expect(calls.length).toBe(0);
 
     const r2 = await session.push(tonePcm16(300), false, hear);
     expect(r2.add).toBe("");
     expect(r2.tentative).toBe("שלום");
+    expect(r2.heldMs).toBe(700);
     expect(calls.length).toBe(1);
 
     const r3 = await session.push(silencePcm16(900), false, hear);
     expect(r3.add).toBe("שלום עולם");
     expect(r3.tentative).toBe("");
+    // A client that has to open a new stream sends only this much again.
+    expect(r3.heldMs).toBeLessThan(200);
     expect(calls.length).toBe(2);
   });
 

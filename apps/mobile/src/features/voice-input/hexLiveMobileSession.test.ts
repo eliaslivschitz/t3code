@@ -31,9 +31,18 @@ vi.mock("./voiceDestination", () => ({ runSpeech: requestStreamUrl }));
 vi.mock("@t3tools/client-runtime/voice-input", async () => {
   const { openHexLiveStream } =
     await import("../../../../../packages/client-runtime/src/voice-input/hexStream");
+  const { openRecoveringStream } =
+    await import("../../../../../packages/client-runtime/src/voice-input/recoveringStream");
+  const { SpokenPictures } =
+    await import("../../../../../packages/client-runtime/src/voice-input/spokenPictures");
+  const { isFloatingDictation } =
+    await import("../../../../../packages/client-runtime/src/voice-input/floatingDictation");
   return {
     getEnvironmentSpeechStreamUrl: vi.fn(),
     openHexLiveStream,
+    openRecoveringStream,
+    SpokenPictures,
+    isFloatingDictation,
     correctEnvironmentDraft: vi.fn(() => ({})),
     replacementForRange: vi.fn(() => "fixed words"),
     acceptDraftEdits: vi.fn(() => []),
@@ -70,7 +79,11 @@ class TestSocket extends EventTarget {
   }
 }
 
-function setup(recorderOverrides: Partial<HexPcmRecorderHandle> = {}, route?: HexLiveMobileRoute) {
+function setup(
+  recorderOverrides: Partial<HexPcmRecorderHandle> = {},
+  route?: HexLiveMobileRoute,
+  dependencies: Partial<ConstructorParameters<typeof HexLiveMobileSession>[0]> = {},
+) {
   const socketCreated = Promise.withResolvers<TestSocket>();
   vi.stubGlobal(
     "WebSocket",
@@ -123,6 +136,7 @@ function setup(recorderOverrides: Partial<HexPcmRecorderHandle> = {}, route?: He
     selectInput: () => null,
     publishAudioLevels: () => {},
     keepAwake: () => () => {},
+    ...dependencies,
   });
   let draft = "Draft";
   let selection = { start: 5, end: 5 };
@@ -795,3 +809,186 @@ it.each([true, false])(
     }
   },
 );
+
+function pictureTarget() {
+  const inDraft = new Set<string>();
+  const pictures: NonNullable<HexLiveMobileTarget["pictures"]> = {
+    directory: () => "file:///pictures",
+    room: () => 5,
+    add: ({ picture, uri, sizeBytes }) => {
+      inDraft.add(picture);
+      return {
+        attachment: {
+          id: picture,
+          type: "image",
+          name: picture,
+          mimeType: "image/jpeg",
+          sizeBytes,
+          fileUri: uri,
+          previewUri: uri,
+        },
+        reference: `![${picture}](t3:${picture})`,
+      };
+    },
+    has: ({ attachment }) => inDraft.has(attachment.id),
+    remove: ({ attachment }) => inDraft.delete(attachment.id),
+  };
+  return { pictures, inDraft };
+}
+
+/** Live words from a computer or from the phone itself, in the hands of the test. */
+function liveWords(
+  finish: () => ReturnType<ReturnType<NonNullable<HexLiveMobileRoute["open"]>>["finish"]>,
+) {
+  const words = Promise.withResolvers<Parameters<NonNullable<HexLiveMobileRoute["open"]>>[0]>();
+  const route: HexLiveMobileRoute = {
+    prepared: null,
+    atOnce: false,
+    canSend: () => true,
+    open: (input) => {
+      words.resolve(input);
+      return { feedPcm16le: () => {}, bufferedBytes: () => 0, cancel: () => {}, finish };
+    },
+  };
+  return { route, words: words.promise };
+}
+
+it("keeps a picture when the user edits its phrase and stops before the words are final", async () => {
+  const { route, words } = liveWords(async () => ({
+    sessionId: "session",
+    seq: 2,
+    add: "these words",
+    text: "these words",
+  }));
+  const { session, target, setDraft } = setup({}, route);
+  const { pictures, inDraft } = pictureTarget();
+  const take = (picture: string) =>
+    session.addPicture({ picture, uri: "x", sizeBytes: 1, atMillis: 0, held: false });
+  try {
+    await session.start({ ...target, pictures });
+    const { onUpdate } = await words;
+    take("A");
+    take("B");
+    onUpdate({ sessionId: "session", seq: 1, add: "", tentative: "these words" });
+    setDraft("Draft these own words");
+    inDraft.delete("B");
+    await session.stop();
+    expect(target.readText()).toBe("Draft these own words ![A](t3:A)");
+  } finally {
+    session.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the recording while the end of a dictation did not reach the draft", async () => {
+  const copies = { begin: vi.fn(() => "copy"), keep: vi.fn(), drop: vi.fn() };
+  let sound: Uint8Array | null = new Uint8Array(32_000);
+  const { route, words } = liveWords(() => Promise.reject(new Error("gone")));
+  const heard = Promise.withResolvers<Uint8Array | null>();
+  const { session, target, releaseRecording } = setup(
+    {
+      readFrame: async () => {
+        const next = sound;
+        sound = null;
+        return next ?? heard.promise;
+      },
+      stop: async () => heard.resolve(null),
+    },
+    route,
+    { copies },
+  );
+  try {
+    await session.start(target);
+    const { onUpdate } = await words;
+    await vi.waitFor(() => expect(sound).toBeNull());
+    onUpdate({ sessionId: "session", seq: 1, add: "first", tentative: "open", heldMs: 400 });
+    await session.stop();
+    expect(target.readText()).toBe("Draft first open");
+    expect(copies.keep).toHaveBeenCalledWith("copy", 600);
+    expect(copies.drop).not.toHaveBeenCalled();
+    expect(releaseRecording).toHaveBeenCalledOnce();
+  } finally {
+    session.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("gives the microphone to a voice call before the last words came", async () => {
+  const last = Promise.withResolvers<never>();
+  const finishing = Promise.withResolvers<void>();
+  const { route } = liveWords(() => {
+    finishing.resolve();
+    return last.promise;
+  });
+  const { session, target, releaseRecording } = setup({}, route);
+  try {
+    await session.start(target);
+    void session.stop();
+    await finishing.promise;
+    expect(releaseRecording).toHaveBeenCalledOnce();
+  } finally {
+    session.cancel();
+    session.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a picture where it was taken while the user edits the same phrase", async () => {
+  const words = Promise.withResolvers<Parameters<NonNullable<HexLiveMobileRoute["open"]>>[0]>();
+  const finished = Promise.withResolvers<{
+    sessionId: string;
+    seq: number;
+    add: string;
+    text: string;
+  }>();
+  const finishing = Promise.withResolvers<void>();
+  const { session, target, setDraft } = setup(
+    {},
+    {
+      prepared: null,
+      atOnce: false,
+      canSend: () => true,
+      open: (input) => {
+        words.resolve(input);
+        return {
+          feedPcm16le: () => {},
+          cancel: () => {},
+          finish: () => {
+            finishing.resolve();
+            return finished.promise;
+          },
+        };
+      },
+    },
+  );
+  const { pictures, inDraft } = pictureTarget();
+  const take = (picture: string) =>
+    session.addPicture({
+      picture,
+      uri: `file:///${picture}.jpg`,
+      sizeBytes: 1,
+      atMillis: 0,
+      held: false,
+    });
+  try {
+    await session.start({ ...target, pictures });
+    const { onUpdate } = await words.promise;
+    expect(take("A")).toBe(true);
+    onUpdate({ sessionId: "session", seq: 1, add: "", tentative: "these words" });
+    expect(target.readText()).toBe("Draft these words");
+    // The phrase belongs to the user now, so its final words are dropped.
+    setDraft("Draft these own words");
+    onUpdate({ sessionId: "session", seq: 2, add: "these words", tentative: "" });
+    const stopped = session.stop();
+    await finishing.promise;
+    expect(take("B")).toBe(true);
+    finished.resolve({ sessionId: "session", seq: 3, add: "more", text: "these words more" });
+    await expect(stopped).resolves.toBe(true);
+    expect(target.readText()).toBe("Draft these own words more ![B](t3:B) ![A](t3:A)");
+    expect([...inDraft]).toEqual(["A", "B"]);
+    expect(take("C")).toBe(false);
+  } finally {
+    session.dispose();
+    vi.unstubAllGlobals();
+  }
+});

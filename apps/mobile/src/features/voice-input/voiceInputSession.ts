@@ -1,4 +1,5 @@
-import type { ThreadRecordingNotification } from "./liveDuplexAudio";
+import type { TakenPicture, ThreadRecordingNotification } from "./liveDuplexAudio";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 import {
   VoiceInputController,
   isFloatingDictation,
@@ -9,11 +10,23 @@ import {
   type VoiceInputPhase,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import { msg } from "gt-react-native";
 
+import {
+  DictationPictures,
+  type DictationPicture,
+  type DictationPictureTarget,
+} from "./dictationPictures";
 import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { resolvePendingDictationSend } from "./voiceInputPresentation";
 
 const VOICE_METERING_INTERVAL_MS = 80;
+/** Nobody sees the level then, but the time and a phone call still reach the notification. */
+const BACKGROUND_METERING_INTERVAL_MS = 1_000;
+const STORAGE_CHECK_SECONDS = 30;
+export const STORAGE_LOW = msg(
+  "This phone's storage is almost full, so dictation stopped. What you said is saved.",
+);
 const NO_SPEECH_NOTE_MS = 2_500;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
@@ -28,7 +41,14 @@ export type VoiceInputTarget = {
   readonly waitForDraft?: VoiceInputControllerDependencies["waitForDraft"];
   /** Editable drafts can change text during dictation, but a reset still invalidates the recording. */
   readonly readResetGeneration?: (() => number) | undefined;
-  readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
+  /** `pictures` are named in the text, and the draft may not have them yet. */
+  readonly commitDraft: (
+    ...args: [
+      ...Parameters<VoiceInputControllerDependencies["commitDraft"]>,
+      pictures?: ReadonlyArray<DictationPicture>,
+    ]
+  ) => void;
+  readonly pictures?: DictationPictureTarget | null | undefined;
   readonly recordingHandler?:
     | ((
         ...args: [...Parameters<VoiceRecordingHandler>, caption?: string, previewPcm?: Uint8Array]
@@ -49,11 +69,14 @@ export type VoiceInputSnapshot = {
   readonly rawAudio: boolean;
   readonly caption?: string | undefined;
   readonly captionUnavailable?: boolean;
+  /** A phone call has the microphone. */
+  readonly paused?: boolean;
 };
 
 export type VoiceRecordingSample = {
   readonly durationMillis: number;
   readonly metering: number | undefined;
+  readonly paused?: boolean | undefined;
 };
 
 export type VoiceInputSessionDependencies = Omit<
@@ -65,6 +88,7 @@ export type VoiceInputSessionDependencies = Omit<
   | "onStateChange"
   | "getRecordingHandler"
   | "canStart"
+  | "recordingParts"
 > & {
   readonly canStart: (rawAudio: boolean) => boolean;
   /** Reads the live recorder, or null when it is not capturing. */
@@ -73,6 +97,7 @@ export type VoiceInputSessionDependencies = Omit<
   readonly publishAudioLevels: (levels: ReadonlyArray<number>) => void;
   /** Holds the screen awake while recording; returns the release. */
   readonly keepAwake: () => () => void;
+  readonly isStorageLow?: () => boolean;
 };
 
 export function createVoiceInputTarget(
@@ -111,6 +136,10 @@ export class VoiceInputSession {
     rebase: NonNullable<Parameters<VoiceInputTarget["commitDraft"]>[2]>;
   } | null = null;
   private startRevision: string | number | null = null;
+  private pictures: DictationPictures | null = null;
+  /** A recording can be let go of after another draft took over. */
+  private readonly labels = new Map<string, string | null>();
+  private reachedDraft = false;
   private pendingSend: {
     readonly ownerKey: string;
     readonly send: () => void;
@@ -130,6 +159,7 @@ export class VoiceInputSession {
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
+  private inBackground = false;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(dependencies: VoiceInputSessionDependencies) {
@@ -137,6 +167,7 @@ export class VoiceInputSession {
     this.controller = new VoiceInputController({
       ...dependencies,
       retryFailedRecording: true,
+      preparesRetry: true,
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
       getRecordingHandler: () => {
         const handler = this.target?.recordingHandler;
@@ -162,9 +193,23 @@ export class VoiceInputSession {
         if (rebase && this.target?.readResetGeneration) {
           this.transcript = { id: ++this.nextTranscriptId, text, rebase };
         }
-        this.target?.commitDraft(text, selection, rebase);
+        this.target?.commitDraft(
+          text,
+          selection,
+          rebase,
+          ...(this.pictures ? [this.pictures.list] : []),
+        );
+        this.pictures?.land(text);
+      },
+      recordingParts: () => {
+        this.pictures?.forgetRemoved();
+        const spoken = this.pictures?.spoken;
+        return spoken?.waiting
+          ? { cutsMillis: spoken.cuts(), join: (parts) => spoken.join(parts) }
+          : null;
       },
       onDraftCommitted: () => {
+        this.reachedDraft = true;
         if (this.pendingSend?.ownerKey === this.ownerKey) this.pendingSend.committed = true;
       },
     });
@@ -216,6 +261,10 @@ export class VoiceInputSession {
     return this.target?.label ?? null;
   }
 
+  labelOf(ownerKey: string): string | null {
+    return this.labels.get(ownerKey) ?? null;
+  }
+
   get requestsBackgroundRecording() {
     return this.target?.notification !== undefined;
   }
@@ -226,6 +275,40 @@ export class VoiceInputSession {
 
   openDraft(): void {
     this.target?.open?.();
+  }
+
+  get pictureTarget() {
+    return this.target?.pictures ?? null;
+  }
+
+  /** False when no dictation takes it any more. */
+  addPicture(taken: TakenPicture): boolean {
+    if (!this.pictures || !this.sameDraft()) return false;
+    this.pictures.add(taken, this.dependencies.sampleRecording());
+    return true;
+  }
+
+  private sameDraft() {
+    return (this.target?.readResetGeneration?.() ?? this.startRevision) === this.startRevision;
+  }
+
+  releasePicture(picture: string, atMillis: number): void {
+    this.pictures?.release(picture, atMillis, this.dependencies.sampleRecording());
+  }
+
+  /** Pictures without a place among the words still reach the draft they were taken for. */
+  private settlePictures(cancelled: boolean): void {
+    const { pictures, target } = this;
+    this.pictures = null;
+    if (!pictures) return;
+    if (cancelled) return pictures.discard();
+    pictures.forgetRemoved();
+    const rest = this.snapshot.rawAudio ? pictures.restWithTimes() : pictures.rest();
+    if (!rest) return;
+    const draft = target?.readDraft();
+    if (!draft || !this.sameDraft()) return;
+    const text = `${draft.text}${/\S$/.test(draft.text) ? " " : ""}${rest} `;
+    target?.commitDraft(text, { start: text.length, end: text.length }, undefined, pictures.list);
   }
 
   private captionEdited = false;
@@ -262,11 +345,10 @@ export class VoiceInputSession {
       this.pendingSend = null;
       this.publish({ ...this.snapshot, pendingSendOwnerKey: null });
     }
-    if (keepRecording && this.snapshot.state.phase === "recording") return;
-    if (this.snapshot.rawAudio && this.snapshot.state.phase === "recording") {
-      return this.controller.stop();
-    }
-    return this.controller.appMovedToBackground();
+    const recording = this.snapshot.state.phase === "recording";
+    if (keepRecording && recording) return;
+    // Android gives the microphone only to an app with a notification. What was said still counts.
+    return recording ? this.controller.stop() : this.controller.appMovedToBackground();
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -329,13 +411,30 @@ export class VoiceInputSession {
     return true;
   }
 
-  start(target: VoiceInputTarget): Promise<void> {
+  /** Puts a recording that never reached this draft into it now. */
+  startFromRecording(target: VoiceInputTarget, uri: string, fromMillis: number): boolean {
+    if (
+      !this.dependencies.canStart(Boolean(target.recordingHandler)) ||
+      voiceInputBlocksSubmission(this.controller.currentState)
+    )
+      return false;
+    void this.start(target, () => this.controller.startFromRecording(uri, fromMillis));
+    return true;
+  }
+
+  start(
+    target: VoiceInputTarget,
+    begin: () => Promise<void> = () => this.controller.start(),
+  ): Promise<void> {
     const rawAudio = Boolean(target.recordingHandler);
     if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
     this.pendingSend = null;
     this.transcript = null;
     this.target = target;
+    this.labels.set(target.ownerKey, target.label ?? null);
+    this.pictures = target.pictures ? new DictationPictures(target.pictures) : null;
+    this.reachedDraft = false;
     this.captionEdited = false;
     this.previewPcm = undefined;
     const draft = target.readDraft();
@@ -345,14 +444,16 @@ export class VoiceInputSession {
       rawAudio,
       caption: undefined,
       captionUnavailable: false,
+      paused: false,
       draftHadText: (draft?.text.trim().length ?? 0) > 0,
     });
-    return this.controller.start();
+    return begin();
   }
 
   dispose(): void {
     clearTimeout(this.silenceTimer);
     this.pendingSend = null;
+    this.settlePictures(false);
     this.controller.dispose();
     this.stopRecordingActivity();
     this.listeners.clear();
@@ -363,6 +464,8 @@ export class VoiceInputSession {
       clearTimeout(this.silenceTimer);
       this.silenceTimer = undefined;
     }
+    if (state.phase === "error" || state.phase === "idle")
+      this.settlePictures(state.phase === "idle" && !this.reachedDraft);
     const previousPhase = this.snapshot.state.phase;
     let elapsedSeconds = this.snapshot.elapsedSeconds;
     if (state.phase !== previousPhase) {
@@ -411,7 +514,21 @@ export class VoiceInputSession {
   private startRecordingActivity(): void {
     this.releaseKeepAwake = this.dependencies.keepAwake();
     this.sampleRecording();
-    this.meteringInterval = setInterval(() => this.sampleRecording(), VOICE_METERING_INTERVAL_MS);
+    this.meter();
+  }
+
+  private meter(): void {
+    if (this.meteringInterval !== null) clearInterval(this.meteringInterval);
+    this.meteringInterval = setInterval(
+      () => this.sampleRecording(),
+      this.inBackground ? BACKGROUND_METERING_INTERVAL_MS : VOICE_METERING_INTERVAL_MS,
+    );
+  }
+
+  setInBackground(inBackground: boolean): void {
+    if (this.inBackground === inBackground) return;
+    this.inBackground = inBackground;
+    if (this.meteringInterval !== null) this.meter();
   }
 
   private stopRecordingActivity(): void {
@@ -432,8 +549,14 @@ export class VoiceInputSession {
     }
 
     const elapsedSeconds = Math.max(0, Math.floor(sample.durationMillis / 1_000));
-    if (elapsedSeconds !== this.snapshot.elapsedSeconds) {
-      this.publish({ ...this.snapshot, elapsedSeconds });
+    const paused = sample.paused === true;
+    if (
+      elapsedSeconds !== this.snapshot.elapsedSeconds ||
+      paused !== (this.snapshot.paused === true)
+    ) {
+      this.publish({ ...this.snapshot, elapsedSeconds, paused });
+      if (elapsedSeconds % STORAGE_CHECK_SECONDS === 1 && this.dependencies.isStorageLow?.())
+        void this.controller.interruptRecording(translatableMessage(STORAGE_LOW));
     }
   }
 

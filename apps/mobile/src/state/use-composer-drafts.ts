@@ -1424,6 +1424,8 @@ export async function archiveCloudComposerDrafts(
   accountId: string | null,
   environmentIds: ReadonlySet<EnvironmentId>,
   knownEnvironmentIds: Iterable<EnvironmentId>,
+  /** For what is stored beside the drafts and leaves with them. */
+  onArchive?: (accountId: string, belongsToAccount: (draftKey: string) => boolean) => void,
 ): Promise<void> {
   await waitForComposerDraftsLoaded();
   if (!(await threadOutboxManager.load()))
@@ -1461,6 +1463,16 @@ export async function archiveCloudComposerDrafts(
     if (environmentIds.has(message.environmentId)) savedMessages.set(message.messageId, message);
   }
   unreadableDrafts = unreadableDrafts.filter((entry) => !archivedUnreadable.includes(entry));
+  onArchive?.(owner, (key) => {
+    const environmentId = composerDraftEnvironmentId(
+      key,
+      knownEnvironmentIds,
+      queued,
+      current[key],
+    );
+    // A draft that is gone does not say whose it was, and the next account must not hear it.
+    return environmentId === null || environmentIds.has(environmentId);
+  });
   appAtomRegistry.set(composerDraftsAtom, remaining);
   appAtomRegistry.set(composerCloudDraftsAtom, {
     // Retain the owner through removal so cold-start cleanup can retry before another account activates.
@@ -1642,6 +1654,33 @@ export function setComposerDraftText(draftKey: string, value: string): void {
     return withComposerDraft(current, draftKey, draft);
   });
   scheduleUnusedComposerAttachmentCleanup(removed);
+}
+
+/** How a picture is named inside the text of a draft. */
+export function composerPictureReference(picture: DraftComposerAttachment): string {
+  return formatComposerContextReference(attachmentContextRecord(picture));
+}
+
+/** Writes text that can name pictures which the draft holds without a place in its text yet. */
+export function setComposerDraftTextWithPictures(
+  draftKey: string,
+  value: string,
+  pictures: ReadonlyArray<DraftComposerAttachment>,
+): void {
+  updateComposerDrafts((current) => {
+    const existing = normalizeDraft(current[draftKey]);
+    const records = existing.context?.records ?? [];
+    const named = pictures
+      .filter((picture) => value.includes(composerPictureReference(picture)))
+      .map((picture) => attachmentContextRecord(picture))
+      .filter(({ contextId }) => !records.some((record) => record.contextId === contextId));
+    if (named.length === 0) return current;
+    return withComposerDraft(current, draftKey, {
+      ...existing,
+      context: { version: 1, records: [...records, ...named] },
+    });
+  });
+  setComposerDraftText(draftKey, value);
 }
 
 export function insertComposerCitation(draftKey: string, citation: AssistantCitation) {

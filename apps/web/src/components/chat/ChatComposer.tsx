@@ -2515,6 +2515,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectName,
     ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
     disabled: dictationDisabled,
+    microphoneTaken: liveCall !== null,
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     allowDraftEdits: true,

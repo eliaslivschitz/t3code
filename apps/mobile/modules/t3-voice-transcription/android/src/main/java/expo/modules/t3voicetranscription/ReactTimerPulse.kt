@@ -1,4 +1,4 @@
-package com.t3tools.t3code.plus.control
+package expo.modules.t3voicetranscription
 
 import android.view.Choreographer
 import com.facebook.react.ReactApplication
@@ -7,9 +7,9 @@ import com.facebook.react.modules.core.ReactChoreographer
 import com.facebook.react.modules.core.TimingModule
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal object ThreadSyncTimers {
+object ReactTimerPulse {
     // Choreographer vsync stops when the screen is off, and React Native timers are
-    // posted on that callback, so websocket pings freeze unless something else drives them.
+    // posted on that callback, so they freeze unless something else drives them.
     fun pulse(reactContext: ReactContext): Boolean {
         val manager = timerManager(reactContext) ?: return false
         val paused = readField(manager, "isPaused") as? AtomicBoolean

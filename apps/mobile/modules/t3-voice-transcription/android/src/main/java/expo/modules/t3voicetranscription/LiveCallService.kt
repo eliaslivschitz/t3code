@@ -17,11 +17,16 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 
 class LiveCallService : Service() {
-  class BackgroundControl internal constructor(val label: String, val stop: () -> Unit)
+  class BackgroundControl internal constructor(val label: String, val stop: () -> Unit) {
+    /** Null while the draft takes no pictures. */
+    var pictures: ThreadPictures? = null
+      internal set
+  }
 
   private class Call(
     val id: Int,
@@ -35,8 +40,10 @@ class LiveCallService : Service() {
   ) {
     var service: LiveCallService? = null
     var savingLabel: String? = null
+    var pausedLabel: String? = null
     val deadline = Runnable { if (active === this) finish(this) }
     var stopping = false
+    var stoppedAt = 0L
     var background = false
     val control = BackgroundControl(label) {
       if (active === this && background && !stopping) service?.requestStop(this)
@@ -45,6 +52,7 @@ class LiveCallService : Service() {
     fun beginStop(): Boolean {
       if (stopping) return false
       stopping = true
+      stoppedAt = SystemClock.elapsedRealtime()
       publishControl()
       main.postDelayed(deadline, SAVE_TIMEOUT_MS)
       return true
@@ -58,6 +66,7 @@ class LiveCallService : Service() {
   }
 
   private var wakeLock: PowerManager.WakeLock? = null
+  private val timers by lazy { BackgroundTimers(applicationContext) }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -89,6 +98,7 @@ class LiveCallService : Service() {
       finish(call)
       return START_NOT_STICKY
     }
+    if (call.dictation && call.background) timers.start()
     call.finishStart(true)
     publishControl()
     return START_NOT_STICKY
@@ -120,6 +130,7 @@ class LiveCallService : Service() {
   }
 
   private fun release() {
+    timers.stop()
     wakeLock?.release()
     wakeLock = null
     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -137,14 +148,16 @@ class LiveCallService : Service() {
     return NotificationCompat.Builder(this, CHANNEL)
       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
       .setContentTitle(call.title)
-      .setContentText(call.savingLabel ?: call.text)
+      .setContentText(call.savingLabel ?: call.pausedLabel ?: call.text)
       .setContentIntent(PendingIntent.getActivity(this, NOTIFICATION, call.back, flags))
       .apply {
         if (call.savingLabel == null) {
           addAction(0, call.label, action)
           setDeleteIntent(action)
-          setUsesChronometer(true)
+          setUsesChronometer(call.pausedLabel == null)
         }
+        // It says only that a dictation runs, never its words, and Stop has to work on a locked phone.
+        if (call.dictation) setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       }
       .setOngoing(true)
       .setSilent(true)
@@ -155,8 +168,10 @@ class LiveCallService : Service() {
 
   companion object {
     private const val CHANNEL = "t3_live_calls"
-    // The final speech request alone can take 50s. Never hold a wake lock forever on a stalled save.
+    // Counts from the last word of the app, so only an app that hangs loses the wake lock.
     private const val SAVE_TIMEOUT_MS = 90_000L
+    // An app can stall and still report. A long recording on a slow computer needs far less than this.
+    private const val LONGEST_SAVE_MS = 30 * 60_000L
     private const val NOTIFICATION = 48123
     private const val HANG_UP = "expo.modules.t3voicetranscription.HANG_UP"
     private const val CALL_ID = "callId"
@@ -191,6 +206,7 @@ class LiveCallService : Service() {
         service.requestStop(call)
         return
       }
+      if (call.dictation) service?.timers?.let { if (background) it.start() else it.stop() }
       publishControl()
     }
 
@@ -234,11 +250,33 @@ class LiveCallService : Service() {
       }
     }
 
+    internal fun offerPictures(hangUp: () -> Unit, pictures: ThreadPictures) {
+      val call = active?.takeIf { it.dictation && !it.stopping && it.hangUp === hangUp } ?: return
+      call.control.pictures = pictures
+      publishControl()
+    }
+
     internal fun saving(hangUp: () -> Unit, label: String) {
       val call = active?.takeIf { it.dictation && it.hangUp === hangUp } ?: return
+      if (!call.beginStop() && SystemClock.elapsedRealtime() - call.stoppedAt < LONGEST_SAVE_MS) {
+        // The app says again that it still works on it.
+        main.removeCallbacks(call.deadline)
+        main.postDelayed(call.deadline, SAVE_TIMEOUT_MS)
+      }
       if (call.savingLabel != null) return
-      call.beginStop()
       call.savingLabel = label
+      refresh(call)
+    }
+
+    /** `label` says why nothing is recorded now, or null once it records again. */
+    internal fun paused(hangUp: () -> Unit, label: String?) {
+      val call = active?.takeIf { it.dictation && it.hangUp === hangUp } ?: return
+      if (call.savingLabel != null || call.pausedLabel == label) return
+      call.pausedLabel = label
+      refresh(call)
+    }
+
+    private fun refresh(call: Call) {
       val service = call.service ?: return
       try {
         service.getSystemService(NotificationManager::class.java)

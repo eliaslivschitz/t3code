@@ -221,7 +221,10 @@ import {
   resetComposerDraftsLoadState,
   restoreCloudComposerDrafts,
   retargetNewTaskDraft,
+  composerPictureReference,
+  removeComposerDraftAttachment,
   setComposerDraftText,
+  setComposerDraftTextWithPictures,
   cutComposerDraftImageIds,
   insertComposerDraftContext,
   rememberComposerDraftSelection,
@@ -391,6 +394,38 @@ describe("mobile composer drafts", () => {
     setComposerDraftText("thread", "Review these");
     expect(getComposerDraftSnapshot("thread").attachments).toEqual([image, video]);
     await releaseUnusedComposerAttachmentFiles([file]);
+  });
+  it("names a picture that the draft already holds, and not again after the user removed it", () => {
+    const key = "environment:dictated-picture";
+    const picture = {
+      type: "image" as const,
+      id: "dictated-picture",
+      name: "Screenshot 10-20-30.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 1,
+      previewUri: "file:///documents/t3-composer-attachments/picture.jpg",
+      fileUri: "file:///documents/t3-composer-attachments/picture.jpg",
+    };
+    const reference = composerPictureReference(picture);
+    appendComposerDraftAttachments(key, [picture], { uncapped: true });
+    setComposerDraftTextWithPictures(key, "look at", [picture]);
+    expect(getComposerDraftSnapshot(key).attachments).toEqual([picture]);
+
+    setComposerDraftTextWithPictures(key, `look at ${reference} (this)`, [picture]);
+    setComposerDraftTextWithPictures(key, `look at ${reference} (this) now`, [picture]);
+    const draft = getComposerDraftSnapshot(key);
+    expect(draft.attachments).toEqual([picture]);
+    expect(draft.context?.records).toEqual([
+      expect.objectContaining({ kind: "image", attachmentId: picture.id }),
+    ]);
+    expect(composerContextSendBlockReason(draft.context)).toBeNull();
+
+    removeComposerDraftAttachment(key, picture.id);
+    const { text } = getComposerDraftSnapshot(key);
+    expect(text).not.toContain(picture.id);
+    setComposerDraftTextWithPictures(key, `${text} please`, []);
+    expect(getComposerDraftSnapshot(key).attachments).toEqual([]);
+    clearComposerDraftContent(key);
   });
   it.each([true])(
     "restores deleted file chips and releases undo history (uploaded: %s)",
@@ -1139,10 +1174,20 @@ describe("mobile composer drafts", () => {
         "pending-task:queued-1": { text: "Edited queued task", attachments: [file] },
       });
       appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, { queued: [queued] });
-      await archiveCloudComposerDrafts("account-a", new Set([environmentId]), [
-        environmentId,
-        EnvironmentId.make("direct-environment"),
-      ]);
+      const onArchive = vi.fn<NonNullable<Parameters<typeof archiveCloudComposerDrafts>[3]>>();
+      await archiveCloudComposerDrafts(
+        "account-a",
+        new Set([environmentId]),
+        [environmentId, EnvironmentId.make("direct-environment")],
+        onArchive,
+      );
+      const [owner, belongsToAccount] = onArchive.mock.calls[0]!;
+      expect(owner).toBe("account-a");
+      expect(
+        [key, "pending-task:queued-1", "new-task:gone", "direct-environment:thread-1"].map(
+          belongsToAccount,
+        ),
+      ).toEqual([true, true, true, false]);
       expect(appAtomRegistry.get(composerDraftsAtom)).toEqual({
         "direct-environment:thread-1": DRAFT,
       });

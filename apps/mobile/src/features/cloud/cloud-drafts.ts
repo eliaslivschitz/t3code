@@ -7,6 +7,8 @@ import { msg, plural, part } from "gt-react-native";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
+import { isFloatingDictation } from "@t3tools/client-runtime/voice-input";
+import { keptRecordings } from "../voice-input/keptRecordings";
 import { archiveCloudComposerDrafts } from "../../state/use-composer-drafts";
 
 export class CloudDraftArchiveError extends Schema.TaggedError<CloudDraftArchiveError>()(
@@ -49,6 +51,11 @@ export const removeCloudEnvironments = createRuntimeCommand(connectionAtomRuntim
           accountId,
           environmentIds,
           [...entries.values()].map((entry) => entry.target.environmentId),
+          (owner, belongsToAccount) =>
+            keptRecordings.signOut(
+              owner,
+              (key) => !isFloatingDictation(key) && belongsToAccount(key),
+            ),
         ),
       catch: (cause) =>
         new CloudDraftArchiveError({

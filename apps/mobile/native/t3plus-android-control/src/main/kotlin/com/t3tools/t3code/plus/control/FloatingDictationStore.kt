@@ -5,6 +5,7 @@ import android.content.Context
 internal object FloatingDictationStore {
     private const val PREFS = "t3plus_floating_dictation"
     private const val ENABLED = "enabled"
+    private const val THREAD_BUTTON = "thread_button"
 
     fun isEnabled(context: Context): Boolean =
         context.applicationContext
@@ -16,6 +17,20 @@ internal object FloatingDictationStore {
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(ENABLED, enabled)
+            .apply()
+    }
+
+    /** The button of a thread dictation in other apps. On by default: the user started that dictation. */
+    fun hasThreadButton(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(THREAD_BUTTON, true)
+
+    fun setThreadButton(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(THREAD_BUTTON, enabled)
             .apply()
     }
 

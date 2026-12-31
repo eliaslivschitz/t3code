@@ -1,6 +1,7 @@
 package com.t3tools.t3code.plus.control
 
 import android.text.InputType
+import expo.modules.t3voicetranscription.isPasswordInputType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -153,5 +154,15 @@ class FloatingDictationOverlayTest {
         FloatingDictationStore.savePosition(app, "1812x2176", 1600, 950)
         assertEquals(900 to 1100, FloatingDictationStore.loadPosition(app, "1080x2520"))
         assertEquals(1600 to 950, FloatingDictationStore.loadPosition(app, "1812x2176"))
+    }
+
+    @Test
+    fun onlyAFullyBlackMiddleCountsAsAProtectedApp() {
+        val statusBar = { _: Int, y: Int -> if (y < 80) 0xffffffff.toInt() else 0xff000000.toInt() }
+        assertTrue(isBlackedOut(1080, 2400, statusBar))
+        // A dark app still draws its text.
+        assertFalse(isBlackedOut(1080, 2400) { _, y -> if (y in 1100..1200) 0xff101010.toInt() else 0xff000000.toInt() })
+        // One short word is enough.
+        assertFalse(isBlackedOut(1080, 2400) { x, y -> if (x in 500..560 && y in 1201..1214) 0xff101010.toInt() else 0xff000000.toInt() })
     }
 }

@@ -5,6 +5,11 @@
   <string name="t3_dictation_unavailable">Open T3 and check dictation and microphone access in Voice settings.</string>
   <string name="t3_dictation_choose">Choose T3 Dictation from the keyboard switcher in a text field first.</string>
   <string name="t3_dictation_stop">Stop dictation</string>
+  <string name="t3_picture_take">Take a screenshot. Hold it to say what the screenshot shows.</string>
+  <string name="t3_picture_failed">Could not take the screenshot.</string>
+  <string name="t3_picture_password">T3 does not take screenshots of password fields.</string>
+  <string name="t3_picture_protected">This app does not allow screenshots.</string>
+  <string name="t3_picture_full">This message cannot take more screenshots.</string>
   <style name="T3DictationPanel" parent="Theme.AppCompat.DayNight.NoActionBar">
     <item name="android:windowIsTranslucent">true</item>
     <item name="android:windowIsFloating">true</item>

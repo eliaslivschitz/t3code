@@ -141,6 +141,8 @@ interface NativeT3PlusAndroidControl {
   isThreadSyncHolding?(): boolean;
   setFloatingDictationBubbleEnabled?(enabled: boolean): Promise<boolean>;
   isFloatingDictationBubbleEnabled?(): boolean;
+  setThreadDictationButtonEnabled?(enabled: boolean): Promise<boolean>;
+  isThreadDictationButtonEnabled?(): boolean;
   isAccessibilityServiceEnabled?(): boolean;
   openAccessibilitySettings?(): void;
   checkRecentUserInteraction?(windowMs: number, consume: boolean): boolean;
@@ -459,6 +461,15 @@ export async function setFloatingDictationBubbleEnabled(enabled: boolean): Promi
   const mod = getNativeModule();
   if (!mod?.setFloatingDictationBubbleEnabled) return false;
   return mod.setFloatingDictationBubbleEnabled(enabled);
+}
+
+/** The floating Stop and Screenshot of a dictation that goes on while another app is open. */
+export function isThreadDictationButtonEnabled(): boolean {
+  return getNativeModule()?.isThreadDictationButtonEnabled?.() === true;
+}
+
+export async function setThreadDictationButtonEnabled(enabled: boolean): Promise<boolean> {
+  return (await getNativeModule()?.setThreadDictationButtonEnabled?.(enabled)) ?? false;
 }
 
 export function isAndroidAccessibilityEnabled(): boolean {

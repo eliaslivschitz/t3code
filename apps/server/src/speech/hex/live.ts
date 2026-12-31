@@ -42,6 +42,8 @@ export type LiveReply = {
   open: boolean;
   /** How much quiet the microphone has heard since the last speech. A pause that ended a phrase keeps counting. */
   quietMs: number;
+  /** How much of the sound so far, back from its end, has no final words yet. */
+  heldMs?: number;
 };
 
 /** What the hearer is told about the audio it gets: enough to keep its own notes from one phrase to the next. */
@@ -238,6 +240,7 @@ export class LiveSession {
       soonMs,
       open: this.heard || this.ended || this.rest !== null,
       quietMs: Math.round(this.pauseMs),
+      heldMs: (this.bytes + (this.rest?.byteLength ?? 0)) / BYTES_PER_MS,
     };
   }
 }

@@ -6,7 +6,7 @@ import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio"
 import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useCallback, useSyncExternalStore } from "react";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -19,14 +19,30 @@ import {
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "../../lib/microphonePriority";
-import { createHexPcmRecorder } from "../../native/hexPcmRecorder";
+import { createHexPcmRecorder, type HexPcmRecorderHandle } from "../../native/hexPcmRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { removePersistedComposerAttachmentFile } from "../../lib/composerImages";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
-import { keepThreadRecording } from "./liveDuplexAudio";
+import { setBackgroundUse } from "@t3tools/client-runtime/connection";
+import {
+  beginSafetyCopy,
+  dropEmptyRecordings,
+  isStorageLow,
+  keepRecordingFile,
+  keepSafetyCopy,
+  keptRecordingOf,
+  keptRecordings,
+} from "./keptRecordings";
+import {
+  canTakeThreadPictures,
+  keepThreadRecording,
+  type TakenPicture,
+  type ThreadPictureSink,
+} from "./liveDuplexAudio";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { voiceMessageRecorder } from "./voiceMessageRecorder";
 import { HexLiveMobileSession } from "./hexLiveMobileSession";
@@ -45,7 +61,7 @@ import {
   voiceRouteAtom,
   voiceSpeechStatusAtom,
 } from "./voiceDestination";
-import { subscribeAppActive } from "../../lib/appState";
+import { subscribeAppActive, subscribeAppState } from "../../lib/appState";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import {
   acquireAudioSession,
@@ -81,6 +97,18 @@ export const rawAudioChoiceAtom = Atom.make((get) => {
     ? preferences.value.rawAudioEnabled
     : false;
 });
+
+const dictationScreenshotsAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return (
+    canTakeThreadPictures &&
+    AsyncResult.isSuccess(preferences) &&
+    preferences.value.dictationScreenshotsEnabled !== false
+  );
+});
+
+/** A camera that shows without this would only fail. */
+const picturesOfferedAtom = Atom.make(false).pipe(Atom.keepAlive);
 
 const dictationWantedAtom = Atom.make((get) => {
   const preferences = get(mobilePreferencesAtom);
@@ -139,8 +167,9 @@ export const voiceInputAtom = Atom.make((get) => {
   const configureRecording = async () => {
     handingOffRecording = true;
     const token = acquireAudioSession("recording", () => {
-      if (!handingOffRecording) session.controller.cancel();
-      hexLiveSession.cancel();
+      // A voice call takes the microphone. What was said stays in its draft or as a recording.
+      if (!handingOffRecording) void session.controller.interruptRecording();
+      hexLiveSession.yieldMicrophone();
     });
     handingOffRecording = false;
     try {
@@ -188,6 +217,18 @@ export const voiceInputAtom = Atom.make((get) => {
     return preferredMicrophoneInput(inputs, order);
   };
   let supportsBackgroundRecording = false;
+  // The safety copy of each recording that the controller owns, by the recording's own file.
+  const copies = new Map<string, string>();
+  const copyRecording = (pcm: HexPcmRecorderHandle) => (uri: string) => {
+    const { ownerKey } = session;
+    const id = ownerKey && beginSafetyCopy(pcm, { ownerKey, label: session.label });
+    if (id) copies.set(uri, id);
+  };
+  const takeCopy = (uri: string) => {
+    const id = copies.get(uri);
+    copies.delete(uri);
+    return id;
+  };
   const recorder = createLazyVoiceRecorder({
     getDestination: () => {
       if (session.getSnapshot().rawAudio) return "message";
@@ -200,7 +241,9 @@ export const voiceInputAtom = Atom.make((get) => {
       supportsBackgroundRecording = false;
       if (destination === "background-dictation") {
         const pcm = createHexPcmRecorder();
-        const file = pcm && voiceMessageRecorder(pcm);
+        const file =
+          pcm &&
+          voiceMessageRecorder(pcm, undefined, undefined, undefined, undefined, copyRecording(pcm));
         if (file) {
           supportsBackgroundRecording = true;
           return file;
@@ -222,6 +265,7 @@ export const voiceInputAtom = Atom.make((get) => {
             (text) => session.showCaption(text),
             () => session.captionUnavailable(),
             (pcm) => session.keepPreview(pcm),
+            copyRecording(pcm),
           );
         if (message) {
           supportsBackgroundRecording = true;
@@ -261,15 +305,34 @@ export const voiceInputAtom = Atom.make((get) => {
       await release();
       if (releaseLegacyRecording === release) releaseLegacyRecording = null;
     },
-    deleteRecording: (uri) => new File(uri).delete(),
+    deleteRecording: (uri) => {
+      const copy = takeCopy(uri) ?? keptRecordingOf(uri)?.id;
+      if (copy) keptRecordings.drop(copy);
+      const file = new File(uri);
+      if (file.exists) file.delete();
+    },
+    keepRecording: (uri, ownerKey) => {
+      const kept = keptRecordingOf(uri);
+      if (kept) return keptRecordings.keep(kept.id, kept.fromMillis);
+      const copy = takeCopy(uri);
+      if (!copy) return keepRecordingFile(uri, { ownerKey, label: session.labelOf(ownerKey) });
+      keepSafetyCopy(copy);
+      const file = new File(uri);
+      if (file.exists) file.delete();
+    },
     sampleRecording: () => {
       const status = recorder.getStatus();
       return status?.isRecording
-        ? { durationMillis: status.durationMillis, metering: status.metering }
+        ? {
+            durationMillis: status.durationMillis,
+            metering: status.metering,
+            paused: "paused" in status && status.paused === true,
+          }
         : null;
     },
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
+    isStorageLow,
   });
   const hexLiveSession = new HexLiveMobileSession({
     getRoute: () => registry.get(liveRouteAtom),
@@ -278,6 +341,14 @@ export const voiceInputAtom = Atom.make((get) => {
     selectInput: (inputs) => selectInput(inputs)?.uid ?? null,
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`hex-live:${++keepAwakeSequence}`),
+    isStorageLow,
+    copies: { begin: beginSafetyCopy, keep: keepSafetyCopy, drop: keptRecordings.drop },
+  });
+  dropEmptyRecordings();
+  const stopWatchingApp = subscribeAppState(() => {
+    const inBackground = AppState.currentState === "background";
+    session.setInBackground(inBackground);
+    hexLiveSession.setInBackground(inBackground);
   });
   // A restart into an update would lose what was said and is not in its draft yet.
   let endHandoff: (() => void) | undefined;
@@ -293,6 +364,34 @@ export const voiceInputAtom = Atom.make((get) => {
       endHandoff = undefined;
     }
   };
+  // The words of a dictation go to one computer, which has to stay connected after Home.
+  const backgroundUse = Symbol("dictation");
+  let heldConnection: string | null = null;
+  const holdConnection = () => {
+    const destination = registry.get(voiceGrantAtom)?.destination;
+    const environmentId =
+      endHandoff && destination?.kind === "environment" ? destination.environmentId : null;
+    if (environmentId === heldConnection) return;
+    heldConnection = environmentId;
+    setBackgroundUse(backgroundUse, environmentId ? [environmentId] : []);
+  };
+  const discard = ({ uri }: TakenPicture) => void removePersistedComposerAttachmentFile(uri);
+  const picturesFor = (
+    owner: VoiceInputSession | HexLiveMobileSession,
+  ): ThreadPictureSink | null => {
+    const target = owner.pictureTarget;
+    if (!target || !registry.get(dictationScreenshotsAtom)) return null;
+    return {
+      directory: target.directory(),
+      room: target.room(),
+      add: (taken) => {
+        if (!owner.addPicture(taken)) discard(taken);
+      },
+      discard,
+      offered: () => registry.set(picturesOfferedAtom, true),
+      release: (picture, atMillis) => owner.releasePicture(picture, atMillis),
+    };
+  };
   const updateNotification = () => {
     const owner = hexLiveSession.notification
       ? hexLiveSession
@@ -306,30 +405,44 @@ export const voiceInputAtom = Atom.make((get) => {
         return;
       }
     }
+    if (owner) service?.pause(owner.getSnapshot().paused === true);
     if (owner === recording) return;
     service?.release();
+    registry.set(picturesOfferedAtom, false);
     recording = owner;
     const next = owner?.notification;
-    service = next
-      ? keepThreadRecording(next, () => {
-          if (hexLiveSession.notification === next) hexLiveSession.appMovedToBackground();
-          if (session.notification === next) {
-            void session.appMovedToBackground(true);
-            void session.controller.stop();
-          }
-        })
-      : null;
+    const finish = () => {
+      if (hexLiveSession.notification === next) hexLiveSession.appMovedToBackground();
+      if (session.notification === next) void session.appMovedToBackground();
+    };
+    service =
+      owner && next
+        ? keepThreadRecording(
+            next,
+            finish,
+            () => {
+              if (AppState.currentState === "background") finish();
+            },
+            picturesFor(owner),
+          )
+        : null;
   };
   session.subscribe(updateNotification);
   hexLiveSession.subscribe(updateNotification);
   session.subscribe(holdRestart);
   hexLiveSession.subscribe(holdRestart);
-  get.subscribe(voiceRouteAtom, () => {
-    if (!session.getSnapshot().rawAudio) session.controller.cancel();
-    hexLiveSession.cancel();
-  });
-  get.subscribe(liveRouteAtom, (route) => {
-    if (!route && !hexLiveSession.hearsHere) hexLiveSession.cancel();
+  const stopHoldingConnection = [
+    session.subscribe(holdConnection),
+    hexLiveSession.subscribe(holdConnection),
+  ];
+  // Mounted so a dictation finds the connection that replaced the one it started with. A changed
+  // choice sends nothing more to the old computer, and the recording stays for the new one.
+  get.mount(voiceRouteAtom);
+  get.mount(liveRouteAtom);
+  get.subscribe(voiceGrantAtom, () => {
+    if (!session.getSnapshot().rawAudio && session.controller.currentState.phase === "preparing")
+      session.controller.cancel();
+    if (!hexLiveSession.hearsHere) void hexLiveSession.stop();
   });
   get.subscribe(rawAudioChoiceAtom, (enabled) => {
     const { rawAudio, state } = session.getSnapshot();
@@ -347,12 +460,16 @@ export const voiceInputAtom = Atom.make((get) => {
     }
   });
   get.addFinalizer(() => {
+    // It reads the registry, which is already gone while the sessions end.
+    for (const unsubscribe of stopHoldingConnection) unsubscribe();
+    stopWatchingApp();
     permission.dispose();
     service?.release();
     service = null;
     hexLiveSession.dispose();
     session.dispose();
     endHandoff?.();
+    setBackgroundUse(backgroundUse, []);
     recorder.release();
   });
   return { session, hexLiveSession, audioLevels };
@@ -362,6 +479,8 @@ export function useGlobalVoiceInput() {
   const { session, hexLiveSession, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
   const isHexLiveAvailable = useAtomValue(liveAvailableAtom);
+  const wantsScreenshots = useAtomValue(dictationScreenshotsAtom);
+  const picturesOffered = useAtomValue(picturesOfferedAtom);
   const batchSnapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const hexSnapshot = useSyncExternalStore(hexLiveSession.subscribe, hexLiveSession.getSnapshot);
   const hexActive = hexSnapshot.state.phase !== "idle";
@@ -378,6 +497,9 @@ export function useGlobalVoiceInput() {
     ownerKey: activeOwnerKey,
     label: activeLabel,
     elapsedSeconds: activeElapsedSeconds,
+    paused: (hexActive ? hexSnapshot : batchSnapshot).paused === true,
+    reconnecting: hexActive && hexSnapshot.reconnecting === true,
+    takesPictures: wantsScreenshots && picturesOffered && activeState.phase === "recording",
     ownerFocused: activeOwnerKey !== null && batchSnapshot.focusedOwners.has(activeOwnerKey),
     isAvailable: isTranscriberAvailable || isHexLiveAvailable,
     canRetry: !hexActive && !batchSnapshot.rawAudio && isTranscriberAvailable,

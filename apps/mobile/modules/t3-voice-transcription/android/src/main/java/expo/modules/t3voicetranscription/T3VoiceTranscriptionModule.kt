@@ -9,6 +9,7 @@ import android.util.Base64
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import android.view.PixelCopy
+import android.widget.Toast
 import com.facebook.react.modules.websocket.WebSocketModule
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
@@ -17,6 +18,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.modules.ModuleDefinitionBuilder
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +33,8 @@ class T3VoiceTranscriptionModule : Module() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val hexRecorders = ConcurrentHashMap<String, HexPcmRecorder>()
   private var dictationStop: (() -> Unit)? = null
+  private var pictures: ThreadPictures? = null
+  private var picture: ThreadPictures.Picture? = null
   private val hangUp: () -> Unit = {
     duplex.value.hangUp {
       sendEvent("onLiveCallHangUp", emptyMap<String, Any>())
@@ -61,7 +65,8 @@ class T3VoiceTranscriptionModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
-    Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded", "onLiveDuplexAudioPaused", "onLiveCallHangUp", "onFloatingDictation", "onStopThreadRecording")
+    Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded", "onLiveDuplexAudioPaused", "onLiveCallHangUp", "onFloatingDictation", "onStopThreadRecording",
+      "onThreadPicture", "onThreadPictureReleased")
 
     AsyncFunction("listenForDictation") { enabled: Boolean, ticket: String? ->
       DictationService.listen(if (enabled) { id, action ->
@@ -94,7 +99,56 @@ class T3VoiceTranscriptionModule : Module() {
       dictationStop?.let { LiveCallService.saving(it, label) }
     }.runOnQueue(Queues.MAIN)
 
+    AsyncFunction("pauseThreadRecording") { label: String? ->
+      dictationStop?.let { LiveCallService.paused(it, label) }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("offerThreadPictures") { id: String, directory: String, room: Int ->
+      val stop = dictationStop ?: return@AsyncFunction
+      val path = requireNotNull(android.net.Uri.parse(directory).path)
+      val offered = ThreadPictures(File(path), room) { event, body ->
+        sendEvent(event, body + ("id" to id))
+      }
+      pictures = offered
+      LiveCallService.offerPictures(stop, offered)
+    }.runOnQueue(Queues.MAIN)
+
+    // Inside T3 the app draws the button, and no service is needed to see its own window.
+    AsyncFunction("takeThreadPicture").Coroutine { atMillis: Double, held: Boolean ->
+      withContext(Dispatchers.Main.immediate) {
+        val view = appContext.currentActivity?.window?.decorView
+        val target = pictures
+        if (target == null || view == null) return@withContext tellPictureFailed(R.string.t3_picture_failed)
+        if (!target.hasRoom) return@withContext tellPictureFailed(R.string.t3_picture_full)
+        val taken = target.begin(atMillis.toLong(), held)
+        picture = taken
+        when (showsPassword(view)) {
+          true -> return@withContext tellPictureFailed(R.string.t3_picture_password)
+          null -> return@withContext tellPictureFailed(R.string.t3_picture_failed)
+          false -> Unit
+        }
+        val saved = withContext(Dispatchers.IO) {
+          copyForegroundWindow(maxOf(view.width, view.height))?.let { bitmap ->
+            try {
+              taken.save(bitmap)
+            } finally {
+              bitmap.recycle()
+            }
+          } ?: false
+        }
+        saved || tellPictureFailed(R.string.t3_picture_failed)
+      }
+    }
+
+    AsyncFunction("releaseThreadPicture") { atMillis: Double ->
+      picture?.release(atMillis.toLong())
+      picture = null
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("stopThreadRecordingService") {
+      pictures?.close()
+      pictures = null
+      picture = null
       dictationStop?.let { LiveCallService.stop(it) }
       dictationStop = null
     }.runOnQueue(Queues.MAIN)
@@ -148,21 +202,33 @@ class T3VoiceTranscriptionModule : Module() {
     defineHexPcmRecorder()
 
     OnActivityEntersBackground {
-      LiveCallService.setBackground(dictationStop ?: hangUp, true)
+      setBackground(true)
     }
 
     OnActivityEntersForeground {
-      LiveCallService.setBackground(dictationStop ?: hangUp, false)
+      setBackground(false)
     }
 
     OnDestroy {
       WebSocketModule.setCustomClientBuilder(null)
       LiveCallService.stop(hangUp)
       dictationStop?.let { LiveCallService.stop(it) }
+      pictures?.close()
       if (duplex.isInitialized()) duplex.value.stop()
       hexRecorders.values.toList().forEach { it.sharedObjectDidRelease() }
       scope.cancel()
     }
+  }
+
+  /** Only the active one listens. A call can start while a dictation still finishes. */
+  private fun setBackground(background: Boolean) {
+    dictationStop?.let { LiveCallService.setBackground(it, background) }
+    LiveCallService.setBackground(hangUp, background)
+  }
+
+  private fun tellPictureFailed(message: Int): Boolean {
+    appContext.reactContext?.let { Toast.makeText(it, message, Toast.LENGTH_LONG).show() }
+    return false
   }
 
   private suspend fun copyForegroundWindow(maxDimension: Int): Bitmap? = suspendCoroutine { result ->
@@ -196,13 +262,23 @@ class T3VoiceTranscriptionModule : Module() {
     }
   }
 
-  private fun ModuleDefinitionBuilder.defineDecodeRecording() {
-    AsyncFunction("decodeRecording").Coroutine { uri: String ->
-      val context = requireNotNull(appContext.reactContext)
-      withContext(Dispatchers.IO) {
-        require(android.net.Uri.parse(uri).scheme == "file") { "Expected a local recording." }
-        withRecordedPcm(context, uri) { pcm -> pcm.readBytes() }
+  private suspend fun decode(uri: String, skipBytes: Long): ByteArray {
+    val context = requireNotNull(appContext.reactContext)
+    return withContext(Dispatchers.IO) {
+      require(android.net.Uri.parse(uri).scheme == "file") { "Expected a local recording." }
+      withRecordedPcm(context, uri) { pcm ->
+        pcm.inputStream().use { stream ->
+          stream.channel.position(minOf(skipBytes, pcm.length()))
+          stream.readBytes()
+        }
       }
+    }
+  }
+
+  private fun ModuleDefinitionBuilder.defineDecodeRecording() {
+    AsyncFunction("decodeRecording").Coroutine { uri: String -> decode(uri, 0) }
+    AsyncFunction("decodeRecordingFrom").Coroutine { uri: String, fromMillis: Double ->
+      decode(uri, fromMillis.toLong() * 32)
     }
   }
 
@@ -219,6 +295,7 @@ class T3VoiceTranscriptionModule : Module() {
       AsyncFunction("prepareVoiceMessageAsync") Coroutine { recorder: HexPcmRecorder ->
         withContext(Dispatchers.IO) { recorder.prepareVoiceMessage() }
       }
+      Function("keepCopy") { recorder: HexPcmRecorder, uri: String -> recorder.keepCopy(uri) }
       Function("start") { recorder: HexPcmRecorder -> recorder.start() }
       AsyncFunction("readFrame") Coroutine { recorder: HexPcmRecorder -> recorder.readFrame() }
       AsyncFunction("stop") Coroutine { recorder: HexPcmRecorder -> recorder.stop() }

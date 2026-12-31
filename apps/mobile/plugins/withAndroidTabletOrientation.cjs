@@ -1,6 +1,17 @@
 const { AndroidConfig, withAndroidManifest, withMainActivity } = require("expo/config-plugins");
 
-// FULL_USER respects rotation lock. Foldables change smallestScreenWidthDp without recreating the activity.
+// FULL_USER respects rotation lock. Folding must not recreate the activity: that stops a dictation or a call.
+const FOLD_CONFIG_CHANGES = [
+  "orientation",
+  "screenSize",
+  "screenLayout",
+  "smallestScreenSize",
+  "keyboard",
+  "keyboardHidden",
+  "navigation",
+  "uiMode",
+  "density",
+];
 
 const ORIENTATION_METHODS = `
   // Applied in onCreate and re-applied on fold/unfold; added by
@@ -37,6 +48,13 @@ module.exports = function withAndroidTabletOrientation(config) {
   config = withAndroidManifest(config, (nextConfig) => {
     const mainActivity = AndroidConfig.Manifest.getMainActivityOrThrow(nextConfig.modResults);
     delete mainActivity.$["android:screenOrientation"];
+    const currentChanges = (mainActivity.$["android:configChanges"] ?? "")
+      .split("|")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    mainActivity.$["android:configChanges"] = Array.from(
+      new Set([...currentChanges, ...FOLD_CONFIG_CHANGES]),
+    ).join("|");
     return nextConfig;
   });
   return withMainActivity(config, (nextConfig) => {

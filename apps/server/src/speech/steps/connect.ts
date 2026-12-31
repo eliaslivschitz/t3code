@@ -40,6 +40,9 @@ export const steppedHexLive = Effect.fn("speech.steppedHexLive")(function* (
   const sessionId = hex?.sessionId ?? `steps-${(yield* Clock.currentTimeMillis).toString(36)}`;
   const meter = new LiveSession();
   let seq = 0;
+  let fed = 0;
+  /** The first sample without final words. The steps give the recognition sound of the same length. */
+  let settled = 0;
 
   const hear = Effect.fnUntraced(function* (heard: Float32Array, final: boolean) {
     hex ??= yield* open;
@@ -71,13 +74,20 @@ export const steppedHexLive = Effect.fn("speech.steppedHexLive")(function* (
       } else {
         reply = yield* Effect.promise(() => meter.push(raw, final, async () => ""));
       }
-      const { tentative, open: waiting } = after ?? before;
+      const { tentative, open: waiting, held } = after ?? before;
+      fed += sound.length;
+      if (!held)
+        settled = Math.max(
+          settled,
+          Math.min(fed, before.keepFrom) - (after ? ((reply.heldMs ?? 0) * SR) / 1_000 : 0),
+        );
       return {
         ...reply,
         add: join(before.add, after?.add ?? ""),
         tentative,
         ...((before.unsaid || after?.unsaid) && { unsaid: true as const }),
         open: reply.open || waiting,
+        heldMs: ((fed - settled) * 1_000) / SR,
         hexMs: (yield* Clock.currentTimeMillis) - began,
         sessionId,
         seq: ++seq,

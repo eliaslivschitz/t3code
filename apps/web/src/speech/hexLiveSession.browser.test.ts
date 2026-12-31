@@ -29,6 +29,7 @@ const prepared: PreparedConnection = {
 class HexSocket extends EventTarget {
   readyState = 1;
   private heard = 0;
+  private heardMs = 0;
   constructor() {
     super();
     queueMicrotask(() => this.dispatchEvent(new Event("open")));
@@ -42,12 +43,14 @@ class HexSocket extends EventTarget {
     const times = { hexMs: 0, soonMs: 0, open: true, quietMs: 0 };
     if (typeof data !== "string") {
       this.heard += 1;
+      this.heardMs += data.byteLength / 32;
       return this.reply({
         type: "hex-update",
         sessionId: "s",
         seq: 1,
         add: "",
         tentative: "",
+        heldMs: this.heardMs,
         ...times,
       });
     }
@@ -68,13 +71,18 @@ class HexSocket extends EventTarget {
   }
 }
 
-it.each([
-  { stall: "for a while", tailAfterMs: 3_000, text: "first last", sent: 1, phase: "idle" },
-  { stall: "for good", tailAfterMs: null, text: "first", sent: 0, phase: "error" },
-])(
-  "sends dictation only with its end when the audio thread stalls $stall",
-  async ({ tailAfterMs, text, sent, phase }) => {
-    using _context = stubGlobal(
+type WorkletPort = {
+  onmessage: ((event: { data: unknown }) => void) | undefined;
+  readonly close: () => void;
+  readonly postMessage: (message: string) => void;
+};
+
+/** A microphone whose sound the test feeds, and a computer that listens to it. */
+function hexSpeech(tailAfterMs: number | null) {
+  const stack = new DisposableStack();
+  let port: WorkletPort | undefined;
+  stack.use(
+    stubGlobal(
       "AudioContext",
       class {
         audioWorklet = { addModule: async () => {} };
@@ -82,15 +90,17 @@ it.each([
         resume = async () => {};
         close = async () => {};
       },
-    );
-    using _worklet = stubGlobal(
+    ),
+  );
+  stack.use(
+    stubGlobal(
       "AudioWorkletNode",
       class {
         private open = true;
-        port = {
-          onmessage: undefined as ((event: { data: unknown }) => void) | undefined,
+        port: WorkletPort = {
+          onmessage: undefined,
           close: () => void (this.open = false),
-          postMessage: (message: string) => {
+          postMessage: (message) => {
             if (message !== "stop" || tailAfterMs === null) return;
             setTimeout(() => {
               if (!this.open) return;
@@ -99,26 +109,49 @@ it.each([
             }, tailAfterMs);
           },
         };
+        constructor() {
+          port = this.port;
+        }
         connect() {}
         disconnect() {}
       },
-    );
-    using _microphone = vi
+    ),
+  );
+  stack.use(
+    vi
       .spyOn(navigator.mediaDevices, "getUserMedia")
-      .mockResolvedValue({ getTracks: () => [] } as unknown as MediaStream);
-    using _fetch = stubGlobal("fetch", async () =>
+      .mockResolvedValue({ getTracks: () => [] } as unknown as MediaStream),
+  );
+  stack.use(
+    stubGlobal("fetch", async () =>
       Response.json({ ticket: "ticket", expiresAt: "2099-01-01T00:00:00.000Z" }),
-    );
-    using _socket = stubGlobal("WebSocket", HexSocket);
-    chooseAudioDestination({ kind: "environment", environmentId });
-    const grant = readAudioChoice();
-    if (!grant || grant === "off") throw new Error("The grant was not saved.");
+    ),
+  );
+  stack.use(stubGlobal("WebSocket", HexSocket));
+  chooseAudioDestination({ kind: "environment", environmentId });
+  stack.defer(() => chooseAudioDestination(null));
+  const grant = readAudioChoice();
+  if (!grant || grant === "off") throw new Error("The grant was not saved.");
+  return {
+    grantId: grant.id,
+    speak: (seconds: number) => port?.onmessage?.({ data: new Float32Array(16_000 * seconds) }),
+    [Symbol.dispose]: () => stack.dispose(),
+  };
+}
+
+it.each([
+  { stall: "for a while", tailAfterMs: 3_000, text: "first last", sent: 1, phase: "idle" },
+  { stall: "for good", tailAfterMs: null, text: "first", sent: 0, phase: "error" },
+])(
+  "sends dictation only with its end when the audio thread stalls $stall",
+  async ({ tailAfterMs, text, sent, phase }) => {
+    using speech = hexSpeech(tailAfterMs);
 
     let draft = "";
     let active = false;
     const correct = vi.fn(() => "skipped" as const);
     const submit = vi.fn();
-    const session = new HexLiveSession({ prepared, grantId: grant.id });
+    const session = new HexLiveSession({ prepared, grantId: speech.grantId });
     try {
       await session.start({
         ownerKey: "draft",
@@ -139,6 +172,7 @@ it.each([
           applyCorrection: () => true,
           undoCorrection: () => true,
           cancel: () => {},
+          openPhrase: () => null,
         }),
         readDraftText: () => draft,
         appendStoredTail: () => false,
@@ -154,7 +188,28 @@ it.each([
       expect(correct).toHaveBeenCalledTimes(sent);
     } finally {
       session.dispose();
-      chooseAudioDestination(null);
     }
   },
 );
+
+it("goes on for as long as a speech step holds its text", async () => {
+  using speech = hexSpeech(0);
+  const session = new HexLiveSession({ prepared, grantId: speech.grantId });
+  try {
+    await session.start({
+      ownerKey: "draft",
+      isEditorLive: () => false,
+      getEditorBridge: () => null,
+      readDraftText: () => "",
+      appendStoredTail: () => true,
+    });
+    using _timers = fakeTimers();
+    for (let second = 0; second < 11 * 60; second += 10) {
+      speech.speak(10);
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
+    expect(session.state).toMatchObject({ phase: "recording" });
+  } finally {
+    session.dispose();
+  }
+});

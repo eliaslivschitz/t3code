@@ -29,6 +29,7 @@ import { chooseRecordingMicrophone } from "./browserMicrophones";
 import { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
+import { activeHexDictation } from "./runningHexDictation";
 import {
   bindAudioGrant,
   readCleanupGrant,
@@ -475,10 +476,7 @@ export function activeVoiceInputTarget(): VoiceInputTarget | null {
 }
 
 export function hasActiveVoiceInput(ownerKey: string): boolean {
-  for (const session of sessions.keys()) {
-    if (session.ownerKey === ownerKey && voiceInputBlocksSubmission(session.state)) return true;
-  }
-  return false;
+  return hasActiveVoiceInputMatching((candidate) => candidate === ownerKey);
 }
 
 export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boolean): boolean {
@@ -491,7 +489,8 @@ export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boo
       return true;
     }
   }
-  return false;
+  const live = activeHexDictation();
+  return live !== null && predicate(live.target.ownerKey);
 }
 
 function sameKey(session: VoiceInputSession, key: SessionKey): boolean {
@@ -528,10 +527,12 @@ function subscribeRegistry(listener: () => void): () => void {
   return () => registryListeners.delete(listener);
 }
 
-// A raw recording and its error belong to the draft until it finishes or is dismissed.
-function activeRecording() {
+// A raw recording and its error belong to the draft until it finishes or is dismissed. A dictation
+// outlives a new connection to the same computer, and not the consent it was recorded with.
+function activeRecording(grantId: string | null) {
   for (const session of sessions.keys()) {
-    if (session.getSnapshot().target?.attachRecording && session.state.phase !== "idle")
+    if (session.state.phase === "idle") continue;
+    if (session.getSnapshot().target?.attachRecording || session.key.grantId === grantId)
       return session;
   }
   return null;
@@ -542,7 +543,9 @@ export function useRetainedVoiceInputSession(input: {
   readonly grantId: string | null;
 }) {
   const [rawAudio] = useRawAudioChoice();
-  const recording = useSyncExternalStore(subscribeRegistry, activeRecording);
+  const recording = useSyncExternalStore(subscribeVoiceInputSessions, () =>
+    activeRecording(input.grantId),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain raw capture independently of changes to the transcription destination
   useEffect(() => (recording ? retainVoiceInputSession(recording.key) : undefined), [recording]);
   const prepared = input.prepared;
@@ -623,7 +626,8 @@ export function useVoiceOwnerPresented(ownerKey: string | null): boolean {
   );
 }
 
-export function backgroundVoiceInput() {
+/** The dictation whose draft no editor shows. */
+export function backgroundVoiceInput(): { readonly cancel: () => void } | null {
   for (const session of sessions.keys()) {
     if (
       session.ownerKey !== null &&
@@ -632,18 +636,10 @@ export function backgroundVoiceInput() {
     )
       return session;
   }
-  return null;
+  const live = activeHexDictation();
+  return live && !presentedOwners.has(live.target.ownerKey) ? live.session : null;
 }
 
 export function hasPresentedActiveVoiceInput(): boolean {
-  for (const session of sessions.keys()) {
-    if (
-      session.ownerKey !== null &&
-      presentedOwners.has(session.ownerKey) &&
-      voiceInputBlocksSubmission(session.state)
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return hasActiveVoiceInputMatching((ownerKey) => presentedOwners.has(ownerKey));
 }

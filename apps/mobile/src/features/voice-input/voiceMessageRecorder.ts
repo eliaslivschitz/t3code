@@ -16,7 +16,8 @@ export function voiceMessageRecorder(
   show?: (text: string) => void,
   unavailable?: () => void,
   preview?: (pcm: Uint8Array) => void,
-): NativeVoiceRecorder<RecordingStatus, RecorderState> | null {
+  beforeStart?: (uri: string) => void,
+): NativeVoiceRecorder<RecordingStatus, RecorderState & { readonly paused?: boolean }> | null {
   if (!recorder.prepareVoiceMessageAsync) {
     recorder.release();
     return null;
@@ -97,6 +98,7 @@ export function voiceMessageRecorder(
       uri = await prepare();
     },
     record() {
+      if (uri) beforeStart?.(uri);
       recorder.start();
       const controller = new AbortController();
       active = controller;

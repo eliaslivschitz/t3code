@@ -364,6 +364,17 @@ function needsTrailingSpace(
   return !/^[.,!?;:)\]}]/.test(after.char);
 }
 
+/** The open phrase, without the space that then parts the final words from the text behind them. */
+export function openPhraseSpan(view: LiveDictationTarget): DictationSpan | null {
+  const { tentativeSpan: span, committedSpans } = getLiveDictationState(view);
+  if (!span || !committedSpans.some((committed) => committed.to === span.from)) return span;
+  const textAt = (from: number) => view.state.doc.textBetween(from, from + 1);
+  const parts =
+    /^\s/.test(textAt(span.from)) &&
+    needsTrailingSpace(textAt(span.from - 1), charAfterInBlock(view, span.to));
+  return parts ? { from: span.from + 1, to: span.to } : span;
+}
+
 export function applyLiveDictationUpdate(
   view: LiveDictationTarget,
   update: { readonly add: string; readonly tentative: string; readonly unsaid?: boolean },
@@ -403,7 +414,7 @@ export function applyLiveDictationUpdate(
   let pendingSelection = pluginState.pendingSelection;
 
   if (pluginState.tentativeSpan) {
-    replaceFrom = pluginState.tentativeSpan.from;
+    replaceFrom = (fixed || live ? pluginState.tentativeSpan : openPhraseSpan(view)!).from;
     replaceTo = pluginState.tentativeSpan.to;
   } else if (pendingSelection && (fixed || live)) {
     replaceFrom = pendingSelection.from;
@@ -463,6 +474,9 @@ export function applyLiveDictationUpdate(
   if (committedText.length > 0) {
     mappedCommitted.push({ from: insertedFrom, to: committedEnd });
   }
+
+  if (pluginState.tentativeSpan && pluginState.tentativeSpan.from < replaceFrom)
+    mappedCommitted.push({ from: pluginState.tentativeSpan.from, to: replaceFrom });
 
   const tentativeStart = insertedFrom + committedText.length;
   const tentativeEnd = insertedFrom + replacement.length;

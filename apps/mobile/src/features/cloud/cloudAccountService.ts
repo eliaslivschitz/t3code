@@ -24,6 +24,7 @@ import {
   setAgentAwarenessRelayTokenProvider,
   unregisterAgentAwarenessDeviceForCurrentUser,
 } from "../agent-awareness/remoteRegistration";
+import { keptRecordings } from "../voice-input/keptRecordings";
 import { removeCloudEnvironments } from "./cloud-drafts";
 import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
@@ -103,6 +104,7 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
     }
     if (!isCurrent()) return;
     await restoreCloudComposerDrafts(accountId);
+    keptRecordings.signIn(accountId);
   },
   activate: ({ source, accountId, isAccountTransition }) => {
     activateCloudRelayAccount(accountId, clerkTokenReader(source));

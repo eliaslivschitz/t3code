@@ -59,16 +59,19 @@ export function chooseVoiceDestination(environmentId: EnvironmentId | null) {
 
 const native = requireOptionalNativeModule<{
   decodeRecording?: (uri: string) => Promise<Uint8Array>;
+  decodeRecordingFrom?: (uri: string, fromMillis: number) => Promise<Uint8Array>;
 }>("T3VoiceTranscription");
 export const hasEnvironmentVoiceCapture = typeof native?.decodeRecording === "function";
 
-export function decodeRecording(uri: string) {
+export function decodeRecording(uri: string, fromMillis = 0) {
   if (!native?.decodeRecording)
     throw new VoiceTranscriptionError({
       code: "unavailable",
       ...translatableMessage(msg("Update T3 Code to transcribe on an environment.")),
     });
-  return native.decodeRecording(uri);
+  return fromMillis > 0 && native.decodeRecordingFrom
+    ? native.decodeRecordingFrom(uri, fromMillis)
+    : native.decodeRecording(uri);
 }
 
 const voiceConnections = (capture: boolean) =>
@@ -137,12 +140,56 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart: 
   );
 }
 
-function environmentTranscriber(prepared: PreparedConnection, canSend: () => boolean) {
+const RECONNECT_LIMIT_MS = 20_000;
+
+/** The connection to the chosen computer as it is now, which can be newer than the dictation. */
+function currentConnection(
+  registry: AtomRegistry.AtomRegistry,
+  id: EnvironmentId,
+  signal: AbortSignal,
+) {
+  const atom = voiceConnectionAtom(id);
+  const connected = registry.get(atom);
+  if (connected) return Promise.resolve(connected);
+  return new Promise<PreparedConnection>((resolve, reject) => {
+    const settle = (next: PreparedConnection | null) => {
+      clearTimeout(timer);
+      unsubscribe();
+      signal.removeEventListener("abort", stop);
+      if (next) resolve(next);
+      else
+        reject(
+          new VoiceTranscriptionError({
+            code: "transcription-failed",
+            ...translatableMessage(
+              msg("The computer that transcribes is not connected. Your recording is saved."),
+            ),
+          }),
+        );
+    };
+    const stop = () => settle(null);
+    const timer = setTimeout(stop, RECONNECT_LIMIT_MS);
+    const unsubscribe = registry.subscribe(atom, (next) => {
+      if (next) settle(next);
+    });
+    signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
+function environmentTranscriber(
+  prepared: PreparedConnection,
+  connection: (signal: AbortSignal) => Promise<PreparedConnection>,
+  canSend: () => boolean,
+) {
   const useM4a = voiceM4aMode(prepared.descriptor?.capabilities) === "decode";
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
-      const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
+      const status = await runSpeech(
+        getEnvironmentSpeechStatus(await connection(signal)),
+        signal,
+        canSend,
+      );
       if (!status.supported)
         throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
       if (status.state === "missing-model")
@@ -169,7 +216,12 @@ function environmentTranscriber(prepared: PreparedConnection, canSend: () => boo
     upload: async (pcm, signal) =>
       (
         await runSpeech(
-          transcribeEnvironmentPcm(prepared, pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, canSend),
+          transcribeEnvironmentPcm(
+            await connection(signal),
+            pcm,
+            DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            canSend,
+          ),
           signal,
           canSend,
         )
@@ -211,15 +263,17 @@ export const voiceRouteAtom = Atom.make((get) => {
   const grant = get(voiceGrantAtom);
   if (!grant) return null;
   if (grant.destination.kind === "cloud") return { transcriber: null };
-  const connectionAtom = voiceConnectionAtom(grant.destination.environmentId);
-  const connection = get(connectionAtom);
+  const { environmentId } = grant.destination;
+  const connection = get(voiceConnectionAtom(environmentId));
   const registry = get.registry;
   return {
     transcriber:
       connection &&
       environmentTranscriber(
         connection,
-        () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
+        (signal) => currentConnection(registry, environmentId, signal),
+        // The consent names a computer. It stays when the connection to that computer is replaced.
+        () => registry.get(voiceGrantAtom) === grant,
       ),
   };
 });
@@ -247,8 +301,7 @@ export const voiceHexLiveRouteAtom = Atom.make((get) => {
     prepared: connection,
     grant,
     atOnce: entersAtOnce(environment.serverConfig.settings.speechSteps),
-    canSend: () =>
-      registry.get(voiceGrantAtom) === grant &&
-      registry.get(voiceConnectionAtom(id)) === connection,
+    canSend: () => registry.get(voiceGrantAtom) === grant,
+    reconnect: () => registry.get(voiceConnectionAtom(id)),
   };
 });

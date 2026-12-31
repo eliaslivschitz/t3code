@@ -150,6 +150,7 @@ import {
 import type { HexLiveEditorBridge } from "../speech/hexLiveSession";
 import {
   applyLiveDictationUpdate,
+  openPhraseSpan,
   cancelLiveDictation,
   ComposerLiveDictationExtension,
   finishLiveDictation,
@@ -2878,6 +2879,17 @@ function ComposerPromptEditorTiptapInner(
         isActive: () => {
           if (!editor || editor.isDestroyed) return false;
           return getLiveDictationState(editor.view).active;
+        },
+        openPhrase: () => {
+          if (!editor || editor.isDestroyed) return null;
+          const span = openPhraseSpan(editor.view);
+          if (!span) return null;
+          const map = serializeEditorDoc(editor.state.doc);
+          return {
+            text: map.value,
+            from: flatToMarkdown(map, pmToFlat(map, span.from)),
+            to: flatToMarkdown(map, pmToFlat(map, span.to)),
+          };
         },
       },
     }),

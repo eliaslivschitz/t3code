@@ -23,6 +23,7 @@ vi.mock("expo-audio", () => ({
 
 import {
   createVoiceInputTarget,
+  STORAGE_LOW,
   VoiceInputSession,
   type VoiceInputSessionDependencies,
   type VoiceInputTarget,
@@ -33,7 +34,13 @@ function createSession(
   overrides?: Partial<
     Pick<
       VoiceInputSessionDependencies,
-      "canStart" | "configureRecording" | "deleteRecording" | "releaseRecording" | "sampleRecording"
+      | "canStart"
+      | "configureRecording"
+      | "deleteRecording"
+      | "isStorageLow"
+      | "keepRecording"
+      | "releaseRecording"
+      | "sampleRecording"
     >
   >,
 ) {
@@ -342,7 +349,7 @@ describe("global voice input", () => {
       const transcribe = vi
         .fn<PreparedVoiceTranscription["transcribe"]>()
         .mockRejectedValue(new Error("Transcription failed"));
-      prepare.mockResolvedValueOnce({ locale: "en-US", transcribe });
+      prepare.mockResolvedValue({ locale: "en-US", transcribe });
       const target = {
         ...createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }),
         recordingHandler: rawAudio
@@ -620,5 +627,104 @@ describe("global voice input", () => {
     expect(recorder.record).toHaveBeenCalledOnce();
     expect(transcribe).toHaveBeenCalledTimes(2);
     expect(commit).toHaveBeenCalledOnce();
+  });
+
+  it("ends safely when storage is almost full, and names the thread it recorded for", async () => {
+    vi.useFakeTimers();
+    try {
+      const keepRecording = vi.fn();
+      const deleteRecording = vi.fn();
+      const isStorageLow = vi.fn(() => false);
+      const { session } = createSession({
+        keepRecording,
+        deleteRecording,
+        isStorageLow,
+        sampleRecording: () => ({ durationMillis: 1_000, metering: undefined }),
+      });
+      const target = {
+        ...createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }),
+        label: "Release notes",
+      };
+      await session.start(target);
+      session.setInBackground(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(session.controller.currentState.phase).toBe("recording");
+      isStorageLow.mockReturnValue(true);
+      session.cancel("draft");
+
+      await session.start(target);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(session.controller.currentState).toMatchObject({ phase: "error", error: STORAGE_LOW });
+      // The next dictation takes over before the first recording is let go of.
+      await session.start(createVoiceInputTarget("other", () => "", vi.fn(), { start: 0, end: 0 }));
+      expect(keepRecording).toHaveBeenCalledWith("file:///voice.m4a", "draft");
+      expect(session.labelOf("draft")).toBe("Release notes");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("puts screenshots between the words of a recording, and removes them when it is cancelled", async () => {
+    vi.useFakeTimers({ now: 100_000, toFake: ["Date"] });
+    try {
+      const { session, prepare } = createSession({
+        sampleRecording: () => ({ durationMillis: 10_000, metering: undefined }),
+      });
+      const transcribeParts = vi.fn(async () => ["look at", "this button", "please"]);
+      prepare.mockResolvedValue({ locale: "en-US", transcribe: async () => "", transcribeParts });
+      const remove = vi.fn();
+      const inDraft = new Set<string>();
+      const commit = vi.fn<VoiceInputTarget["commitDraft"]>();
+      const target: VoiceInputTarget = {
+        ...createVoiceInputTarget("draft", () => "", commit, { start: 0, end: 0 }),
+        pictures: {
+          directory: () => "file:///pictures",
+          room: () => 5,
+          add: ({ picture: id, uri, sizeBytes }) => {
+            inDraft.add(id);
+            return {
+              attachment: {
+                id,
+                type: "image",
+                name: id,
+                mimeType: "image/jpeg",
+                sizeBytes,
+                fileUri: uri,
+                previewUri: uri,
+              },
+              reference: `[${id}]`,
+            };
+          },
+          has: ({ attachment }) => inDraft.has(attachment.id),
+          remove,
+        },
+      };
+      const taken = { picture: "A", uri: "file:///A.jpg", sizeBytes: 1, held: true };
+
+      await session.start(target);
+      session.addPicture({ ...taken, atMillis: 95_000 });
+      // If the app ends now, the picture is in the draft already.
+      expect([...inDraft]).toEqual(["A"]);
+      session.releasePicture("A", 98_000);
+      session.addPicture({ ...taken, picture: "B", held: false, atMillis: 99_000 });
+      inDraft.delete("B");
+      await session.controller.stop();
+      expect(transcribeParts).toHaveBeenCalledWith(
+        "file:///voice.m4a",
+        expect.objectContaining({ cutsMillis: [5_000, 8_000] }),
+      );
+      expect(commit).toHaveBeenCalledOnce();
+      expect(commit.mock.calls[0]![0]).toBe("look at [A] (this button) please");
+      expect(commit.mock.calls[0]![3]).toEqual([expect.objectContaining({ reference: "[A]" })]);
+      expect(remove).not.toHaveBeenCalled();
+
+      await session.start(target);
+      session.addPicture({ ...taken, atMillis: 95_000 });
+      session.cancel("draft");
+      expect(commit).toHaveBeenCalledOnce();
+      expect(remove).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

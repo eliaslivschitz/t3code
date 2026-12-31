@@ -124,6 +124,18 @@ describe("environment voice input", () => {
     });
   });
 
+  it("keeps a recording whose attaching was called off without the user cancelling it", async () => {
+    const keepRecording = vi.fn();
+    const harness = createHarness({
+      getRecordingHandler: () => async () => "cancelled",
+      keepRecording,
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(harness.deleted).toEqual([]);
+    expect(keepRecording).toHaveBeenCalledWith("file:///voice.m4a", "environment:thread");
+  });
+
   it("sends the audio before its local transcript finishes and keeps the text out of the draft", async () => {
     const speech = deferred<string>();
     const saved = deferred<string>();
@@ -225,6 +237,44 @@ describe("environment voice input", () => {
     await harness.controller.stop();
     harness.controller.cancel();
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+  });
+
+  it("keeps interrupted audio until its words reach the draft or the user lets it go", async () => {
+    const kept: string[] = [];
+    const transcribe = vi.fn<PreparedVoiceTranscription["transcribe"]>(async () => "said before");
+    const harness = createHarness({
+      retryFailedRecording: true,
+      keepRecording: (uri, ownerKey) => kept.push(`${ownerKey} ${uri}`),
+      getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
+    });
+    const { controller } = harness;
+    await controller.start();
+    await controller.interruptRecording();
+    expect(controller.currentState).toMatchObject({ errorCode: "interrupted" });
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(harness.commits).toEqual([]);
+
+    controller.cancel();
+    expect(kept).toEqual(["environment:thread file:///voice.m4a"]);
+
+    transcribe.mockRejectedValueOnce(new Error("offline"));
+    await controller.startFromRecording("file:///kept.aac", 5_000);
+    expect(controller.currentState.phase).toBe("error");
+    harness.setDraft(draft({ ownerKey: "environment:other" }));
+    await controller.start();
+    expect(kept.at(-1)).toBe("environment:thread file:///kept.aac");
+    expect(harness.deleted).toEqual([]);
+    controller.dispose();
+    await vi.waitFor(() => expect(kept).toHaveLength(3));
+
+    harness.setDraft(draft());
+    await controller.startFromRecording("file:///kept.aac", 5_000);
+    expect(transcribe).toHaveBeenLastCalledWith("file:///kept.aac", {
+      signal: expect.any(AbortSignal),
+      fromMillis: 5_000,
+    });
+    expect(harness.commits.at(-1)?.text).toBe("hello said before");
+    expect(harness.deleted).toEqual(["file:///kept.aac"]);
   });
 
   it("flushes capture before finishing a stream and commits once without a file", async () => {

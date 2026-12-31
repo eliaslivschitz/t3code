@@ -604,6 +604,8 @@ export const SpeechStreamEvent = Schema.Union([
     soonMs: Schema.Number,
     open: Schema.Boolean,
     quietMs: Schema.Number,
+    /** How much of the sound so far, back from its end, has no final words yet. */
+    heldMs: Schema.optionalKey(Schema.Number),
   }),
   Schema.Struct({
     type: Schema.Literal("finished"),

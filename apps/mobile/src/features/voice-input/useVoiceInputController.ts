@@ -2,9 +2,10 @@ import { useGT } from "gt-react-native";
 import Constants from "expo-constants";
 import { StackActions, useFocusEffect, useRoute } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import {
   voiceInputBlocksSubmission,
+  type KeptRecording,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 
@@ -14,8 +15,10 @@ import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { loadDraftCorrectionEnabled } from "./draftCorrectionPreference";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { keptRecordings, keptRecordingUri } from "./keptRecordings";
 import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "./voiceDestination";
+import type { DictationPicture } from "./dictationPictures";
 import { createVoiceInputTarget, type VoiceInputTarget } from "./voiceInputSession";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
@@ -32,7 +35,13 @@ export function useVoiceInputController(input: {
   readonly disabled?: boolean;
   readonly hidden?: boolean;
   readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
-  readonly onChangeDraftMessage: (value: string, selection: ComposerEditorSelection) => void;
+  /** Takes screenshots while the dictation runs. */
+  readonly pictures?: VoiceInputTarget["pictures"];
+  readonly onChangeDraftMessage: (
+    value: string,
+    selection: ComposerEditorSelection,
+    pictures?: ReadonlyArray<DictationPicture>,
+  ) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 }) {
   const global = useGlobalVoiceInput();
@@ -105,7 +114,7 @@ export function useVoiceInputController(input: {
 
   const gt = useGT();
   const begin = useCallback(
-    (sendAfterQuiet?: (text: string) => void) => {
+    (sendAfterQuiet?: (text: string) => void, kept?: KeptRecording) => {
       const captured = latestInput.current;
       const { ownerKey } = captured;
       if (
@@ -124,10 +133,14 @@ export function useVoiceInputController(input: {
               title: captured.recordingHandler && !sendAfterQuiet ? gt`Raw audio` : gt`Dictation`,
               stop: gt`Stop recording`,
               saving: gt`Saving…`,
+              paused: gt`Paused while a call uses the microphone`,
             }
           : undefined;
+      // T3 Lite has no floating button on purpose, so its dictation takes no pictures either.
+      const pictures = variant === "plus" && notification ? captured.pictures : null;
       const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
       if (
+        !kept &&
         captured.supportsLive &&
         global.isHexLiveAvailable &&
         (!captured.recordingHandler || sendAfterQuiet)
@@ -156,8 +169,9 @@ export function useVoiceInputController(input: {
               ? latestInput.current.selection
               : (captured.readSelection?.() ?? captured.selection),
           readResetGeneration: () => captured.readResetGeneration?.() ?? 0,
-          commitDraft: (text, selection) => {
-            captured.onChangeDraftMessage(text, selection);
+          pictures,
+          commitDraft: (text, selection, named) => {
+            captured.onChangeDraftMessage(text, selection, named);
             if (ownsDraft()) {
               latestInput.current.onChangeSelection(selection);
             }
@@ -166,12 +180,12 @@ export function useVoiceInputController(input: {
         return;
       }
       if (sendAfterQuiet) return;
-      void session.start({
+      const target = {
         ...createVoiceInputTarget(
           ownerKey,
           captured.readDraftMessage,
-          (text, selection) => {
-            captured.onChangeDraftMessage(text, selection);
+          (text, selection, _rebase, named) => {
+            captured.onChangeDraftMessage(text, selection, named);
             if (ownsDraft()) {
               latestInput.current.onChangeSelection(selection);
             }
@@ -183,9 +197,13 @@ export function useVoiceInputController(input: {
         waitForDraft: captured.waitForDraft,
         label: captured.label,
         notification,
+        pictures,
         recordingHandler: captured.recordingHandler ?? null,
         open: opener(ownerKey),
-      });
+      };
+      if (!kept) void session.start(target);
+      else if (session.startFromRecording(target, keptRecordingUri(kept), kept.fromMillis))
+        keptRecordings.use(kept.id);
     },
     [global.isHexLiveAvailable, gt, hexLiveSession, input.ownerKey, opener, session],
   );
@@ -199,6 +217,7 @@ export function useVoiceInputController(input: {
     [hexLiveSession],
   );
 
+  const kept = useSyncExternalStore(keptRecordings.subscribe, keptRecordings.list);
   const owns = global.ownerKey === input.ownerKey;
   const ownsCorrection =
     input.ownerKey !== null &&
@@ -238,6 +257,11 @@ export function useVoiceInputController(input: {
     editCaption: () => {
       if (input.ownerKey) session.editCaption(input.ownerKey);
     },
+    paused: owns && global.paused,
+    reconnecting: owns && global.reconnecting,
+    /** What was said into this draft and is not in it. */
+    keptRecording: kept.find(({ ownerKey }) => ownerKey === input.ownerKey) ?? null,
+    takeKeptRecording: (recording: KeptRecording) => begin(undefined, recording),
     isBusy,
     /** Another draft holds the microphone. */
     busyElsewhere: global.isBusy && !owns,

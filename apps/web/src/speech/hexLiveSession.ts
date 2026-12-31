@@ -1,11 +1,16 @@
 import {
+  float32ToPcm16Bytes,
   getEnvironmentSpeechStreamUrl,
   openHexLiveStream,
+  openRecoveringStream,
   voiceInputBlocksSubmission,
-  type HexLiveUpdate,
+  type LiveDraftUpdate,
+  type RecoveringStream,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { translatableError } from "@t3tools/client-runtime/errors";
 import { useEffect, useSyncExternalStore } from "react";
 import { mSource, msg } from "gt-react";
 
@@ -20,6 +25,8 @@ import { bindAudioGrant } from "./voiceConsent";
 const HEX_LIVE_WORKLET_CHUNK_SAMPLES = 1_600;
 /** A busy page gets the last chunks late, and the confirmation comes behind them. */
 const CAPTURE_STOP_TIMEOUT_MS = 5_000;
+/** The sound waits only in memory here. The stream itself lets go of it after ten minutes. */
+const LONGEST_OUTAGE_MS = 9.5 * 60_000;
 const HEX_JOURNAL_PREFIX = "t3.hex.live.journal.v1.";
 
 export type HexLiveEditorBridge = {
@@ -50,6 +57,14 @@ export type HexLiveEditorBridge = {
   readonly undoCorrection: (id: string) => boolean;
   readonly cancel: () => void;
   readonly isActive: () => boolean;
+  /** Where the draft's text holds the phrase that is still open. */
+  readonly openPhrase: () => HexLiveOpenPhrase | null;
+};
+
+export type HexLiveOpenPhrase = {
+  readonly text: string;
+  readonly from: number;
+  readonly to: number;
 };
 
 export type HexLiveTarget = {
@@ -59,8 +74,12 @@ export type HexLiveTarget = {
   readonly entersAtOnce?: boolean;
   readonly getEditorBridge: () => HexLiveEditorBridge | null;
   readonly readDraftText: () => string | null;
+  /** The same computer's connection now, or null while it is away. */
+  readonly readConnection?: (environmentId: EnvironmentId) => PreparedConnection | null;
   /** Reconciles late tail text into the stored draft (replacing any previously published tentative text). */
   readonly appendStoredTail: (tail: string, expectedTentative?: string) => boolean;
+  /** Takes the open phrase out of the stored draft, unless that draft changed. */
+  readonly cutStoredPhrase?: (phrase: HexLiveOpenPhrase) => void;
   readonly correctCommittedSpan?: (input: {
     readonly span: string;
     readonly draft: string;
@@ -143,11 +162,11 @@ export function clearUnrecoveredHexDictation(ownerKey: string): void {
 }
 
 type ActiveRun = {
-  readonly target: HexLiveTarget;
+  target: HexLiveTarget;
   readonly generation: number;
   readonly abortController: AbortController;
   readonly atOnce: boolean;
-  stream: ReturnType<typeof openHexLiveStream> | null;
+  stream: RecoveringStream | null;
   mediaStream: MediaStream | null;
   audioContext: AudioContext | null;
   worklet: AudioWorkletNode | null;
@@ -165,6 +184,8 @@ type ActiveRun = {
   /** A phrase ended without words and the editor has not heard of it. */
   unsaid: boolean;
   editorStarted: boolean;
+  /** The editor that has this dictation's words, even while React already took it away. */
+  editor: HexLiveEditorBridge | null;
   finishPromise: Promise<void> | null;
 };
 
@@ -179,6 +200,12 @@ function joinText(a: string, b: string): string {
   if (!left) return right;
   if (!right) return left;
   return `${left} ${right}`;
+}
+
+/** Leaves the final words as one Undo step, and takes the open phrase out. */
+function closeDictation(editor: HexLiveEditorBridge): void {
+  editor.update({ add: "", tentative: "", unsaid: true });
+  editor.finish();
 }
 
 export class HexLiveSession {
@@ -274,7 +301,58 @@ export class HexLiveSession {
     }
   }
 
-  private handleStreamUpdate(run: ActiveRun, update: HexLiveUpdate): void {
+  /**
+   * The draft's editor closes, or goes away. Only final words stay in the draft, so nothing comes
+   * twice later. A phrase whose place is unknown stays too: a repeat is better than a lost word.
+   */
+  leaveEditor(editorStays: boolean): void {
+    const run = this.run;
+    const editor = run?.editor;
+    if (!run || !editor || run.ending === "cancel") return;
+    run.editor = null;
+    run.editorStarted = false;
+    if (getComposerDraftGeneration(run.target.ownerKey) !== run.generation) return;
+    if (editorStays) closeDictation(editor);
+    else {
+      const phrase = editor.openPhrase();
+      if (phrase) run.target.cutStoredPhrase?.(phrase);
+    }
+    run.publishedTentative = "";
+    this.keepUnpublished(run);
+  }
+
+  /** The draft is on screen again, maybe in another editor. */
+  adopt(target: HexLiveTarget): void {
+    const run = this.run;
+    if (!run || run.ending === "cancel" || run.target.ownerKey !== target.ownerKey) return;
+    run.target = target;
+    this.restartEditor(run);
+  }
+
+  private restartEditor(run: ActiveRun): void {
+    const bridge = run.target.isEditorLive() ? run.target.getEditorBridge() : null;
+    // Words that an earlier editor still showed as open would come twice.
+    if (!bridge || run.publishedTentative || (run.editorStarted && bridge.isActive())) return;
+    // An editor that was put back can still be in the dictation it was left in.
+    if (bridge.isActive()) closeDictation(bridge);
+    this.startEditor(run, bridge);
+  }
+
+  private startEditor(run: ActiveRun, bridge: HexLiveEditorBridge): void {
+    run.editorStarted = bridge.start();
+    run.editor = run.editorStarted ? bridge : null;
+  }
+
+  private keepUnpublished(run: ActiveRun): void {
+    writeJournal(run.target.ownerKey, {
+      sessionId: run.sessionId,
+      seq: run.lastSeq,
+      generation: run.generation,
+      text: joinText(run.committedText.slice(run.publishedCommittedLen), run.lastTentative),
+    });
+  }
+
+  private handleStreamUpdate(run: ActiveRun, update: LiveDraftUpdate): void {
     if (this.run !== run || run.ending === "cancel") return;
     run.sessionId = update.sessionId;
     run.lastSeq = update.seq;
@@ -290,9 +368,7 @@ export class HexLiveSession {
     const unpublishedAdd = run.committedText.slice(run.publishedCommittedLen).trim();
     const bridge = !run.atOnce && run.target.isEditorLive() ? run.target.getEditorBridge() : null;
     if (bridge && getComposerDraftGeneration(run.target.ownerKey) === run.generation) {
-      if (!run.editorStarted && (unpublishedAdd || tentative)) {
-        run.editorStarted = bridge.start();
-      }
+      if (unpublishedAdd || tentative) this.restartEditor(run);
       if (run.editorStarted && bridge.isActive()) {
         const result = bridge.update({ add: unpublishedAdd, tentative, unsaid: run.unsaid });
         // An editor that defers keeps it with the words it holds.
@@ -308,13 +384,7 @@ export class HexLiveSession {
 
     // Words that wait for the end, or an editor that is unavailable, rebuilt without active dictation state, or IME-deferred:
     // keep unpublished text in the journal until the editor or store confirms the write.
-    const unrecovered = joinText(unpublishedAdd, tentative);
-    writeJournal(run.target.ownerKey, {
-      sessionId: run.sessionId,
-      seq: run.lastSeq,
-      generation: run.generation,
-      text: unrecovered,
-    });
+    this.keepUnpublished(run);
   }
 
   private handleStreamError(run: ActiveRun, error: Error): void {
@@ -411,6 +481,7 @@ export class HexLiveSession {
       publishedTentative: "",
       unsaid: false,
       editorStarted: false,
+      editor: null,
       finishPromise: null,
     };
     this.run = run;
@@ -418,7 +489,7 @@ export class HexLiveSession {
     // Anchor live dictation range immediately at current cursor/selection before mic finishes opening.
     const initialBridge = target.isEditorLive() ? target.getEditorBridge() : null;
     if (initialBridge) {
-      run.editorStarted = initialBridge.start();
+      this.startEditor(run, initialBridge);
     }
 
     this.publish({
@@ -431,28 +502,55 @@ export class HexLiveSession {
     try {
       const { signal } = abortController;
       const openStream = async () => {
-        const wsUrl = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(this.key.prepared), {
+        // A computer that never answered is an error to show. One that did is worth waiting for.
+        let answered = false;
+        const opened = Promise.withResolvers<void>();
+        run.stream = openRecoveringStream({
           signal,
-        });
-        signal.throwIfAborted();
-        if (this.run !== run || run.ending !== null) return;
-        run.stream = openHexLiveStream({
-          url: wsUrl,
-          clientKey: this.key.grantId,
-          signal: abortController.signal,
-          canSend: this.hasAudioConsent,
-          onReady: (sessionId) => {
-            if (this.run !== run) return;
-            run.sessionId = sessionId;
-          },
           onUpdate: (update) => this.handleStreamUpdate(run, update),
-          onQuietLimit: () => {
-            if (this.run === run && run.ending === null) {
-              void this.stop();
+          onConnected: (connected) => {
+            if (this.run !== run || run.ending !== null) return;
+            this.publish({
+              ...this.snapshot,
+              statusMessage: connected ? null : mSource(msg("Reconnecting…")),
+            });
+          },
+          open: async (handlers) => {
+            try {
+              const { readConnection } = run.target;
+              const prepared =
+                answered && readConnection
+                  ? readConnection(this.key.prepared.environmentId)
+                  : this.key.prepared;
+              if (!prepared)
+                throw translatableError(msg("The computer that transcribes is not connected."));
+              const url = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(prepared), {
+                signal,
+              });
+              signal.throwIfAborted();
+              const stream = openHexLiveStream({
+                url,
+                clientKey: this.key.grantId,
+                signal,
+                canSend: this.hasAudioConsent,
+                onReady: () => {
+                  answered = true;
+                },
+                onUpdate: handlers.onUpdate,
+                onError: (error) => {
+                  if (answered && this.hasAudioConsent()) handlers.onError(error);
+                  else this.handleStreamError(run, error);
+                },
+              });
+              opened.resolve();
+              return stream;
+            } catch (error) {
+              opened.reject(error);
+              throw error;
             }
           },
-          onError: (error) => this.handleStreamError(run, error),
         });
+        await opened.promise;
       };
       const openMicrophone = async () => {
         const microphoneId = await chooseRecordingMicrophone();
@@ -498,7 +596,16 @@ export class HexLiveSession {
           return;
         }
         if (data === "limit") return;
-        stream.feedFloat32(data);
+        stream.feedPcm16le(float32ToPcm16Bytes(data));
+        if (stream.unheardMillis() > LONGEST_OUTAGE_MS)
+          this.handleStreamError(
+            run,
+            translatableError(
+              msg(
+                "The connection was gone for ten minutes. Words you said since then are missing.",
+              ),
+            ),
+          );
       };
       node.onprocessorerror = () => {
         this.handleStreamError(run, new Error(mSource(msg("Microphone processing failed."))));
@@ -580,15 +687,23 @@ export class HexLiveSession {
     });
 
     run.finishPromise = (async () => {
-      const complete = await this.stopCaptureGracefully(run);
+      const heardAll = await this.stopCaptureGracefully(run);
       if (this.run !== run || isCancelled()) return;
+      let complete = heardAll;
 
       let finalAdd = "";
       try {
         if (run.stream) {
-          const drained = await run.stream.finish();
-          finalAdd = drained.add.trim();
-          if (drained.unsaid) run.unsaid = true;
+          const { result, missingFromMillis, error } = await run.stream.finish();
+          if (this.run !== run || isCancelled()) return;
+          if (!result)
+            throw (
+              error ??
+              translatableError(msg("The voice connection closed. Already received text was kept."))
+            );
+          finalAdd = result.add.trim();
+          if (result.unsaid) run.unsaid = true;
+          if (missingFromMillis !== undefined) complete = false;
         }
       } catch (error) {
         // Error handler already preserved received text & cleared pendingSubmit.
@@ -748,7 +863,9 @@ export class HexLiveSession {
               state: {
                 phase: "error",
                 error: mSource(
-                  msg("The microphone did not finish, so your last words may be missing."),
+                  heardAll
+                    ? msg("The connection was gone for too long, so some words are missing.")
+                    : msg("The microphone did not finish, so your last words may be missing."),
                 ),
                 errorAction: "retry",
                 errorCode: "finish-failed",

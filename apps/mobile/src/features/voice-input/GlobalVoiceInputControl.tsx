@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Linking, Platform, Pressable, useWindowDimensions, View } from "react-native";
 import Animated, {
   FadeIn,
@@ -21,6 +21,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictationControl";
+import { threadPicture } from "./liveDuplexAudio";
 import { LIVE_CALL_PRESENTER, liveCallSession } from "./geminiLiveMobileSession";
 import { LiveCallPill } from "./LiveCallPill";
 import { PhoneStepsPage } from "./PhoneStepsPage";
@@ -131,6 +132,19 @@ function EdgeDictationPill() {
   const { fabClearance } = useAndroidControlSizing();
   const gt = useGT();
   const resolveMessage = useMessages();
+  const [takingPicture, setTakingPicture] = useState(false);
+  const holding = useRef(false);
+  const takePicture = async (held: boolean) => {
+    if (takingPicture) return;
+    holding.current = held;
+    setTakingPicture(true);
+    // The pill is out of the picture two frames later. It stays mounted, so a hold goes on.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await threadPicture.take(held);
+    setTakingPicture(false);
+    // The finger can be up before the picture began.
+    if (held && !holding.current) threadPicture.release();
+  };
   const presentation = resolveVoiceComposerPresentation(
     voice.state,
     resolveMessage,
@@ -168,6 +182,7 @@ function EdgeDictationPill() {
           bottom,
           right: insets.right,
           height: PILL_HEIGHT,
+          ...(takingPicture ? { opacity: 0 } : null),
           ...(isError
             ? { width: Math.min(width - insets.left - insets.right - 32, ERROR_MAX_WIDTH) }
             : null),
@@ -234,6 +249,22 @@ function EdgeDictationPill() {
             >
               <CompactVoiceWaveform audioLevels={voice.audioLevels} />
             </Pressable>
+            {voice.takesPictures ? (
+              <Pressable
+                accessibilityLabel={gt`Take a screenshot`}
+                accessibilityHint={gt`Hold it to say what the screenshot shows.`}
+                accessibilityRole="button"
+                className="size-[30px] items-center justify-center active:opacity-70"
+                onPress={() => void takePicture(false)}
+                onLongPress={() => void takePicture(true)}
+                onPressOut={() => {
+                  holding.current = false;
+                  threadPicture.release();
+                }}
+              >
+                <SymbolView name="camera" size={15} tintColorClassName="accent-icon" />
+              </Pressable>
+            ) : null}
             {phase === "recording" ? (
               <Pressable
                 accessibilityLabel={gt`Stop voice input`}

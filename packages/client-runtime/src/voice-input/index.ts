@@ -119,6 +119,11 @@ export {
   type StepsPageStream,
   type ToStepsPage,
 } from "./stepsPage.ts";
+export { openRecoveringStream, type RecoveringStream } from "./recoveringStream.ts";
+export { SpokenPictures } from "./spokenPictures.ts";
+export { createKeptRecordings, type KeptRecording, type KeptRecordings } from "./keptRecordings.ts";
+// desktop-only: a phone's microphone records PCM16 already
+export { float32ToPcm16Bytes } from "./hexStream.ts";
 export { openHexLiveStream, type HexLiveFinishResult, type HexLiveUpdate } from "./hexStream.ts";
 export {
   buildGeminiLiveContext,

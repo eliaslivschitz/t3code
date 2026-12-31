@@ -36,6 +36,7 @@ vi.mock("../../connection/catalog", () => ({
   },
 }));
 
+vi.mock("../voice-input/keptRecordings", () => ({ keptRecordings: { signIn: vi.fn() } }));
 vi.mock("./cloud-drafts", () => ({ removeCloudEnvironments: {} }));
 vi.mock("./connectOnboarding", () => ({
   clearConnectOnboardingRequest: vi.fn(),
