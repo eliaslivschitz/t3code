@@ -472,6 +472,8 @@ const SETTINGS_SEARCH_TERMS = {
     "privacy",
     "control consent",
     "action history",
+    "read messages",
+    "call log",
     "media",
   ],
 } satisfies Partial<Record<SettingsPageTarget | "account", readonly (string | Msg)[]>>;

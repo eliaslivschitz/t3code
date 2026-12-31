@@ -11,7 +11,11 @@ import com.t3tools.updates.UpdatePeer
 import java.util.UUID
 
 class LiteConnectionProvider : ContentProvider() {
-    override fun onCreate() = true
+    /** Android creates providers before anything else of the app runs. */
+    override fun onCreate(): Boolean {
+        context?.let(AgentReads::settle)
+        return true
+    }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val pm = requireNotNull(context).packageManager

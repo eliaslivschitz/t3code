@@ -29,6 +29,8 @@ Enable **Settings → Devices → Agents can use devices** so agents can drive d
 
 When an agent opens a device, it floats over chat by default (disable **Settings → Browser → Auto-show floating preview** to open in the right panel instead). On mobile, tap the device button above the composer to watch and interact.
 
+Agents can read the messages and the call log of a phone with T3Code+ only when you turn on **Let agents read messages** or **Let agents read the call log** in **Settings → Android integration → Permissions & privacy**. Making T3Code+ the phone's assistant never turns them on.
+
 ## Remote connections
 
 Device video streams through the environment server (works over LAN, Tailscale, and T3 Connect). Live video requires HTTPS or `localhost`—plain HTTP remote origins fall back to still images on iOS and disable video on Android (except Expo Simulators).

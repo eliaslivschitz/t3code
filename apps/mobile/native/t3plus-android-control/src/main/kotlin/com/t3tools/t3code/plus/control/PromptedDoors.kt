@@ -61,6 +61,8 @@ object PromptedDoors {
     }
 
     suspend fun query(context: Context, doors: PhoneDoors, r: AndroidBridge.Query): String {
+        // The same check as at the read, so that Android does not ask for a read that will not happen.
+        AgentReads.refusal(context, r.permission)?.let { return AndroidBridge.error(r.id, it) }
         val what = AndroidBridge.what(r.permission)
         return withPermissions(
             context = context,

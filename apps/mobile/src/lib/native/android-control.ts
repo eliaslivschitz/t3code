@@ -105,7 +105,15 @@ export interface AndroidUpdateNotice {
   readonly detail: string;
 }
 
+/** What agents may read, beside Android's own permission for it. */
+export interface AndroidAgentReads {
+  readonly messages: boolean;
+  readonly calls: boolean;
+}
+
 interface NativeT3PlusAndroidControl {
+  getAgentReads?(): Promise<AndroidAgentReads>;
+  setAgentReads?(kind: keyof AndroidAgentReads, on: boolean): Promise<AndroidAgentReads>;
   getUpdateNotice?(): Promise<AndroidUpdateNotice>;
   getControlConsentStatus?(): Promise<string>;
   stopControlConsent?(): Promise<string>;
@@ -338,6 +346,18 @@ export async function getAndroidControlStatus(): Promise<AndroidControlStatusSum
   if (!mod) return null;
   const raw = await mod.getStatus();
   return JSON.parse(raw) as AndroidControlStatusSummary;
+}
+
+/** Null in a build without this setting. */
+export async function getAndroidAgentReads(): Promise<AndroidAgentReads | null> {
+  return (await getNativeModule()?.getAgentReads?.()) ?? null;
+}
+
+export async function setAndroidAgentReads(
+  kind: keyof AndroidAgentReads,
+  on: boolean,
+): Promise<AndroidAgentReads | null> {
+  return (await getNativeModule()?.setAgentReads?.(kind, on)) ?? null;
 }
 
 function parseConsentStatus(raw: string | undefined): AndroidControlConsentStatus | null {

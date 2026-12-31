@@ -3,6 +3,7 @@ package com.t3tools.t3code.plus.control.doors
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
+import com.t3tools.t3code.plus.control.AgentReads
 import com.t3tools.t3code.plus.control.AndroidBridge
 import com.t3tools.t3code.plus.control.PhoneApps
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,7 @@ import org.json.JSONObject
 class ContentQueryDoor(private val context: Context) {
     suspend fun query(q: AndroidBridge.Query): Result<JSONObject> = withContext(Dispatchers.IO) {
         runCatching {
+            AgentReads.refusal(context, q.permission)?.let { error(it) }
             context.contentResolver.query(
                 Uri.parse(q.uri),
                 q.columns?.toTypedArray(),

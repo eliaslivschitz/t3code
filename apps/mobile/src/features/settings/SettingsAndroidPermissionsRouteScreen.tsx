@@ -12,15 +12,19 @@ import {
   ANDROID_COMMON_PERMISSIONS,
   dispatchAndroidBridge,
   findAndroidPermissionGroup,
+  getAndroidAgentReads,
   getAndroidControlStatus,
   getAndroidPermissionGroupState,
   isAndroidControlAvailable,
   missingCommonAndroidPermissions,
+  setAndroidAgentReads,
+  type AndroidAgentReads,
   type AndroidControlStatusSummary,
 } from "../../lib/native/android-control";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
 interface RuntimeItem {
   readonly kind: "runtime";
@@ -146,15 +150,17 @@ export function SettingsAndroidPermissionsRouteScreen() {
   const m = useMessages();
   const insets = useSafeAreaInsets();
   const [status, setStatus] = useState<AndroidControlStatusSummary | null>(null);
+  const [agentReads, setAgentReads] = useState<AndroidAgentReads | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!isAndroidControlAvailable()) return;
-    await getAndroidControlStatus().then(
-      (next) => {
+    await Promise.all([getAndroidControlStatus(), getAndroidAgentReads()]).then(
+      ([next, reads]) => {
         setStatus(next);
+        setAgentReads(reads);
         setReadError(null);
       },
       (error: unknown) => setReadError(errorMessage(error)),
@@ -173,6 +179,12 @@ export function SettingsAndroidPermissionsRouteScreen() {
 
   function openAppInfo() {
     void Linking.openSettings().catch((error: unknown) => {
+      Alert.alert(gt`Action failed`, errorMessage(error));
+    });
+  }
+
+  function changeAgentReads(kind: keyof AndroidAgentReads, on: boolean) {
+    void setAndroidAgentReads(kind, on).then(setAgentReads, (error: unknown) => {
       Alert.alert(gt`Action failed`, errorMessage(error));
     });
   }
@@ -313,6 +325,26 @@ export function SettingsAndroidPermissionsRouteScreen() {
           <SettingsRow icon="clock" label={gt`Action history`} target="SettingsAndroidHistory" />
           {PERSONAL_ITEMS.map(renderRuntime)}
         </SettingsSection>
+
+        {agentReads ? (
+          <SettingsSection
+            title={gt`Messages and calls`}
+            footer={gt`An agent can read them only when this is on and Android allows it above. Android allows both by itself for its default assistant. That never turns these on.`}
+          >
+            <SettingsSwitchRow
+              icon="text.bubble"
+              label={gt`Let agents read messages`}
+              value={agentReads.messages}
+              onValueChange={(on) => changeAgentReads("messages", on)}
+            />
+            <SettingsSwitchRow
+              icon="phone"
+              label={gt`Let agents read the call log`}
+              value={agentReads.calls}
+              onValueChange={(on) => changeAgentReads("calls", on)}
+            />
+          </SettingsSection>
+        ) : null}
 
         <SettingsSection>
           <ListActionRow

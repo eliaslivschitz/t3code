@@ -198,6 +198,27 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         }
     }
 
+    /** Only for the settings screen. No bridge method reaches it, so an agent cannot turn it on. */
+    @ReactMethod
+    fun getAgentReads(promise: Promise) = resolveAgentReads(promise) {}
+
+    @ReactMethod
+    fun setAgentReads(kind: String, on: Boolean, promise: Promise) =
+        resolveAgentReads(promise) { AgentReads.set(it, AgentReads.Kind.entries.first { k -> k.key == kind }, on) }
+
+    private fun resolveAgentReads(promise: Promise, change: (Context) -> Unit) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val context = reactContext.applicationContext
+                change(context)
+                Arguments.createMap().apply {
+                    AgentReads.Kind.entries.forEach { putBoolean(it.key, AgentReads.allowed(context, it)) }
+                }
+            }.onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("AGENT_READS", it) }
+        }
+    }
+
     @ReactMethod
     fun getControlConsentStatus(promise: Promise) = resolveControlConsent(promise) {}
 

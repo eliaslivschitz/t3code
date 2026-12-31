@@ -18,7 +18,7 @@ object Permissions {
         Group(R.string.permission_phone, R.string.permission_phone_why, listOf(P + "READ_PHONE_STATE", P + "READ_PHONE_NUMBERS", P + "CALL_PHONE",
             P + "ANSWER_PHONE_CALLS", P + "ADD_VOICEMAIL", P + "USE_SIP", P + "ACCEPT_HANDOVER")),
         Group(R.string.permission_call_log, R.string.permission_call_log_why, listOf(P + "READ_CALL_LOG", P + "WRITE_CALL_LOG")),
-        Group(R.string.permission_sms, R.string.permission_sms_why, listOf(P + "RECEIVE_SMS", P + "READ_SMS", P + "RECEIVE_MMS", P + "RECEIVE_WAP_PUSH")),
+        Group(R.string.permission_sms, R.string.permission_sms_why, listOf(P + "READ_SMS")),
         if (sdk >= 31) Group(R.string.permission_nearby, R.string.permission_nearby_why,
             listOf(P + "BLUETOOTH_SCAN", P + "BLUETOOTH_CONNECT", P + "BLUETOOTH_ADVERTISE", P + "UWB_RANGING") +
                 if (sdk >= 33) listOf(P + "NEARBY_WIFI_DEVICES") else emptyList()) else null,
