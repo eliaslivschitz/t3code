@@ -1,3 +1,4 @@
+import { ThreadPrivacy } from "@t3tools/contracts/threadPrivacy";
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
   GitRefName,
@@ -296,6 +297,12 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ),
     settingsThread: Schema.optional(
       SettingsThread.annotate({ description: "List it under Settings, not the thread list." }),
+    ),
+    privacy: Schema.optional(
+      ThreadPrivacy.annotate({
+        description:
+          "Only when the user asks. incognito: no memory, deleted when closed (Claude, Codex). pristine (sandboxed, clean): also no instructions, skills or project (Claude); `tools` only those asked for. `message`: their words alone. You cannot read it afterwards.",
+      }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     notifyOnCompletion: Schema.optional(

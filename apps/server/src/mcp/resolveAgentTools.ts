@@ -11,6 +11,12 @@ import {
   resolveMcpServerAvailability,
 } from "@t3tools/contracts/agentTools";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  isPristine,
+  OWNER_MEMORY_MCP_SERVERS,
+  type ThreadPrivacy,
+  threadPrivacyAllows,
+} from "@t3tools/contracts/threadPrivacy";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
@@ -53,6 +59,27 @@ export function resolveAgentTools(
     (name) => !isT3McpServer(settings, name),
   );
   return agentTools(servers, effective.disabledSkills, agentServersOff, !settings.skillsEnabled);
+}
+
+/** `resolveAgentTools` within the thread's privacy: no memory servers, and none unchosen when pristine. */
+export function resolveThreadAgentTools(
+  settings: ServerSettings,
+  thread: {
+    readonly projectId: ProjectId | null;
+    readonly toolOverrides?: ThreadToolOverrides | undefined;
+    readonly privacy?: ThreadPrivacy | undefined;
+  },
+): McpProviderSessionTools {
+  const tools = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+  if (thread.privacy === undefined) return tools;
+  return agentTools(
+    threadPrivacyAllows(thread.privacy, "mcp")
+      ? tools.servers.filter(({ name }) => !OWNER_MEMORY_MCP_SERVERS.has(name))
+      : [],
+    tools.disabledSkills,
+    [...(tools.disabledAgentMcpServers ?? []), ...OWNER_MEMORY_MCP_SERVERS],
+    tools.allSkillsOff === true || isPristine(thread.privacy),
+  );
 }
 
 export function agentTools(

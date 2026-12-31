@@ -113,6 +113,7 @@ function threadDetailToShell(projection: ThreadStructure | null) {
     autoSettleDisabledAt: thread.autoSettleDisabledAt,
     ...(thread.opensOnPage ? { opensOnPage: true } : {}),
     ...(thread.settingsThread ? { settingsThread: thread.settingsThread } : {}),
+    ...(thread.privacy ? { privacy: thread.privacy } : {}),
     ...(thread.magicComposerOverride
       ? { magicComposerOverride: thread.magicComposerOverride }
       : {}),

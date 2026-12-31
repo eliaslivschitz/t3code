@@ -75,6 +75,7 @@ import * as HexService from "./speech/hex/HexService.ts";
 import * as BeadBranchStatus from "./beads/BeadBranchStatus.ts";
 import * as BeadsBranchMerge from "./beads/BeadsBranchMerge.ts";
 import * as BeadsService from "./beads/BeadsService.ts";
+import * as PrivateThreadCleanup from "./orchestration-v2/PrivateThreadCleanup.ts";
 import * as BeadsThreadSync from "./beads/BeadsThreadSync.ts";
 import * as BeadsTurnJudge from "./beads/BeadsTurnJudge.ts";
 import * as UserQuestionsReactor from "./userQuestions/UserQuestionsReactor.ts";
@@ -931,6 +932,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(UserQuestionsService.layer),
     Layer.provide(layerServerSettings),
   ),
+  Layer.effectDiscard(PrivateThreadCleanup.start()).pipe(Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* (yield* BeadsThreadSync.BeadsThreadSync).start();

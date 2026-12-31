@@ -2,10 +2,11 @@ import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import type { ThreadPrivacy } from "@t3tools/contracts/threadPrivacy";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { describe, expect, it } from "vite-plus/test";
 
-import { listAgentTools, resolveAgentTools } from "./resolveAgentTools.ts";
+import { listAgentTools, resolveAgentTools, resolveThreadAgentTools } from "./resolveAgentTools.ts";
 
 const projectId = ProjectId.make("project-a");
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -164,5 +165,28 @@ describe("resolveAgentTools", () => {
         providers: [],
       }).mcpServers.find((server) => server.name === "openwa"),
     ).toMatchObject({ definedBy: "project", enabled: true, availability: "always" });
+  });
+});
+
+describe("resolveThreadAgentTools", () => {
+  const http = (url: string) =>
+    ({ enabled: true, transport: { type: "http", url, headers: [] } }) as const;
+  const withMemory = {
+    ...settings,
+    mcpServers: { ...settings.mcpServers, honcho: http("https://memory.example.com/mcp") },
+  } satisfies ServerSettings;
+  const names = (privacy?: ThreadPrivacy) =>
+    resolveThreadAgentTools(withMemory, { projectId, privacy }).servers.map(({ name }) => name);
+
+  it("keeps the owner's memory servers out of private threads, and every unchosen one out of pristine", () => {
+    expect(names()).toContain("honcho");
+    expect(names({ mode: "incognito" })).toEqual(["docs", "tracker"]);
+    expect(names({ mode: "pristine", tools: ["browser"] })).toEqual([]);
+    expect(names({ mode: "pristine", tools: ["mcp"] })).toEqual(["docs", "tracker"]);
+  });
+
+  it("turns off a memory server the agent brings itself", () => {
+    const tools = resolveThreadAgentTools(settings, { projectId, privacy: { mode: "incognito" } });
+    expect(tools.disabledAgentMcpServers).toContain("honcho");
   });
 });

@@ -66,7 +66,11 @@ interface LaunchFixtureOptions {
   readonly workspaceRoot: string;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
-  readonly managedFolders?: Layer.Layer<ManagedProjectFolders.ManagedProjectFolders>;
+  readonly managedFolders?: Layer.Layer<
+    ManagedProjectFolders.ManagedProjectFolders,
+    never,
+    ManagedProjectFolders.ManagedProjectFolders
+  >;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
 }
@@ -418,6 +422,48 @@ it.live("a thread launched into Settings is there from its first event", () =>
         settingsThread,
       });
       assert.deepEqual(projection.thread.settingsThread, settingsThread);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.live("a pristine thread starts in the scratch project, never in the one it was asked for", () =>
+  withGitRepo("launch-pristine-", ({ repo }) => {
+    const scratchId = ProjectId.make("project:launch-scratch");
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      managedFolders: Layer.effect(
+        ManagedProjectFolders.ManagedProjectFolders,
+        Effect.map(ManagedProjectFolders.ManagedProjectFolders, (service) =>
+          ManagedProjectFolders.ManagedProjectFolders.of({
+            ...service,
+            ensureScratchProject: Effect.succeed({ projectId: scratchId }),
+            isScratchProject: (id) => Effect.succeed(id === scratchId),
+            folderForThread: () => Effect.succeedNone,
+          }),
+        ),
+      ),
+    });
+    const privacy = { mode: "pristine", tools: [] } as const;
+    return Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      yield* projects.create({
+        commandId: CommandId.make("command:launch-scratch"),
+        projectId: scratchId,
+        title: "No project",
+        workspaceRoot: repo,
+      });
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const { projection } = yield* launches.launch({
+        ...launchInput({
+          command: "command:pristine:launch",
+          thread: "thread:pristine",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+        privacy,
+      });
+      assert.equal(projection.thread.projectId, scratchId);
+      assert.isNull(projection.thread.worktreePath);
+      assert.deepEqual(projection.thread.privacy, privacy);
     }).pipe(Effect.provide(fixture.layer));
   }),
 );

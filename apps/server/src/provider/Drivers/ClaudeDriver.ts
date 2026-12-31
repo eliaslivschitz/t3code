@@ -1,3 +1,4 @@
+import { runClaudeWorker } from "../claudeWorker.ts";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
@@ -589,6 +590,21 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       investigatesCheckout: true,
       consumeResetCredit,
       auth,
+      deleteNativeThread: (sessionId: string) =>
+        runClaudeWorker({ method: "deleteSession", sessionId, environment: processEnv }).pipe(
+          Effect.asVoid,
+          Effect.mapError(
+            (cause) =>
+              new ProviderDriverError({
+                driver: DRIVER_KIND,
+                instanceId,
+                detail: "Claude could not delete the session.",
+                cause,
+              }),
+          ),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(Path.Path, path),
+        ),
     } satisfies ProviderInstance;
   }),
 };

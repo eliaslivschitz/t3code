@@ -1,4 +1,9 @@
 import {
+  isPristine,
+  privacySupportsDriver,
+  privacyUnsupportedMessage,
+} from "@t3tools/contracts/threadPrivacy";
+import {
   GitRefName,
   MessageId,
   ThreadId,
@@ -609,6 +614,23 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
+      // A private thread starts only threads as private as itself.
+      const privacy = caller?.privacy ?? input.privacy;
+      if (!replaying) {
+        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        const provider = providers.find(
+          (candidate) => candidate.instanceId === modelSelection.instanceId,
+        );
+        if (
+          privacy !== undefined &&
+          provider !== undefined &&
+          !privacySupportsDriver(privacy, provider.driver)
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: privacyUnsupportedMessage(privacy.mode),
+          });
+      }
       const launchedFrom = McpInvocationContext.callerThread(scope);
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
@@ -619,10 +641,15 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
         ...(input.generateTitle === true ? {} : { titleRenamed: true }),
         modelSelection,
-        runtimeMode: startedRuntimeMode,
+        // A clean context is no sandbox, so a pristine thread asks before it acts unless told otherwise.
+        runtimeMode:
+          isPristine(input.privacy) && input.runtimeMode === undefined
+            ? "approval-required"
+            : startedRuntimeMode,
         interactionMode,
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
         ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
+        ...(privacy === undefined ? {} : { privacy }),
         workspaceStrategy: strategy ?? { type: "root" },
         ...(input.settingsThread === undefined ? {} : { settingsThread: input.settingsThread }),
         // A blank message is no message: clients that fill every optional field send "".
@@ -684,7 +711,13 @@ const launchesThread = McpToolAccess.startsThreads(
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
-      if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
+      // A notice would bring a private thread's result back here.
+      if (
+        input.notifyOnCompletion === true &&
+        privacy === undefined &&
+        caller !== undefined &&
+        run !== undefined
+      )
         yield* (yield* LaunchNotices.LaunchNotices).watch({
           callerId: caller.id,
           environmentId: null,

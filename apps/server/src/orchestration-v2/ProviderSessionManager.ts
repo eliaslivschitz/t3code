@@ -29,6 +29,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import { isStudioThread } from "@t3tools/contracts/studioCanvases";
+import { isPristine, threadPrivacyAllows } from "@t3tools/contracts/threadPrivacy";
 import type { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -82,7 +83,11 @@ import {
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as CommandRelay from "../mcp/CommandRelay.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
-import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import {
+  agentTools,
+  resolveAgentTools,
+  resolveThreadAgentTools,
+} from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
   expandEnvironmentReferences,
@@ -118,6 +123,8 @@ import { pullRequestWatchWillWake } from "./pullRequestWatch.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
+const INCOGNITO_THREAD_INSTRUCTIONS =
+  "This thread is incognito, which overrides every instruction above and in the owner's files: do not save, recall or look up memories, do not mention this thread or its content to another thread, organizer, log or service, and do not send intake or status reports about it.";
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
@@ -709,11 +716,17 @@ export const layerWithOptions = (
         Option.isNone(serverSettings)
           ? Effect.succeed(policy)
           : serverSettings.value.getSettings.pipe(
-              Effect.map(({ agentInstructions: { own, linkPullRequests } }) =>
-                own.trim() === "" && linkPullRequests
+              Effect.map(({ agentInstructions: { own, linkPullRequests } }) => {
+                if (policy.privacy?.mode === "pristine")
+                  return { ...policy, ownerInstructions: { text: "", linkPullRequests: false } };
+                const text =
+                  policy.privacy === undefined
+                    ? own
+                    : `${own}\n\n${INCOGNITO_THREAD_INSTRUCTIONS}`.trim();
+                return text.trim() === "" && linkPullRequests
                   ? policy
-                  : { ...policy, ownerInstructions: { text: own, linkPullRequests } },
-              ),
+                  : { ...policy, ownerInstructions: { text, linkPullRequests } };
+              }),
               Effect.orElseSucceed(() => policy),
             );
       const mcpProjectFor = (settings: ServerSettingsValue, thread: OrchestrationV2AppThread) => ({
@@ -753,7 +766,7 @@ export const layerWithOptions = (
         isStudioThread(threadId)
           ? // Dedicated Studio threads strip heavy external MCPs & skills while keeping t3_studio + Continuity Memory.
             agentTools([], [], resolveAgentTools(settings, null).disabledAgentMcpServers, true)
-          : resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+          : resolveThreadAgentTools(settings, thread);
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId, cwd: string | null = null) {
           if (Option.isNone(serverSettings))
@@ -809,8 +822,13 @@ export const layerWithOptions = (
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
               ...mcp,
-              browser: effective.enableAgentBrowserAccess,
-              device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
+              browser:
+                effective.enableAgentBrowserAccess &&
+                threadPrivacyAllows(thread.privacy, "browser"),
+              device:
+                settings.enableDeviceSupport &&
+                effective.enableAgentDeviceAccess &&
+                threadPrivacyAllows(thread.privacy, "device"),
             };
           }).pipe(
             Effect.catch((cause) =>
@@ -1049,12 +1067,13 @@ export const layerWithOptions = (
 
             const routedFingerprint = mcpGatewayEnabled ? configured.fingerprint : undefined;
             const tools = yield* withResolvedMcpTools(threadId, projectId, configured, gortexCwd);
-            const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
-              "orchestration",
-              "worktree",
-              "pull-requests",
-              "issues",
-            ]);
+            const pristine = yield* projectionStore.getThread(threadId).pipe(
+              Effect.map((thread) => isPristine(thread.privacy)),
+              Effect.orElseSucceed(() => false),
+            );
+            const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>(
+              pristine ? [] : ["orchestration", "worktree", "pull-requests", "issues"],
+            );
             if (browserToolsAvailable) capabilities.add("preview");
             if (deviceToolsAvailable) capabilities.add("device");
             const backgroundWait = yield* registry.get(providerInstanceId).pipe(
@@ -1062,7 +1081,7 @@ export const layerWithOptions = (
               Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
               Effect.option,
             );
-            if (Option.getOrElse(backgroundWait, () => false)) {
+            if (!pristine && Option.getOrElse(backgroundWait, () => false)) {
               capabilities.add("background-wait");
             }
             const subagent = yield* projectionStore.getThread(threadId).pipe(
@@ -1091,7 +1110,8 @@ export const layerWithOptions = (
                 resolved.capabilities.has("preview") === browserToolsAvailable &&
                 resolved.capabilities.has("device") === deviceToolsAvailable &&
                 // A failed capability read cannot tell that the live credential is wrong.
-                (Option.isNone(backgroundWait) ||
+                (pristine ||
+                  Option.isNone(backgroundWait) ||
                   resolved.capabilities.has("background-wait") === backgroundWait.value) &&
                 // A credential issued while the lineage read failed is replaced once it works.
                 (resolved.thread.subagent === true) === subagent
@@ -1134,6 +1154,7 @@ export const layerWithOptions = (
               browserToolsAvailable,
               capabilities,
               subagent,
+              pristine,
             });
             yield* mcpSessions.set({
               ...credential.config,

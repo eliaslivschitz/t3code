@@ -1,3 +1,4 @@
+import type { ThreadPrivacy } from "@t3tools/contracts/threadPrivacy";
 import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
@@ -144,6 +145,7 @@ export interface ThreadLaunchInput {
   readonly requestSummary?: string | null;
   /** Starts a new thread under Settings. */
   readonly settingsThread?: SettingsThread;
+  readonly privacy?: ThreadPrivacy;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -1634,7 +1636,18 @@ const make = Effect.gen(function* () {
   });
 
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
-    function* (request) {
+    function* (original) {
+      const pristine =
+        original.privacy?.mode === "pristine" && original.reuseExistingThread !== true;
+      const request: ThreadLaunchInput = pristine
+        ? {
+            ...original,
+            projectId: (yield* managedFolders.ensureScratchProject.pipe(
+              Effect.mapError(mapError(original, "resolve-project")),
+            )).projectId,
+            workspaceStrategy: { type: "root" },
+          }
+        : original;
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
       const input: ThreadLaunchInput =
@@ -1782,6 +1795,7 @@ const make = Effect.gen(function* () {
               ...(input.settingsThread === undefined
                 ? {}
                 : { settingsThread: input.settingsThread }),
+              ...(input.privacy === undefined ? {} : { privacy: input.privacy }),
               ...(input.importedNativeThread === undefined
                 ? {}
                 : { importedNativeThread: input.importedNativeThread }),

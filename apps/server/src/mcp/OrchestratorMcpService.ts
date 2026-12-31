@@ -1,3 +1,4 @@
+import { hiddenFromAgent } from "@t3tools/contracts/threadPrivacy";
 import { releaseAlertCommandId } from "./releaseAlertCommandId.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
@@ -2069,7 +2070,7 @@ const make = Effect.gen(function* () {
         : yield* threadManagement
             .getThreadShell(candidate)
             .pipe(Effect.mapError(threadManagementFailure));
-    if (shell === null || shell.deletedAt !== null) {
+    if (shell === null || shell.deletedAt !== null || hiddenFromAgent(shell, parent?.thread)) {
       return yield* threadNotFound(
         threadManagement,
         scope,
@@ -4187,6 +4188,9 @@ const make = Effect.gen(function* () {
                   ...(parent.thread.toolOverrides === undefined
                     ? {}
                     : { toolOverrides: parent.thread.toolOverrides }),
+                  ...(parent.thread.privacy === undefined
+                    ? {}
+                    : { privacy: parent.thread.privacy }),
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
@@ -4484,7 +4488,9 @@ const make = Effect.gen(function* () {
           shell,
         ]),
       );
-      const page = counted.flatMap(({ id }) => shells.get(id) ?? []);
+      const page = counted
+        .flatMap(({ id }) => shells.get(id) ?? [])
+        .filter((shell) => !hiddenFromAgent(shell, parent?.thread));
       const currentThreadId = parent?.thread.id ?? null;
       const rows = page.map((shell) =>
         threadListRowFor(scope, projectId, listItemFromShell(scope, shell, nowMs)),

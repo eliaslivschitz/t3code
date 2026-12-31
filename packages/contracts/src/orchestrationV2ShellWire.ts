@@ -129,6 +129,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   group: "keep",
   toolOverrides: "keep",
   magicComposerOverride: "keep",
+  privacy: "keep",
   lastResultAt: "null",
   lastVisitedAt: "null",
   opens: "null",

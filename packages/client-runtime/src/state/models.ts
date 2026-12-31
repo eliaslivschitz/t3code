@@ -289,6 +289,7 @@ export interface EnvironmentThreadShell {
   /** Attaches the Gortex code-map MCP server to this thread's sessions. */
   readonly toolOverrides?: OrchestrationV2ThreadShell["toolOverrides"];
   readonly magicComposerOverride?: OrchestrationV2ThreadShell["magicComposerOverride"];
+  readonly privacy?: OrchestrationV2ThreadShell["privacy"];
   readonly gortexEnabled?: boolean;
   readonly pinOrderKey: string | null;
   readonly activeOrderKey: string | null;
@@ -518,6 +519,7 @@ export function presentThreadShell(
     ...(thread.magicComposerOverride
       ? { magicComposerOverride: thread.magicComposerOverride }
       : {}),
+    ...(thread.privacy ? { privacy: thread.privacy } : {}),
     ...(thread.gortexEnabled ? { gortexEnabled: true } : {}),
     pinOrderKey: thread.pinOrderKey ?? null,
     activeOrderKey: thread.activeOrderKey ?? null,

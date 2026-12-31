@@ -1,3 +1,4 @@
+import { ThreadPrivacy } from "./threadPrivacy.ts";
 import { LifecycleHookNotice, LifecycleHookOrigin } from "./lifecycleHooks.ts";
 import { MagicComposerSettingsPatch } from "./magicComposer.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
@@ -759,6 +760,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** Sparse Magic Composer rules for this thread. Absent keys inherit from the project/global. */
   magicComposerOverride: Schema.optional(MagicComposerOverrideSchema),
+  /** Fixed at creation. Absent: an ordinary thread. */
+  privacy: Schema.optional(ThreadPrivacy),
   /** When the last result before the latest quiet scheduled runs came in. Read only while `latestRunQuiet`. */
   lastResultAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
@@ -3003,6 +3006,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** Sparse Magic Composer rules for this thread. Absent keys inherit from the project/global. */
   magicComposerOverride: Schema.optional(MagicComposerOverrideSchema),
+  /** Fixed at creation. Absent: an ordinary thread. */
+  privacy: Schema.optional(ThreadPrivacy),
   /** The result a quiet latest run leaves unread. Absent from older servers. */
   lastResultAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3114,6 +3119,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   magicComposerOverride: OrchestrationV2ThreadShell.fields.magicComposerOverride,
+  privacy: OrchestrationV2ThreadShell.fields.privacy,
   lastResultAt: OrchestrationV2ThreadShell.fields.lastResultAt,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   opens: OrchestrationV2ThreadShell.fields.opens,
@@ -3831,6 +3837,7 @@ export const OrchestrationV2Command = Schema.Union([
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     toolOverrides: Schema.optional(ThreadToolOverrides),
     magicComposerOverride: Schema.optional(MagicComposerOverrideSchema),
+    privacy: Schema.optional(ThreadPrivacy),
     reviewPullRequest: Schema.optional(
       Schema.Struct({
         ...ThreadPullRequestKey.fields,

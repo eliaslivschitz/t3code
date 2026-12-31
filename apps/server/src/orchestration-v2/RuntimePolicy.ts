@@ -4,6 +4,7 @@ import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isRuntimeModeAbove, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { privacySupportsDriver, privacyUnsupportedMessage } from "@t3tools/contracts/threadPrivacy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -49,11 +50,22 @@ export class RuntimePolicyAboveCeilingError extends Schema.TaggedError<RuntimePo
   }
 }
 
+/** The provider would load its own memory or setup, which a private thread promises it does not. */
+export class RuntimePolicyPrivacyUnsupportedError extends Schema.TaggedError<RuntimePolicyPrivacyUnsupportedError>()(
+  "RuntimePolicyPrivacyUnsupportedError",
+  { threadId: ThreadId, mode: Schema.Literals(["incognito", "pristine"]) },
+) {
+  override get message(): string {
+    return privacyUnsupportedMessage(this.mode);
+  }
+}
+
 export const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
 export const RuntimePolicyV2Error = Schema.Union([
   RuntimePolicyResolveError,
   RuntimePolicyAboveCeilingError,
+  RuntimePolicyPrivacyUnsupportedError,
 ]);
 export type RuntimePolicyV2Error = typeof RuntimePolicyV2Error.Type;
 
@@ -149,6 +161,17 @@ export const layerFromProjectStore: Layer.Layer<
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
+        const { privacy } = input.thread;
+        if (
+          privacy !== undefined &&
+          instance !== undefined &&
+          !privacySupportsDriver(privacy, instance.driverKind)
+        ) {
+          return yield* new RuntimePolicyPrivacyUnsupportedError({
+            threadId: input.thread.id,
+            mode: privacy.mode,
+          });
+        }
         const supportedRuntimeModes =
           instance === undefined
             ? undefined
@@ -183,6 +206,7 @@ export const layerFromProjectStore: Layer.Layer<
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+          ...(input.thread.privacy === undefined ? {} : { privacy: input.thread.privacy }),
         };
         if (input.includeWorkspace === false)
           return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);

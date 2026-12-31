@@ -259,6 +259,29 @@ function useThreadActionExecutor(
   return executeAction;
 }
 
+const closesByDeleting = (thread: EnvironmentThreadShell) => thread.privacy?.mode === "incognito";
+
+/** Closing an incognito thread deletes it. False, as nothing happens until the owner confirms. */
+function confirmIncognitoClose(
+  m: M,
+  executeAction: (action: ThreadListAction, thread: EnvironmentThreadShell) => Promise<boolean>,
+  thread: EnvironmentThreadShell,
+) {
+  if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, "delete"))) return false;
+  Dialog.confirm({
+    title: m(msg("Close and delete?")),
+    message: m(
+      msg`“${{ title: thread.title }}” is incognito. Closing it deletes the thread for good.`,
+    ),
+    confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
+    destructive: true,
+    onConfirm: () => {
+      void executeAction("delete", thread);
+    },
+  });
+  return false;
+}
+
 // Hookless use* functions skip compilation, leaving their returned handlers unstable.
 function confirmThreadDeletion(
   m: M,
@@ -356,7 +379,10 @@ export function useThreadListActions(): {
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
   const bulkDeleteInFlight = useRef(false);
 
-  const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
+  const archiveThread = async (thread: EnvironmentThreadShell) =>
+    closesByDeleting(thread)
+      ? confirmIncognitoClose(m, executeAction, thread)
+      : executeAction("archive", thread);
   const runUndoPlan = async (
     thread: EnvironmentThreadShell,
     action: "Settled" | "Snoozed" | "Unpinned",
@@ -499,6 +525,7 @@ export function useThreadListActions(): {
     });
   };
   const settleThread = async (thread: EnvironmentThreadShell) => {
+    if (closesByDeleting(thread)) return confirmIncognitoClose(m, executeAction, thread);
     const key = scopedThreadKey(thread.environmentId, thread.id);
     const plan = ThreadUndo.planThreadUndo("settle", thread);
     const sequence = ThreadUndo.nextSequence();

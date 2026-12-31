@@ -43,7 +43,7 @@ import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useProject } from "../../state/entities";
+import { useProject, useThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
@@ -58,6 +58,7 @@ import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
+import { ThreadDetailsPrivacy } from "./ThreadDetailsPrivacy";
 
 interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
@@ -125,6 +126,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
+  const privacy = useThreadShell(props.isServerThread ? activeThreadRef : null)?.privacy;
   const scratchWorkspaceRoot = useAtomValue(scratchWorkspaceRootAtomFamily(props.environmentId));
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   // A worktree thread reaches tracked repositories only through its own task folder.
@@ -190,7 +192,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         : {})}
       contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
-        .join()}:${showChanges}`}
+        .join()}:${showChanges}:${privacy?.mode}`}
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
         // keep their own menus.
@@ -371,6 +373,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         };
         return (
           <>
+            {privacy ? <ThreadDetailsPrivacy privacy={privacy} /> : null}
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} />
 

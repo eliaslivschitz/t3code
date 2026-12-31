@@ -2,7 +2,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as ContinuityMemoryService from "../../../continuityMemory/ContinuityMemoryService.ts";
 import {
-  isGuestOrSubagentThread,
+  isOutsideOwnerMemory,
   type OwnerThreadCandidate,
 } from "../../../continuityMemory/ownerMessage.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
@@ -23,11 +23,12 @@ const mapMemoryError = (error: ContinuityMemoryService.ContinuityMemoryError) =>
   });
 
 const assertOwnerAccess = (thread: OwnerThreadCandidate | undefined) =>
-  isGuestOrSubagentThread(thread)
+  isOutsideOwnerMemory(thread)
     ? Effect.fail(
         new OrchestratorMcpFailure({
           code: "capability_denied",
-          message: "Owner continuity memory is not available in guest-shared or subagent threads.",
+          message:
+            "Owner continuity memory is not available in private, guest-shared or subagent threads.",
         }),
       )
     : Effect.void;

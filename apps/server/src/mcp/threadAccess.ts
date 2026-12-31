@@ -17,6 +17,7 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
+import { hiddenFromAgent } from "@t3tools/contracts/threadPrivacy";
 import {
   hasThreadLinks,
   parseThreadLinkHref,
@@ -364,7 +365,7 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
   const context = yield* readCaller();
   const targetId = yield* resolveThreadId(context, threadId);
   const shell = yield* context.threads.getThreadShell(targetId).pipe(Effect.mapError(unavailable));
-  if (shell === null || shell.deletedAt !== null) {
+  if (shell === null || shell.deletedAt !== null || hiddenFromAgent(shell, context.caller)) {
     return yield* threadNotFound(
       context.threads,
       context.scope,

@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { lifecycleHookFlows, type LifecycleHookSettings } from "@t3tools/contracts/lifecycleHooks";
+import type { PristineThreadTool } from "@t3tools/contracts/threadPrivacy";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { use, useState } from "react";
 import { ScrollView, View } from "react-native";
@@ -31,6 +32,12 @@ import {
 } from "./ThreadGitControls";
 import { useOpenInDevinRow } from "./ThreadHeader";
 import { useThreadTerminalControls } from "./useThreadTerminalControls";
+
+const PRISTINE_TOOL_LABELS: Record<PristineThreadTool, string> = {
+  browser: msg("Browser"),
+  device: msg("Devices"),
+  mcp: msg("MCP servers"),
+};
 
 type ActionItem = Extract<AppBarMenuItem, { readonly onPress: () => void }>;
 
@@ -117,6 +124,7 @@ export function ThreadActionsPane(props: {
     : [];
   const editor = useOpenInDevinRow(props.environmentId, props.cwd);
   const thread = useThreadShell(scopeThreadRef(props.environmentId, props.threadId));
+  const privacy = thread?.privacy;
   const { setThreadSettings } = useThreadListActions();
   const settingsPlacement = useThreadSettingsPlacement(thread);
   const supportsStandingThreads = useEnvironmentSupportsStandingThreads(props.environmentId);
@@ -313,6 +321,29 @@ export function ThreadActionsPane(props: {
           contentContainerClassName="gap-4 px-5 pt-2 pb-6"
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
         >
+          {privacy ? (
+            <ListSection title={gt`Private thread`}>
+              <ListRowLayout
+                icon="eye.slash"
+                label={privacy.mode === "pristine" ? gt`Pristine` : gt`Incognito`}
+                description={
+                  privacy.mode === "pristine"
+                    ? gt`No memory or instructions`
+                    : gt`No memory, deleted when closed`
+                }
+              />
+              {privacy.mode === "pristine" ? (
+                <ListRowLayout
+                  label={gt`Integrations`}
+                  description={
+                    privacy.tools.length === 0
+                      ? "0"
+                      : privacy.tools.map((tool) => messages(PRISTINE_TOOL_LABELS[tool])).join(", ")
+                  }
+                />
+              ) : null}
+            </ListSection>
+          ) : null}
           {sections.map((section) => (
             <ListSection key={section.id} title={section.title}>
               {section.items.map((item) =>

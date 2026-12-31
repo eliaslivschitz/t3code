@@ -22,6 +22,8 @@ export interface McpCredentialRequest {
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
   readonly subagent?: boolean;
+  /** Grants `capabilities` only, without the ones every other thread gets. */
+  readonly pristine?: boolean;
 }
 
 export interface McpIssuedCredential {
@@ -143,10 +145,9 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         },
         client: undefined,
         capabilities: new Set<McpInvocationContext.McpCapability>([
-          "orchestration",
-          "worktree",
-          "pull-requests",
-          "issues",
+          ...(request.pristine === true
+            ? []
+            : (["orchestration", "worktree", "pull-requests", "issues"] as const)),
           ...(request.capabilities ?? (browserToolsAvailable ? (["preview"] as const) : [])),
         ]),
         issuedAt: issuedAlive.wallMs,

@@ -5,8 +5,9 @@ import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ThreadPrivacy } from "@t3tools/contracts/threadPrivacy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
@@ -78,6 +79,7 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: ProviderDriverKind.make(instanceId),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -361,3 +363,23 @@ it.layer(
     }),
   );
 });
+
+it.effect("refuses a private thread on a provider that would bring its own memory", () =>
+  Effect.gen(function* () {
+    const policies = yield* RuntimePolicy.RuntimePolicyV2;
+    const now = yield* DateTime.now;
+    const resolve = (instanceId: string, privacy: ThreadPrivacy) =>
+      policies.resolve({
+        thread: { ...makeThread({ now, worktreePath: "/work" }), privacy },
+        modelSelection: { ...modelSelection, instanceId: ProviderInstanceId.make(instanceId) },
+      });
+    const incognito = { mode: "incognito" } as const;
+    const pristine = { mode: "pristine", tools: [] } as const;
+
+    assert.deepEqual((yield* resolve("codex", incognito)).privacy, incognito);
+    assert.deepEqual((yield* resolve("claudeAgent", pristine)).privacy, pristine);
+    for (const refused of [resolve("grok", incognito), resolve("codex", pristine)]) {
+      assert.equal((yield* refused.pipe(Effect.flip))._tag, "RuntimePolicyPrivacyUnsupportedError");
+    }
+  }).pipe(Effect.provide(layerTest)),
+);

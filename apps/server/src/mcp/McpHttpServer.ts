@@ -2182,6 +2182,17 @@ const layerDeferredListing = McpServer.visibility(
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const threadScope = Option.getOrUndefined(scope)?.thread;
       const providerSessionId = threadScope?.providerSessionId;
+      // A pristine thread holds only the tools its owner chose; the rest would be refused anyway.
+      if (
+        threadScope !== undefined &&
+        Option.isSome(scope) &&
+        !scope.value.capabilities.has("orchestration")
+      ) {
+        return (
+          (target.startsWith("preview_") && scope.value.capabilities.has("preview")) ||
+          (target.startsWith("device_") && scope.value.capabilities.has("device"))
+        );
+      }
       if (threadScope && isStudioThread(threadScope.threadId) && target === "t3_studio") {
         return true;
       }

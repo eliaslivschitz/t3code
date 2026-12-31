@@ -115,6 +115,7 @@
     "./studioCanvases": "./src/studioCanvases.ts",
     "./threadPage": "./src/threadPage.ts",
     "./threadStatistics": "./src/threadStatistics.ts",
+    "./threadPrivacy": "./src/threadPrivacy.ts",
     "./threadTags": "./src/threadTags.ts",
     "./topGitGraph": "./src/topGitGraph.ts",
     "./usageAttribution": "./src/usageAttribution.ts",

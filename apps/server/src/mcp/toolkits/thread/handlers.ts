@@ -1,3 +1,4 @@
+import { hiddenFromAgent } from "@t3tools/contracts/threadPrivacy";
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
 import {
@@ -226,12 +227,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ),
   t3_thread_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
-      const { caller } = yield* readCaller();
+      const { caller, threads } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
-      const { matches } = yield* threadSearch
+      const found = yield* threadSearch
         .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
         .pipe(Effect.mapError(unavailable));
+      const matches = yield* Effect.filter(found.matches, ({ threadId }) =>
+        threads.getThreadShell(threadId).pipe(
+          Effect.map((shell) => shell !== null && !hiddenFromAgent(shell, caller)),
+          Effect.mapError(unavailable),
+        ),
+      );
       return {
         currentThreadId: scope.thread?.threadId ?? null,
         matches: matches.map((match) => ({

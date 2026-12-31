@@ -5449,6 +5449,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(initialMagicComposerOverride === undefined
         ? {}
         : { magicComposerOverride: initialMagicComposerOverride }),
+      ...(command.privacy === undefined ? {} : { privacy: command.privacy }),
       ...(group === undefined ? {} : { group }),
       ...(command.tags?.length ? { tags: [...new Set(command.tags)] } : {}),
       ...(command.requestSummary === undefined ? {} : { requestSummary: command.requestSummary }),

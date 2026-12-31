@@ -1,5 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- reuse keys need a synchronous SHA-256; Crypto.digest is effectful.
 import * as NodeCrypto from "node:crypto";
+import { ThreadPrivacy } from "@t3tools/contracts/threadPrivacy";
 
 import {
   CheckpointId,
@@ -86,6 +87,8 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   ownerInstructions: Schema.optional(
     Schema.Struct({ text: Schema.String, linkPullRequests: Schema.Boolean }),
   ),
+  /** Adapters switch off the provider's own memory for both, and its user setup for pristine. */
+  privacy: Schema.optional(ThreadPrivacy),
   /**
    * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
    * login Settings chose for its repository. Secret until the adapter hands them to a process.

@@ -37,7 +37,7 @@ import {
 import * as MemoryBackendAdapter from "./MemoryBackendAdapter.ts";
 import * as MemoryExtractor from "./MemoryExtractor.ts";
 import {
-  isGuestOrSubagentThread,
+  isOutsideOwnerMemory,
   isPersistedOwnerMessage,
   sanitizeOwnerMessageText,
 } from "./ownerMessage.ts";
@@ -990,7 +990,7 @@ export const makeLayer = (
           return yield* disabledTurn(input.threadId, "guest");
         }
 
-        if (isGuestOrSubagentThread(resolvedThread)) {
+        if (isOutsideOwnerMemory(resolvedThread)) {
           return yield* disabledTurn(input.threadId, "subagent");
         }
 
@@ -1205,7 +1205,7 @@ export const makeLayer = (
           const latestThread = yield* projectionStore.value
             .getThread(input.threadId)
             .pipe(Effect.orElseSucceed(() => thread));
-          if (isGuestOrSubagentThread(latestThread)) return;
+          if (isOutsideOwnerMemory(latestThread)) return;
 
           const activeById = new Map(activeItems.map((item) => [item.id, item]));
           let appliedCount = 0;

@@ -174,6 +174,7 @@ import type {
   ProviderRequestKind,
   ProviderUserInputAnswers,
 } from "@t3tools/contracts/providerPolicy";
+import { isPristine } from "@t3tools/contracts/threadPrivacy";
 import type { ProviderRuntimeModeLimitReason } from "@t3tools/contracts/server";
 import {
   type AgentFeedbackMode,
@@ -3074,6 +3075,7 @@ export function makeClaudeQueryOptions(input: {
   /** The thread's other folders: listed in the system prompt and granted as directories. */
   readonly workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"];
   readonly ownerInstructions?: ProviderAdapter.ProviderAdapterRuntimePolicy["ownerInstructions"];
+  readonly privacy?: ProviderAdapter.ProviderAdapterRuntimePolicy["privacy"];
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
   readonly promptSuggestions?: boolean;
@@ -3252,6 +3254,8 @@ export function makeClaudeQueryOptions(input: {
       : {}),
     ...(environment === undefined ? {} : { env: environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+    // No filesystem settings: CLAUDE.md, rules, skills, hooks and plugins stay out.
+    ...(isPristine(input.privacy) ? { settingSources: [], strictMcpConfig: true } : {}),
     ...(input.skills === undefined ? {} : { skills: [...input.skills] }),
     systemPrompt: {
       type: "preset" as const,
@@ -3269,11 +3273,13 @@ export function makeClaudeQueryOptions(input: {
           CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
-            : t3CodeOrchestrationInstructions({
-                widgetRouting: input.homeWidgetsAvailable === true,
-              }) +
-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
+            : (isPristine(input.privacy)
+                ? ""
+                : t3CodeOrchestrationInstructions({
+                    widgetRouting: input.homeWidgetsAvailable === true,
+                  }) +
+                  CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
+                  CLAUDE_SEND_TO_USER_INSTRUCTIONS) +
               (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
@@ -3401,6 +3407,9 @@ export const CLAUDE_T3_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
 
 // allowedTools pre-approves calls; tools controls availability. Pre-approve T3 tools for headless modes,
 // limited to annotated read-only tools in read-only sandboxes.
+
+// The variable outranks every settings file, so a project cannot switch memory back on.
+const CLAUDE_PRIVATE_THREAD_ENVIRONMENT = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
 
 export function claudeMcpQueryOverrides(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
@@ -17409,6 +17418,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),
             ownerInstructions: turnInput.runtimePolicy.ownerInstructions,
+            ...(turnInput.runtimePolicy.privacy === undefined
+              ? {}
+              : { privacy: turnInput.runtimePolicy.privacy }),
             attachmentsDir,
             settings: adapterOptions.settings,
             promptSuggestions,
@@ -17417,6 +17429,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               {
                 ...adapterOptions.environment,
                 ...ProviderAdapter.runtimePolicyEnvironment(turnInput.runtimePolicy),
+                ...(turnInput.runtimePolicy.privacy === undefined
+                  ? {}
+                  : CLAUDE_PRIVATE_THREAD_ENVIRONMENT),
               },
               turnInput.appThread,
               turnInput.appThread.lineage.relationshipToParent === "subagent"

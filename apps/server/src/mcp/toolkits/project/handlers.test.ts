@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
+import type { ThreadPrivacy } from "@t3tools/contracts/threadPrivacy";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
@@ -595,6 +596,59 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
     }),
   ),
+);
+
+it.effect(
+  "a private launch is as private as its caller, and a pristine one asks before it acts",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const launchFrom = Effect.fnUntraced(function* (privacy?: ThreadPrivacy) {
+          const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+            runtimeModeCeiling: "full-access",
+            launched,
+            callerThread: {
+              ...liveThreadShell(ThreadId.make("thread:bot"), {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                activeRunId: RunId.make("run:bot"),
+              }),
+              projectId: ProjectId.make("project:client-target"),
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                model: "claude-opus",
+              },
+              ...(privacy === undefined ? {} : { privacy }),
+            },
+          });
+          return (asked?: ThreadPrivacy) =>
+            call("t3_thread_launch", {
+              projectId,
+              title: "New",
+              modelSelection,
+              ...(asked && { privacy: asked }),
+            });
+        });
+        const incognito = { mode: "incognito" } as const;
+        const pristine = { mode: "pristine", tools: ["browser"] } as const;
+
+        const fromOrdinary = yield* launchFrom();
+        yield* fromOrdinary();
+        yield* fromOrdinary(pristine);
+        const fromIncognito = yield* launchFrom(incognito);
+        yield* fromIncognito();
+        yield* fromIncognito(pristine);
+
+        expect(launched.map(({ privacy, runtimeMode }) => [privacy, runtimeMode])).toEqual([
+          [undefined, "full-access"],
+          [pristine, "approval-required"],
+          [incognito, "full-access"],
+          [incognito, "approval-required"],
+        ]);
+      }),
+    ),
 );
 
 it.effect("a launch with a model its provider does not advertise creates no thread", () =>

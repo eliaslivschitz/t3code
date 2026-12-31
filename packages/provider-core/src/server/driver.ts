@@ -79,6 +79,10 @@ export interface ProviderInstance {
   readonly consumeResetCredit?: (
     creditId: string | undefined,
   ) => Effect.Effect<ProviderConsumeResetCreditOutcome, ProviderDriverError>;
+  /** Deletes the provider's own transcript of a native thread. Absent: it keeps one T3 cannot remove. */
+  readonly deleteNativeThread?: (
+    nativeThreadId: string,
+  ) => Effect.Effect<void, ProviderDriverError>;
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapter["Service"];
   readonly textGeneration: ProviderTextGeneration;
   /** Its text generation can investigate a checkout read-only, which review guides need. */

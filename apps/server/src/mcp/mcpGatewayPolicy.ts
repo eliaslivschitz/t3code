@@ -1,3 +1,4 @@
+import type { ThreadPrivacy } from "@t3tools/contracts/threadPrivacy";
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings } from "@t3tools/contracts/settings";
@@ -5,7 +6,7 @@ import type { ServerSettings } from "@t3tools/contracts/settings";
 import type { StdioServer } from "./StdioMcp.ts";
 import type { McpGatewayUpstream } from "./McpGateway.ts";
 import { REFERENCE } from "./mcpEnvironmentReferences.ts";
-import { resolveAgentTools } from "./resolveAgentTools.ts";
+import { resolveThreadAgentTools } from "./resolveAgentTools.ts";
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -111,11 +112,12 @@ export const gatewayStillAllows = (
   thread: {
     readonly projectId: ProjectId | null;
     readonly toolOverrides?: ThreadToolOverrides | undefined;
+    readonly privacy?: ThreadPrivacy | undefined;
   } | null,
   upstream: McpGatewayUpstream | StdioServer,
 ): boolean => {
   if (thread === null) return false;
-  const tools = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+  const tools = resolveThreadAgentTools(settings, thread);
   const server = tools.servers.find((candidate) => candidate.name === upstream.name);
   if (!server) return false;
   // The whole effective configuration, secrets included: a rotated or removed header or client
@@ -135,7 +137,7 @@ export const gatewayCandidate = (
   name: string,
 ): McpGatewayUpstream | undefined => {
   if (thread === null) return undefined;
-  const server = resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers.find(
+  const server = resolveThreadAgentTools(settings, thread).servers.find(
     (candidate) => candidate.name === name,
   );
   return server?.transport.type === "http"

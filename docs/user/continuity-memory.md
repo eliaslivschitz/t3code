@@ -6,7 +6,7 @@ Continuity memory carries your preferences, decisions, and notes across threads,
 
 While it is on, T3 Code reads the messages you type in your own threads and keeps lasting preferences, decisions, and notes in the server's local database. At the start of each turn it adds the relevant ones to the agent's context. Agents can also save, forget, and check memories with the `memory_remember`, `memory_forget`, and `memory_status` tools.
 
-Memory skips guest-shared threads and subagent threads. It learns only from messages you type on web, desktop, or mobile, not from scheduled tasks, other threads or agents, slash commands, or messages over 8 KB.
+Memory skips [private threads](./private-threads.md), guest-shared threads and subagent threads. It learns only from messages you type on web, desktop, or mobile, not from scheduled tasks, other threads or agents, slash commands, or messages over 8 KB.
 
 ## Choosing what it does
 

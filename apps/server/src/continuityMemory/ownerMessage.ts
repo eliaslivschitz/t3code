@@ -27,10 +27,12 @@ export interface OwnerThreadCandidate {
   readonly guestShare?: unknown | null | undefined;
   readonly lineage?: unknown;
   readonly creationSource?: string | null | undefined;
+  readonly privacy?: unknown;
 }
 
-export const isGuestOrSubagentThread = (thread: OwnerThreadCandidate | undefined): boolean => {
+export const isOutsideOwnerMemory = (thread: OwnerThreadCandidate | undefined): boolean => {
   if (thread === undefined) return false;
+  if (thread.privacy !== undefined) return true;
   if (thread.guestShare !== undefined && thread.guestShare !== null) return true;
   const lineageKind =
     typeof thread.lineage === "object" && thread.lineage !== null && "kind" in thread.lineage
@@ -53,7 +55,7 @@ export const isOwnerMemoryMessage = (
   message: OwnerMessageCandidate,
   thread: OwnerThreadCandidate | undefined,
 ): boolean => {
-  if (isGuestOrSubagentThread(thread)) return false;
+  if (isOutsideOwnerMemory(thread)) return false;
   if (message.role !== undefined && message.role !== "user") return false;
   if (message.createdBy !== "user") return false;
   if (message.creationSource !== "web" && message.creationSource !== "mobile") return false;

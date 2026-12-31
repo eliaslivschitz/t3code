@@ -2063,6 +2063,7 @@ function codexThreadRuntimeParams(input: {
             ),
           }),
       ...mcpServerConfig,
+      ...(input.runtimePolicy?.privacy === undefined ? {} : { "features.memories": false }),
       // A partial entry for a server Codex has no definition of fails the thread, so only the
       // names its config defines are switched off.
       ...Object.fromEntries(

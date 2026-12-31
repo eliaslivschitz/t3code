@@ -495,10 +495,27 @@ export function useThreadActions() {
     return result;
   };
 
+  /** Closing an incognito thread deletes it, so it always asks. */
+  const closeIncognitoThread = async (target: ScopedThreadRef, title: string) => {
+    const confirmed = await settlePromise(
+      async () =>
+        (await readLocalApi()?.dialogs.confirm(
+          [
+            m(msg`Close and delete "${{ title }}"?`),
+            m(msg("This thread is incognito. Closing it deletes it for good.")),
+          ].join("\n"),
+          { variant: "destructive" },
+        )) ?? false,
+    );
+    if (confirmed._tag === "Failure") return confirmed;
+    return confirmed.value ? deleteThread(target) : AsyncResult.success(undefined);
+  };
+
   const archiveThread = async (target: ScopedThreadRef, opts: { onArchived?: () => void } = {}) => {
     const resolved = resolveThreadTarget(target);
     if (!resolved) return AsyncResult.success(undefined);
     const { thread, threadRef } = resolved;
+    if (thread.privacy?.mode === "incognito") return closeIncognitoThread(threadRef, thread.title);
     if (!threadRuntimeCanArchive(thread.runtime)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -1077,6 +1094,9 @@ export function useThreadActions() {
       );
     }
     const resolved = resolveThreadTarget(target);
+    if (resolved?.thread.privacy?.mode === "incognito") {
+      return closeIncognitoThread(target, resolved.thread.title);
+    }
     const nowIso = new Date().toISOString();
     const wokeAt = resolved ? threadWokeAt(resolved.thread, { now: nowIso }) : null;
     const undoPlan = ThreadUndo.planThreadUndo("settle", resolved?.thread);

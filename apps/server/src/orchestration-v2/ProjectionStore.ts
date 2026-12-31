@@ -2848,6 +2848,7 @@ export function threadShellFromProjection(
     ...(projection.thread.magicComposerOverride === undefined
       ? {}
       : { magicComposerOverride: projection.thread.magicComposerOverride }),
+    ...(projection.thread.privacy === undefined ? {} : { privacy: projection.thread.privacy }),
     lastResultAt: projection.thread.lastResultAt ?? null,
     lastVisitedAt: projection.thread.lastVisitedAt,
     opens: projection.thread.opens ?? null,
@@ -3152,6 +3153,7 @@ function shellFromState(input: {
     ...(input.state.thread.magicComposerOverride === undefined
       ? {}
       : { magicComposerOverride: input.state.thread.magicComposerOverride }),
+    ...(input.state.thread.privacy === undefined ? {} : { privacy: input.state.thread.privacy }),
     lastResultAt: input.state.thread.lastResultAt ?? null,
     lastVisitedAt: input.state.thread.lastVisitedAt,
     opens: input.state.thread.opens ?? null,

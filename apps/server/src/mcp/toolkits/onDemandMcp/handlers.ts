@@ -1,10 +1,11 @@
+import { OWNER_MEMORY_MCP_SERVERS } from "@t3tools/contracts/threadPrivacy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 
 import * as ProjectService from "../../../project/ProjectService.ts";
-import { isGuestOrSubagentThread } from "../../../continuityMemory/ownerMessage.ts";
+import { isOutsideOwnerMemory } from "../../../continuityMemory/ownerMessage.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -47,12 +48,10 @@ const requireOnDemandExecutionCaller = Effect.fn(
     providerSessionId: thread.providerSessionId,
     projectId: caller.caller.projectId,
     threadOverrides: caller.caller.toolOverrides,
-    isGuestShared: isGuestOrSubagentThread(caller.caller),
+    isGuestShared: isOutsideOwnerMemory(caller.caller),
     cwd,
   };
 });
-
-const OWNER_MEMORY_SERVERS = new Set(["honcho", "lobu"]);
 
 export const layer = McpToolAccess.toLayer(OnDemandMcpToolkit, {
   t3_mcp_servers_list: McpToolAccess.readsAsCaller(({ query, cursor }) =>
@@ -72,7 +71,7 @@ export const layer = McpToolAccess.toLayer(OnDemandMcpToolkit, {
   t3_mcp_tools_list: McpToolAccess.actsAsCaller(({ server, query, tool, cursor }) =>
     Effect.gen(function* () {
       const target = yield* requireOnDemandExecutionCaller("connect to an on-demand MCP server");
-      if (target.isGuestShared && OWNER_MEMORY_SERVERS.has(server)) {
+      if (target.isGuestShared && OWNER_MEMORY_MCP_SERVERS.has(server)) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
           message: `Personal memory server "${server}" is not accessible in guest-shared threads.`,
@@ -91,7 +90,7 @@ export const layer = McpToolAccess.toLayer(OnDemandMcpToolkit, {
   t3_mcp_tool_call: McpToolAccess.actsAsCaller(({ server, tool, arguments: args }) =>
     Effect.gen(function* () {
       const target = yield* requireOnDemandExecutionCaller("call an on-demand MCP tool");
-      if (target.isGuestShared && OWNER_MEMORY_SERVERS.has(server)) {
+      if (target.isGuestShared && OWNER_MEMORY_MCP_SERVERS.has(server)) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
           message: `Personal memory server "${server}" is not accessible in guest-shared threads.`,

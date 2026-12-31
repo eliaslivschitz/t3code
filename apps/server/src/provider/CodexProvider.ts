@@ -699,6 +699,15 @@ export function buildCodexInitializeParams(): CodexSchema.InitializeParams {
   };
 }
 
+export class CodexThreadDeleteError extends Schema.TaggedError<CodexThreadDeleteError>()(
+  "CodexThreadDeleteError",
+  { nativeThreadId: Schema.String, detail: Schema.String },
+) {
+  override get message() {
+    return `Codex could not delete session ${this.nativeThreadId}: ${this.detail}`;
+  }
+}
+
 const codexProcessEnvironment = Effect.fn("codexProcessEnvironment")(function* (input: {
   readonly homePath?: string | undefined;
   readonly environment?: NodeJS.ProcessEnv | undefined;
@@ -711,6 +720,35 @@ const codexProcessEnvironment = Effect.fn("codexProcessEnvironment")(function* (
     ...codexAppServerEnvironment(input.environment),
     ...(resolvedHomePath ? { CODEX_HOME: resolvedHomePath } : {}),
   };
+});
+
+/** Removes a session from Codex's own home. */
+export const deleteCodexThread = Effect.fn("deleteCodexThread")(function* (input: {
+  readonly binaryPath: string;
+  readonly homePath?: string | undefined;
+  readonly environment?: NodeJS.ProcessEnv | undefined;
+  readonly nativeThreadId: string;
+}) {
+  const env = yield* codexProcessEnvironment(input);
+  const command = yield* resolveSpawnCommand(
+    input.binaryPath,
+    ["delete", "--force", input.nativeThreadId],
+    { env, extendEnv: true },
+  );
+  const result = yield* spawnAndCollect(
+    input.binaryPath,
+    ChildProcess.make(command.command, command.args, {
+      env,
+      extendEnv: true,
+      shell: command.shell,
+    }),
+  ).pipe(Effect.timeout("30 seconds"));
+  if (result.code !== 0) {
+    return yield* new CodexThreadDeleteError({
+      nativeThreadId: input.nativeThreadId,
+      detail: result.stderr.trim(),
+    });
+  }
 });
 
 export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(function* (input: {
