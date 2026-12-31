@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { MicrophoneSilenceEvent } from "@t3tools/client-runtime/voice-input/microphone-silence";
-import { withReheard } from "@t3tools/client-runtime/voice-input/rehearing";
+import { onlyPlace, reheardPlaces } from "@t3tools/client-runtime/voice-input/rehearing";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SpeechReheard } from "@t3tools/contracts/speech";
 import { translatableError } from "@t3tools/client-runtime/errors";
@@ -35,18 +35,22 @@ const HEX_JOURNAL_PREFIX = "t3.hex.live.journal.v1.";
 
 export type HexLiveEditorBridge = {
   readonly start: () => boolean;
+  /**
+   * Settles once the keyboard is done composing a word, and is undefined when it composes none.
+   * Meanwhile the draft must not change, so nothing else here may be called but `cancel`.
+   */
+  readonly composition: () => Promise<void> | undefined;
   readonly update: (payload: {
     readonly add: string;
     readonly tentative: string;
     /** A phrase that `tentative` showed ended without words, so no `add` closes it. */
     readonly unsaid?: boolean;
-  }) => "applied" | "deferred" | false;
+  }) => void;
   /** Puts words that were heard again over the ones it has, and gives back those without a place. */
   readonly reheard: (words: ReadonlyArray<SpeechReheard>) => ReadonlyArray<SpeechReheard>;
   readonly finish: () => {
     readonly committed: boolean;
     readonly text: string;
-    readonly deferred?: boolean;
     readonly ranges?: ReadonlyArray<{
       readonly from: number;
       readonly to: number;
@@ -178,13 +182,20 @@ type ActiveRun = {
   worklet: AudioWorkletNode | null;
   workletStopped: { readonly resolve: (complete: boolean) => void } | null;
   captureStopped: boolean;
-  ending: "finish" | "cancel" | null;
+  ending: "finish" | "fail" | "cancel" | null;
   sendState: "idle" | "draining" | "submitted";
   pendingSubmit: ((text: string) => void) | null;
   sessionId: string;
   lastSeq: number;
-  committedText: string;
-  publishedCommittedLen: number;
+  /** The final words that no draft has yet. Nobody else keeps them. */
+  waiting: string;
+  /**
+   * How much of `waiting` ends the phrase that the editor showed when a composition began. The user
+   * may have edited that phrase, and then only those words are dropped.
+   */
+  phraseEnd: number | null;
+  /** The end of a composition will bring the words that wait. */
+  composing: boolean;
   lastTentative: string;
   publishedTentative: string;
   /** A phrase ended without words and the editor has not heard of it. */
@@ -320,12 +331,14 @@ export class HexLiveSession {
     run.editor = null;
     run.editorStarted = false;
     if (getComposerDraftGeneration(run.target.ownerKey) !== run.generation) return;
-    if (editorStays) closeDictation(editor);
+    if (editorStays && !editor.composition()) closeDictation(editor);
     else {
       const phrase = editor.openPhrase();
       if (phrase) run.target.cutStoredPhrase?.(phrase);
     }
     run.publishedTentative = "";
+    run.phraseEnd = null;
+    run.reheard = this.heardAgain(run, run.reheard);
     this.keepUnpublished(run);
   }
 
@@ -342,7 +355,10 @@ export class HexLiveSession {
     // Words that an earlier editor still showed as open would come twice.
     if (!bridge || run.publishedTentative || (run.editorStarted && bridge.isActive())) return;
     // An editor that was put back can still be in the dictation it was left in.
-    if (bridge.isActive()) closeDictation(bridge);
+    if (bridge.isActive()) {
+      if (bridge.composition()) return;
+      closeDictation(bridge);
+    }
     this.startEditor(run, bridge);
   }
 
@@ -356,59 +372,108 @@ export class HexLiveSession {
       sessionId: run.sessionId,
       seq: run.lastSeq,
       generation: run.generation,
-      text: joinText(run.committedText.slice(run.publishedCommittedLen), run.lastTentative),
+      text: joinText(run.waiting, run.lastTentative),
     });
+  }
+
+  /** What the words have to wait for while the keyboard composes one in the draft's editor. */
+  private composition(run: ActiveRun): Promise<void> | undefined {
+    const bridge = run.target.isEditorLive() ? run.target.getEditorBridge() : null;
+    const composition = bridge?.composition();
+    if (composition && run.phraseEnd === null && (run.waiting || run.unsaid))
+      run.phraseEnd = run.waiting.length;
+    return composition;
+  }
+
+  /** False when the dictation is over before the keyboard is done. */
+  private async composed(run: ActiveRun): Promise<boolean> {
+    const { ending } = run;
+    let composition = this.composition(run);
+    while (composition) {
+      this.keepUnpublished(run);
+      await composition;
+      if (this.run !== run || run.ending !== ending) return false;
+      composition = this.composition(run);
+    }
+    return true;
+  }
+
+  /** Writes all that was heard into an editor that has this dictation. */
+  private write(run: ActiveRun, bridge: HexLiveEditorBridge): void {
+    const end = run.phraseEnd ?? run.waiting.length;
+    const rest = run.waiting.slice(end).trim();
+    const tentative = run.lastTentative;
+    bridge.update({
+      add: run.waiting.slice(0, end),
+      tentative: rest ? "" : tentative,
+      unsaid: run.unsaid,
+    });
+    if (rest) bridge.update({ add: rest, tentative });
+    run.waiting = "";
+    run.phraseEnd = null;
+    run.unsaid = false;
+    run.publishedTentative = tentative;
+    writeJournal(run.target.ownerKey, null);
+    run.reheard = bridge.reheard(run.reheard);
   }
 
   /** Changes the words that no editor has yet, and gives back what was heard of the others. */
   private heardAgain(run: ActiveRun, words: ReadonlyArray<SpeechReheard> = []) {
     return words.filter((each) => {
-      const waiting = run.committedText.slice(run.publishedCommittedLen);
-      const next = withReheard(waiting, [each]);
-      run.committedText = run.committedText.slice(0, run.publishedCommittedLen) + next;
-      return next === waiting;
+      const { waiting, phraseEnd } = run;
+      const everywhere = { start: 0, end: waiting.length };
+      const place = onlyPlace(reheardPlaces(waiting, each, [everywhere]));
+      // The editor changes words on both sides of that end, once it has them.
+      if (!place || (phraseEnd !== null && place.start < phraseEnd && place.end > phraseEnd))
+        return true;
+      run.waiting = waiting.slice(0, place.start) + place.text + waiting.slice(place.end);
+      if (phraseEnd !== null && place.end <= phraseEnd)
+        run.phraseEnd = phraseEnd + run.waiting.length - waiting.length;
+      return false;
     });
   }
 
   private handleStreamUpdate(run: ActiveRun, update: LiveDraftUpdate): void {
-    if (this.run !== run || run.ending === "cancel") return;
+    if (this.run !== run || run.ending === "cancel" || run.ending === "fail") return;
     run.sessionId = update.sessionId;
     run.lastSeq = update.seq;
 
     const add = update.add.trim();
     const tentative = update.tentative.trim();
-    if (add) {
-      run.committedText = joinText(run.committedText, add);
-    }
+    if (add) run.waiting = joinText(run.waiting, add);
     run.lastTentative = tentative;
-    if (update.unsaid) run.unsaid = true;
+    // Once words wait behind the phrase that the editor shows, only a later one can end unsaid.
+    if (update.unsaid && run.phraseEnd === null) run.unsaid = true;
     run.reheard = [...run.reheard, ...this.heardAgain(run, update.reheard)];
+    this.publishWords(run);
+  }
 
-    const unpublishedAdd = run.committedText.slice(run.publishedCommittedLen).trim();
+  private publishWords(run: ActiveRun): void {
     const bridge = !run.atOnce && run.target.isEditorLive() ? run.target.getEditorBridge() : null;
     if (bridge && getComposerDraftGeneration(run.target.ownerKey) === run.generation) {
-      if (unpublishedAdd || tentative) this.restartEditor(run);
-      if (run.editorStarted && bridge.isActive()) {
-        const result = bridge.update({ add: unpublishedAdd, tentative, unsaid: run.unsaid });
-        // An editor that defers keeps it with the words it holds.
-        if (result) run.unsaid = false;
-        if (result === "applied") {
-          run.publishedCommittedLen = run.committedText.length;
-          run.publishedTentative = tentative;
-          writeJournal(run.target.ownerKey, null);
-          run.reheard = bridge.reheard(run.reheard);
-          return;
-        }
+      const composition = this.composition(run);
+      if (!composition) {
+        if (run.waiting || run.lastTentative) this.restartEditor(run);
+        if (run.editorStarted && bridge.isActive()) return this.write(run, bridge);
+      } else if (!run.composing) {
+        run.composing = true;
+        void composition.then(() => {
+          run.composing = false;
+          // The end of a dictation writes its words itself.
+          if (this.run === run && run.ending === null) this.publishWords(run);
+        });
       }
     }
 
-    // Words that wait for the end, or an editor that is unavailable, rebuilt without active dictation state, or IME-deferred:
+    // Words that wait for the end or for a composition, or an editor that is unavailable or rebuilt without active dictation state:
     // keep unpublished text in the journal until the editor or store confirms the write.
     this.keepUnpublished(run);
   }
 
-  private handleStreamError(run: ActiveRun, error: Error): void {
-    if (this.run !== run || run.ending === "cancel") return;
+  private async handleStreamError(run: ActiveRun, error: Error): Promise<void> {
+    if (this.run !== run || run.ending === "cancel" || run.ending === "fail") return;
+    run.ending = "fail";
+    const message = error.message || mSource(msg("Hex live dictation failed."));
     run.abortController.abort();
     run.stream?.cancel();
     run.stream = null;
@@ -416,39 +481,37 @@ export class HexLiveSession {
     run.pendingSubmit = null;
     run.sendState = "idle";
 
+    if (this.composition(run)) {
+      this.publishFinishing(run, message);
+      if (!(await this.composed(run))) return;
+    }
+
     // Preserve everything already received (including tentative) in the editor or stored draft.
+    let draftText: string | null = null;
     const generationValid = getComposerDraftGeneration(run.target.ownerKey) === run.generation;
     if (generationValid) {
       const bridge = run.target.isEditorLive() ? run.target.getEditorBridge() : null;
       if (bridge && run.editorStarted && bridge.isActive()) {
-        // The words of a draft that takes them at once are not in the editor yet.
-        const waiting = run.atOnce ? joinText(run.committedText, run.lastTentative) : "";
-        const isIn = !waiting || bridge.update({ add: waiting, tentative: "" }) === "applied";
-        const finalized = bridge.finish();
-        if (!finalized.deferred && isIn) {
-          run.publishedTentative = "";
-          writeJournal(run.target.ownerKey, null);
-        }
+        // The words that waited for the end or for a composition are not in the editor yet.
+        this.write(run, bridge);
+        draftText = bridge.finish().text;
       } else {
-        const unpublished = joinText(
-          run.committedText.slice(run.publishedCommittedLen),
-          run.lastTentative,
-        );
-        if (unpublished && run.target.appendStoredTail(unpublished, run.publishedTentative)) {
-          run.publishedCommittedLen = run.committedText.length;
-          run.publishedTentative = "";
+        const unpublished = joinText(run.waiting, run.lastTentative);
+        if (unpublished && run.target.appendStoredTail(unpublished, run.publishedTentative))
           writeJournal(run.target.ownerKey, null);
-        }
+        draftText = run.target.readDraftText();
       }
     } else {
       writeJournal(run.target.ownerKey, null);
     }
 
+    // A Send from before the failure was dropped above. This one came while its message showed.
+    const submit = this.run.pendingSubmit;
     this.run = null;
     this.publish({
       state: {
         phase: "error",
-        error: error.message || mSource(msg("Hex live dictation failed.")),
+        error: message,
         errorAction: "retry",
         errorCode: "transcription-failed",
       },
@@ -457,6 +520,7 @@ export class HexLiveSession {
       statusMessage: null,
       correctionState: null,
     });
+    if (draftText !== null) submit?.(draftText);
   }
 
   async start(target: HexLiveTarget): Promise<void> {
@@ -495,8 +559,9 @@ export class HexLiveSession {
       pendingSubmit: null,
       sessionId: "",
       lastSeq: 0,
-      committedText: "",
-      publishedCommittedLen: 0,
+      waiting: "",
+      phraseEnd: null,
+      composing: false,
       lastTentative: "",
       publishedTentative: "",
       unsaid: false,
@@ -560,7 +625,7 @@ export class HexLiveSession {
                 onUpdate: handlers.onUpdate,
                 onError: (error) => {
                   if (answered && this.hasAudioConsent()) handlers.onError(error);
-                  else this.handleStreamError(run, error);
+                  else void this.handleStreamError(run, error);
                 },
               });
               opened.resolve();
@@ -589,7 +654,10 @@ export class HexLiveSession {
           open: (heldSignal, chosenId) => open(AbortSignal.any([signal, heldSignal]), chosenId),
           onEnded: () => {
             if (this.run === run && run.ending === null)
-              this.handleStreamError(run, new Error(mSource(msg("The microphone disconnected."))));
+              void this.handleStreamError(
+                run,
+                new Error(mSource(msg("The microphone disconnected."))),
+              );
           },
         });
       };
@@ -636,7 +704,7 @@ export class HexLiveSession {
         if (data === "limit") return;
         stream.feedPcm16le(float32ToPcm16Bytes(data));
         if (stream.unheardMillis() > LONGEST_OUTAGE_MS)
-          this.handleStreamError(
+          void this.handleStreamError(
             run,
             translatableError(
               msg(
@@ -646,7 +714,7 @@ export class HexLiveSession {
           );
       };
       node.onprocessorerror = () => {
-        this.handleStreamError(run, new Error(mSource(msg("Microphone processing failed."))));
+        void this.handleStreamError(run, new Error(mSource(msg("Microphone processing failed."))));
       };
       microphone.connect(context, node);
       node.connect(context.destination);
@@ -664,7 +732,7 @@ export class HexLiveSession {
         statusMessage: null,
       });
     } catch (error) {
-      if (this.run !== run) return;
+      if (this.run !== run || run.ending === "fail") return;
       run.abortController.abort();
       run.stream?.cancel();
       run.stream = null;
@@ -696,21 +764,25 @@ export class HexLiveSession {
     }
   }
 
+  private publishFinishing(run: ActiveRun, message = mSource(msg("Finishing…"))): void {
+    this.publish({
+      state: { phase: "transcribing", error: null, errorAction: null },
+      ownerKey: run.target.ownerKey,
+      recordingStartedAt: null,
+      statusMessage: message,
+    });
+  }
+
   /** Stops the microphone, drains the final phrase from Hex, collapses Undo cleanly, and leaves the draft. */
   stop(): Promise<void> {
     const run = this.run;
     if (!run) return Promise.resolve();
     if (run.finishPromise) return run.finishPromise;
-    if (run.ending === "cancel") return Promise.resolve();
+    if (run.ending !== null) return Promise.resolve();
 
     run.ending = "finish";
-    const isCancelled = () => run.ending === "cancel";
-    this.publish({
-      state: { phase: "transcribing", error: null, errorAction: null },
-      ownerKey: run.target.ownerKey,
-      recordingStartedAt: null,
-      statusMessage: mSource(msg("Finishing…")),
-    });
+    const isCancelled = () => run.ending !== "finish";
+    this.publishFinishing(run);
 
     run.finishPromise = (async () => {
       const heardAll = await this.stopCaptureGracefully(run);
@@ -736,7 +808,7 @@ export class HexLiveSession {
       } catch (error) {
         // Error handler already preserved received text & cleared pendingSubmit.
         if (this.run === run) {
-          this.handleStreamError(
+          await this.handleStreamError(
             run,
             error instanceof Error ? error : new Error(mSource(msg("Could not finish dictation."))),
           );
@@ -746,14 +818,14 @@ export class HexLiveSession {
 
       if (this.run !== run || isCancelled()) return;
 
-      if (finalAdd) {
-        run.committedText = joinText(run.committedText, finalAdd);
-      }
+      if (finalAdd) run.waiting = joinText(run.waiting, finalAdd);
       run.lastTentative = "";
       run.reheard = [...run.reheard, ...this.heardAgain(run, lastReheard)];
 
+      if (!(await this.composed(run)) || this.run !== run || isCancelled()) return;
+
       const generationValid = getComposerDraftGeneration(run.target.ownerKey) === run.generation;
-      const unpublished = run.committedText.slice(run.publishedCommittedLen).trim();
+      const unpublished = run.waiting;
       let confirmedDraftText: string | null = null;
       let writeConfirmed = false;
       let correctionState: VoiceCorrectionState = "skipped";
@@ -766,64 +838,47 @@ export class HexLiveSession {
             run.editorStarted = bridge.start();
           }
           if (run.editorStarted && bridge.isActive()) {
-            const updateResult = unpublished
-              ? bridge.update({ add: unpublished, tentative: "", unsaid: run.unsaid })
-              : "applied";
-            bridge.reheard(run.reheard);
+            if (unpublished || run.unsaid) this.write(run, bridge);
+            else bridge.reheard(run.reheard);
             const finalized = bridge.finish();
-            if (updateResult === "applied" && !finalized.deferred) {
-              run.publishedCommittedLen = run.committedText.length;
-              run.publishedTentative = "";
-              confirmedDraftText = finalized.text;
-              writeConfirmed = true;
-              writeJournal(run.target.ownerKey, null);
-              const span = finalized.ranges?.length === 1 ? finalized.ranges[0] : null;
-              if (complete && span && finalized.correctionId != null) {
-                const correctionId = finalized.correctionId;
-                const correct = run.target.correctCommittedSpan;
-                run.target.onCorrectionState?.("correcting");
-                try {
-                  correctionState = correct
-                    ? ((await correct({
-                        span: span.text,
-                        draft: finalized.text,
-                        generation: run.generation,
-                        apply: (replacement, undoId, onInvalidated) => {
-                          if (
-                            this.run !== run ||
-                            isCancelled() ||
-                            getComposerDraftGeneration(run.target.ownerKey) !== run.generation ||
-                            run.target.readDraftText() !== finalized.text
-                          )
-                            return false;
-                          const live = run.target.isEditorLive()
-                            ? run.target.getEditorBridge()
-                            : null;
-                          return (
-                            live?.applyCorrection(
-                              correctionId,
-                              replacement,
-                              undoId,
-                              onInvalidated,
-                            ) ?? false
-                          );
-                        },
-                      })) ?? "skipped")
-                    : "skipped";
-                } catch {
-                  correctionState = "failed";
-                }
-                if (this.run !== run || isCancelled()) return;
-                run.target.onCorrectionState?.(correctionState);
+            run.publishedTentative = "";
+            confirmedDraftText = finalized.text;
+            writeConfirmed = true;
+            writeJournal(run.target.ownerKey, null);
+            const span = finalized.ranges?.length === 1 ? finalized.ranges[0] : null;
+            if (complete && span && finalized.correctionId != null) {
+              const correctionId = finalized.correctionId;
+              const correct = run.target.correctCommittedSpan;
+              run.target.onCorrectionState?.("correcting");
+              try {
+                correctionState = correct
+                  ? ((await correct({
+                      span: span.text,
+                      draft: finalized.text,
+                      generation: run.generation,
+                      apply: (replacement, undoId, onInvalidated) => {
+                        if (
+                          this.run !== run ||
+                          isCancelled() ||
+                          getComposerDraftGeneration(run.target.ownerKey) !== run.generation ||
+                          run.target.readDraftText() !== finalized.text
+                        )
+                          return false;
+                        const live = run.target.isEditorLive()
+                          ? run.target.getEditorBridge()
+                          : null;
+                        return (
+                          live?.applyCorrection(correctionId, replacement, undoId, onInvalidated) ??
+                          false
+                        );
+                      },
+                    })) ?? "skipped")
+                  : "skipped";
+              } catch {
+                correctionState = "failed";
               }
-            } else {
-              // Keep journal intact when IME composition prevented committing the tail.
-              writeJournal(run.target.ownerKey, {
-                sessionId: run.sessionId,
-                seq: run.lastSeq,
-                generation: run.generation,
-                text: unpublished,
-              });
+              if (this.run !== run || isCancelled()) return;
+              run.target.onCorrectionState?.(correctionState);
             }
           } else if (!unpublished && !run.publishedTentative) {
             confirmedDraftText = run.target.readDraftText() ?? "";
@@ -832,7 +887,7 @@ export class HexLiveSession {
           } else {
             writeConfirmed = run.target.appendStoredTail(unpublished, run.publishedTentative);
             if (writeConfirmed) {
-              run.publishedCommittedLen = run.committedText.length;
+              run.waiting = "";
               run.publishedTentative = "";
               confirmedDraftText = run.target.readDraftText();
               writeJournal(run.target.ownerKey, null);
@@ -846,7 +901,7 @@ export class HexLiveSession {
             ? run.target.appendStoredTail(unpublished, run.publishedTentative)
             : true;
           if (writeConfirmed) {
-            run.publishedCommittedLen = run.committedText.length;
+            run.waiting = "";
             run.publishedTentative = "";
             confirmedDraftText = run.target.readDraftText();
             writeJournal(run.target.ownerKey, null);

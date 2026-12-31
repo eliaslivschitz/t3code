@@ -187,8 +187,8 @@ it.each([
           isActive: () => active,
           update: ({ add }) => {
             draft += add;
-            return "applied";
           },
+          composition: () => undefined,
           finish: () => ({
             committed: true,
             text: draft,

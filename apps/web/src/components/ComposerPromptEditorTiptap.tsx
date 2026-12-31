@@ -33,7 +33,7 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
-import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
+import { __endComposition, Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import {
   Fragment,
   Mark,
@@ -1283,6 +1283,69 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
   );
 }
 
+declare module "@tiptap/pm/view" {
+  /** ProseMirror exports this for its own tests and leaves it out of its types. */
+  export function __endComposition(view: EditorView): boolean;
+}
+
+/**
+ * ProseMirror hears no `compositionend` while the editor is read-only, and then believes for good
+ * that a word is being composed. This ends the composition whenever the browser's own is over.
+ */
+const ComposerCompositionEndExtension = Extension.create({
+  name: "composer-composition-end",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        view: (view) => {
+          const controller = new AbortController();
+          const { signal } = controller;
+          const endWhen = (over: () => boolean) =>
+            queueMicrotask(() => {
+              if (!view.isDestroyed && view.composing && over()) __endComposition(view);
+            });
+          view.dom.addEventListener("compositionend", () => endWhen(() => true), { signal });
+          // The editor keeps the focus when only the window loses it.
+          view.dom.addEventListener("blur", () => endWhen(() => !view.hasFocus()), { signal });
+          return {
+            update: () => {
+              if (view.composing && !view.editable) endWhen(() => true);
+            },
+            destroy: () => controller.abort(),
+          };
+        },
+      }),
+    ];
+  },
+});
+
+/** Undefined when the keyboard composes no word. `waits` ends the wait when the editor goes. */
+function compositionEnd(
+  view: TiptapEditor["view"],
+  waits: Set<() => void>,
+  signal?: AbortSignal,
+): Promise<void> | undefined {
+  if (!view.composing || signal?.aborted) return;
+  const { dom } = view;
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      window.clearInterval(timer);
+      dom.removeEventListener("compositionend", finish);
+      signal?.removeEventListener("abort", finish);
+      waits.delete(finish);
+      resolve();
+    };
+    // On Android, ProseMirror also ends a quiet composition by itself, without an event.
+    const timer = window.setInterval(() => {
+      if (!view.composing) finish();
+    }, 1_000);
+    waits.add(finish);
+    // ProseMirror queues its final DOM flush before this listener resumes whoever waits.
+    dom.addEventListener("compositionend", finish);
+    signal?.addEventListener("abort", finish);
+  });
+}
+
 /** Decide grouping in dispatch middleware before the history plugin applies the transaction. */
 const ComposerUndoGroupingExtension = Extension.create<
   Record<string, never>,
@@ -1331,6 +1394,7 @@ function createComposerExtensions(richText: boolean) {
     Paragraph.extend({ selectable: false }),
     ComposerUndoGroupingExtension,
     ComposerLiveDictationExtension,
+    ComposerCompositionEndExtension,
     ComposerDraftCorrectionExtension,
     ComposerTextDirectionExtension,
     ComposerMentionExtension,
@@ -1504,6 +1568,7 @@ function ComposerPromptEditorTiptapInner(
   const hasAppliedControlledSelectionRef = useRef(false);
   const requestedRangeRef = useRef<{ value: string; start: number; end: number } | null>(null);
   const compositionWaits = useRef(new Set<() => void>());
+  const dictationWait = useRef<Promise<void> | undefined>(undefined);
   const citationRequestRef = useRef<ComposerCitationCommentRequest | null>(null);
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
@@ -2668,25 +2733,6 @@ function ComposerPromptEditorTiptapInner(
     );
   };
 
-  const pendingImeDictationRef = useRef<{
-    readonly add: string;
-    readonly tentative: string;
-    readonly unsaid: boolean;
-  } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes any Hex live dictation update deferred while an IME composition was open
-  useEffect(() => {
-    if (!editor) return;
-    const dom = editor.view.dom;
-    const onCompositionEnd = () => {
-      const pending = pendingImeDictationRef.current;
-      if (!pending || editor.isDestroyed) return;
-      pendingImeDictationRef.current = null;
-      applyLiveDictationUpdate(editor.view, pending);
-    };
-    dom.addEventListener("compositionend", onCompositionEnd);
-    return () => dom.removeEventListener("compositionend", onCompositionEnd);
-  }, [editor]);
-
   useImperativeHandle(
     editorRef,
     () => ({
@@ -2731,20 +2777,8 @@ function ComposerPromptEditorTiptapInner(
           : undefined,
       waitForComposition: (signal, forDraftKey) => {
         if (forDraftKey !== undefined && forDraftKey !== props.draftKey) return;
-        if (!editor || editor.isDestroyed || !editor.view.composing || signal.aborted) return;
-        const { dom } = editor.view;
-        return new Promise<void>((resolve) => {
-          const finish = () => {
-            dom.removeEventListener("compositionend", finish);
-            signal.removeEventListener("abort", finish);
-            compositionWaits.current.delete(finish);
-            resolve();
-          };
-          compositionWaits.current.add(finish);
-          // ProseMirror queues its final DOM flush before this listener resumes the draft read.
-          dom.addEventListener("compositionend", finish);
-          signal.addEventListener("abort", finish);
-        });
+        if (!editor || editor.isDestroyed) return;
+        return compositionEnd(editor.view, compositionWaits.current, signal);
       },
       requestSelectionRange: (value, range) => {
         requestedRangeRef.current = { value, ...range };
@@ -2808,50 +2842,32 @@ function ComposerPromptEditorTiptapInner(
       liveDictation: {
         start: () => {
           if (!editor || editor.isDestroyed || !editor.isEditable) return false;
-          pendingImeDictationRef.current = null;
           startLiveDictation(editor.view);
           return true;
         },
+        composition: () => {
+          if (!editor || editor.isDestroyed || !editor.view.composing) return;
+          // Every update asks again, and one wait serves them all.
+          dictationWait.current ??= compositionEnd(editor.view, compositionWaits.current)?.then(
+            () => {
+              dictationWait.current = undefined;
+            },
+          );
+          return dictationWait.current;
+        },
         update: (payload) => {
-          if (!editor || editor.isDestroyed) return false;
-          if (editor.view.composing) {
-            const prev = pendingImeDictationRef.current;
-            pendingImeDictationRef.current = {
-              add: [prev?.add, payload.add].filter(Boolean).join(" "),
-              tentative: payload.tentative,
-              unsaid: prev?.unsaid === true || payload.unsaid === true,
-            };
-            return "deferred";
-          }
-          return applyLiveDictationUpdate(editor.view, payload) ? "applied" : false;
+          if (editor && !editor.isDestroyed) applyLiveDictationUpdate(editor.view, payload);
         },
         reheard: (words) =>
-          !editor || editor.isDestroyed || editor.view.composing
-            ? words
-            : applyLiveDictationReheard(editor.view, words),
+          !editor || editor.isDestroyed ? words : applyLiveDictationReheard(editor.view, words),
         finish: () => {
           if (!editor || editor.isDestroyed)
             return {
               committed: false,
               text: snapshotRef.current.value,
-              deferred: false,
               ranges: [],
               correctionId: null,
             };
-          if (editor.view.composing) {
-            return {
-              committed: false,
-              text: snapshotRef.current.value,
-              deferred: true,
-              ranges: [],
-              correctionId: null,
-            };
-          }
-          if (pendingImeDictationRef.current) {
-            const pending = pendingImeDictationRef.current;
-            pendingImeDictationRef.current = null;
-            applyLiveDictationUpdate(editor.view, pending);
-          }
           const result = finishLiveDictation(editor.view);
           const ranges = result.ranges.map((range) => ({
             ...range,
@@ -2863,7 +2879,6 @@ function ComposerPromptEditorTiptapInner(
           return {
             committed: result.committed,
             text: next.value,
-            deferred: false,
             ranges,
             correctionId,
           };
@@ -2877,7 +2892,6 @@ function ComposerPromptEditorTiptapInner(
           return undoAppliedDraftCorrection(editor.view, id);
         },
         cancel: () => {
-          pendingImeDictationRef.current = null;
           if (!editor || editor.isDestroyed) return;
           cancelLiveDictation(editor.view);
         },

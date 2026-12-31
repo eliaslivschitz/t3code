@@ -4,6 +4,8 @@ import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
+import type { Editor } from "@tiptap/core";
+import { Selection } from "@tiptap/pm/state";
 import { create, useStore } from "zustand";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { HexLiveUpdate, openHexLiveStream } from "@t3tools/client-runtime/voice-input";
@@ -68,6 +70,7 @@ const mocks = vi.hoisted(() => ({
   hexStreams: 0,
   hexQuiet: undefined as (() => void) | undefined,
   hexEnd: undefined as Error | undefined,
+  hexLast: "the end",
 }));
 
 vi.mock("../components/sidebar/mainAppLocation", () => ({
@@ -171,7 +174,7 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
       cancel() {},
       finish: async () => {
         if (mocks.hexEnd) throw mocks.hexEnd;
-        return { sessionId: "hex", seq: 9, add: "the end", text: "" };
+        return { sessionId: "hex", seq: 9, add: mocks.hexLast, text: "" };
       },
     };
   },
@@ -273,6 +276,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.settings = {};
   mocks.hexStreams = 0;
   mocks.hexEnd = undefined;
+  mocks.hexLast = "the end";
   setDestination(options.destination ?? null);
   if (!options.destination) localStorage.removeItem("t3code:voice-audio-grant:v1");
   chooseTranscriptCleanup(false);
@@ -508,7 +512,7 @@ it.each([["a stored thread draft keeps recording into it", true]])(
   },
 );
 
-function say(add: string, tentative = "") {
+function say(add: string, tentative = "", more?: Pick<HexLiveUpdate, "reheard" | "unsaid">) {
   mocks.hexUpdate?.({
     sessionId: "hex",
     seq: 1,
@@ -518,6 +522,7 @@ function say(add: string, tentative = "") {
     soonMs: 0,
     open: true,
     quietMs: 0,
+    ...more,
   });
 }
 
@@ -535,10 +540,10 @@ function storedEditor(): HexLiveEditorBridge {
       return true;
     },
     isActive: () => base !== null,
+    composition: () => undefined,
     update: ({ add, tentative }) => {
       said = [said, add].filter(Boolean).join(" ");
       write(tentative);
-      return "applied";
     },
     reheard: (words) => words,
     finish: () => {
@@ -673,6 +678,166 @@ it.each<[string, Shown | null, string]>([
   await act(async () => say("two three"));
   await act(() => mocks.voice.stop());
   expect(stored()).toBe(ends);
+});
+
+/**
+ * Types with a keyboard that composes words, such as the one of an Android phone: at the end of the
+ * draft, or over the phrase that is still open.
+ */
+async function compose(typed: string, over: "end" | "phrase") {
+  const { view } = document.querySelector<HTMLElement & { editor: Editor }>(".tiptap")!.editor;
+  const send = (type: string) =>
+    view.dom.dispatchEvent(new CompositionEvent(type, { data: typed, bubbles: true }));
+  await act(async () => {
+    view.focus();
+    view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)));
+    send("compositionstart");
+    const phrase = view.dom.querySelector("[data-live-dictation-tentative]")?.firstChild;
+    const at = over === "phrase" ? (phrase as Text) : document.createTextNode("");
+    if (over === "end") view.dom.querySelector("p")!.append(at);
+    at.data = typed;
+    window.getSelection()?.collapse(at, typed.length);
+    send("compositionupdate");
+  });
+  expect(view.composing).toBe(true);
+  return () => act(async () => void send("compositionend"));
+}
+
+const JOURNAL = "t3.hex.live.journal.v1.thread-a";
+const journal = () =>
+  (JSON.parse(localStorage.getItem(JOURNAL) ?? "{}") as { text?: string }).text ?? null;
+
+/** What happens while a word is composed, and the draft once it is over. */
+it.each<{
+  readonly name: string;
+  readonly during: (screen: { show: (shown: Shown | null) => Promise<void> }) => Promise<unknown>;
+  readonly over?: "phrase";
+  readonly held?: string;
+  readonly after?: () => Promise<unknown>;
+  readonly ends: string;
+}>([
+  {
+    name: "two updates come",
+    during: async () => {
+      say("two", "thr");
+      say("three", "fo");
+    },
+    held: "two three fo",
+    after: async () => say("four"),
+    ends: "one two three four fix it",
+  },
+  {
+    name: "the user's own word replaces the open phrase",
+    over: "phrase",
+    during: async () => {
+      say("two", "thr");
+      say("three");
+    },
+    ends: "one tween three fix ",
+  },
+  {
+    name: "dictation stops",
+    during: async () => {
+      say("two", "th");
+      void mocks.voice.stop();
+    },
+    held: "two the end",
+    ends: "one two the end fix it",
+  },
+  {
+    name: "dictation fails and the user presses Send",
+    during: async () => {
+      say("two", "th");
+      mocks.hexEnd = new Error("gone");
+      void mocks.voice.stop();
+      await vi.waitFor(() => expect(mocks.voice.statusMessage).toBe("gone"));
+      mocks.voice.submitAfterDictation(mocks.committed);
+    },
+    held: "two th",
+    after: () =>
+      vi.waitFor(() =>
+        expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("one two th fix it"),
+      ),
+    ends: "one two th fix it",
+  },
+  {
+    name: "Hex corrects words",
+    during: async () => {
+      say("too free");
+      say("", "", { reheard: [{ was: "one too", text: "one two" }] });
+      say("", "", { reheard: [{ was: "free", text: "three" }] });
+    },
+    held: "too three",
+    ends: "one two three fix it",
+  },
+  {
+    name: "the open phrase ends without words and dictation stops",
+    during: async () => {
+      say("", "", { unsaid: true });
+      mocks.hexLast = "";
+      void mocks.voice.stop();
+    },
+    ends: "one fix it",
+  },
+  {
+    name: "the editor closes and opens again",
+    during: async ({ show }) => {
+      say("two", "thr");
+      await show({ ownerKey: "thread-a", disabled: true });
+      await show({ ownerKey: "thread-a", disabled: false });
+      say("three");
+      void mocks.voice.stop();
+      // The browser's own end of the composition may have come while the editor was closed.
+      await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+    },
+    ends: "one fix it two three the end",
+  },
+  {
+    name: "dictation stops and a page change removes the editor",
+    during: async ({ show }) => {
+      say("two", "thr");
+      void mocks.voice.stop();
+      await vi.waitFor(() => expect(journal()).toBe("two the end"));
+      await show(null);
+    },
+    ends: "one fix it two the end",
+  },
+  {
+    name: "an approval closes the editor",
+    during: async ({ show }) => {
+      say("two", "thr");
+      await show({ ownerKey: "thread-a", disabled: true });
+    },
+    after: async () => {
+      say("three");
+      await mocks.voice.stop();
+    },
+    ends: "one fix it two three the end",
+  },
+])("writes every word once when, during a composition, $name", async (scene) => {
+  hexSetup();
+  localStorage.removeItem(JOURNAL);
+  const store = storedDraft("fix ");
+  const view = (shown: Shown | null) => (
+    <>
+      {shown ? <StoredComposer {...shown} store={store} /> : null}
+      <GlobalVoiceInputIndicator />
+    </>
+  );
+  await using screen = await render(view({ ownerKey: "thread-a", disabled: false }));
+  await page.getByRole("textbox").click({ position: { x: 1, y: 1 } });
+  await act(() => mocks.voice.start());
+  await act(async () => say("one", "tw"));
+  expect(store.getState().text).toBe("one tw fix ");
+
+  const commit = await compose(scene.over ? " tween" : "it", scene.over ?? "end");
+  await scene.during({ show: (shown) => screen.rerender(view(shown)) });
+  if (scene.held !== undefined) await vi.waitFor(() => expect(journal()).toBe(scene.held));
+  await commit();
+  if (scene.after) await act(async () => void (await scene.after!()));
+  await vi.waitFor(() => expect(store.getState().text).toBe(scene.ends));
+  // Words that are in the draft are not offered once more.
+  expect(journal()).toBeNull();
 });
 
 it("keeps one microphone and leaves a finished live dictation to its own thread", async () => {
