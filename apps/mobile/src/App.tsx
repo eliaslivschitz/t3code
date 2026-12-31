@@ -41,7 +41,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { environmentCatalog } from "./connection/catalog";
 import { AccountSheetHost } from "./features/layout/account-presentation";
-import { CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
+import { CloudAuthProvider, loadCloudAccount } from "./features/cloud/CloudAuthProvider";
 import { prepareNativeShowcaseCapture } from "./features/showcase/nativeShowcaseScene";
 import { installShowcaseCapture } from "./features/showcase/ShowcaseCaptureCoordinator";
 import {
@@ -487,6 +487,9 @@ function QuickActionsLanguage() {
   }, [locale]);
   return null;
 }
+
+/** For the roots of index.ts that open without App. */
+export { loadCloudAccount };
 
 export default function App() {
   return (

@@ -35,13 +35,13 @@ import { standaloneThreadMessage } from "@t3tools/client-runtime/operations";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 
-/** Calls from the workspace and the composer use the same commands, without selecting their thread. */
-export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspaceDetail>) {
-  const m = useMessages();
-  const lite = use(LiteAssistantContext);
-  const navigation = useNavigation();
-  const defaultSelect = useSelectWorkspaceDetail();
-  const selectDetail = select ?? defaultSelect;
+type LiveThread = Pick<
+  EnvironmentThreadShell,
+  "environmentId" | "id" | "projectId" | "runtimeMode"
+>;
+
+/** What a call may do to its thread. It needs no screen, so the assistant's own window uses it too. */
+export function useLiveThreadCommands() {
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, "thread interrupt");
   const continueThreadRun = useAtomCommand(threadEnvironment.startTurn, {
     label: "continue thread",
@@ -62,6 +62,133 @@ export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspace
   const resumeQueueForCall = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     reportFailure: false,
   });
+  return (
+    selectedThread: LiveThread,
+    draft: boolean,
+    missingWorkspace: boolean,
+  ): LiveCallOptions => {
+    const liveFeed = !draft
+      ? liveThreadFeed(
+          appAtomRegistry,
+          environmentThreadDetails.quietThreadAtom({
+            environmentId: selectedThread.environmentId,
+            threadId: selectedThread.id,
+          }),
+        )
+      : undefined;
+    return {
+      threadFeed: liveFeed,
+      queue:
+        liveFeed && !missingWorkspace
+          ? liveQueueControl({
+              list: liveFeed.queue,
+              cancel: async (runId) => {
+                const result = await cancelQueuedRunForCall({
+                  environmentId: selectedThread.environmentId,
+                  input: { threadId: selectedThread.id, runId: RunId.make(runId) },
+                });
+                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+              },
+              edit: async (runId, text) => {
+                const result = await editQueuedRunForCall({
+                  environmentId: selectedThread.environmentId,
+                  input: { threadId: selectedThread.id, runId: RunId.make(runId), text },
+                });
+                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+              },
+              reorder: async (runId, beforeRunId) => {
+                const result = await reorderQueuedRunForCall({
+                  environmentId: selectedThread.environmentId,
+                  input: {
+                    threadId: selectedThread.id,
+                    runId: RunId.make(runId),
+                    beforeRunId: beforeRunId === null ? null : RunId.make(beforeRunId),
+                  },
+                });
+                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+              },
+              promote: async (runId) => {
+                const result = await promoteQueuedRunForCall({
+                  environmentId: selectedThread.environmentId,
+                  input: {
+                    threadId: selectedThread.id,
+                    queuedRunId: RunId.make(runId),
+                    targetRunId: liveFeed.queueSteerTarget(),
+                  },
+                });
+                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+              },
+              resume: async (runId) => {
+                const result = await resumeQueueForCall({
+                  environmentId: selectedThread.environmentId,
+                  input: {
+                    threadId: selectedThread.id,
+                    ...(runId ? { runId: RunId.make(runId) } : {}),
+                  },
+                });
+                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+              },
+            })
+          : undefined,
+      onStopThread: !draft
+        ? async () => {
+            const result = await interruptThreadTurn({
+              environmentId: selectedThread.environmentId,
+              input: { threadId: selectedThread.id },
+            });
+            if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+          }
+        : undefined,
+      onSendMessage:
+        !draft && !missingWorkspace
+          ? async (text) => {
+              const messageId = MessageId.make(uuidv4());
+              const result = await continueThreadRun({
+                environmentId: selectedThread.environmentId,
+                input: standaloneThreadMessage({
+                  creationSource: "mobile",
+                  threadId: selectedThread.id,
+                  messageId,
+                  runtimeMode: selectedThread.runtimeMode,
+                  text,
+                }),
+              });
+              if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+              return liveRunReceipt(
+                appAtomRegistry,
+                environmentThreadDetails.threadAtom({
+                  environmentId: selectedThread.environmentId,
+                  threadId: selectedThread.id,
+                }),
+                messageId,
+              );
+            }
+          : undefined,
+    };
+  };
+}
+
+/** The thread a caller means by a spoken title or an id. */
+export function findLiveThread(query: string) {
+  const thread =
+    matchLiveThread(readVisibleThreadShells(), query) ??
+    appAtomRegistry
+      .get(environmentThreadShells.allThreadShellsAtom)
+      .find((candidate) => String(candidate.id) === query.trim()) ??
+    null;
+  if (thread === null) throw new Error("No thread has that title.");
+  if (thread === "many") throw new Error("Several threads match. Ask the caller which one.");
+  return thread;
+}
+
+/** Calls from the workspace and the composer use the same commands, without selecting their thread. */
+export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspaceDetail>) {
+  const m = useMessages();
+  const lite = use(LiteAssistantContext);
+  const navigation = useNavigation();
+  const defaultSelect = useSelectWorkspaceDetail();
+  const selectDetail = select ?? defaultSelect;
+  const commands = useLiveThreadCommands();
   const selectTab = useSelectWorkspaceTab();
   const listFilters = useHomeListOptions(
     new Set(
@@ -73,23 +200,11 @@ export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspace
   );
 
   return (
-    selectedThread: Pick<
-      EnvironmentThreadShell,
-      "environmentId" | "id" | "projectId" | "runtimeMode"
-    >,
+    selectedThread: LiveThread,
     draft: boolean,
     missingWorkspace: boolean,
     target: "thread" | "workspace" = "thread",
   ): LiveCallOptions => {
-    const liveFeed = !draft
-      ? liveThreadFeed(
-          appAtomRegistry,
-          environmentThreadDetails.quietThreadAtom({
-            environmentId: selectedThread.environmentId,
-            threadId: selectedThread.id,
-          }),
-        )
-      : undefined;
     // The screens a call can open are the app's own routes, reached the way a tap would reach them.
     const projectActions = liveProjectActions({
       match: matchLiveThread,
@@ -180,16 +295,7 @@ export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspace
           return "Opened connections.";
         }
         if (id === "open_thread") {
-          const query = value ?? "";
-          const thread =
-            matchLiveThread(readVisibleThreadShells(), query) ??
-            appAtomRegistry
-              .get(environmentThreadShells.allThreadShellsAtom)
-              .find((candidate) => String(candidate.id) === query.trim()) ??
-            null;
-          if (thread === null) throw new Error("No thread has that title.");
-          if (thread === "many")
-            throw new Error("Several threads match. Ask the caller which one.");
+          const thread = findLiveThread(value ?? "");
           selectDetail({
             name: "Thread",
             params: {
@@ -218,94 +324,8 @@ export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspace
 
     /* oxlint-enable t3code/no-untranslated-copy */
     return {
-      threadFeed: liveFeed,
-      queue:
-        liveFeed && !missingWorkspace
-          ? liveQueueControl({
-              list: liveFeed.queue,
-              cancel: async (runId) => {
-                const result = await cancelQueuedRunForCall({
-                  environmentId: selectedThread.environmentId,
-                  input: { threadId: selectedThread.id, runId: RunId.make(runId) },
-                });
-                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-              },
-              edit: async (runId, text) => {
-                const result = await editQueuedRunForCall({
-                  environmentId: selectedThread.environmentId,
-                  input: { threadId: selectedThread.id, runId: RunId.make(runId), text },
-                });
-                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-              },
-              reorder: async (runId, beforeRunId) => {
-                const result = await reorderQueuedRunForCall({
-                  environmentId: selectedThread.environmentId,
-                  input: {
-                    threadId: selectedThread.id,
-                    runId: RunId.make(runId),
-                    beforeRunId: beforeRunId === null ? null : RunId.make(beforeRunId),
-                  },
-                });
-                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-              },
-              promote: async (runId) => {
-                const result = await promoteQueuedRunForCall({
-                  environmentId: selectedThread.environmentId,
-                  input: {
-                    threadId: selectedThread.id,
-                    queuedRunId: RunId.make(runId),
-                    targetRunId: liveFeed.queueSteerTarget(),
-                  },
-                });
-                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-              },
-              resume: async (runId) => {
-                const result = await resumeQueueForCall({
-                  environmentId: selectedThread.environmentId,
-                  input: {
-                    threadId: selectedThread.id,
-                    ...(runId ? { runId: RunId.make(runId) } : {}),
-                  },
-                });
-                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-              },
-            })
-          : undefined,
+      ...commands(selectedThread, draft, missingWorkspace),
       uiActions: lite ? screen : liveUi,
-      onStopThread: !draft
-        ? async () => {
-            const result = await interruptThreadTurn({
-              environmentId: selectedThread.environmentId,
-              input: { threadId: selectedThread.id },
-            });
-            if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-          }
-        : undefined,
-      onSendMessage:
-        !draft && !missingWorkspace
-          ? async (text) => {
-              const messageId = MessageId.make(uuidv4());
-              const result = await continueThreadRun({
-                environmentId: selectedThread.environmentId,
-                input: standaloneThreadMessage({
-                  creationSource: "mobile",
-                  threadId: selectedThread.id,
-                  messageId,
-                  runtimeMode: selectedThread.runtimeMode,
-                  text,
-                }),
-              });
-              if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-              return liveRunReceipt(
-                appAtomRegistry,
-                environmentThreadDetails.threadAtom({
-                  environmentId: selectedThread.environmentId,
-                  threadId: selectedThread.id,
-                }),
-                messageId,
-              );
-            }
-          : undefined,
     };
   };
 }

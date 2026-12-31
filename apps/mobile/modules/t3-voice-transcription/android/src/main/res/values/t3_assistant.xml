@@ -1,0 +1,14 @@
+<resources>
+  <!-- Up to Android 11, choosing an assistant also made its recognizer the phone's default one. -->
+  <bool name="t3_assistant_supported">false</bool>
+  <string name="t3_assistant_unlock">Unlock your phone to talk to T3.</string>
+  <string name="t3_assistant_password">T3 does not listen in password fields.</string>
+  <style name="T3AssistantPanel" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <item name="android:windowIsTranslucent">true</item>
+    <item name="android:windowBackground">@android:color/transparent</item>
+    <item name="android:backgroundDimEnabled">true</item>
+    <item name="android:backgroundDimAmount">0.3</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+  </style>
+</resources>

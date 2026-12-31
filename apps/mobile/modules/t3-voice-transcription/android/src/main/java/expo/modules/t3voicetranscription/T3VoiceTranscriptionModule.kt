@@ -1,5 +1,7 @@
 package expo.modules.t3voicetranscription
 
+import com.t3tools.assistant.AssistantActivity
+import com.t3tools.assistant.DefaultAssistant
 import com.t3tools.dictation.DictationService
 import android.graphics.Bitmap
 import android.os.Build
@@ -66,7 +68,23 @@ class T3VoiceTranscriptionModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
     Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded", "onLiveDuplexAudioPaused", "onLiveCallHangUp", "onFloatingDictation", "onStopThreadRecording",
-      "onThreadPicture", "onThreadPictureReleased")
+      "onThreadPicture", "onThreadPictureReleased", "onAssistantAgain")
+
+    OnCreate {
+      AssistantActivity.again = { sendEvent("onAssistantAgain") }
+    }
+
+    Function("takeAssistantPress") { AssistantActivity.takePress() }
+
+    Function("defaultAssistant") { DefaultAssistant.state(requireNotNull(appContext.reactContext)) }
+
+    AsyncFunction("openAssistantSettings") {
+      DefaultAssistant.openSettings(requireNotNull(appContext.reactContext))
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("closeAssistant") { link: String? ->
+      AssistantActivity.close(requireNotNull(appContext.reactContext), link)
+    }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("listenForDictation") { enabled: Boolean, ticket: String? ->
       DictationService.listen(if (enabled) { id, action ->
@@ -210,6 +228,7 @@ class T3VoiceTranscriptionModule : Module() {
     }
 
     OnDestroy {
+      AssistantActivity.again = null
       WebSocketModule.setCustomClientBuilder(null)
       LiveCallService.stop(hangUp)
       dictationStop?.let { LiveCallService.stop(it) }

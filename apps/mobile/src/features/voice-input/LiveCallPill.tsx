@@ -133,17 +133,21 @@ function PillButton(props: {
   );
 }
 
-function AssistantActivity({
+export function AssistantActivity({
   call,
   phase,
   muted,
-}: Pick<GeminiLiveSnapshot, "phase" | "muted"> & { readonly call: LiveCall }) {
+  small = false,
+}: Pick<GeminiLiveSnapshot, "phase" | "muted"> & {
+  readonly call: LiveCall;
+  readonly small?: boolean;
+}) {
   const gt = useGT();
   const resolve = useMessages();
   const captions = useSyncExternalStore(call.activity.subscribe, call.activity.get);
   const { user, model } = useSyncExternalStore(call.levels.subscribe, call.levels.get);
   const { height } = useWindowDimensions();
-  const compact = height < 600;
+  const compact = small || height < 600;
   const direction = textDirection(captions.text);
   const state = liveCaptionStatus(captions);
   const detail = liveCaptionStatusText(state, resolve);
@@ -200,7 +204,7 @@ function AssistantActivity({
   );
 }
 
-function CallButton(props: {
+export function CallButton(props: {
   readonly label: string;
   readonly icon: AppSymbolName;
   readonly onPress: () => void;

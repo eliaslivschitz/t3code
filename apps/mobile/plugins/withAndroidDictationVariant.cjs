@@ -16,10 +16,7 @@ const VARIANT_LABELS = {
 };
 
 const DICTATION_SERVICES = ["com.t3tools.dictation.DictationService"];
-const DICTATION_ACTIVITIES = [
-  "com.t3tools.dictation.DictationAssistActivity",
-  "com.t3tools.dictation.DictationActivity",
-];
+const DICTATION_ACTIVITIES = ["com.t3tools.dictation.DictationActivity"];
 
 function labelsForVariant(variant) {
   return VARIANT_LABELS[variant] ?? VARIANT_LABELS.production;

@@ -193,6 +193,7 @@ internal object FloatingDictationOverlay : DictationHost {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var shownDisplayKey: String? = null
     private var ticket: String? = null
+    private var recorded = false
     private var panel: Activity? = null
     private var listener: ((String, String) -> Unit)? = null
     private var pendingReceiver: ((String, String) -> Unit)? = null
@@ -336,6 +337,7 @@ internal object FloatingDictationOverlay : DictationHost {
                     }
                 }
                 else -> {
+                    if (phase == "recording") recorded = true
                     bubbleView?.recording(active = phase == "recording", description = value)
                     main.postDelayed(timeoutRunnable, if (phase == "recording") 600_000L else 90_000L)
                 }
@@ -343,12 +345,29 @@ internal object FloatingDictationOverlay : DictationHost {
         }
     }
 
+    override val dictating: Boolean get() = ticket != null
+
+    override fun canStartFromAssist(): Boolean {
+        val current = service ?: return false
+        return ticket == null && backgroundControl == null && FloatingDictationStore.isEnabled(current) &&
+            bubbleView != null
+    }
+
     override fun startFromAssist(): Boolean {
         val current = service ?: return false
         if (ticket != null) return true
-        if (backgroundControl != null || !FloatingDictationStore.isEnabled(current) || bubbleView == null) return false
+        if (!canStartFromAssist()) return false
         runOnMain { launch(current) }
         return true
+    }
+
+    /** Like the stop button. Before the first word there is nothing to finish, and after it nothing to cancel. */
+    override fun stopFromAssist() {
+        runOnMain {
+            if (ticket == null) return@runOnMain
+            val button = bubbleView?.primary
+            if (button?.isEnabled == true) button.performClick() else if (!recorded) endSession("")
+        }
     }
 
     private fun connect(next: ((String, String) -> Unit)?) {
@@ -632,6 +651,7 @@ internal object FloatingDictationOverlay : DictationHost {
         )
         val id = UUID.randomUUID().toString()
         ticket = id
+        recorded = false
         bubbleView?.recording(active = false, description = current.getString(VoiceR.string.t3_dictation))
         main.postDelayed(timeoutRunnable, 15_000L)
         try {

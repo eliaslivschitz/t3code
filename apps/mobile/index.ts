@@ -12,49 +12,54 @@ import { markLaunchSettled } from "./src/lib/launchSettled";
 import { waitForEarlyStartup } from "./src/startup";
 import { startWaitingUpdate } from "./src/features/updates/start-waiting-update";
 import { registerRootComponent } from "expo";
-import { createElement, useEffect, useState, type ComponentType } from "react";
+import { createElement, useEffect, useState, type ReactNode } from "react";
 import { AppRegistry, LogBox, Platform } from "react-native";
 
 if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   LogBox.ignoreAllLogs();
 }
 
-let loadedApp: ComponentType | null = null;
-let loadAppPromise: Promise<ComponentType> | null = null;
+type LoadedApp = Pick<typeof import("./src/App"), "default" | "loadCloudAccount">;
 
-function loadApp(): ComponentType {
+let loadedApp: LoadedApp | null = null;
+let loadAppPromise: Promise<LoadedApp> | null = null;
+
+function loadApp(): LoadedApp {
   if (loadedApp !== null) return loadedApp;
   require("react-native-gesture-handler");
   const { featureFlags } = require("react-native-screens") as typeof import("react-native-screens");
   // Enables iOS FormSheet sizing for nested native stacks in non-fitToContents sheets.
   featureFlags.experiment.synchronousScreenUpdatesEnabled = true;
-  loadedApp = (require("./src/App") as typeof import("./src/App")).default;
+  loadedApp = require("./src/App") as typeof import("./src/App");
   return loadedApp;
 }
 
-function startAppLoad(): Promise<ComponentType> {
+function startAppLoad(): Promise<LoadedApp> {
   loadAppPromise ??= Promise.all([waitForEarlyStartup(), startWaitingUpdate()]).then(loadApp);
   return loadAppPromise;
 }
 
 void startAppLoad();
 
-function LaunchRoot() {
-  const [App, setApp] = useState<ComponentType | null>(() => loadedApp);
-  useEffect(() => {
-    if (App !== null) return;
-    let active = true;
-    void startAppLoad().then((resolved) => {
-      if (active) setApp(() => resolved);
-    });
-    return () => {
-      active = false;
-    };
-  }, [App]);
-  return App === null ? null : createElement(App);
+/** A root that shows once the app has loaded, because loading it starts what every root needs. */
+function afterAppLoad(render: (app: LoadedApp) => ReactNode) {
+  return function LaunchRoot() {
+    const [app, setApp] = useState(() => loadedApp);
+    useEffect(() => {
+      if (app !== null) return;
+      let active = true;
+      void startAppLoad().then((resolved) => {
+        if (active) setApp(resolved);
+      });
+      return () => {
+        active = false;
+      };
+    }, [app]);
+    return app && render(app);
+  };
 }
 
-registerRootComponent(LaunchRoot);
+registerRootComponent(afterAppLoad((app) => createElement(app.default)));
 if (Platform.OS === "android") {
   AppRegistry.registerComponent("T3Dictation", () => {
     // The dictation window has no splash screen to release the on-device speech probe.
@@ -62,5 +67,15 @@ if (Platform.OS === "android") {
     return (
       require("./src/features/voice-input/FloatingDictation") as typeof import("./src/features/voice-input/FloatingDictation")
     ).FloatingDictation;
+  });
+  AppRegistry.registerComponent("T3Assistant", () => {
+    markLaunchSettled();
+    // The window can open before T3 itself, and signing in is what connects a computer over T3 Connect.
+    void startAppLoad().then((app) => app.loadCloudAccount());
+    return afterAppLoad(() => {
+      const { AssistantSession } =
+        require("./src/features/voice-input/AssistantSession") as typeof import("./src/features/voice-input/AssistantSession");
+      return createElement(AssistantSession);
+    });
   });
 }

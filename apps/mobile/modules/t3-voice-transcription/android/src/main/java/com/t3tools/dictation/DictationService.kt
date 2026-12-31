@@ -28,13 +28,22 @@ internal fun Context.acceptsDictation(info: EditorInfo): Boolean {
   if (info.packageName.isNullOrBlank() || info.packageName == packageName) return false
   val keyguard = getSystemService(KeyguardManager::class.java) ?: return false
   if (keyguard.isDeviceLocked || keyguard.isKeyguardLocked) return false
-  if (info.inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
-  return when (info.inputType and InputType.TYPE_MASK_VARIATION) {
-    InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-    InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD -> false
-    else -> true
+  return info.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && !info.asksForPassword()
+}
+
+internal fun EditorInfo.asksForPassword(): Boolean {
+  val variation = inputType and InputType.TYPE_MASK_VARIATION
+  return when (inputType and InputType.TYPE_MASK_CLASS) {
+    InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+      variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+      variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+    InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+    else -> false
   }
 }
+
+/** What the assist gesture finds in front of it. T3 only knows a field that its own keyboard serves. */
+internal enum class AssistField { NONE, TEXT, PASSWORD }
 
 private const val PANEL_FLAGS = LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL
 
@@ -74,6 +83,9 @@ interface DictationHost {
   fun listen(next: ((String, String) -> Unit)?, ticket: String?)
   fun update(id: String, phase: String, value: String)
   fun startFromAssist(): Boolean = false
+  val dictating: Boolean get() = false
+  fun canStartFromAssist(): Boolean = false
+  fun stopFromAssist() {}
 }
 
 @TargetApi(33)
@@ -89,6 +101,7 @@ class DictationService : InputMethodService() {
   private var panel: Activity? = null
   private var listener: ((String, String) -> Unit)? = null
   private var controls: DictationBubble? = null
+  private var recorded = false
   private val timeout = Runnable { unavailable() }
 
   override fun onCreate() {
@@ -211,6 +224,7 @@ class DictationService : InputMethodService() {
     // Replacing a selection in a preview would lose the selected text on cancellation.
     draft = DictationDraft(connection, selectionStart, selectionEnd)
     ticket = id
+    recorded = false
     keyboard?.setRecording(true)
     main.postDelayed(timeout, 15000)
     try {
@@ -222,6 +236,14 @@ class DictationService : InputMethodService() {
       unavailable()
     }
   }
+
+  /** Like the stop button. Before the first word there is nothing to finish, and after it nothing to cancel. */
+  private fun stop() {
+    val button = controls?.primary
+    if (button?.isEnabled == true) button.performClick() else if (!recorded) end()
+  }
+
+  private fun takesAssist() = isInputViewShown && keyboard?.microphoneShown == true && eligible()
 
   private fun unavailable() {
     Toast.makeText(this, DictationStrings.t3_dictation_unavailable, Toast.LENGTH_LONG).show()
@@ -308,6 +330,7 @@ class DictationService : InputMethodService() {
         end()
       }
       else -> {
+        if (phase == "recording") recorded = true
         controls?.recording(phase == "recording", value)
         main.postDelayed(timeout, if (phase == "recording") 600000 else 90000)
       }
@@ -351,12 +374,28 @@ class DictationService : InputMethodService() {
       val service = instance
       if (service != null) {
         if (service.ticket != null) return true
-        if (service.isInputViewShown && service.keyboard?.microphoneShown == true && service.eligible()) {
+        if (service.takesAssist()) {
           service.launch()
           return true
         }
       }
       return externalHost?.startFromAssist() == true
+    }
+
+    internal val dictating get() = instance?.ticket != null || externalHost?.dictating == true
+
+    internal fun stopFromAssist() {
+      val service = instance
+      if (service?.ticket != null) service.stop() else externalHost?.stopFromAssist()
+    }
+
+    internal fun assistField(): AssistField {
+      val service = instance
+      if (service?.isInputViewShown == true && service.currentInputEditorInfo?.asksForPassword() == true) {
+        return AssistField.PASSWORD
+      }
+      val ready = service?.takesAssist() == true || externalHost?.canStartFromAssist() == true
+      return if (ready) AssistField.TEXT else AssistField.NONE
     }
 
     fun show(activity: Activity, hostAvailable: Boolean = true) {

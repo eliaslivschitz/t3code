@@ -279,8 +279,11 @@ describe("GeminiLiveMobileSession", () => {
 
   it("streams duplex audio, flushes on barge-in, and releases everything on hang-up", async () => {
     const harness = setup();
-    const phases: string[] = [];
-    harness.session.subscribe(() => phases.push(harness.session.getSnapshot().phase));
+    const phases: unknown[] = [];
+    harness.session.subscribe(() => {
+      const { phase, microphone } = harness.session.getSnapshot();
+      phases.push([phase, microphone]);
+    });
 
     const socket = await connect(harness);
     expect(socket.url).toContain("access_token=ephemeral-token");
@@ -288,7 +291,11 @@ describe("GeminiLiveMobileSession", () => {
     expect(harness.deps.keepAwake).toHaveBeenCalledOnce();
     expect(harness.deps.prepareAudio).toHaveBeenCalledOnce();
     expect(harness.deps.startAudio).toHaveBeenCalledOnce();
-    expect(phases).toEqual(["connecting", "active"]);
+    expect(phases).toEqual([
+      ["connecting", false],
+      ["connecting", true],
+      ["active", true],
+    ]);
 
     harness.emitFrame("AAAAAA==");
     expect(socket.realtime("audio")).toEqual(["AAAAAA=="]);

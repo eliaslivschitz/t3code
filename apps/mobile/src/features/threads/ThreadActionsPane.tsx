@@ -81,8 +81,9 @@ export function ThreadActionsPane(props: {
     readonly targetTitle: string | null;
     readonly onPress: () => void;
   } | null;
-  /** For T3 Lite, which has no settings to open it from. */
+  /** These two are for T3 Lite, which has no settings to open them from. */
   readonly onOpenConnections: (() => void) | null;
+  readonly onOpenPhoneAssistant: (() => void) | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -215,6 +216,23 @@ export function ThreadActionsPane(props: {
                 title: "Tailscale",
                 icon: "link",
                 onPress: props.onOpenConnections,
+              },
+            ],
+          },
+        ]
+      : []),
+    ...(props.onOpenPhoneAssistant
+      ? [
+          {
+            id: "phone",
+            title: gt`Phone`,
+            items: [
+              {
+                id: "phone-assistant",
+                title: gt`Phone assistant`,
+                icon: "waveform",
+                subtitle: gt`Open T3 with the phone's assistant button`,
+                onPress: props.onOpenPhoneAssistant,
               },
             ],
           },

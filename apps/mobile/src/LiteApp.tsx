@@ -24,6 +24,7 @@ import {
 import { LiteConnectionsScreen } from "./features/connection/LiteConnectionsScreen";
 import { LiteThreadEntry, warmLiteSession } from "./features/connection/LiteThreadEntry";
 import { installTailscaleSignIn } from "./features/connection/tailscaleSignIn";
+import { LitePhoneAssistantScreen } from "./features/settings/LitePhoneAssistantScreen";
 import { installPrivateUpdates } from "./features/updates/private-updates";
 import { UpdateNotice } from "./features/updates/UpdateNotice";
 import { offerPromptLinkInPlus } from "./features/prompt-links/offerPromptLinkInPlus";
@@ -42,6 +43,7 @@ import {
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
+import { readDefaultAssistant } from "./lib/native/default-assistant";
 import { isEmbeddedTailscaleAvailable } from "./lib/native/tailnet";
 import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
 import { attachRootNavigation } from "./lib/rootNavigation";
@@ -88,6 +90,10 @@ const LiteStack = createNativeStackNavigator({
     ThreadAttachment: AttachmentFileScreen,
     ThreadSettingsSheet: ExistingThreadSettingsRouteScreen,
     Connections: { screen: LiteConnectionsScreen, if: isEmbeddedTailscaleAvailable },
+    PhoneAssistant: {
+      screen: LitePhoneAssistantScreen,
+      if: () => readDefaultAssistant() !== "unsupported",
+    },
   },
 });
 
@@ -110,6 +116,9 @@ function Splash() {
   }, [isReady, waitEnded]);
   return null;
 }
+
+/** T3 Lite has no account. App.tsx exports the one of T3Code+ under the same name. */
+export const loadCloudAccount = () => {};
 
 export default function LiteApp() {
   return (

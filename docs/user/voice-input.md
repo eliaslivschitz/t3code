@@ -96,11 +96,28 @@ Tap the window icon to float or dock the keyboard. Drag the middle handle to mov
 
 To choose another keyboard, tap the globe or hold the keyboard icon beside the floating microphone. To turn off the keyboard method, disable **T3 Plus Dictation** (or **T3 Dictation**) in the keyboard list.
 
-### Try the Android assistant shortcut
+## Make T3 your phone's assistant (Android 12 and later)
 
-On phones that let you choose T3 as the default digital assistant, the assistant gesture can start dictation when the microphone is visible on the keyboard or floating above the app. This replaces your usual assistant for all assistant gestures. T3 currently only handles dictation. With another keyboard active, switch to T3 Dictation first.
+T3Code+ and T3 Lite can each be the phone's digital assistant. Then the assistant button or gesture opens T3 over the app you are in, without leaving it. iOS does not let an app take that place.
 
-On supported Galaxy phones, open **Settings → Advanced features → Side button → Long press** and choose **Digital assistant**. Use its settings to select T3. If Samsung Keyboard takes over the button, try turning off **Use Side button for voice input when keyboard is open** in Samsung Keyboard settings. To undo the change, restore your previous assistant and Side button settings.
+1. In T3Code+, open **Settings → Dictation → Phone assistant**. In T3 Lite, open **Phone assistant** from the thread menu.
+2. Choose the app in Android's list of digital assistants.
+3. On Galaxy phones the side button is a separate setting. Open the phone's **Settings → Advanced features → Side button → Long press** and choose **Digital assistant**.
+
+What the button does depends on what is in front of you:
+
+- **You are typing with the T3 dictation keyboard, or its floating microphone shows:** dictation starts in that field.
+- **A dictation is running:** it stops and keeps the text. This works on a locked phone too.
+- **Anything else:** a T3 Assistant call opens at the bottom of the screen, with the voice and provider from [Live voice](#talk-with-gemini-live-or-chatgpt-live). **Open in T3** goes on in the app. If your assistant uses a Studio pipeline, the call ends there and its thread opens.
+- **The phone is locked:** Android asks you to unlock it first, and T3 answers the press after that. Nothing is recorded before.
+
+T3 does not listen in a password field that its own keyboard serves. It cannot see which field another keyboard is in. To dictate where another keyboard is open, switch to the T3 dictation keyboard first. Closing the window, locking the phone or going to another app ends the call.
+
+The phone vibrates when the microphone opens. T3 listens only after you press the button or tap **Talk**, and a press counts for 30 seconds. If unlocking or connecting takes longer, press again. It has no wake word and never reads the screen behind it. When another app opens the assistant, T3 waits for your tap.
+
+Android by itself gives its assistant access to messages and the call log when the app declares them, even if you refused before. T3Code+ declares them and T3 Lite does not. The assistant needs neither, and you can take the access away in Android's permissions for the app.
+
+If Samsung Keyboard takes over the button, turn off **Use Side button for voice input when keyboard is open** in its settings. To go back, choose your previous assistant in the same Android list. For Bixby on the side button, choose **Bixby** under **Side button → Long press**.
 
 ## Try speaker checks on a phone
 

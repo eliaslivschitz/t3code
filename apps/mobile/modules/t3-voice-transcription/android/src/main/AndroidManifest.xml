@@ -17,13 +17,52 @@
       </intent-filter>
       <meta-data android:name="android.view.im" android:resource="@xml/t3_dictation" />
     </service>
-    <!-- Only the system assistant gesture may request hands-free recording. -->
     <activity
-        android:name="com.t3tools.dictation.DictationAssistActivity"
-        android:enabled="@bool/t3_dictation_supported"
+        android:name="com.t3tools.dictation.DictationActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:taskAffinity=""
+        android:theme="@style/T3DictationPanel"
+        android:windowSoftInputMode="stateUnchanged|adjustNothing" />
+    <!-- The label stays the app's own, so T3Code+ and T3 Lite are separate choices in system settings. -->
+    <service
+        android:name="com.t3tools.assistant.AssistantService"
+        android:enabled="@bool/t3_assistant_supported"
+        android:exported="true"
+        android:permission="android.permission.BIND_VOICE_INTERACTION">
+      <intent-filter>
+        <action android:name="android.service.voice.VoiceInteractionService" />
+      </intent-filter>
+      <meta-data android:name="android.voice_interaction" android:resource="@xml/t3_assistant" />
+    </service>
+    <service
+        android:name="com.t3tools.assistant.AssistantSessionService"
+        android:enabled="@bool/t3_assistant_supported"
+        android:exported="true"
+        android:permission="android.permission.BIND_VOICE_INTERACTION" />
+    <service
+        android:name="com.t3tools.assistant.AssistantRecognitionService"
+        android:enabled="@bool/t3_assistant_supported"
+        android:exported="false" />
+    <activity
+        android:name="com.t3tools.assistant.AssistantActivity"
+        android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+        android:enabled="@bool/t3_assistant_supported"
+        android:excludeFromRecents="true"
+        android:exported="false"
+        android:launchMode="singleInstance"
+        android:taskAffinity=""
+        android:theme="@style/T3AssistantPanel"
+        android:windowSoftInputMode="stateAlwaysHidden|adjustNothing" />
+    <!-- Some systems still start the assistant with this older intent. Only they hold its permission.
+         It runs on a locked phone too: waiting there, it would listen at a later unlock. -->
+    <activity
+        android:name="com.t3tools.assistant.AssistIntentActivity"
+        android:enabled="@bool/t3_assistant_supported"
+        android:excludeFromRecents="true"
         android:exported="true"
         android:permission="android.permission.STATUS_BAR_SERVICE"
-        android:excludeFromRecents="true"
+        android:showWhenLocked="true"
         android:taskAffinity=""
         android:theme="@android:style/Theme.NoDisplay">
       <intent-filter>
@@ -32,12 +71,15 @@
       </intent-filter>
     </activity>
     <activity
-        android:name="com.t3tools.dictation.DictationActivity"
-        android:exported="false"
+        android:name="com.t3tools.assistant.AssistantUnlockActivity"
+        android:enabled="@bool/t3_assistant_supported"
         android:excludeFromRecents="true"
+        android:exported="false"
+        android:launchMode="singleInstance"
+        android:showWhenLocked="true"
         android:taskAffinity=""
-        android:theme="@style/T3DictationPanel"
-        android:windowSoftInputMode="stateUnchanged|adjustNothing" />
+        android:theme="@android:style/Theme.Translucent.NoTitleBar"
+        android:turnScreenOn="true" />
     <service
         android:name=".LiveCallService"
         android:exported="false"

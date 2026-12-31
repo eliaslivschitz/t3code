@@ -81,6 +81,8 @@ export type LiveCallOwner = {
   readonly title: string;
   readonly environmentId: EnvironmentId;
   readonly open: () => void;
+  /** How the app shows it at first. Its window over other apps shows an assistant call itself. */
+  readonly presentation?: "full" | "bubble" | "chat";
 };
 
 export type LiveCall = {
@@ -98,6 +100,8 @@ export type GeminiLiveSnapshot = {
   readonly presentation: "full" | "bubble" | "chat";
   readonly muted: boolean;
   readonly phase: GeminiLivePhase;
+  /** The microphone is open, which can be before the line to the provider is up. */
+  readonly microphone: boolean;
   readonly visual: GeminiLiveVisual;
   readonly error: GeminiLiveError | null;
   /** The call that runs, or the one `error` is about. */
@@ -172,6 +176,7 @@ export const NO_LIVE_CALL: GeminiLiveSnapshot = {
   presentation: "chat",
   muted: false,
   phase: "idle",
+  microphone: false,
   visual: "none",
   error: null,
   call: null,
@@ -262,7 +267,7 @@ export class GeminiLiveMobileSession {
     this.publish({
       ...NO_LIVE_CALL,
       phase: "connecting",
-      presentation: owner.assistant ? "full" : "chat",
+      presentation: owner.presentation ?? (owner.assistant ? "full" : "chat"),
       call,
     });
     run.undo.push(
@@ -381,8 +386,11 @@ export class GeminiLiveMobileSession {
   }
 
   private showPhase(run: Run): void {
-    const phase = run.connected && run.audible ? "active" : "connecting";
-    if (this.isCurrent(run) && this.snapshot.phase !== phase) this.publish({ phase });
+    const microphone = run.audible;
+    const phase = run.connected && microphone ? "active" : "connecting";
+    if (!this.isCurrent(run)) return;
+    if (this.snapshot.phase !== phase || this.snapshot.microphone !== microphone)
+      this.publish({ phase, microphone });
   }
 
   /** Android refuses this while the app is not in front, so it is tried again when it returns. */

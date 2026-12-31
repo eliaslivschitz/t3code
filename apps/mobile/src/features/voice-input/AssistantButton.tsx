@@ -1,21 +1,8 @@
-import { assistantInbox } from "@t3tools/shared/assistantInbox";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { missingWorkspacePath } from "@t3tools/contracts/orchestrationV2";
-import * as Option from "effect/Option";
-import { environmentSession, readEnvironmentScope } from "../../state/session";
-import { mobileLiveNotebook } from "./geminiLiveNotebook";
-import { mobileAssistantPipelines, openMobileAssistantInput } from "./assistantPipeline";
 import { openStudioAt } from "../studio/openStudio";
 import { useLiveThreadTools } from "./useLiveThreadTools";
 import {
-  assistantRequest,
-  assistantCallOptions,
   QUICK_DICTATION_HOLD_MS,
-  liveCallFailureText,
-  takeAssistantRequest,
-  liveProviderNames,
-  requestAssistant,
   resolveAssistantThread,
   type AssistantIntent,
   type AssistantSourceThread,
@@ -23,7 +10,6 @@ import {
 import { useRef, useSyncExternalStore } from "react";
 import { useGT, useMessages } from "gt-react-native";
 import { Alert, AppState, Pressable, type ViewStyle } from "react-native";
-import { scopedThreadKey } from "../../lib/scopedEntities";
 import { AssistantWave } from "./LiveCallPill";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -36,6 +22,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { voiceInputAtom } from "./VoiceInputProvider";
 import { liveCallSession } from "./geminiLiveMobileSession";
 import { ensureMobileProjectDevAssistantThread } from "./projectAssistant";
+import { assistantCallProblemText, startAssistantCall } from "./startAssistantCall";
 import { useStartQuickDictation } from "./useQuickDictation";
 
 export function useOpenAssistant(
@@ -50,123 +37,53 @@ export function useOpenAssistant(
   const workspace = useWorkspaceTabControls();
   const openingRef = useRef(false);
 
-  const startCall = (target: {
-    readonly kind: "global" | "project";
-    readonly environmentId: AssistantSourceThread["environmentId"];
-    readonly projectId: AssistantSourceThread["projectId"];
-    readonly projectTitle: string;
-    readonly threadId: AssistantSourceThread["threadId"];
-    readonly title: string;
-    readonly runtimeMode: Parameters<typeof liveTools>[0]["runtimeMode"];
-    readonly worktreePath: string | null;
-    readonly lastError: string | null;
-  }) => {
-    const alertTitle = target.kind === "project" ? gt`Development Assistant` : gt`T3 Assistant`;
-    if (
-      !readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope) ||
-      Option.isNone(
-        appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(target.environmentId)),
-      )
-    ) {
-      Alert.alert(
-        alertTitle,
-        gt`Connect to the assistant server with permission to send messages.`,
-      );
-      return;
-    }
-    const project = appAtomRegistry
-      .get(environmentProjects.projectsAtom)
-      .find((p) => p.id === target.projectId && p.environmentId === target.environmentId);
-    const cwd = target.worktreePath ?? project?.workspaceRoot;
-    if (cwd && missingWorkspacePath(target.lastError) === cwd) {
-      Alert.alert(alertTitle, gt`Check the assistant workspace before starting a call.`);
-      return;
-    }
-    requestAssistant(
-      { environmentId: target.environmentId, id: target.threadId },
-      () => ({
-        screen: [
+  const startCall = (
+    target: Parameters<typeof startAssistantCall>[0]["target"] & {
+      readonly runtimeMode: Parameters<typeof liveTools>[0]["runtimeMode"];
+    },
+  ) => {
+    const problem = startAssistantCall({
+      target,
+      tools: liveTools(
+        {
+          environmentId: target.environmentId,
+          id: target.threadId,
+          projectId: target.projectId,
+          runtimeMode: target.runtimeMode,
+        },
+        false,
+        false,
+        "workspace",
+      ),
+      screen: () =>
+        [
           rootNavigationRef.getCurrentRoute()?.name ?? "Workspace",
           workspace && appAtomRegistry.get(workspace.stateAtom).selectedTab,
         ]
           .filter(Boolean)
           .join("/"),
-        projects: appAtomRegistry.get(environmentProjects.projectsAtom),
-        threads: appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom),
-      }),
-      target.kind === "project"
-        ? {
-            projectTitle: target.projectTitle,
-            sourceThread,
-          }
-        : undefined,
+      open: () =>
+        (select ?? selectDetail)({
+          name: "Thread",
+          params: { environmentId: target.environmentId, threadId: target.threadId },
+        }),
+      sourceThread,
       intent,
-    );
-    const openAssistantThread = () =>
-      (select ?? selectDetail)({
-        name: "Thread",
-        params: { environmentId: target.environmentId, threadId: target.threadId },
-      });
-    const request = assistantRequest.get();
-    const options =
-      request &&
-      takeAssistantRequest(request, target.environmentId, {
-        ...liveTools(
-          {
-            environmentId: target.environmentId,
-            id: target.threadId,
-            projectId: target.projectId,
-            runtimeMode: target.runtimeMode,
-          },
-          false,
-          false,
-          "workspace",
-        ),
-        thread: target.title,
-        threadId: target.threadId,
-        onOpenAssistantThread: openAssistantThread,
-      });
-    if (!options) return;
-    const book = mobileLiveNotebook(
-      target.environmentId === assistantInbox.environmentId &&
-        target.threadId === assistantInbox.threadId &&
-        target.projectId === assistantInbox.projectId &&
-        target.kind !== "project",
-    );
-    let selected;
-    try {
-      selected = assistantCallOptions(
-        options,
-        book,
-        mobileAssistantPipelines,
-        openMobileAssistantInput,
-      );
-    } catch {
-      Alert.alert(
-        alertTitle,
-        liveCallFailureText("pipeline", { provider: book.provider(), machine: "" }, m),
-        [
-          { text: gt`Cancel`, style: "cancel" },
-          {
-            text: gt`Assistant pipeline`,
-            onPress: () => openStudioAt({ feature: "assistant", at: "select" }),
-          },
-        ],
-      );
-      return;
-    }
-    const name = liveProviderNames[selected.provider];
-    const title = target.kind === "project" ? target.projectTitle : gt`T3 Assistant`;
-    void liveCallSession().start(
-      {
-        key: scopedThreadKey(target.environmentId, target.threadId),
-        assistant: true,
-        title,
-        environmentId: target.environmentId,
-        open: openAssistantThread,
-      },
-      { ...selected, onRecord: book.saveCall },
-      { title: gt`${{ name }} call`, text: title, hangUp: gt`Hang up` },
+      m,
+    });
+    if (!problem) return;
+    Alert.alert(
+      target.kind === "project" ? gt`Development Assistant` : gt`T3 Assistant`,
+      assistantCallProblemText(problem, m),
+      problem === "pipeline"
+        ? [
+            { text: gt`Cancel`, style: "cancel" },
+            {
+              text: gt`Assistant pipeline`,
+              onPress: () => openStudioAt({ feature: "assistant", at: "select" }),
+            },
+          ]
+        : undefined,
     );
   };
 

@@ -50,6 +50,7 @@ import {
 } from "./VoiceModelSection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
+import { AssistantSettingsSection } from "./AssistantSettingsSection";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -332,6 +333,7 @@ export function SettingsVoiceRouteScreen() {
             description={gt`Hold New thread or Assistant to dictate a message.`}
           />
         </SettingsSection>
+        <AssistantSettingsSection />
         <SettingsSection>
           <ListRow
             icon="slider.horizontal.3"

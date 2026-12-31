@@ -24,6 +24,8 @@ export {
   type ProjectAssistantContext,
   type ProjectDevAssistantResolution,
 } from "./assistantCall.ts";
+// desktop-only: only Android lets an app be the phone's assistant, so no other client has this window
+export { assistantSessionStep } from "./assistantSession.ts";
 export { createFloatingDictation, isFloatingDictation } from "./floatingDictation.ts";
 export {
   createQuickDictation,

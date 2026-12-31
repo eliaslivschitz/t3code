@@ -111,9 +111,14 @@ class DictationServiceTest {
     )) {
       editor.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or variation
       assertFalse(app.acceptsDictation(editor))
+      assertTrue(editor.asksForPassword())
     }
     editor.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
     assertFalse(app.acceptsDictation(editor))
+    assertTrue(editor.asksForPassword())
+    // The same bits mean another variation in another class of field.
+    editor.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+    assertFalse(editor.asksForPassword())
     editor.inputType = InputType.TYPE_NULL
     assertFalse(app.acceptsDictation(editor))
   }

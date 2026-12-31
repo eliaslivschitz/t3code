@@ -19,7 +19,7 @@ describe("withAndroidDictationVariant", () => {
     expect(labelsForVariant("production").en).toBe("T3 Dictation");
   });
 
-  it("removes Android dictation IME and assist components from Lite manifests", () => {
+  it("removes the dictation keyboard's components from Lite manifests", () => {
     const manifest = {
       manifest: {
         $: {},
@@ -33,12 +33,6 @@ describe("withAndroidDictationVariant", () => {
       { $: { "android:name": "com.t3tools.dictation.DictationService", "tools:node": "remove" } },
     ]);
     expect(app.activity).toEqual([
-      {
-        $: {
-          "android:name": "com.t3tools.dictation.DictationAssistActivity",
-          "tools:node": "remove",
-        },
-      },
       {
         $: {
           "android:name": "com.t3tools.dictation.DictationActivity",

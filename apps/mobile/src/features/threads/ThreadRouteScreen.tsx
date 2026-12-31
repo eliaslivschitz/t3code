@@ -1309,6 +1309,11 @@ function ThreadRouteContent(
             ? () => void navigation.navigate("Connections")
             : null
         }
+        onOpenPhoneAssistant={
+          (routeNames as readonly string[] | undefined)?.includes("PhoneAssistant")
+            ? () => navigation.dispatch(CommonActions.navigate("PhoneAssistant"))
+            : null
+        }
       />
     ) : null;
   const renderFilesInspector = () =>

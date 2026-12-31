@@ -20,6 +20,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import com.t3tools.assistant.AssistantActivity
+import com.t3tools.assistant.isAssistantWindow
 
 class LiveCallService : Service() {
   class BackgroundControl internal constructor(val label: String, val stop: () -> Unit) {
@@ -105,7 +107,8 @@ class LiveCallService : Service() {
   }
 
   override fun onTaskRemoved(rootIntent: Intent?) {
-    active?.let { requestStop(it) }
+    // Android reports every window of the app here. Only closing T3 itself ends the call.
+    if (!isAssistantWindow(rootIntent)) active?.let { requestStop(it) }
   }
 
   private fun requestStop(call: Call) {
@@ -192,6 +195,14 @@ class LiveCallService : Service() {
       }?.control)
     }
 
+    /** A thread's dictation runs, or still saves its words. */
+    internal val dictating get() = active?.dictation == true
+
+    internal fun stopDictation() {
+      val call = active?.takeIf { it.dictation } ?: return
+      if (call.beginStop()) call.hangUp()
+    }
+
     private fun canNotify(context: Context): Boolean {
       val manager = context.getSystemService(NotificationManager::class.java)
       return manager.areNotificationsEnabled() &&
@@ -237,7 +248,10 @@ class LiveCallService : Service() {
         finish(it)
         if (it.dictation && !it.stopping) it.hangUp()
       }
-      val back = Intent.makeMainActivity(activity.componentName)
+      // The assistant's own window is not a way back. Its call goes on in the app.
+      val launcher = activity.packageManager.getLaunchIntentForPackage(activity.packageName)
+        .takeIf { activity is AssistantActivity }
+      val back = (launcher ?: Intent.makeMainActivity(activity.componentName))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       val call = Call(++nextId, back, title, text, label, dictation, hangUp, started)
       active = call
