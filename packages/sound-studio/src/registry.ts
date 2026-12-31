@@ -678,6 +678,16 @@ export const NODES: readonly NodeDef[] = [
     fields: [],
   },
   {
+    type: "punctuate",
+    group: "text",
+    title: "פיסוק בקול",
+    hint: "כותב סימן במקום המילה: פסיק, נקודה, נקודתיים, סימן שאלה, סימן קריאה, שורה חדשה, פסקה חדשה, וגם comma, period, question mark, new line וכדומה. כשהמילה נשמעת כחלק מהמשפט, כמו ״נקודה חשובה״, היא נשארת. בלי מודל ובלי מחשב. אחרי התמלול הרגיל של המחשב, הטקסט מופיע משפט אחרי משפט.",
+    icon: "quote",
+    inputs: [TEXT_IN],
+    outputs: [TEXT_OUT],
+    fields: [],
+  },
+  {
     type: "speak",
     group: "text",
     title: "הקראה",

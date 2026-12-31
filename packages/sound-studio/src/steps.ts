@@ -196,7 +196,8 @@ export function shapeForAssistant(
     });
   for (const node of given.nodes) {
     const { id, type } = node;
-    if (!isStep(node) || type === "rewrite") {
+    // A call answers a phrase when it ends, and that card keeps it until the next one begins.
+    if (!isStep(node) || type === "rewrite" || type === "punctuate") {
       problems.push({ id, type, message: "השלב הזה לא זמין בשיחה חיה." });
       continue;
     }
@@ -233,8 +234,8 @@ export function shapeForDevice(steps: SpeechSteps): ReturnType<typeof shape> {
     return { graph: { nodes: [], wires: [] }, problems };
   return { graph, problems };
 }
-/** Cards that pass on the words they were given, or fewer of them, and write none of their own. */
-const KEEPS_WORDS = new Set(["fluent", "gate-text", "who-said"]);
+/** Cards that pass on the words they were given, or fewer of them, and write none but marks. */
+const KEEPS_WORDS = new Set(["fluent", "punctuate", "gate-text", "who-said"]);
 /** The recognizer card whose text reaches the draft, back through the cards that `through` lets by. */
 function writerOf({ nodes, wires }: ChainGraph, through: (type: string) => boolean = () => true) {
   const visited = new Set<string>();

@@ -46,8 +46,9 @@ export function assistantChoice(
   const ids: string[] = [];
   for (const { id: node, type, params } of graph.nodes) {
     if (
-      !["mic", "assistant-session", "assistant-reply", "other-voices"].includes(type) &&
-      !PORTABLE.includes(type)
+      type === "punctuate" ||
+      (!["mic", "assistant-session", "assistant-reply", "other-voices"].includes(type) &&
+        !PORTABLE.includes(type))
     )
       return { node, text: "השלב הזה לא זמין בשיחה חיה במכשיר. צריך להחליף אותו או להסיר אותו." };
     const kind = DEFS.get(type)?.voice;

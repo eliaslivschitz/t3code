@@ -1,6 +1,8 @@
 import { expect, it } from "vite-plus/test";
 import { sameCanvas } from "../bind.ts";
 import { clean, type Graph } from "../board.ts";
+import type { PipeEdit } from "../pipe-edit.ts";
+import { DEFS } from "../registry.ts";
 import { See } from "../see.ts";
 import type { Server } from "../server.ts";
 import { filePlan, renderTranscript } from "./transcription-trial.ts";
@@ -135,4 +137,13 @@ it("does not guess a missing speaker and renders real subtitle timestamps", () =
       format: "srt",
     }),
   ).toBe("1\n00:00:01,550 --> 00:00:04,100\nשלום\n");
+});
+
+it("offers said punctuation for transcription and not for a call, which refuses it", () => {
+  const card = DEFS.get("punctuate")!,
+    edit = {} as PipeEdit;
+  expect([transcription, assistant].map((pipe) => pipe.offers?.(card, edit))).toEqual([
+    true,
+    false,
+  ]);
 });

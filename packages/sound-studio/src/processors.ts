@@ -17,6 +17,14 @@ import { WhenNoisy } from "./denoise-when.ts";
 import { dpdfnet, noise, pitch, zipenhancer } from "./sound.ts";
 import { clear, uhm, who } from "./ant.ts";
 import { ear, keyword, language, sounds, turn } from "./hear.ts";
+import {
+  beginsWithMark,
+  type Phrase,
+  piecesOf,
+  punctuated,
+  type Piece,
+  written,
+} from "./punctuation.ts";
 import { speak } from "./speak.ts";
 import { logChance, spells, sureOf, translate, whisper } from "./words.ts";
 
@@ -981,6 +989,79 @@ const fluent: CreateProcessor = (c) => {
   };
 };
 
+/**
+ * Writes punctuation that was said. "פסיק" after a pause belongs to the phrase before it, and a
+ * line break to both, so the last phrase stays open until the next one begins.
+ */
+const punctuate: CreateProcessor = (c) => {
+  const shown = new Set<string>();
+  let held: (Phrase & { readonly item: TextItem }) | undefined;
+  /** The held phrase is shown with words of a phrase that is not final. */
+  let borrowed = false;
+  const tell = (item: TextItem, pieces: readonly Piece[], final: boolean) => {
+    if (pieces.length) shown.add(item.id);
+    else if (!shown.delete(item.id)) return;
+    const { words: _, ...rest } = item,
+      words = pieces.flatMap(({ word, lead }) =>
+        word ? [lead ? { ...word, text: lead + word.text } : word] : [],
+      );
+    c.emit("out", "text", {
+      ...rest,
+      text: written(pieces),
+      final,
+      ...(words.length && words.length === pieces.length && { words }),
+    });
+  };
+  const release = () => {
+    if (held) tell(held.item, held.pieces, true);
+    held = undefined;
+  };
+  return {
+    push(_, given) {
+      const item = given as TextItem,
+        open = !item.final,
+        tokens = piecesOf(item.text, item.words);
+      if (!tokens.length) {
+        if (held && borrowed) tell(held.item, held.pieces, false);
+        borrowed = false;
+        return tell(item, [], item.final);
+      }
+      const goesOn =
+        held !== undefined &&
+        held.item.speaker === item.speaker &&
+        (held.gap !== "" || beginsWithMark(tokens, open));
+      // An early guess can be taken back, and a phrase that was let go cannot.
+      if (goesOn && item.guess) {
+        // What is shown was heard, and stays until more of it was.
+        if (!borrowed) tell(item, [], false);
+        return;
+      }
+      if (held && borrowed && item.guess) tell(held.item, held.pieces, false);
+      if (!goesOn && !item.guess) release();
+      borrowed = goesOn && open;
+      const before = goesOn ? held : undefined,
+        { head, own, gap } = punctuated(tokens, before, open);
+      if (!before) {
+        tell(item, own, false);
+        if (item.final) held = { item, pieces: own, gap };
+        return;
+      }
+      const whole = { ...before.item, t1: Math.max(before.item.t1, item.t1) };
+      if (!own.length || own[0]!.lead) {
+        // Not final: a final text without words would mean that nothing was said.
+        tell(item, [], false);
+        tell(whole, [...head, ...own], false);
+        if (item.final) held = { item: whole, pieces: [...head, ...own], gap };
+        return;
+      }
+      tell(before.item, head, item.final);
+      tell(item, own, false);
+      if (item.final) held = { item, pieces: own, gap };
+    },
+    flush: release,
+  };
+};
+
 /** Words that fall where the gate was open; everything else is dropped. */
 const gateText: CreateProcessor = (c) => {
   const spans: GateItem[] = [],
@@ -1217,6 +1298,7 @@ export const PROCESSORS: Record<string, CreateProcessor> = {
   zipformer,
   phrase,
   fluent,
+  punctuate,
   "gate-text": gateText,
   "who-said": whoSaid,
   unlock,

@@ -237,7 +237,8 @@ function makeVoiceRolePipe(config: {
     topics: live ? ["assistant.active", "voice.device"] : ["models", "voice.device"],
     offers: (def) =>
       !live ||
-      PORTABLE.includes(def.type) ||
+      // A call refuses the card that writes said punctuation: it holds each phrase back.
+      (PORTABLE.includes(def.type) && def.type !== "punctuate") ||
       def.type === "mic" ||
       def.type === "other-voices" ||
       customNodeTypes.has(def.type),
