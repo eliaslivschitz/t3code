@@ -7,6 +7,7 @@ import {
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
 import * as Schema from "effect/Schema";
+import { holdMicrophone, isMicrophoneEvent, type HeldMicrophone } from "./heldMicrophone";
 import { requestMicrophone } from "./requestMicrophone";
 import workletUrl from "./pcmWorklet.ts?worker&url";
 import { msg } from "gt-react";
@@ -17,9 +18,6 @@ import {
 } from "@t3tools/client-runtime/errors";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
-
-/** A track can mute for a moment (a device renegotiating) and recover with the take intact. */
-const MUTE_GRACE_MS = 1_000;
 
 type PreparedBrowserTranscription = PreparedVoiceTranscription & {
   readonly streaming?: VoiceStreamingSession & { readonly feed: (pcm: Float32Array) => void };
@@ -38,7 +36,7 @@ export function createBrowserPcmCapture(
     recording: Promise<void>,
   ) => Promise<PreparedBrowserTranscription>,
 ) {
-  let stream: MediaStream | undefined;
+  let microphone: HeldMicrophone | undefined;
   let recordingUri: string | null = null;
   let chunks: Float32Array<ArrayBuffer>[] = [];
   let audioContext: AudioContext | undefined;
@@ -47,23 +45,16 @@ export function createBrowserPcmCapture(
   let stopAcceptingAudio: (() => void) | undefined;
   let feed: ((pcm: Float32Array) => void) | undefined;
   let recordingStarted: (() => void) | undefined;
-  let muteTimeout: ReturnType<typeof setTimeout> | undefined;
-  let checkingMute = false;
-  let onRecord: (() => void) | undefined;
   let stopped:
     | { readonly resolve: () => void; readonly reject: (error: Error) => void }
     | undefined;
 
   const cleanupCapture = () => {
-    clearTimeout(muteTimeout);
-    muteTimeout = undefined;
-    checkingMute = false;
-    onRecord = undefined;
     worklet?.disconnect();
     worklet?.port.close();
     worklet = undefined;
-    stream?.getTracks().forEach((track) => track.stop());
-    stream = undefined;
+    microphone?.release();
+    microphone = undefined;
     void audioContext?.close();
     audioContext = undefined;
     stopped?.resolve();
@@ -88,11 +79,14 @@ export function createBrowserPcmCapture(
       if (recordingUri) URL.revokeObjectURL(recordingUri);
       recordingUri = null;
       chunks = [];
-      const microphoneId = await input.getMicrophoneId();
-      captureSignal.throwIfAborted();
+      const openMicrophone = async (openSignal = captureSignal, chosenId?: string) => {
+        const microphoneId = chosenId ?? (await input.getMicrophoneId());
+        openSignal.throwIfAborted();
+        return requestMicrophone(microphoneId, openSignal);
+      };
       const captured = await new Promise<MediaStream>((resolve, reject) => {
         const onAbort = () => reject(captureSignal.reason);
-        const permission = requestMicrophone(microphoneId, captureSignal);
+        const permission = openMicrophone();
         captureSignal.addEventListener("abort", onAbort, { once: true });
         void permission.then(
           (media) => {
@@ -110,60 +104,35 @@ export function createBrowserPcmCapture(
         captured.getTracks().forEach((track) => track.stop());
         captureSignal.throwIfAborted();
       }
-      stream = captured;
-      try {
-        const onTrackSilenced = () => {
-          clearTimeout(muteTimeout);
-          muteTimeout = undefined;
-          checkingMute = false;
+      const held = holdMicrophone({
+        stream: captured,
+        open: (heldSignal, chosenId) =>
+          openMicrophone(AbortSignal.any([captureSignal, heldSignal]), chosenId),
+        onEnded: () => {
           if (captureSignal.aborted) return;
           input.onError({
             ...translatableMessage(msg("The microphone disconnected.")),
             code: "microphone-disconnected",
           });
-        };
-        let recording = false;
-        const onTrackMuted = () => {
-          // Until recording starts no samples arrive that could show the flag is wrong.
-          if (!recording || muteTimeout !== undefined) return;
-          muteTimeout = setTimeout(() => {
-            muteTimeout = undefined;
-            checkingMute = true;
-            // Only the audio thread knows when sound was captured; a busy page gets chunks late.
-            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
-            worklet?.port.postMessage("check-sound");
-          }, MUTE_GRACE_MS);
-        };
-        onRecord = () => {
-          recording = true;
-          // No event fires for a state the track already had.
-          if (captured.getTracks().some((track) => track.muted)) onTrackMuted();
-        };
-        for (const track of captured.getTracks()) {
-          track.addEventListener("ended", onTrackSilenced, { once: true });
-          // A muted track stays live and usually delivers only silence, but Windows can flag a
-          // microphone that still delivers sound.
-          track.addEventListener("mute", onTrackMuted);
-          track.addEventListener("unmute", () => {
-            clearTimeout(muteTimeout);
-            muteTimeout = undefined;
-            checkingMute = false;
-          });
-          if (track.readyState === "ended") onTrackSilenced();
-        }
+        },
+      });
+      microphone = held;
+      try {
         const context = new AudioContext();
         audioContext = context;
         await context.audioWorklet.addModule(workletUrl);
         captureSignal.throwIfAborted();
-        const node = new AudioWorkletNode(context, "t3-pcm-capture", { channelCount: 1 });
+        const node = new AudioWorkletNode(context, "t3-pcm-capture", {
+          channelCount: 1,
+          processorOptions: { watchSilence: true },
+        });
         worklet = node;
         node.port.onmessage = ({
           data,
-        }: MessageEvent<Float32Array<ArrayBuffer> | number | "stopped" | "sound" | "silence">) => {
+        }: MessageEvent<Float32Array<ArrayBuffer> | number | string>) => {
           if (captureSignal.aborted) return;
-          if (data === "sound" || data === "silence") {
-            if (checkingMute && data === "silence") onTrackSilenced();
-            checkingMute = false;
+          if (isMicrophoneEvent(data)) {
+            if (!stopped) held.handle(data);
             return;
           }
           if (data === "stopped") {
@@ -174,6 +143,7 @@ export function createBrowserPcmCapture(
             input.onLevel(data);
             return;
           }
+          if (typeof data === "string") return;
           if (feed) feed(data);
           else chunks.push(data);
         };
@@ -182,7 +152,7 @@ export function createBrowserPcmCapture(
           stopped?.reject(error);
           input.onError({ ...messageFromError(error), code: "microphone-failed" });
         };
-        context.createMediaStreamSource(captured).connect(node);
+        held.connect(context, node);
         // The processor emits silence, keeping the graph active without microphone playback.
         node.connect(context.destination);
         await context.resume();
@@ -203,7 +173,6 @@ export function createBrowserPcmCapture(
     record: () => {
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
       worklet?.port.postMessage("start");
-      onRecord?.();
       recordingStarted?.();
       recordingStarted = undefined;
     },

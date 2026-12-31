@@ -34,7 +34,7 @@ function capture() {
       class extends EventTarget {
         audioWorklet = { addModule: async () => {} };
         createMediaStreamSource() {
-          return { connect() {} };
+          return { connect() {}, disconnect() {} };
         }
         resume = async () => {};
         close = async () => {};
@@ -61,6 +61,7 @@ function capture() {
   );
   const media = {
     getTracks: () => [{ stop: stopTrack, addEventListener() {} }],
+    getAudioTracks: () => [],
   } as unknown as MediaStream;
   const getUserMedia = resources.use(
     vi.spyOn(navigator.mediaDevices, "getUserMedia").mockResolvedValue(media),

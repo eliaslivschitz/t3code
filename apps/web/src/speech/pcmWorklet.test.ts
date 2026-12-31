@@ -19,7 +19,9 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
       return true;
     }
   }
-  let Processor!: new (options?: { processorOptions: { meterOnly: boolean } }) => Worklet;
+  let Processor!: new (options?: {
+    processorOptions: { meterOnly?: boolean; watchSilence?: boolean };
+  }) => Worklet;
   setGlobal("sampleRate", 48_000);
   setGlobal("AudioWorkletProcessor", Worklet);
   setGlobal("registerProcessor", (_name: string, processor: typeof Processor) => {
@@ -45,8 +47,6 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
   expect(levels(microphone)).toHaveLength(1);
   feed(new Float32Array(48_000).fill(0.25));
   feed(new Float32Array(2_400));
-  transcription.port.onmessage?.({ data: "check-sound" });
-  expect(transcription.port.postMessage).toHaveBeenLastCalledWith("sound");
 
   const measured = levels(microphone);
   expect(measured).toEqual(levels(transcription));
@@ -61,10 +61,29 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
   expect(microphone.port.postMessage.mock.calls.every(([data]) => typeof data === "number")).toBe(
     true,
   );
-  // Noise suppression leaves a faint tail after the microphone goes silent.
-  transcription.process([[new Float32Array(24_000).fill(1e-5)]]);
-  transcription.port.onmessage?.({ data: "check-sound" });
-  expect(transcription.port.postMessage).toHaveBeenLastCalledWith("silence");
   microphone.port.onmessage?.({ data: "stop" });
   expect(microphone.port.postMessage).toHaveBeenLastCalledWith("stopped");
+
+  // While its microphone is opened again there is no input, and the recording goes on.
+  const watched = new Processor({ processorOptions: { watchSilence: true } });
+  watched.port.onmessage?.({ data: "start" });
+  const seconds = (count: number, inputs: Float32Array[][]) => {
+    for (let frame = 0; frame < (count * 48_000) / 128; frame++) watched.process(inputs);
+  };
+  const sent = () => {
+    const calls = watched.port.postMessage.mock.calls.splice(0).map(([data]) => data);
+    return {
+      events: calls.filter((data) => typeof data === "string"),
+      samples: calls.reduce<number>(
+        (sum, data) => sum + (data instanceof Float32Array ? data.length : 0),
+        0,
+      ),
+    };
+  };
+  seconds(5, [[new Float32Array(128)]]);
+  seconds(15, [[]]);
+  expect(sent()).toEqual({ events: ["reopen"], samples: expect.closeTo(320_000, -4) });
+  watched.port.onmessage?.({ data: "reopened" });
+  seconds(5, [[]]);
+  expect(sent().events).toEqual(["dead"]);
 });

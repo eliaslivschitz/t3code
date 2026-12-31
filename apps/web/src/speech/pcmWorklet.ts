@@ -1,3 +1,5 @@
+import { MicrophoneSilence } from "@t3tools/client-runtime/voice-input/microphone-silence";
+
 import { PcmResampler } from "./pcmResampler";
 
 declare const sampleRate: number;
@@ -6,10 +8,7 @@ declare class AudioWorkletProcessor {
 }
 declare function registerProcessor(name: string, processor: typeof AudioWorkletProcessor): void;
 
-// One 16-bit step. The browser's noise suppression fades for seconds after a microphone goes
-// silent, so its output is not exactly zero.
-const SOUND_THRESHOLD = 1 / 32_768;
-const isSound = (sample: number) => Math.abs(sample) >= SOUND_THRESHOLD;
+const NO_INPUT = new Float32Array(128);
 
 class PcmCaptureProcessor extends AudioWorkletProcessor {
   private readonly resampler: PcmResampler;
@@ -22,7 +21,8 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   private levelSamples = 0;
   private levelEnergy = 0;
   private level = 0;
-  private silentFrames = Infinity;
+  /** Set for a recording that opens its microphone again, or says so, when no sound comes. */
+  private readonly silence: MicrophoneSilence | null;
   private readonly meterOnly: boolean;
   private readonly levelInterval = sampleRate / 20;
   private readonly emitChunk = (pcm: Float32Array, count: number) => {
@@ -34,6 +34,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
       readonly meterOnly?: boolean;
       readonly chunkSamples?: number;
       readonly targetRate?: number;
+      readonly watchSilence?: boolean;
     };
   }) {
     super();
@@ -44,14 +45,13 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
         ? Math.floor(requestedChunk)
         : 1_600,
     );
+    this.silence =
+      options?.processorOptions?.watchSilence === true ? new MicrophoneSilence(sampleRate) : null;
     this.meterOnly = options?.processorOptions?.meterOnly === true;
     this.port.onmessage = ({ data }) => {
       if (data === "start") this.recording = true;
-      if (data === "check-sound") {
-        const heard = this.silentFrames < sampleRate / 2;
-        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
-        this.port.postMessage(heard ? "sound" : "silence");
-      }
+      if (data === "reopened" || data === "switched" || data === "not-reopened")
+        this.silence?.reopened(data !== "not-reopened", data === "switched");
       if (data === "stop") {
         this.recording = false;
         if (!this.meterOnly && !this.flushed) {
@@ -87,14 +87,13 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   process(inputs: Float32Array[][]): boolean {
     if (!this.recording) return true;
     const channels = inputs[0];
-    const firstChannel = channels?.[0];
-    if (!firstChannel) {
-      this.silentFrames += 128;
-      return true;
-    }
+    // Without an input, such as while the microphone is opened again, silence keeps the
+    // recognizer's stream open and the recording's clock right.
+    const firstChannel = channels?.[0] ?? (this.silence ? NO_INPUT : undefined);
+    if (!firstChannel) return true;
     const frames = firstChannel.length;
     let mono: Float32Array;
-    if (channels.length === 1) {
+    if (!channels || channels.length <= 1) {
       mono = firstChannel;
     } else {
       if (this.monoScratch.length < frames) this.monoScratch = new Float32Array(frames);
@@ -106,7 +105,9 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
         for (let i = 0; i < frames; i++) mono[i]! += channel[i]! * scale;
       }
     }
-    this.silentFrames = mono.some(isSound) ? 0 : this.silentFrames + frames;
+    const event = this.silence?.hear(mono);
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
+    if (event) this.port.postMessage(event);
     // Metering must not wait for the transcription chunks.
     for (let i = 0; i < frames; i++) {
       const sample = mono[i]!;
