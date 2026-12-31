@@ -168,7 +168,10 @@ vi.mock("../AdaptiveWorkspaceLayout", () => ({
     dictateNewThread: () => undefined,
   }),
 }));
-vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
+vi.mock("@react-navigation/native", () => ({
+  useIsFocused: () => true,
+  useNavigation: () => ({}),
+}));
 vi.mock("../adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ openWorkspaceTab: mocks.openWorkspaceTab }),
 }));
@@ -207,6 +210,9 @@ vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
 }));
 vi.mock("../../voice-input/AssistantButton", () => ({ AssistantButton: () => null }));
 vi.mock("../../home/HomeRouteScreen", () => ({ HomeRouteScreen: () => null }));
+vi.mock("../../notifications/QuickDictationFeedScreen", () => ({
+  QuickDictationFeedScreen: () => null,
+}));
 vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
   PullRequestFilterMenuProvider: ({ children }: { children: ReactNode }) =>
     createElement("div", null, children),
@@ -220,6 +226,7 @@ vi.mock("./AndroidWorkspaceNavigation", () => ({
   workspaceTabsHeight: () => 80,
 }));
 vi.mock("./WorkspaceNoTabs", () => ({ WorkspaceNoTabs: () => null }));
+vi.mock("./WorkspaceListEmptyDetail", () => ({ WorkspaceListEmptyDetail: () => null }));
 vi.mock("../../../components/ui/Pane", () => ({ usePaneRole: () => "screen" }));
 vi.mock("./AndroidWorkspaceSidebar.android", () => ({ AndroidWorkspaceSidebar: () => null }));
 vi.mock("../../../components/ui/WorkspaceAppBar.android", () => ({
