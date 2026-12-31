@@ -163,6 +163,9 @@ const startAgent = Effect.fn("GrokCloud.startAgent")(function* (
       "--depth=1",
       "--filter=blob:none",
       "--sparse",
+      // Grok pushes a branch when the project moved on since this copy; nothing may be published.
+      "--config",
+      "remote.origin.pushurl=t3-code-does-not-push",
       repositoryUrl,
       copy,
     ],
@@ -195,10 +198,11 @@ const startAgent = Effect.fn("GrokCloud.startAgent")(function* (
   );
   const agentId = Option.getOrUndefined(decodeStarted(started.stdout))?.bcId;
   if (started.code === 0 && agentId !== undefined) return agentId;
-  const reported = started.stderr
+  const lines = started.stderr
     .split(/[\r\n]+/u)
     .map((line) => line.trim())
-    .findLast((line) => line !== "");
+    .filter((line) => line !== "");
+  const reported = lines.find((line) => line.startsWith("Error: ")) ?? lines.at(-1);
   return yield* new GrokCloudError({
     detail: reported?.replace(/^Error: /u, "") ?? "Grok did not start a cloud agent.",
   });
