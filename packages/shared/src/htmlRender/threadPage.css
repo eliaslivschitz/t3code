@@ -93,10 +93,6 @@ button.plain {
   font-weight: 600;
 }
 
-.notes .quiet {
-  color: var(--muted-foreground, inherit);
-}
-
 .bar {
   display: flex;
   flex-wrap: wrap;

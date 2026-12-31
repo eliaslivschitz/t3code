@@ -5,7 +5,7 @@ const SEPARATOR = " · ";
 const MAX_LABEL_CHARS = 200;
 const NOT_AN_ANSWER = /^(?:button|submit|reset|hidden|file|password|image)$/;
 
-export const squash = (text, max) =>
+const squash = (text, max) =>
   String(text ?? "")
     .replace(/\s+/g, " ")
     .trim()

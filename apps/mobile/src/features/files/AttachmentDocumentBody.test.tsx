@@ -31,7 +31,6 @@ vi.mock("./useThreadPageInteractions", () => ({
   useThreadPageInteractions: () => ({
     state: null,
     editing: interactions.editing,
-    canOperate: true,
     onRequest: () => {},
   }),
 }));
@@ -54,7 +53,6 @@ vi.mock("./FilePreviewFeedback", () => ({
   FilePreviewNotice: () => null,
 }));
 vi.mock("./SourceFileSurface", () => ({ SourceFileSurface: () => null }));
-vi.mock("./ThreadPageVoice", () => ({ ThreadPageVoice: () => null }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
 
 import { AttachmentDocumentBody, type LocalThreadPage } from "./AttachmentDocumentBody";

@@ -3,13 +3,12 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { openThreadPageRelay } from "@t3tools/client-runtime/thread-page-relay";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadPageRequest } from "@t3tools/shared/threadPage";
-import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { useThreadShell } from "../../state/entities";
-import type { ThreadPageVoiceHandle } from "./ThreadPageVoice";
 
 const REFRESH_MS = 5_000;
 const quiet = { reportFailure: false, reportDefect: false } as const;
@@ -21,13 +20,10 @@ const quiet = { reportFailure: false, reportDefect: false } as const;
  */
 export function useThreadPageInteractions(
   threadRef: ScopedThreadRef,
-  options: {
-    readonly visible: boolean;
-    readonly voice: RefObject<ThreadPageVoiceHandle | null>;
-  },
+  options: { readonly visible: boolean },
 ) {
   const { environmentId, threadId } = threadRef;
-  const { visible, voice } = options;
+  const { visible } = options;
   const threadKey = scopedThreadKey(threadRef);
   const canOperate = useAtomValue(
     serverEnvironment.threadPageInteract.permissionAtom(environmentId),
@@ -40,16 +36,8 @@ export function useThreadPageInteractions(
     relay: openThreadPageRelay({
       key: threadKey,
       read: () => read({ environmentId, input: { threadId } }),
-      interact: (interaction, speech) =>
-        interact({
-          environmentId,
-          input: { threadId, interaction, ...(speech === undefined ? {} : { speech }) },
-        }),
+      interact: (interaction) => interact({ environmentId, input: { threadId, interaction } }),
       flush: () => flush({ environmentId, input: { threadId } }),
-      speech: {
-        take: (heldMs) => voice.current?.take(heldMs) ?? Promise.resolve(undefined),
-        restore: (said) => voice.current?.restore(said),
-      },
     }),
   });
   // The panel stays mounted as the reader moves between threads; each has its own requests.
@@ -68,7 +56,7 @@ export function useThreadPageInteractions(
   }, [moment, relay]);
 
   const polling = live && state?.awaiting === true;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server again while the concierge or the agent still owes the page an answer
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server again while the agent still owes the page an answer
   useEffect(() => {
     if (!polling) return;
     const timer = setInterval(() => {
@@ -83,7 +71,6 @@ export function useThreadPageInteractions(
   return {
     state,
     editing,
-    canOperate,
     onRequest: (request: ThreadPageRequest) => {
       if (canOperate) void relay.request(request);
     },

@@ -1,21 +1,12 @@
-// oxlint-disable effecttsgo/global-date, effecttsgo/global-random, effecttsgo/global-timers -- Runs in the client beside the page, outside an Effect runtime.
-import {
-  THREAD_PAGE_WHOLE_PAGE_ITEM_ID,
-  type ThreadPageInteraction,
-  type ThreadPageItemState,
-  type ThreadPageSpeech,
-  type ThreadPageState,
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Runs in the client beside the page, outside an Effect runtime.
+import type {
+  ThreadPageInteraction,
+  ThreadPageItemState,
+  ThreadPageState,
 } from "@t3tools/contracts/threadPage";
 import type { ThreadPageRequest, ThreadPageShown } from "@t3tools/shared/threadPage";
 
 import { squashAtomCommandFailure, type AtomCommandResult } from "./state/runtime.ts";
-
-export interface ThreadPageSpeechSource {
-  /** What was heard for this interaction; taking it marks that speech as used. */
-  readonly take: (heldMs: number | undefined) => Promise<ThreadPageSpeech | undefined>;
-  /** Gives back speech whose interaction the server did not take. */
-  readonly restore: (speech: ThreadPageSpeech) => void;
-}
 
 export interface ThreadPageRelayOptions {
   /** Names the page, the same for every view of it. */
@@ -23,10 +14,8 @@ export interface ThreadPageRelayOptions {
   readonly read: () => Promise<AtomCommandResult<ThreadPageState, unknown>>;
   readonly interact: (
     interaction: ThreadPageInteraction,
-    speech: ThreadPageSpeech | undefined,
   ) => Promise<AtomCommandResult<ThreadPageState, unknown>>;
   readonly flush: () => Promise<AtomCommandResult<ThreadPageState, unknown>>;
-  readonly speech: ThreadPageSpeechSource;
   readonly wait?: (ms: number) => Promise<void>;
   /** Previously saved state shown immediately until the server replies. */
   readonly initialState?: ThreadPageState | null;
@@ -56,11 +45,8 @@ interface HeldRelay extends ThreadPageRelay {
 
 /** Something the reader did, held until the server has it. */
 interface Owed {
-  readonly interaction: ThreadPageInteraction;
-  /** Taken as the reader acts, so that a wait for the server does not move the words. */
-  readonly said: Promise<ThreadPageSpeech | undefined>;
-  /** The reader's send; its interaction only carries what they said before it. */
-  readonly sends: boolean;
+  /** `null` is the reader's send. */
+  readonly interaction: ThreadPageInteraction | null;
   /** How often the agent's thread did not take that send. */
   refused: number;
 }
@@ -84,8 +70,6 @@ const UNREAD: ThreadPageState = {
 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-const newId = () => `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 
 /** A page that is gone, or an item it no longer has, will not come back on a retry. */
 const isFinal = (error: unknown) =>
@@ -147,7 +131,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
 
   const buildShown = (): ThreadPageShown => {
     const state = served ?? UNREAD;
-    const interactions = owed.filter(({ sends }) => !sends).map(({ interaction }) => interaction);
+    const interactions = owed.flatMap(({ interaction }) => interaction ?? []);
     const itemIds = [...new Set(interactions.map(({ itemId }) => itemId))];
     const sends = interactions.length < owed.length;
     const failing = tries >= TRIES_UNTIL_UNSENT;
@@ -211,13 +195,8 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
   };
 
   const deliver = async (next: Owed) => {
-    const { interaction, sends } = next;
-    const words = await next.said;
-    if (!sends || words !== undefined) {
-      const failure = await call(() => commands.interact(interaction, words));
-      if (failure !== null) return failure;
-    }
-    if (!sends) return null;
+    const { interaction } = next;
+    if (interaction !== null) return call(() => commands.interact(interaction));
     const failure = await call(commands.flush);
     // The server answers also when the agent's thread did not take the message.
     if (failure !== null || served?.sendFailed !== true) return failure;
@@ -228,7 +207,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
 
   // Oldest first, but a send that did not get through goes after what the reader did since: they
   // may have taken back what it was to send.
-  const nextOwed = () => owed.find(({ sends }) => !sends) ?? owed[0];
+  const nextOwed = () => owed.find(({ interaction }) => interaction !== null) ?? owed[0];
 
   const work = async () => {
     owing.set(key, relay);
@@ -238,10 +217,8 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
       if (failure === null || final) {
         owed = owed.filter((held) => held !== next);
         tries = 0;
-        if (final && !next.sends) gone.add(next.interaction.itemId);
+        if (final && next.interaction !== null) gone.add(next.interaction.itemId);
         publish();
-        const words = final ? await next.said : undefined;
-        if (words !== undefined) commands.speech.restore(words);
         if (final) await refresh();
         continue;
       }
@@ -257,11 +234,6 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
     if (owing.get(key) === relay) owing.delete(key);
   };
 
-  const add = (interaction: ThreadPageInteraction, heldMs: number | undefined, sends: boolean) => {
-    const said = commands.speech.take(heldMs).catch(() => undefined);
-    owed = [...owed, { interaction, said, sends, refused: 0 }];
-  };
-
   /** Delivers what is owed, without waiting out a delay. */
   const start = () => {
     tries = 0;
@@ -271,14 +243,16 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
     return working;
   };
 
-  const interact = (interaction: ThreadPageInteraction, heldMs: number | undefined) => {
+  const interact = (interaction: ThreadPageInteraction) => {
     const { id, itemId, kind } = interaction;
     acted = true;
     // Taking an answer back takes back what was typed over it too.
     drafts.delete(`${kind === "clear" ? "answer" : kind} ${itemId}`);
     gone.delete(itemId);
     // The page repeats an interaction to have it tried again.
-    if (!owed.some((held) => held.interaction.id === id)) add(interaction, heldMs, false);
+    if (!owed.some((held) => held.interaction?.id === id)) {
+      owed = [...owed, { interaction, refused: 0 }];
+    }
     return start();
   };
 
@@ -288,7 +262,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
       const item = shown?.items.find(({ itemId }) => itemId === draft.itemId);
       // Typed and taken back to what is saved already: there is nothing new to tell.
       const before = draft.kind === "answer" ? (item?.answer ?? "") : "";
-      if (draft.value !== before) void interact(draft, undefined);
+      if (draft.value !== before) void interact(draft);
     }
     drafts.clear();
     if (hadDrafts) for (const listener of listeners) listener();
@@ -298,10 +272,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
     saveDrafts();
     // Everything the reader did so far is ahead of this, so it goes with it.
     acted = false;
-    if (owed.at(-1)?.sends !== true) {
-      const itemId = THREAD_PAGE_WHOLE_PAGE_ITEM_ID;
-      add({ id: newId(), itemId, kind: "tap", value: "" }, undefined, true);
-    }
+    if (owed.at(-1)?.interaction !== null) owed = [...owed, { interaction: null, refused: 0 }];
     return start();
   };
 
@@ -316,7 +287,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
     editing,
     refresh,
     request: async (request) => {
-      if (request.type === "interact") await interact(request.interaction, request.heldMs);
+      if (request.type === "interact") await interact(request.interaction);
       else if (request.type === "draft") {
         const { kind, itemId, value } = request.interaction;
         const key = `${kind} ${itemId}`;
@@ -327,6 +298,8 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
       } else if (request.type === "place") place = request.y;
       else if (request.type === "flush") await flush();
       else if (request.type === "ready") {
+        // Asked before a draft is saved, so this answer cannot replace the one that has the draft.
+        const read = refresh();
         // A page that loaded again knows of nothing before, the words the reader was in the middle
         // of included, and what it shows need not have moved since.
         if (request.loaded !== false && shown !== null) {
@@ -334,7 +307,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
           if (request.loaded === true) saveDrafts();
           publish();
         }
-        await refresh();
+        await read;
       }
     },
     leave: () => {
@@ -344,7 +317,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
     adopt: (next) => {
       commands = next;
     },
-    unsaved: () => owed.some(({ sends }) => !sends),
+    unsaved: () => owed.some(({ interaction }) => interaction !== null),
   };
   return relay;
 }

@@ -29,7 +29,6 @@ import { EpubFilePreview } from "./EpubFilePreview";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { SourceFileSurface } from "./SourceFileSurface";
-import { ThreadPageVoice, type ThreadPageVoiceHandle } from "./ThreadPageVoice";
 import { useThreadPageInteractions } from "./useThreadPageInteractions";
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 
@@ -147,7 +146,6 @@ export function AttachmentDocumentBody(props: {
         fileRevision={localPage.fileRevision}
         html={localPage.html}
         title={props.name}
-        top={headerInset + 8}
         threadRef={props.threadPageOf}
         initialState={props.localPageState ?? null}
         onState={props.onThreadPageState}
@@ -252,7 +250,6 @@ export function AttachmentDocumentBody(props: {
         fileRevision={(page ?? document).fileRevision}
         uri={uri}
         title={props.name}
-        top={headerInset + 8}
         threadRef={props.threadPageOf}
         initialState={props.localPageState ?? null}
         onState={props.onThreadPageState}
@@ -455,9 +452,6 @@ function TimelineThreadPage(props: {
   );
 }
 
-// desktop-only: the page's microphone waits for a run on a real phone; choices and comments work without it
-const THREAD_PAGE_VOICE: boolean = false;
-
 const subscribeAppState = (notify: () => void) => {
   const subscription = AppState.addEventListener("change", notify);
   return () => subscription.remove();
@@ -470,21 +464,17 @@ function InteractiveThreadPage(props: {
   readonly uri?: string;
   readonly html?: string;
   readonly title: string;
-  readonly top: number;
   readonly threadRef: ScopedThreadRef;
   readonly initialState?: ThreadPageState | null;
   readonly onState?: ((state: ThreadPageState) => void) | undefined;
   readonly onLoadError: () => void;
 }) {
   const { environmentId, threadId } = props.threadRef;
-  const voice = useRef<ThreadPageVoiceHandle>(null);
-  const [listening, setListening] = useState(false);
   const focused = useIsFocused();
   const active = useSyncExternalStore(subscribeAppState, readAppActive, () => true) && focused;
-  const { state, editing, canOperate, onRequest } = useThreadPageInteractions(props.threadRef, {
+  const { state, editing, onRequest } = useThreadPageInteractions(props.threadRef, {
     focused,
     active,
-    voice,
     initialState: props.initialState ?? null,
     ...(props.onState === undefined ? {} : { onState: props.onState }),
   });
@@ -498,30 +488,18 @@ function InteractiveThreadPage(props: {
   if (!hold && held.load !== props.load) setHeld(props);
   const document = hold ? held : props;
   return (
-    <View className="flex-1">
-      <TimelineThreadPage
-        // The page is loaded again after each change; what the reader did on it is kept out here.
-        key={`${environmentId}:${threadId}:${document.load}`}
-        {...(document.html !== undefined ? { html: document.html } : { uri: document.uri ?? "" })}
-        title={props.title}
-        environmentId={environmentId}
-        onLoadError={document.onLoadError}
-        threadPage={{
-          state,
-          listening,
-          onRequest,
-          page: { threadRef: props.threadRef, fileRevision: document.fileRevision, active },
-        }}
-      />
-      {canOperate && THREAD_PAGE_VOICE ? (
-        <ThreadPageVoice
-          ref={voice}
-          threadKey={`${environmentId}:${threadId}`}
-          top={props.top}
-          active={active}
-          onListeningChange={setListening}
-        />
-      ) : null}
-    </View>
+    <TimelineThreadPage
+      // The page is loaded again after each change; what the reader did on it is kept out here.
+      key={`${environmentId}:${threadId}:${document.load}`}
+      {...(document.html !== undefined ? { html: document.html } : { uri: document.uri ?? "" })}
+      title={props.title}
+      environmentId={environmentId}
+      onLoadError={document.onLoadError}
+      threadPage={{
+        state,
+        onRequest,
+        page: { threadRef: props.threadRef, fileRevision: document.fileRevision, active },
+      }}
+    />
   );
 }

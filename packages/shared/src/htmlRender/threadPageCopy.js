@@ -25,9 +25,6 @@ export const copy = {
     gone: "Not saved. The agent has updated the page and this is no longer on it.",
     chosen: "Your choice:",
     agent: "Agent:",
-    helper: "Page assistant:",
-    helperReads: "The page assistant is reading this…",
-    helperSilent: "The page assistant did not answer. This is saved and still goes to the agent.",
     status: {
       sent: (at) => `Sent to the agent${at}. The answer appears here or in the chat.`,
       handling: () => "The agent is working on this.",
@@ -81,9 +78,6 @@ export const copy = {
     gone: "לא נשמר. הסוכן עדכן את הדף, והחלק הזה כבר לא נמצא בו.",
     chosen: "הבחירה שלך:",
     agent: "הסוכן:",
-    helper: "עוזר הדף:",
-    helperReads: "עוזר הדף קורא את זה…",
-    helperSilent: "עוזר הדף לא ענה. זה שמור ויגיע לסוכן.",
     status: {
       sent: (at) => `נשלח לסוכן${at}. התשובה תופיע כאן או בשיחה.`,
       handling: () => "הסוכן מטפל בזה.",

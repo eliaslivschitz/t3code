@@ -227,12 +227,7 @@ const handlers = {
       const reactions = yield* (yield* ThreadPageInteractions.ThreadPageInteractions)
         .state(threadId)
         .pipe(Effect.mapError(toFailure));
-      const reactionField =
-        reactions.items.length === 0 &&
-        reactions.patches.length === 0 &&
-        reactions.remembered === undefined
-          ? {}
-          : { reactions };
+      const reactionField = reactions.items.length === 0 ? {} : { reactions };
       if (input.section !== undefined) {
         const sectionHtml = extractThreadPageSection(html, input.section);
         if (sectionHtml === undefined) {

@@ -17,40 +17,26 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
-import * as Queue from "effect/Queue";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as HtmlRender from "./HtmlRender.ts";
 import {
   applyAcks,
-  applyConcierge,
   beginFlush,
   completeFlush,
   failFlush,
   hasPending,
-  prunePatches,
   readStoredPage,
   recordInteraction,
-  unansweredEvents,
   viewState,
   writeStoredPage,
-  type ConciergeOutcome,
-  type StoredEvent,
   type StoredPage,
   type ThreadPageAck,
 } from "./threadPageState.ts";
 
 const RATE_WINDOW_MS = 10_000;
 const RATE_LIMIT = 40;
-const MAX_PAGE_TITLE_CHARS = 200;
-
-export interface ConciergeTurn {
-  readonly events: ReadonlyArray<StoredEvent>;
-  readonly page: StoredPage;
-  readonly declared: ReadonlyArray<ThreadPageItemDeclaration>;
-  readonly title: string | undefined;
-}
 
 export class ThreadPageInteractions extends Context.Service<
   ThreadPageInteractions,
@@ -58,7 +44,6 @@ export class ThreadPageInteractions extends Context.Service<
     readonly state: (
       threadId: ThreadId,
     ) => Effect.Effect<ThreadPageState, ThreadPageInteractionError>;
-    /** Records the interaction and wakes the concierge; the reply arrives in a later state. */
     readonly interact: (
       input: ThreadPageInteractInput,
     ) => Effect.Effect<ThreadPageState, ThreadPageInteractionError>;
@@ -82,23 +67,8 @@ export class ThreadPageInteractions extends Context.Service<
       },
       ThreadPageInteractionError
     >;
-    /** Threads holding an interaction the concierge has not seen. */
-    readonly awaitingConcierge: Queue.Dequeue<ThreadId>;
-    readonly conciergeTurn: (
-      threadId: ThreadId,
-    ) => Effect.Effect<ConciergeTurn | undefined, ThreadPageInteractionError>;
-    readonly completeConciergeTurn: (
-      threadId: ThreadId,
-      turn: ConciergeTurn,
-      outcome: ConciergeOutcome | "failed",
-    ) => Effect.Effect<void, ThreadPageInteractionError>;
   }
 >()("t3/htmlRender/ThreadPageInteractions") {}
-
-const pageTitle = (source: string) => {
-  const title = /<title[^>]*>([^<]*)<\/title>/i.exec(source)?.[1]?.replace(/\s+/g, " ").trim();
-  return title ? title.slice(0, MAX_PAGE_TITLE_CHARS) : undefined;
-};
 
 const fail = (reason: ThreadPageInteractionError["reason"], message: string) =>
   new ThreadPageInteractionError({ reason, message });
@@ -106,12 +76,9 @@ const fail = (reason: ThreadPageInteractionError["reason"], message: string) =>
 const make = Effect.gen(function* () {
   const htmlRender = yield* HtmlRender.HtmlRender;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const awaitingConcierge = yield* Queue.unbounded<ThreadId>();
   const autoSends = yield* FiberMap.make<ThreadId>();
   const flushes = yield* KeyedLock.make<ThreadId>();
   const recent = new Map<ThreadId, ReadonlyArray<number>>();
-  // Threads already waiting for the concierge, so a burst of taps wakes it once.
-  const queued = new Set<ThreadId>();
 
   const admit = Effect.fn("ThreadPageInteractions.admit")(function* (threadId: ThreadId) {
     const now = yield* Clock.currentTimeMillis;
@@ -142,32 +109,22 @@ const make = Effect.gen(function* () {
         htmlRender.modifyThreadPageState(threadId, ({ state, source }) => {
           const declared = source === undefined ? [] : parseThreadPageItems(source);
           const known = new Set(declared.map((item) => item.id));
-          const stored = readStoredPage(state);
-          // An item the page stopped marking loses its changes for good, even if the id returns.
-          const page = source === undefined ? stored : prunePatches(stored, known);
-          const [result, next] = change(page, { declared, known, source, now });
-          const kept = next ?? (page === stored ? undefined : page);
+          const [result, next] = change(readStoredPage(state), { declared, known, source, now });
           return [
             result,
-            kept === undefined ? undefined : writeStoredPage({ ...kept, threadId }),
+            next === undefined ? undefined : writeStoredPage({ ...next, threadId }),
           ] as const;
         }),
       ),
       Effect.mapError(() => fail("storage", "The thread page's reactions could not be saved.")),
     );
 
-  const view = (page: StoredPage, context: PageContext) =>
-    viewState(page, context.declared, context.now);
-
   const read = (threadId: ThreadId) =>
     modify(threadId, (page, context) => [{ page, context }, undefined] as const);
 
-  const sendBatch = Effect.fn("ThreadPageInteractions.sendBatch")(function* (
-    threadId: ThreadId,
-    seen: ReadonlySet<string> | undefined,
-  ) {
+  const sendBatch = Effect.fn("ThreadPageInteractions.sendBatch")(function* (threadId: ThreadId) {
     const begun = yield* modify(threadId, (page, context) => {
-      const next = beginFlush(page, context.declared, THREAD_PAGE_ACK_TOOL_NAME, seen);
+      const next = beginFlush(page, context.declared, THREAD_PAGE_ACK_TOOL_NAME);
       return [
         next?.flushing === undefined
           ? undefined
@@ -209,17 +166,11 @@ const make = Effect.gen(function* () {
     return begun.retried ? ("retried" as const) : ("sent" as const);
   });
 
-  /**
-   * Sends what is asked for. A batch left over from a failed send goes first under its own id;
-   * only then is there room for the one this call is about.
-   */
-  const flushOnce = Effect.fn("ThreadPageInteractions.flushOnce")(function* (
-    threadId: ThreadId,
-    seen?: ReadonlySet<string>,
-  ) {
-    const first = yield* sendBatch(threadId, seen);
+  /** A batch left over from a failed send goes first under its own id, then whatever came since. */
+  const flushOnce = Effect.fn("ThreadPageInteractions.flushOnce")(function* (threadId: ThreadId) {
+    const first = yield* sendBatch(threadId);
     if (first !== "retried") return first === "sent";
-    return (yield* sendBatch(threadId, seen)) !== "failed";
+    return (yield* sendBatch(threadId)) !== "failed";
   });
 
   // The idle clock lives in the sidecar, so a restart or a new interaction only moves the time
@@ -227,7 +178,7 @@ const make = Effect.gen(function* () {
   const autoSend = Effect.fn("ThreadPageInteractions.autoSend")(function* (threadId: ThreadId) {
     while (true) {
       const { page, context } = yield* read(threadId);
-      const dueIn = view(page, context).autoSendInMs;
+      const dueIn = viewState(page, context.now).autoSendInMs;
       if (dueIn === undefined || page.sendFailed) return;
       if (dueIn > 0) {
         yield* Effect.sleep(dueIn);
@@ -259,16 +210,9 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const wakeConcierge = (threadId: ThreadId) =>
-    Effect.suspend(() => {
-      if (queued.has(threadId)) return Effect.void;
-      queued.add(threadId);
-      return Queue.offer(awaitingConcierge, threadId).pipe(Effect.asVoid);
-    });
-
   const state = Effect.fn("ThreadPageInteractions.state")(function* (threadId: ThreadId) {
     const { page, context } = yield* read(threadId);
-    const current = view(page, context);
+    const current = viewState(page, context.now);
     if (current.pending > 0) yield* armAutoSend(threadId);
     return current;
   });
@@ -278,22 +222,17 @@ const make = Effect.gen(function* () {
   ) {
     const { threadId, interaction } = input;
     yield* admit(threadId);
-    const outcome = yield* modify<
-      "no-page" | "unknown-item" | { readonly state: ThreadPageState; readonly recorded: boolean }
-    >(threadId, (page, context) => {
-      if (context.source === undefined) return ["no-page", undefined] as const;
-      const recorded = recordInteraction(
-        page,
-        interaction,
-        input.speech,
-        context.known,
-        context.now,
-      );
-      if (recorded._tag === "UnknownItem") return ["unknown-item", undefined] as const;
-      return recorded._tag === "Duplicate"
-        ? ([{ state: view(page, context), recorded: false }, undefined] as const)
-        : ([{ state: view(recorded.page, context), recorded: true }, recorded.page] as const);
-    });
+    const outcome = yield* modify<"no-page" | "unknown-item" | ThreadPageState>(
+      threadId,
+      (page, context) => {
+        if (context.source === undefined) return ["no-page", undefined] as const;
+        const recorded = recordInteraction(page, interaction, context.known, context.now);
+        if (recorded._tag === "UnknownItem") return ["unknown-item", undefined] as const;
+        return recorded._tag === "Nothing"
+          ? ([viewState(page, context.now), undefined] as const)
+          : ([viewState(recorded.page, context.now), recorded.page] as const);
+      },
+    );
     if (outcome === "no-page") return yield* fail("no-page", "This thread has no page yet.");
     if (outcome === "unknown-item") {
       return yield* fail(
@@ -303,11 +242,8 @@ const make = Effect.gen(function* () {
           : "That item is no longer on the page. Reload the page.",
       );
     }
-    if (outcome.recorded) {
-      yield* wakeConcierge(threadId);
-      if (outcome.state.pending > 0) yield* armAutoSend(threadId);
-    }
-    return outcome.state;
+    if (outcome.pending > 0) yield* armAutoSend(threadId);
+    return outcome;
   });
 
   const flush = Effect.fn("ThreadPageInteractions.flush")(function* (threadId: ThreadId) {
@@ -335,53 +271,10 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const conciergeTurn = Effect.fn("ThreadPageInteractions.conciergeTurn")(function* (
-    threadId: ThreadId,
-  ) {
-    // From here on a new interaction wakes the concierge again, since this read may miss it.
-    queued.delete(threadId);
-    const { page, context } = yield* read(threadId);
-    const events = unansweredEvents(page, context.now);
-    return events.length === 0
-      ? undefined
-      : ({
-          events,
-          page,
-          declared: context.declared,
-          title: context.source === undefined ? undefined : pageTitle(context.source),
-        } satisfies ConciergeTurn);
-  });
-
-  const completeConciergeTurn = Effect.fn("ThreadPageInteractions.completeConciergeTurn")(
-    function* (threadId: ThreadId, turn: ConciergeTurn, outcome: ConciergeOutcome | "failed") {
-      const forward = yield* modify(threadId, (page, context) => {
-        const next = applyConcierge(page, turn, outcome, context.declared, context.now);
-        // The same page when the reader has overtaken the concierge, which is then asked again.
-        return [next !== page && outcome !== "failed" && outcome.forwardNow, next] as const;
-      });
-      if (forward) {
-        // Up to what the concierge was asked: an interaction that arrived since gets its own decision.
-        const asked = new Set(turn.events.map((event) => event.id));
-        yield* flushes.withLock(threadId, flushOnce(threadId, asked));
-      }
-      const { page, context } = yield* read(threadId);
-      if (view(page, context).pending > 0) yield* armAutoSend(threadId);
-      if (unansweredEvents(page, context.now).length > 0) yield* wakeConcierge(threadId);
-    },
-  );
-
-  return ThreadPageInteractions.of({
-    state,
-    interact,
-    flush,
-    ack,
-    awaitingConcierge,
-    conciergeTurn,
-    completeConciergeTurn,
-  });
+  return ThreadPageInteractions.of({ state, interact, flush, ack });
 });
 
-/** One instance for the WebSocket routes, the MCP tools and the concierge: layers memoize by reference. */
+/** One instance for the WebSocket routes and the MCP tools: layers memoize by reference. */
 export const layer = Layer.effect(ThreadPageInteractions, make).pipe(
   Layer.provide(HtmlRender.layer),
 );

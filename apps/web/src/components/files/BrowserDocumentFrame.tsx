@@ -425,7 +425,6 @@ export function HtmlRenderDocument(props: {
   readonly threadPage?:
     | {
         readonly state: ThreadPageShown | null;
-        readonly listening: boolean;
         readonly onRequest: (request: ThreadPageRequest) => void;
         /** The file on screen, so the reader comes back to where they left it on this device. */
         readonly page: {
@@ -493,15 +492,11 @@ export function HtmlRenderDocument(props: {
   );
   const pageGestureAt = useRef(Number.NEGATIVE_INFINITY);
   const pageState = props.threadPage?.state ?? null;
-  const pageListening = props.threadPage?.listening === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the page's reaction state to the sandboxed iframe's window, which redraws in place
   useEffect(() => {
     if (pageState === null) return;
-    frameRef.current?.contentWindow?.postMessage(
-      threadPageStateMessage(pageState, pageListening),
-      "*",
-    );
-  }, [frameRef, pageState, pageListening]);
+    frameRef.current?.contentWindow?.postMessage(threadPageStateMessage(pageState), "*");
+  }, [frameRef, pageState]);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const environmentKeybindings = useAtomValue(
     serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null),
@@ -657,35 +652,24 @@ export function HtmlRenderDocument(props: {
     }
     if (pageRequest !== undefined) {
       // The browser vouches for a gesture only for a few seconds after it starts, and only while
-      // the frame has focus. A hold ends later than that, and a typed answer reports as focus
-      // leaves, so the page reports each press as it starts and this remembers the vouched ones.
+      // the frame has focus. A typed answer reports as focus leaves, so the page reports each press
+      // as it starts and this remembers the vouched ones.
       const view = frame.ownerDocument.defaultView ?? window;
       const focused = frame.ownerDocument.activeElement === frame;
       const vouched = focused && view.navigator.userActivation?.isActive !== false;
       const now = Date.now();
-      const sincePress = now - pageGestureAt.current;
       if (pageRequest.type === "gesture") {
         if (vouched) pageGestureAt.current = now;
         return;
       }
-      // A hold is checked against the press this saw even while the browser still vouches: its
-      // length decides whose speech it carries, and the page's word for it is not trusted.
-      const hold = pageRequest.type === "interact" && pageRequest.interaction.kind === "hold";
-      if (
-        (vouched && !hold) ||
-        threadPageGestureAllows(pageRequest, pageGestureAt.current, now, focused)
-      ) {
-        if (vouched && !hold) pageGestureAt.current = now;
+      if (vouched || threadPageGestureAllows(pageRequest, pageGestureAt.current, now)) {
+        if (vouched) pageGestureAt.current = now;
         // One press speaks once: what follows needs the browser's word or a new press. Only an
         // answer goes on, since a reader who dictates it touches nothing between its parts.
         else if (!isThreadPageAnswer(pageRequest)) {
           pageGestureAt.current = Number.NEGATIVE_INFINITY;
         }
-        props.threadPage?.onRequest(
-          pageRequest.type === "interact" && pageRequest.heldMs !== undefined
-            ? { ...pageRequest, heldMs: Math.min(pageRequest.heldMs, sincePress) }
-            : pageRequest,
-        );
+        props.threadPage?.onRequest(pageRequest);
       }
       return;
     }

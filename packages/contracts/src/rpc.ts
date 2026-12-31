@@ -3053,7 +3053,6 @@ const WsThreadPageStateRpc = Rpc.make(WS_METHODS.threadPageState, {
   error: threadPageRpcError,
 });
 
-/** Records one interaction and wakes the page concierge; its reply arrives in a later state. */
 const WsThreadPageInteractRpc = Rpc.make(WS_METHODS.threadPageInteract, {
   payload: ThreadPageInteractInput,
   success: ThreadPageState,

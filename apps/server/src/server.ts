@@ -83,7 +83,6 @@ import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
 import * as SpeechAligner from "./speech/SpeechAligner.ts";
 import * as StallWatchdog from "./stallWatchdog/StallWatchdog.ts";
-import * as ThreadPageConcierge from "./htmlRender/ThreadPageConcierge.ts";
 import * as ThreadPageInteractions from "./htmlRender/ThreadPageInteractions.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
 import * as SpeechPostProcessing from "./speech/postProcessing.ts";
@@ -1234,9 +1233,6 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
   ProviderAutoUpdate.layer,
-  Layer.effectDiscard(
-    ThreadPageConcierge.ThreadPageConcierge.pipe(Effect.flatMap((concierge) => concierge.start())),
-  ).pipe(Layer.provide(ThreadPageConcierge.layer)),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
@@ -1273,7 +1269,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ).pipe(Layer.provideMerge(LinkedChrome.layer), Layer.provideMerge(SharedChrome.layer)),
   ),
   // The page store sits here, not with the core services, because it needs the preview browser.
-  // One instance, so the WebSocket routes and the MCP tools record on the page the concierge answers.
+  // One instance, so the WebSocket routes and the MCP tools never send a page's answers twice.
   Layer.provide(ThreadPageInteractions.layer.pipe(Layer.provideMerge(PreviewBrowser.layer))),
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
   Layer.provide(

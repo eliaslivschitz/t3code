@@ -126,7 +126,6 @@ function setup(id: string) {
           timeline={timeline}
           threadPage={{
             state: null,
-            listening: false,
             onRequest,
             page: { threadRef: threadRef(id), fileRevision: "r1", active },
           }}

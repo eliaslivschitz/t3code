@@ -98,14 +98,6 @@ function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
   postToPage(view, htmlRenderThemeMessage(theme));
 }
 
-function postThreadPageState(
-  view: WebView<object> | null,
-  state: ThreadPageShown,
-  listening: boolean,
-) {
-  postToPage(view, threadPageStateMessage(state, listening, THREAD_PAGE_APP_STATE_METHOD));
-}
-
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
 
 const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
@@ -169,7 +161,6 @@ export function HtmlRenderWebView(props: {
   readonly threadPage?:
     | {
         readonly state: ThreadPageShown | null;
-        readonly listening: boolean;
         readonly onRequest: (request: ThreadPageRequest) => void;
         /** The file on screen, so the reader comes back to where they left it on this device. */
         readonly page: {
@@ -234,11 +225,11 @@ export function HtmlRenderWebView(props: {
     if (touch) openPromptLink(appPath);
   };
   const pageState = props.threadPage?.state ?? null;
-  const pageListening = props.threadPage?.listening === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the reactions' state into the already loaded WebView
   useEffect(() => {
-    if (pageState !== null) postThreadPageState(webView.current, pageState, pageListening);
-  }, [pageState, pageListening, webView]);
+    if (pageState === null) return;
+    postToPage(webView.current, threadPageStateMessage(pageState, THREAD_PAGE_APP_STATE_METHOD));
+  }, [pageState, webView]);
   // A page that loads again after its renderer died takes the view up from here.
   const [pageView] = useState(() =>
     props.threadPage === undefined
@@ -428,7 +419,7 @@ export function HtmlRenderWebView(props: {
             // An open keyboard is a reader still typing their answer, long after that touch.
             const typing = answers && touchedAt.current >= openedAt && Keyboard.isVisible();
             const lastTouch = typing ? now : touchedAt.current;
-            if (!threadPageGestureAllows(pageRequest, lastTouch, now, true)) return;
+            if (!threadPageGestureAllows(pageRequest, lastTouch, now)) return;
             if (!answers) {
               // One press speaks once: what follows needs a new one.
               touchedAt.current = Number.NEGATIVE_INFINITY;

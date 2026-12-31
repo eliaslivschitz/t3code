@@ -1,7 +1,6 @@
 import type {
   ThreadPageInteraction,
   ThreadPageItemState,
-  ThreadPageSpeech,
   ThreadPageState,
 } from "@t3tools/contracts/threadPage";
 import * as Cause from "effect/Cause";
@@ -44,10 +43,9 @@ const served = (
 const offline: Reply = AsyncResult.failure(Cause.fail(new Error("offline")));
 const refused: Reply = AsyncResult.failure(Cause.fail({ reason: "unknown-item" }));
 
-const interact = (id: string, value: string, heldMs?: number) => ({
+const interact = (id: string, value: string) => ({
   type: "interact" as const,
   interaction: { id, itemId: "Q1", kind: "answer", value } satisfies ThreadPageInteraction,
-  heldMs,
 });
 
 const ready = { type: "ready", loaded: true } as const;
@@ -58,22 +56,17 @@ const setup = (options: Partial<ThreadPageRelayOptions>) =>
     read: async () => served("empty"),
     interact: async (interaction) => served(interaction.id, [answered(interaction.value)]),
     flush: async () => served("sent"),
-    speech: { take: async () => undefined, restore: () => {} },
     wait: async () => {},
     ...options,
   });
 
 describe("openThreadPageRelay", () => {
-  it("retries the same interaction with its speech, and sends after it", async () => {
+  it("retries the same interaction, and sends after it", async () => {
     const calls: Array<string> = [];
     let failures = 2;
     const relay = setup({
-      speech: {
-        take: async (heldMs) => (heldMs === undefined ? undefined : { attached: "rename this" }),
-        restore: () => calls.push("restore"),
-      },
-      interact: async (interaction, said) => {
-        calls.push(`interact ${interaction.id} ${said?.attached ?? "-"}`);
+      interact: async (interaction) => {
+        calls.push(`interact ${interaction.id}`);
         return failures-- > 0 ? offline : served("answered", [answered("Ship")]);
       },
       flush: async () => {
@@ -82,30 +75,17 @@ describe("openThreadPageRelay", () => {
       },
     });
     await relay.request(ready);
-    void relay.request(interact("e1", "Ship", 900));
+    void relay.request(interact("e1", "Ship"));
     expect(relay.shown()).toMatchObject({ inFlight: ["Q1"] });
     await relay.request({ type: "flush" });
-    expect(calls).toEqual([
-      "interact e1 rename this",
-      "interact e1 rename this",
-      "interact e1 rename this",
-      "flush",
-    ]);
+    expect(calls).toEqual(["interact e1", "interact e1", "interact e1", "flush"]);
     expect(relay.shown()).toMatchObject({ revision: "sent", inFlight: [], unsent: [] });
   });
 
-  it("says what is no longer on the page, and gives its speech back", async () => {
-    const restored: Array<ThreadPageSpeech> = [];
-    const relay = setup({
-      speech: {
-        take: async () => ({ pending: "and one more thing" }),
-        restore: (speech) => restored.push(speech),
-      },
-      interact: async () => refused,
-    });
+  it("says what is no longer on the page", async () => {
+    const relay = setup({ interact: async () => refused });
     await relay.request(ready);
     await relay.request(interact("e1", "Ship"));
-    expect(restored).toEqual([{ pending: "and one more thing" }]);
     expect(relay.shown()).toMatchObject({ gone: ["Q1"], unsent: [], inFlight: [] });
   });
 
@@ -178,7 +158,6 @@ describe("openThreadPageRelay", () => {
     await relay.request({
       type: "interact",
       interaction: { id: "e2", itemId: "Q1", kind: "clear", value: "e1" },
-      heldMs: undefined,
     });
     expect(taken).toEqual(["answer Ship", "clear e1", "flush"]);
   });
@@ -256,13 +235,13 @@ describe("openThreadPageRelay", () => {
     void relay.request({ type: "draft", interaction: { ...comment, value: "" } });
     expect(relay.editing()).toBe(false);
     void relay.request({ type: "draft", interaction: comment });
-    void relay.request({ type: "interact", interaction: { ...comment, id: "c2" }, heldMs: 0 });
+    void relay.request({ type: "interact", interaction: { ...comment, id: "c2" } });
     expect(relay.editing()).toBe(false);
     void relay.request({ type: "draft", interaction: { ...comment, id: "c3", value: "tests" } });
     relay.leave();
     // Back before that one was saved, and pressed "Save" on it there.
     const again = { ...comment, id: "c3", value: "tests" };
-    void relay.request({ type: "interact", interaction: again, heldMs: undefined });
+    void relay.request({ type: "interact", interaction: again });
     void relay.request({ type: "draft", interaction: { ...comment, id: "c4", value: "docs" } });
     // The page asks to send while the comment box is still open, and learns that it can close it.
     const sent = relay.request({ type: "flush" });

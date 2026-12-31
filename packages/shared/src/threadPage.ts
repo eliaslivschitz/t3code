@@ -18,7 +18,6 @@ import {
   THREAD_PAGE_FLUSH_METHOD,
   THREAD_PAGE_GESTURE_METHOD,
   THREAD_PAGE_INTERACT_METHOD,
-  THREAD_PAGE_MAX_HOLD_MS,
   THREAD_PAGE_PLACE_METHOD,
   THREAD_PAGE_READY_METHOD,
   THREAD_PAGE_STATE_METHOD,
@@ -225,15 +224,9 @@ export type ThreadPageRequest =
   | { readonly type: "gesture" }
   /** An answer or a comment the reader is still typing. */
   | { readonly type: "draft"; readonly interaction: ThreadPageInteraction }
-  | {
-      readonly type: "interact";
-      readonly interaction: ThreadPageInteraction;
-      /** How long the reader held the element, for a `hold`: the window their speech attaches to. */
-      readonly heldMs: number | undefined;
-    };
+  | { readonly type: "interact"; readonly interaction: ThreadPageInteraction };
 
 const decodeInteraction = Schema.decodeUnknownOption(ThreadPageInteraction);
-const HOLD_SLACK_MS = 1_500;
 /** How long after the reader pressed something in the page it may still speak for them. */
 export const THREAD_PAGE_GESTURE_MS = 5_000;
 // A choice made in a native picker, or typed and left, reports some time after the last touch.
@@ -245,15 +238,12 @@ export const isThreadPageAnswer = (request: ThreadPageRequest) =>
 
 /**
  * Whether a request may speak for the reader, given when the host last saw them touch the page.
- * The page can forge any request, so only the host's own observation counts. A hold began with the
- * press the host saw, so it can only be as long as the time since then, and only while the reader
- * is still in the page (`focused`). The page's own `heldMs` never widens the window.
+ * The page can forge any request, so only the host's own observation counts.
  */
 export function threadPageGestureAllows(
   request: ThreadPageRequest,
   lastGestureAt: number,
   now: number,
-  focused: boolean,
 ): boolean {
   if (request.type === "ready" || request.type === "place" || request.type === "gesture") {
     return true;
@@ -266,13 +256,6 @@ export function threadPageGestureAllows(
   }
   const age = now - lastGestureAt;
   if (age < 0) return false;
-  if (request.type === "interact" && request.interaction.kind === "hold") {
-    return (
-      focused &&
-      age <= THREAD_PAGE_MAX_HOLD_MS + HOLD_SLACK_MS &&
-      Math.abs(age - (request.heldMs ?? 0)) <= HOLD_SLACK_MS
-    );
-  }
   return age <= (isThreadPageAnswer(request) ? ANSWER_GESTURE_MS : THREAD_PAGE_GESTURE_MS);
 }
 
@@ -287,32 +270,23 @@ export function readThreadPageRequest(data: unknown): ThreadPageRequest | undefi
   if (method === THREAD_PAGE_FLUSH_METHOD) return { type: "flush" };
   if (method === THREAD_PAGE_GESTURE_METHOD) return { type: "gesture" };
   if (typeof params !== "object" || params === null) return undefined;
-  const { heldMs, ...rest } = params as Record<string, unknown>;
+  const { loaded, y } = params as Record<string, unknown>;
   if (method === THREAD_PAGE_READY_METHOD) {
-    return { type: "ready", loaded: typeof rest.loaded === "boolean" ? rest.loaded : undefined };
+    return { type: "ready", loaded: typeof loaded === "boolean" ? loaded : undefined };
   }
   if (method === THREAD_PAGE_PLACE_METHOD) {
-    return Number.isFinite(rest.y) ? { type: "place", y: Number(rest.y) } : undefined;
+    return Number.isFinite(y) ? { type: "place", y: Number(y) } : undefined;
   }
   if (method !== THREAD_PAGE_INTERACT_METHOD && method !== THREAD_PAGE_DRAFT_METHOD) {
     return undefined;
   }
-  const decoded = decodeInteraction(rest);
+  const decoded = decodeInteraction(params);
   if (decoded._tag === "None") return undefined;
   const interaction = decoded.value;
-  if (method === THREAD_PAGE_DRAFT_METHOD) {
-    return interaction.kind === "answer" || interaction.kind === "comment"
-      ? { type: "draft", interaction }
-      : undefined;
-  }
-  return {
-    type: "interact",
-    interaction,
-    heldMs:
-      typeof heldMs === "number" && heldMs > 0
-        ? Math.min(heldMs, THREAD_PAGE_MAX_HOLD_MS)
-        : undefined,
-  };
+  if (method === THREAD_PAGE_INTERACT_METHOD) return { type: "interact", interaction };
+  return interaction.kind === "answer" || interaction.kind === "comment"
+    ? { type: "draft", interaction }
+    : undefined;
 }
 
 /** The server's state, plus what only the host knows. */
@@ -337,15 +311,13 @@ export type ThreadPageShown = ThreadPageState & {
   readonly place?: number;
 };
 
-/** `listening`: the host has a live microphone, so the page reports holds for speech to attach to. */
 export function threadPageStateMessage(
   state: ThreadPageShown,
-  listening: boolean,
   method:
     | typeof THREAD_PAGE_STATE_METHOD
     | typeof THREAD_PAGE_APP_STATE_METHOD = THREAD_PAGE_STATE_METHOD,
 ) {
-  return { jsonrpc: "2.0", method, params: { state, listening } } as const;
+  return { jsonrpc: "2.0", method, params: { state } } as const;
 }
 
 const viewText = (max: number) => Schema.String.check(Schema.isMaxLength(max));

@@ -7,7 +7,6 @@ import {
   isTyped,
   resetControls,
   restoreAnswer,
-  squash,
 } from "./threadPageControls.js";
 import { listenForPromptLinks } from "./promptLinks.js";
 import { copy } from "./threadPageCopy.js";
@@ -19,7 +18,6 @@ import {
   THREAD_PAGE_FLUSH_METHOD,
   THREAD_PAGE_GESTURE_METHOD,
   THREAD_PAGE_INTERACT_METHOD,
-  THREAD_PAGE_MAX_HOLD_MS,
   THREAD_PAGE_PLACE_METHOD,
   THREAD_PAGE_READY_METHOD,
   THREAD_PAGE_STATE_METHOD,
@@ -35,7 +33,6 @@ const SCROLL_PAUSE_MS = 200;
 const UNHEARD_MS = 4_000;
 // A press this soon after a button became another one was meant for the one before.
 const MISPRESS_MS = 500;
-const HOLD_AFTER_MS = 350;
 
 const native = window.ReactNativeWebView;
 const framed = window.parent !== window;
@@ -87,44 +84,6 @@ const controlsOf = (item) => {
   );
 };
 
-const position = (node) => {
-  let index = 1;
-  let sibling = node.previousElementSibling;
-  for (; sibling !== null; sibling = sibling.previousElementSibling) {
-    if (sibling.tagName === node.tagName) index += 1;
-  }
-  return index;
-};
-
-const pathOf = (element) => {
-  const steps = [];
-  let node = element;
-  while (node !== null && node !== page && steps.length < 5) {
-    const item = idOf(node);
-    const which = item ? `[item=${item}]` : `:nth-of-type(${position(node)})`;
-    steps.unshift(`${node.tagName.toLowerCase()}${node.id ? `#${node.id}` : ""}${which}`);
-    node = node.parentElement;
-  }
-  return steps.join(">").slice(0, 300);
-};
-
-/** What the reader pressed, for a model that cannot see the page. */
-const snapshot = (pressed) => {
-  if (pressed === null || pressed === document.body || pressed === page) return undefined;
-  const item = itemOf(pressed);
-  const node = item !== null && squash(pressed.textContent, 1) === "" ? item : pressed;
-  return {
-    path: pathOf(node),
-    text: squash(node.textContent, 600),
-    html: node.outerHTML
-      .replace(/<t3-(reactions|mark)\b[^>]*>[\s\S]*?<\/t3-\1>/g, "")
-      .slice(0, 2_000),
-  };
-};
-
-/** A bare press holds nothing to save again: what was said with it goes along with what comes next. */
-const isPress = ({ kind }) => kind === "tap" || kind === "hold";
-
 const ours = (node) => node?.closest === undefined || node.closest("t3-reactions") !== null;
 
 // Elements that may only hold rows, items or nothing at all, so ours goes after them. In a label a
@@ -152,7 +111,6 @@ function start(view) {
   let hosted = false;
   let shown = null;
   let foot = null;
-  let listening = false;
   /** When the server sends what is waiting, and when to ask next whether it did. */
   let sendAt = 0;
   let askAt = 0;
@@ -187,7 +145,7 @@ function start(view) {
     setTimeout(() => {
       if (sending.get(itemId) !== attempt || attempt.heard) return;
       sending.delete(itemId);
-      if (!isPress(interaction)) lost.set(itemId, interaction);
+      lost.set(itemId, interaction);
       draw(itemId);
     }, UNHEARD_MS);
   };
@@ -210,14 +168,7 @@ function start(view) {
     };
   };
 
-  const send = (itemId, kind, value = "", pressed = elementFor(itemId), more = {}) => {
-    const element = snapshot(pressed);
-    deliver({
-      ...interactionOf(itemId, kind, value),
-      ...(element === undefined ? {} : { element }),
-      ...more,
-    });
-  };
+  const send = (itemId, kind, value) => deliver(interactionOf(itemId, kind, value));
 
   const answerNow = (itemId) => {
     const going = sending.get(itemId)?.interaction;
@@ -237,7 +188,7 @@ function start(view) {
     const going = sending.get(itemId)?.interaction;
     // While something else here is on its way, an undo say, what is saved is about to change.
     const settled = going === undefined ? !lost.has(itemId) : going.kind === "answer";
-    if (!settled || value !== answerNow(itemId)) send(itemId, "answer", value, item);
+    if (!settled || value !== answerNow(itemId)) send(itemId, "answer", value);
   };
 
   const flush = () => {
@@ -346,13 +297,6 @@ function start(view) {
       // What was said about an earlier choice does not describe the one that replaced it.
       const note = item?.pending ? undefined : item?.note;
       if (note !== undefined) rows.push(said(text.agent, note));
-      // The agent's word takes the place of what the helper said before it. The server sees to that,
-      // but the phone app may be talking to an older one.
-      if (note === undefined || framed) {
-        if (item?.thinking) rows.push(el("div", "quiet", text.helperReads));
-        else if (item?.reply !== undefined) rows.push(said(text.helper, item.reply));
-        else if (item?.failed && item.pending) rows.push(el("div", "quiet", text.helperSilent));
-      }
       const comments = item?.comments ?? [];
       for (const comment of comments) {
         if (itemId === PAGE && comment.sent && comment !== comments.at(-1)) continue;
@@ -387,7 +331,7 @@ function start(view) {
     };
     // Under the draft's own id, since the host may be saving that draft already.
     const save = () => {
-      if (draft?.value) send(itemId, "comment", draft.value, undefined, { id: draft.id });
+      if (draft?.value) deliver(draft);
       close();
     };
     const cancel = () => {
@@ -516,7 +460,7 @@ function start(view) {
     if (!ITEM_ID.test(itemId) || itemId === PAGE || views.has(itemId)) return;
     const host = el("t3-reactions");
     host.dir = text.dir;
-    // Inline-block: a line-through the page's assistant puts on an item must not strike this out.
+    // Inline-block: a line-through the page puts on an item must not strike this out.
     host.style.cssText =
       "display:none;width:100%;flex:0 0 auto;grid-column:1/-1;vertical-align:top;margin-block-start:8px";
     const mark = el("t3-mark");
@@ -709,7 +653,6 @@ function start(view) {
   }
 
   const tick = () => {
-    if (behind && !busy()) drawPage();
     if (sendAt === 0 || document.hidden) return;
     foot.unsent.words.textContent = unsentWords();
     if (Date.now() < Math.max(sendAt + 1_500, askAt)) return;
@@ -717,65 +660,9 @@ function start(view) {
     ask();
   };
 
-  /** Items as the agent wrote them, kept before the assistant's first change to each. */
-  const originals = new Map();
-  let drawnPatches = [];
-  /** Whether the assistant's changes wait for the reader to be done. */
-  let behind = false;
-
-  const applyPatch = ({ itemId, op, name, value = "", html = "" }) => {
-    const item = elementFor(itemId);
-    if (item === null) return;
-    if (!originals.has(itemId)) {
-      const original = item.cloneNode(true);
-      for (const added of original.querySelectorAll("t3-reactions,t3-mark")) added.remove();
-      originals.set(itemId, original);
-    }
-    if (op === "setAttr" && name && name !== "data-t3-item") item.setAttribute(name, value);
-    else if (op === "addClass" && value) item.classList.add(value);
-    else if (op === "removeClass" && value) item.classList.remove(value);
-    else if (op === "replaceInner") item.innerHTML = html;
-    else if (op === "append") item.insertAdjacentHTML("beforeend", html);
-    else if (op === "replaceElement") {
-      const template = el("template");
-      template.innerHTML = html;
-      const next = template.content.firstElementChild;
-      if (next === null) return;
-      next.setAttribute("data-t3-item", itemId);
-      item.replaceWith(next);
-    }
-  };
-
-  const syncPatches = (patches) => {
-    const ids = patches.map((patch) => patch.id);
-    const added = drawnPatches.every((id, index) => ids[index] === id);
-    if (!added) {
-      for (const [itemId, original] of originals) elementFor(itemId)?.replaceWith(original);
-      originals.clear();
-    }
-    for (const patch of patches.slice(added ? drawnPatches.length : 0)) {
-      const view = views.get(patch.itemId);
-      view?.host.remove();
-      view?.mark.remove();
-      try {
-        applyPatch(patch);
-      } catch {
-        // One change the page cannot take must not keep the rest from the reader.
-      }
-    }
-    drawnPatches = ids;
-  };
-
-  // What moves in the page loses the keyboard, the press on it, or a choice that is not saved yet.
-  const busy = () =>
-    written() !== null || typing.size + sending.size + lost.size > 0 || page.matches(":active");
-
-  /** Draws what the host last said, apart from changes that would interrupt the reader. */
   const drawPage = () => {
-    behind = busy();
-    if (!behind) syncPatches(shown.patches);
     for (const view of views.values()) {
-      // Such a change took it off the page, or the page's own script drew the item again.
+      // The page's own script drew the item again.
       if (!view.host.isConnected) place(view);
       drawItem(view);
     }
@@ -788,12 +675,7 @@ function start(view) {
     if (kind === "answer") return (item?.answer ?? "") === value;
     if (kind === "comment") return commented(id) === true;
     if (kind === "emoji") return item?.emoji.includes(value) === true;
-    return (
-      kind === "clear" &&
-      !item?.emoji.includes(value) &&
-      !commented(value) &&
-      item?.unsentAnswerId !== value
-    );
+    return !item?.emoji.includes(value) && !commented(value) && item?.unsentAnswerId !== value;
   };
 
   /** Squares what this page is still waiting for with what the host says became of it. */
@@ -803,8 +685,7 @@ function start(view) {
       if (inFlight.has(itemId)) attempt.heard = true;
       else if (attempt.heard || refused(itemId) || landed(attempt.interaction)) {
         sending.delete(itemId);
-        const { interaction } = attempt;
-        if (unsent.has(itemId) && !isPress(interaction)) lost.set(itemId, interaction);
+        if (unsent.has(itemId)) lost.set(itemId, attempt.interaction);
       }
     }
     for (const [itemId, interaction] of lost) {
@@ -817,23 +698,7 @@ function start(view) {
     }
   };
 
-  const tabbed = [];
-  const hear = (hears) => {
-    listening = hears;
-    if (!hears) {
-      for (const item of tabbed.splice(0)) item.removeAttribute("tabindex");
-      endPress("drop");
-      return;
-    }
-    for (const itemId of views.keys()) {
-      const item = elementFor(itemId);
-      if (item === null || item.hasAttribute("tabindex")) continue;
-      item.tabIndex = 0;
-      tabbed.push(item);
-    }
-  };
-
-  const apply = (state, hears) => {
+  const apply = (state) => {
     hosted = true;
     inFlight = new Set(state.inFlight);
     gone = new Set(state.gone);
@@ -866,7 +731,6 @@ function start(view) {
     }
     drawPage();
     document.dispatchEvent(new Event("t3-page-answers-restored"));
-    hear(hears);
     for (const box of boxes.values()) box.settle();
     // Only for a host that does not keep the whole view: two of them would pull the page apart.
     if (first && !moved && !view.restores() && state.place > 0) {
@@ -879,7 +743,7 @@ function start(view) {
     const ofState =
       data.method === THREAD_PAGE_STATE_METHOD || data.method === THREAD_PAGE_APP_STATE_METHOD;
     if (!ofState || !Array.isArray(data.params?.state?.items)) return;
-    apply(data.params.state, data.params.listening === true);
+    apply(data.params.state);
   });
 
   // The host keeps the reader's place, and gives it back once the agent wrote the page anew.
@@ -935,138 +799,19 @@ function start(view) {
     true,
   );
 
-  const pressedItemId = (node) => {
-    const item = itemOf(node);
-    return item === null ? PAGE : idOf(item);
-  };
-  let press = null;
-  let skipClick = null;
-
   document.addEventListener(
     "click",
     (event) => {
       const { target } = event;
-      if (!event.isTrusted || ours(target)) return;
-      const skip = skipClick;
-      skipClick = null;
-      const within = skip !== null && (skip.node.contains(target) || target.contains(skip.node));
-      if (within && Date.now() < skip.until) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
+      if (!event.isTrusted || ours(target) || target.type !== "radio") return;
       // Pressing the option a page marked beforehand changes nothing, yet it is how one accepts it.
-      const item = target.type === "radio" ? itemOf(target) : null;
+      const item = itemOf(target);
       if (item !== null) setTimeout(() => answer(item));
-      // A bare press says something only while the reader is talking about what they press.
-      if (
-        !listening ||
-        target === page ||
-        target === document.body ||
-        target.closest(
-          'a[href],input,select,textarea,label,option,summary,[data-t3-tabs] [role="tab"],[data-t3-filter],[data-t3-reset],[data-t3-more],[data-t3-sortable] button',
-        ) !== null ||
-        String(getSelection() ?? "") !== ""
-      ) {
-        return;
-      }
-      send(pressedItemId(target), "tap", "", target);
     },
     true,
   );
-
-  // how: "send" on release, "drop" when the press was interrupted, "key" for a key that came up.
-  function endPress(how) {
-    const ended = press;
-    if (ended === null) return;
-    press = null;
-    clearTimeout(ended.wait);
-    clearTimeout(ended.cap);
-    const { node } = ended;
-    if (!ended.held) {
-      if (how === "key") send(pressedItemId(node), "tap", "", node);
-      return;
-    }
-    node.style.outline = ended.outline;
-    node.style.outlineOffset = ended.outlineOffset;
-    page.style.userSelect = page.style.webkitUserSelect = "";
-    if (how === "drop") return;
-    if (how === "send") skipClick = { node, until: Date.now() + 400 };
-    send(pressedItemId(node), "hold", "", node, { heldMs: Math.round(Date.now() - ended.at) });
-  }
-
-  const beginPress = (node, x, y) => {
-    endPress("drop");
-    const { outline, outlineOffset } = node.style;
-    const begun = { node, at: Date.now(), x, y, held: false, outline, outlineOffset };
-    begun.wait = setTimeout(() => {
-      begun.held = true;
-      node.style.outline = "2px solid var(--ring,currentColor)";
-      node.style.outlineOffset = "2px";
-      page.style.userSelect = page.style.webkitUserSelect = "none";
-    }, HOLD_AFTER_MS);
-    begun.cap = setTimeout(() => {
-      if (press === begun) endPress("send");
-    }, THREAD_PAGE_MAX_HOLD_MS);
-    press = begun;
-  };
-
-  document.addEventListener(
-    "pointerdown",
-    (event) => {
-      const { target } = event;
-      gesture(event);
-      if (!listening || !event.isTrusted || event.button !== 0 || ours(target)) return;
-      if (target !== page && target !== document.body) {
-        beginPress(target, event.clientX, event.clientY);
-      }
-    },
-    true,
-  );
-  document.addEventListener(
-    "pointermove",
-    (event) => {
-      if (press === null || press.held) return;
-      if (Math.abs(event.clientX - press.x) + Math.abs(event.clientY - press.y) > 12) {
-        endPress("drop");
-      }
-    },
-    true,
-  );
-  document.addEventListener("pointerup", () => endPress("send"), true);
-  // A scroll or a system gesture took the pointer: the reader did not finish a hold.
-  document.addEventListener("pointercancel", () => endPress("drop"), true);
-  window.addEventListener("blur", () => endPress("drop"));
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) endPress("drop");
-  });
-  document.addEventListener(
-    "contextmenu",
-    (event) => {
-      if (press?.held) event.preventDefault();
-    },
-    true,
-  );
-  document.addEventListener(
-    "keydown",
-    (event) => {
-      const { target } = event;
-      gesture(event);
-      if (!listening || !event.isTrusted || event.repeat || press !== null || ours(target)) return;
-      if ((event.key !== " " && event.key !== "Enter") || !target.matches(ITEM)) return;
-      if (target.matches("a[href],button,input,select,textarea,label,option,summary")) return;
-      event.preventDefault();
-      beginPress(target, 0, 0);
-    },
-    true,
-  );
-  document.addEventListener(
-    "keyup",
-    (event) => {
-      if (press !== null && (event.key === " " || event.key === "Enter")) endPress("key");
-    },
-    true,
-  );
+  document.addEventListener("pointerdown", gesture, true);
+  document.addEventListener("keydown", gesture, true);
 
   // A phone's keyboard leaves little of the page, and the panel would lie over the words in it.
   const makeRoom = () => {

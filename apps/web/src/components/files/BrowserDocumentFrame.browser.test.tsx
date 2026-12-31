@@ -810,7 +810,6 @@ describe("a thread page's view", () => {
           threadRef={threadRef}
           threadPage={{
             state: null,
-            listening: false,
             onRequest,
             page: { threadRef, fileRevision },
           }}
@@ -885,7 +884,7 @@ describe("a thread page's view", () => {
     await screen.rerender(<p>Elsewhere</p>);
     await screen.rerender(view.open("r1"));
     await view.ask({ type: "look" });
-    view.frame().contentWindow?.postMessage(threadPageStateMessage(answered, false), "*");
+    view.frame().contentWindow?.postMessage(threadPageStateMessage(answered), "*");
     const expected = {
       x: -700,
       y: 900,

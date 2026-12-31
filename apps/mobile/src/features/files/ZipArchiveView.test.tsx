@@ -153,7 +153,6 @@ vi.mock("./RecordingPlayer", () => ({ RecordingPlayer: () => null }));
 vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
-vi.mock("./ThreadPageVoice", () => ({ ThreadPageVoice: () => null }));
 vi.mock("./useThreadPageInteractions", () => ({}));
 vi.mock("../threads/ThreadOverview", () => ({ ThreadOverview: () => null }));
 vi.mock("../threads/ThreadGitControls", () => ({ threadTerminalMenu: () => null }));

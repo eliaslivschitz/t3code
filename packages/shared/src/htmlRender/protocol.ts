@@ -52,4 +52,3 @@ export const THREAD_PAGE_VIEW_MAX_SELECTED = 64;
 // The script cannot carry the contracts package with it, so these say its values again.
 export const THREAD_PAGE_WHOLE_PAGE_ITEM: typeof THREAD_PAGE_WHOLE_PAGE_ITEM_ID = "page";
 export const THREAD_PAGE_COMMENT_CHARS: typeof THREAD_PAGE_COMMENT_MAX_CHARS = 2000;
-export const THREAD_PAGE_MAX_HOLD_MS = 60_000;

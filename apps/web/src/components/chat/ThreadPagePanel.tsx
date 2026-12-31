@@ -38,7 +38,6 @@ import { useThreadOpensOnPage } from "./ThreadOpensOnPageToggle";
 import { ThreadOverview } from "./ThreadOverview";
 import { ThreadStatisticsLine } from "./ThreadStatistics";
 import { useThreadPage, useThreadPageSeenStore } from "./useThreadPage";
-import { ThreadPageVoice, type ThreadPageVoiceHandle } from "./ThreadPageVoice";
 import { useThreadPageInteractions } from "./useThreadPageInteractions";
 
 export interface ThreadPageTerminalActions {
@@ -73,11 +72,8 @@ export function ThreadPagePanel(props: {
     }
   }, [completed, threadKey]);
   const showOverview = overview?.key === threadKey && overview.open;
-  const voice = useRef<ThreadPageVoiceHandle>(null);
-  const [listening, setListening] = useState(false);
   const interactions = useThreadPageInteractions(threadRef, {
     visible: latest._tag === "Ready" && !showOverview,
-    voice,
   });
   // A new iframe commits in-progress text as though the reader had left.
   const [held, setHeld] = useState({ threadKey, page: latest, reloads });
@@ -198,12 +194,7 @@ export function ThreadPagePanel(props: {
           </ToggleGroupItem>
         </ToggleGroup>
         {!showOverview && <ThreadStatisticsLine threadRef={threadRef} />}
-        <div className="relative flex shrink-0 items-center gap-1">
-          {interactions.canOperate && !showOverview ? (
-            <ThreadPageVoice ref={voice} threadRef={threadRef} onListeningChange={setListening} />
-          ) : null}
-          {actionsMenu}
-        </div>
+        {actionsMenu}
       </div>
       <div className="relative min-h-0 flex-1">
         {overview?.key === threadKey && (
@@ -222,7 +213,6 @@ export function ThreadPagePanel(props: {
             className="block size-full"
             threadPage={{
               state: interactions.state,
-              listening,
               onRequest: interactions.onRequest,
               page: { threadRef, fileRevision: page.fileRevision },
             }}
