@@ -40,6 +40,8 @@ export interface StudioVoiceDevice {
     readonly failures: readonly SpeechStepFailure[];
     /** Part of the models that came, from 0 to 1, while somebody waits for them. */
     readonly loading?: number | null;
+    /** Whether a computer with Hex is connected now, for a way whose words are heard again. */
+    readonly hex?: boolean;
   } | null;
 }
 
@@ -101,7 +103,10 @@ export interface StudioDictationOps {
       readonly sure?: readonly (number | null)[];
     };
   };
-  /** The same on this device itself, where it runs the drawn steps. The sound does not leave it. */
+  /**
+   * The same on this device itself, where it runs the drawn steps. The sound leaves it only when
+   * the way asks that a computer hears the words again.
+   */
   "voice.hear.device": {
     readonly input: { readonly sound: string; readonly steps: SpeechSteps };
     readonly output: StudioDictationOps["voice.hear"]["output"];

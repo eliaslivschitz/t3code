@@ -4,6 +4,7 @@ import { Schema, type Node as PmNode } from "@tiptap/pm/model";
 import { EditorState, AllSelection, TextSelection, type Transaction } from "@tiptap/pm/state";
 
 import {
+  applyLiveDictationReheard,
   applyLiveDictationUpdate,
   cancelLiveDictation,
   createLiveDictationPlugin,
@@ -260,6 +261,36 @@ describe("composer-live-dictation (M0 Undo & range spike)", () => {
     expect(serializeDoc(view)).toBe("one three");
     expect(redo(view.state, view.dispatch)).toBe(true);
     expect(serializeDoc(view)).toBe("one three four");
+  });
+
+  it("replaces only words that still stand as dictated, inside the dictation's own Undo step", () => {
+    const view = createTestTarget([schema.text("See ")]);
+    const stand = (at: number) =>
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
+    stand(5);
+    startLiveDictation(view);
+    applyLiveDictationUpdate(view, { add: "we meat at noon.", tentative: "by the" });
+    const first = { was: "we meat at noon.", text: "We will meet at noon." };
+    const end = view.state.selection.from;
+    stand(8);
+    expect(applyLiveDictationReheard(view, [first])).toEqual([first]);
+    stand(end);
+    expect(applyLiveDictationReheard(view, [first])).toEqual([]);
+    applyLiveDictationUpdate(view, { add: "by the gait.", tentative: "" });
+    const dictated = "See We will meet at noon. by the gait.";
+    expect(serializeDoc(view)).toBe(dictated);
+
+    const at = 1 + dictated.indexOf("gait");
+    view.dispatch(view.state.tr.insertText("gates", at, at + "gait".length));
+    const second = { was: "by the gait.", text: "By the gate." };
+    expect(applyLiveDictationReheard(view, [second])).toEqual([second]);
+    finishLiveDictation(view);
+    expect(serializeDoc(view)).toBe("See We will meet at noon. by the gates.");
+
+    expect(undo(view.state, view.dispatch)).toBe(true);
+    expect(serializeDoc(view)).toBe(dictated);
+    expect(undo(view.state, view.dispatch)).toBe(true);
+    expect(serializeDoc(view)).toBe("See ");
   });
 
   it("cancelLiveDictation removes only dictation-owned text and restores replaced mention without touching manual edits", () => {

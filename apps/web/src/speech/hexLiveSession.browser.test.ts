@@ -199,6 +199,7 @@ it.each([
           undoCorrection: () => true,
           cancel: () => {},
           openPhrase: () => null,
+          reheard: (words) => words,
         }),
         readDraftText: () => draft,
         appendStoredTail: () => false,

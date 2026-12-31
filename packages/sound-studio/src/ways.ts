@@ -3,6 +3,7 @@
  * they mean, and what choosing one saves, comes from the same feature that the page draws.
  */
 import { equalJson } from "@t3tools/client-runtime/studio/changes";
+import { REHEARING_CARD } from "@t3tools/client-runtime/voice-input/rehearing";
 import { openStudioSession } from "@t3tools/client-runtime/studio/session";
 import type { StudioChange, ToStudio } from "@t3tools/client-runtime/studio/protocol";
 import type { SpeechSteps } from "@t3tools/contracts/speechSteps";
@@ -325,11 +326,14 @@ class Menu {
       ...presets.map((p) => way(`made:${p.title}`, p.quickTitle ?? p.title, p.graph, p.note)),
     ];
   }
-  /** What the open canvas has between the microphone and the draft, in the order of the way. */
+  /**
+   * What the open canvas has between the microphone and the draft, in the order of the way, and
+   * what hears the words again after it.
+   */
   private cards() {
     const { edit } = this,
       { graph } = edit.board;
-    return [...onTheWay(graph)]
+    return [...onTheWay(graph), ...(edit.board.node(REHEARING_CARD) ? [REHEARING_CARD] : [])]
       .filter((id) => id !== "mic" && id !== "draft")
       .map(edit.title)
       .join(", ");

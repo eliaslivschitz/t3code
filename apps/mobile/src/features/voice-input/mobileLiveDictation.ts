@@ -1,3 +1,6 @@
+import { onlyPlace, reheardPlaces } from "@t3tools/client-runtime/voice-input/rehearing";
+import type { SpeechReheard } from "@t3tools/contracts/speech";
+
 export type TextSpan = {
   readonly start: number;
   readonly end: number;
@@ -299,12 +302,78 @@ export function applyMobileLiveUpdate(
   return { nextState, nextText, nextSelection, changed: true };
 }
 
+/** The dictation once `diff` replaced words of it, without giving them to the user. */
+function movedState(
+  state: MobileLiveDictationState,
+  diff: { readonly oldStart: number; readonly oldEnd: number; readonly newEnd: number },
+  moved: (span: TextSpan) => TextSpan,
+  lastText: string,
+): MobileLiveDictationState {
+  return {
+    ...state,
+    anchorPos: mapPosition(state.anchorPos, diff, state.anchorPos <= diff.oldStart ? -1 : 1),
+    pendingSelection: state.pendingSelection && moved(state.pendingSelection),
+    committedSpans: state.committedSpans.map(moved),
+    tentativeSpan: state.tentativeSpan && moved(state.tentativeSpan),
+    lastText,
+  };
+}
+
+/** Puts words that a computer heard again where they stand, unless the user is there or was. */
+export function applyMobileReheard(
+  rawState: MobileLiveDictationState,
+  words: readonly SpeechReheard[],
+  currentText: string,
+  currentSelection: TextSpan,
+): {
+  readonly nextState: MobileLiveDictationState;
+  readonly nextText: string;
+  readonly nextSelection: TextSpan;
+  readonly changed: boolean;
+  /** Some that found no place may find one once the user is done there. */
+  readonly missed: readonly SpeechReheard[];
+} {
+  let state = reconcileMobileUserEdit(rawState, currentText);
+  let text = currentText;
+  let selection = currentSelection;
+  const missed: SpeechReheard[] = [];
+  for (const each of rawState.active ? words : []) {
+    const place = onlyPlace(reheardPlaces(text, each, state.committedSpans));
+    const isInside = (span: TextSpan | null) =>
+      place && span && span.start < place.end && span.end > place.start;
+    if (!place || isInside(selection) || isInside(state.tentativeSpan)) {
+      missed.push(each);
+      continue;
+    }
+    const diff = {
+      oldStart: place.start,
+      oldEnd: place.end,
+      newEnd: place.start + place.text.length,
+    };
+    const moved = ({ start, end }: TextSpan): TextSpan => ({
+      start: mapPosition(start, diff, start < place.end ? -1 : 1),
+      end: mapPosition(end, diff, end <= place.start ? -1 : 1),
+    });
+    text = `${text.slice(0, place.start)}${place.text}${text.slice(place.end)}`;
+    selection = moved(selection);
+    state = movedState(state, diff, moved, text);
+  }
+  return {
+    nextState: state,
+    nextText: text,
+    nextSelection: selection,
+    changed: text !== currentText,
+    missed,
+  };
+}
+
 export function finishMobileLiveDictation(
   rawState: MobileLiveDictationState,
   finalAdd: string,
   currentText: string,
   currentSelection: TextSpan,
   unsaid = false,
+  reheard: readonly SpeechReheard[] = [],
 ): {
   readonly nextText: string;
   readonly nextSelection: TextSpan;
@@ -317,11 +386,17 @@ export function finishMobileLiveDictation(
     currentText,
     currentSelection,
   );
+  const again = applyMobileReheard(
+    applied.nextState,
+    reheard,
+    applied.nextText,
+    applied.nextSelection,
+  );
   return {
-    nextText: applied.nextText,
-    nextSelection: applied.nextSelection,
-    changed: applied.changed,
-    ownedSpans: applied.nextState.committedSpans,
+    nextText: again.nextText,
+    nextSelection: again.nextSelection,
+    changed: applied.changed || again.changed,
+    ownedSpans: again.nextState.committedSpans,
   };
 }
 

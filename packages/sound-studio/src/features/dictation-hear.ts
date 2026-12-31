@@ -1,4 +1,5 @@
 import type { StudioOps } from "@t3tools/client-runtime/studio/protocol";
+import { REHEARING_CARD as AGAIN } from "@t3tools/client-runtime/voice-input/rehearing";
 import type { SPEECH_STEPS_TRY_SECONDS, SpeechStepCard } from "@t3tools/contracts/speechSteps";
 import { Monitor, openMic, type Mic } from "../audio.ts";
 import { freshId, wireKey, type Graph, type NodeDef, type Wire } from "../board.ts";
@@ -16,7 +17,14 @@ import { TrialFlow } from "./dictation-flow.ts";
 import { perfLine, perfTable } from "./dictation-perf.ts";
 import { DRAFT } from "./dictation-cards.ts";
 import { canFix, checksFirst, fixedOn, swaps, type Tried } from "./dictation-fix.ts";
-import { effectiveSteps, lacking, onTheWay, running } from "./dictation-steps.ts";
+import {
+  effectiveSteps,
+  intoDraft,
+  lacking,
+  onTheWay,
+  rehears,
+  running,
+} from "./dictation-steps.ts";
 import { STEPS } from "./dictation-voices.ts";
 import { onDevice, toSettings, unavailableRoute, wayOf } from "./dictation-way.ts";
 
@@ -94,7 +102,17 @@ function wayName({ board: { graph }, title }: PipeDesk) {
         }
     };
   visit("draft");
+  if (graph.nodes.some((n) => n.type === AGAIN) && rehears(graph)) names.push(title(AGAIN));
   return names.join(" · ");
+}
+
+const plainly = (text: string) => text.split(/\s+/).filter(Boolean).join(" ");
+/** What stood in the draft until a computer heard the words again, if it heard them otherwise. */
+function writtenFirst({ trial, heard: { cards, text } }: Result) {
+  if (!cards.some((card) => card.id === AGAIN && card.failed === undefined)) return undefined;
+  const last = intoDraft(trial)?.from,
+    first = cards.find((card) => card.id === last)?.text;
+  return first !== undefined && plainly(first) !== plainly(text) ? first : undefined;
 }
 
 /** The text as it is, with a mark on the words that the recognizer scored under the mark of its card. */
@@ -182,11 +200,12 @@ const why = (message: string) =>
 /** The recording on the canvas: every card says what it did with it. */
 function runOf({ board, see }: PipeDesk, seconds: number, result: Result): Run {
   const { heard, fixed, checked } = result,
+    written = writtenFirst(result) ?? heard.text,
     after = fixed && fixedOn(fixed, checked),
     path = new Set(["mic", "draft", ...(after?.path ?? [])]),
     says = new Map<string, readonly [string, "" | "failed" | "slow" | "off"]>([
       ["mic", [`הקלטה של ${clock(seconds)}`, ""]],
-      ["draft", [short(heard.text) || NO_TEXT, ""]],
+      ["draft", [short(written) || NO_TEXT, ""]],
       ...(after?.says ?? []),
     ]),
     // What T3 Code cannot do yet already says so by itself.
@@ -202,7 +221,9 @@ function runOf({ board, see }: PipeDesk, seconds: number, result: Result): Run {
         ? [
             board.node(card.id)?.type === "other-voices"
               ? "להשמעת פיצולים וחפיפות · לפתיחה"
-              : (result.flow?.summary(card.id) ?? short(did(card, board.def(card.id)))),
+              : card.id === AGAIN && writtenFirst(result) === undefined
+                ? "לא היה מה להחליף"
+                : (result.flow?.summary(card.id) ?? short(did(card, board.def(card.id)))),
             "",
           ]
         : [why(card.failed), "failed"],
@@ -216,7 +237,7 @@ function runOf({ board, see }: PipeDesk, seconds: number, result: Result): Run {
     says,
     above: (id) => {
       const card = cards.find((c) => c.id === id),
-        text = id === "draft" ? heard.text : card?.text;
+        text = id === "draft" ? written : card?.text;
       const history = result.flow?.inspect(id);
       if (result.archive?.id === id)
         return h(
@@ -237,7 +258,11 @@ function runOf({ board, see }: PipeDesk, seconds: number, result: Result): Run {
               "p",
               {},
               h("small", {}, "מה שיצא מכאן בניסיון"),
-              h("span", { dir: "auto" }, id === "draft" ? marked(heard).text : text),
+              h(
+                "span",
+                { dir: "auto" },
+                id === "draft" ? marked({ ...heard, text: written }).text : text,
+              ),
             )
           : undefined,
         card?.localRun &&
@@ -458,14 +483,20 @@ export function recording(desk: PipeDesk) {
     return JSON.stringify([device?.route, device?.computer]);
   };
   const here = () => desk.see.get("voice.device")?.route === "device",
+    /** Whether the sound of the way that is drawn now stays on this device. */
+    isPrivate = () => here() && !rehears(desk.board.graph),
     /** The recording that can go through the way again, wherever that is now. */
-    kept = () => (take?.stays && !here() ? undefined : take);
+    kept = () => (take?.stays && !isPrivate() ? undefined : take);
   const draw = () => {
     const no = whyDeaf(desk),
       busy = state !== "idle",
       { cleaned, unfixed } = wayOf(desk.reading.values, desk.see),
       { graph } = desk.board,
       way = onTheWay(graph),
+      /** Whether a model gets the words. */
+      asks =
+        graph.nodes.some((n) => n.type === "rewrite" && way.has(n.id)) ||
+        (unfixed === undefined && canFix(desk)),
       again = kept() !== undefined,
       key = JSON.stringify([state, again, no, canStream()]);
     note.textContent = (
@@ -480,10 +511,11 @@ export function recording(desk: PipeDesk) {
               : "",
             !here()
               ? ""
-              : graph.nodes.some((n) => n.type === "rewrite" && way.has(n.id)) ||
-                  (unfixed === undefined && canFix(desk))
-                ? "הקול לא יוצא מהמכשיר הזה, רק הטקסט נשלח למודל."
-                : "הקול לא יוצא מהמכשיר הזה.",
+              : !isPrivate()
+                ? `הקול נשלח גם למחשב שלך עם Hex${asks ? ", והטקסט נשלח למודל" : ""}.`
+                : asks
+                  ? "הקול לא יוצא מהמכשיר הזה, רק הטקסט נשלח למודל."
+                  : "הקול לא יוצא מהמכשיר הזה.",
             cleaned ? "הסידור של הטקסט לפני שהוא נכנס לטיוטה לא קורה בניסיון." : "",
           ]
     )
@@ -527,6 +559,7 @@ export function recording(desk: PipeDesk) {
         results.map((result, i) => {
           const { way, heard, fixed } = result,
             { text, count, line } = marked(heard),
+            first = writtenFirst(result),
             changed = fixed !== undefined && fixed.text !== heard.text;
           return [
             i === 1 ? h("h3", {}, "קודם, מאותה הקלטה") : undefined,
@@ -542,6 +575,8 @@ export function recording(desk: PipeDesk) {
               h("small", {}, way || "בלי כרטיסים"),
               h("small", {}, trialSummary(result)),
             ),
+            first !== undefined &&
+              h("p", {}, h("small", {}, "לפני התיקון ברקע"), h("span", { dir: "auto" }, first)),
             changed &&
               count > 0 &&
               h(
@@ -690,7 +725,7 @@ export function recording(desk: PipeDesk) {
     length = 0;
     levelText = "ממתין לשמע";
     failedOutput = undefined;
-    stays = here();
+    stays = isPrivate();
     destination = route();
     const plan = canStream() ? snapshot() : undefined;
     time.textContent = clock(0);
@@ -803,7 +838,8 @@ export function recording(desk: PipeDesk) {
     await send();
   };
   const send = async () => {
-    const recorded = kept(),
+    // What was heard live already went the way that was drawn when it began.
+    const recorded = stream ? take : kept(),
       reason = stream ? undefined : whyDeaf(desk)?.[0];
     if (!recorded || state !== "idle" || reason) {
       if (state === "idle") {

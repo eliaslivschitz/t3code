@@ -94,6 +94,7 @@ export {
   prewarmEnvironmentSpeech,
   unloadEnvironmentSpeechModel,
   transcribeEnvironmentPcm,
+  trySpeechSteps,
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "./environment.ts";
@@ -122,6 +123,7 @@ export {
   type ToStepsPage,
 } from "./stepsPage.ts";
 export { openRecoveringStream, type RecoveringStream } from "./recoveringStream.ts";
+export { rehearingOf } from "./rehearing.ts";
 export { SpokenPictures } from "./spokenPictures.ts";
 export { createKeptRecordings, type KeptRecording, type KeptRecordings } from "./keptRecordings.ts";
 // desktop-only: a phone's microphone records PCM16 already

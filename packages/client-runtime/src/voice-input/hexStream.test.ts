@@ -90,6 +90,7 @@ describe("openHexLiveStream", () => {
       mode: "hex-live",
       protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
       clientKey: "test-client",
+      rehears: true,
     });
 
     // Feed 100ms of Float32 audio (1600 samples -> 3200 PCM16 bytes)

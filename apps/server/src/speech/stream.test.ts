@@ -456,6 +456,54 @@ it.live.each([
   },
 );
 
+/** A whole live dictation, and what the server answered to it. */
+const dictateToHex = Effect.fn("test.speech.dictateToHex")(function* (input: {
+  readonly start?: object;
+  readonly frames: ReadonlyArray<Uint8Array>;
+  readonly hex: NonNullable<Parameters<typeof runSpeechSocket>[2]>;
+  readonly isHexActive?: Effect.Effect<boolean>;
+  readonly steps: Pick<SpeechSteps.SpeechSteps["Service"], "open">;
+}) {
+  const events: SpeechStreamEvent[] = [];
+  const pulls: ReadonlyArray<string | Uint8Array> = [
+    JSON.stringify({
+      type: "start",
+      mode: "hex-live",
+      protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
+      ...input.start,
+    }),
+    ...input.frames,
+    JSON.stringify({ type: "finish" }),
+  ];
+  const finished = yield* Deferred.make<void>();
+  let pulled = 0;
+  const socket = Socket.make({
+    reader: Effect.succeed({
+      pull: Effect.suspend((): Effect.Effect<readonly [string | Uint8Array]> => {
+        const next = pulls[pulled++];
+        return next === undefined ? Effect.never : Effect.succeed([next]);
+      }),
+      upgrade: () => Effect.void,
+    }),
+    writer: Effect.succeed({
+      write: (chunk) => {
+        if (typeof chunk !== "string") return Deferred.succeed(finished, undefined);
+        return Effect.sync(() => void events.push(decodeEvent(chunk)));
+      },
+      writeAll: () => Effect.void,
+    }),
+  });
+  yield* runSpeechSocket(
+    socket,
+    { startStream: () => Effect.die("unused") },
+    input.hex,
+    undefined,
+    input.isHexActive,
+    input.steps,
+  ).pipe(Effect.raceFirst(Deferred.await(finished)));
+  return events;
+});
+
 it.live.each([false, true])("streams every sample to Hex once (trial=%s)", (trial) => {
   // `pitch` keeps sound for a tenth of a second; `gtcrn` has no model here and is left out.
   const steps = {
@@ -518,43 +566,12 @@ it.live.each([false, true])("streams every sample to Hex once (trial=%s)", (tria
   );
   return Effect.gen(function* () {
     const service = yield* SpeechSteps.SpeechSteps;
-    const events: SpeechStreamEvent[] = [];
-    const pulls: ReadonlyArray<string | Uint8Array> = [
-      JSON.stringify({
-        type: "start",
-        mode: "hex-live",
-        protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
-        ...(trial && { trial: steps }),
-      }),
-      ...frames,
-      JSON.stringify({ type: "finish" }),
-    ];
-    const finished = yield* Deferred.make<void>();
-    let pulled = 0;
-    const socket = Socket.make({
-      reader: Effect.succeed({
-        pull: Effect.suspend((): Effect.Effect<readonly [string | Uint8Array]> => {
-          const next = pulls[pulled++];
-          return next === undefined ? Effect.never : Effect.succeed([next]);
-        }),
-        upgrade: () => Effect.void,
-      }),
-      writer: Effect.succeed({
-        write: (chunk) => {
-          if (typeof chunk !== "string") return Deferred.succeed(finished, undefined);
-          return Effect.sync(() => void events.push(decodeEvent(chunk)));
-        },
-        writeAll: () => Effect.void,
-      }),
-    });
-    yield* runSpeechSocket(
-      socket,
-      { startStream: () => Effect.die("unused") },
+    const events = yield* dictateToHex({
+      start: trial ? { trial: steps } : {},
+      frames,
       hex,
-      undefined,
-      undefined,
-      service,
-    ).pipe(Effect.raceFirst(Deferred.await(finished)));
+      steps: service,
+    });
 
     expect(events.map(({ type }) => type)).toEqual([
       "ready",
@@ -608,21 +625,69 @@ it.live.each([false, true])("streams every sample to Hex once (trial=%s)", (tria
   }).pipe(Effect.scoped, Effect.provide(layerSteps));
 });
 
+const reply = {
+  heard: new Float32Array(0),
+  add: "",
+  tentative: "",
+  open: false,
+  usesEngine: false,
+  textSteps: false,
+  held: "",
+  keepFrom: 0,
+  problems: [],
+};
+
+it.live.each([
+  { app: "that puts them into its draft", start: { rehears: true }, heard: 1 },
+  { app: "that does not know about it", start: {}, heard: 0 },
+])("hears words again for an app $app", ({ start, heard }) => {
+  const words = { was: "we meat at noon", text: "We meet at noon." };
+  const sounds: Uint8Array[] = [];
+  return Effect.gen(function* () {
+    const events = yield* dictateToHex({
+      start,
+      frames: [new Uint8Array(3_200)],
+      hex: {
+        openLiveSession: () => Effect.die("unused"),
+        transcribeFloat32Pcm: (sound) => {
+          sounds.push(sound);
+          return Effect.succeed(words.text);
+        },
+      },
+      isHexActive: Effect.succeed(true),
+      steps: {
+        open: (_tried, _localOnly, rehears) =>
+          Effect.succeed({
+            usesEngine: false,
+            rehearing: rehears ? { around: 0.5, wait: 2, steps: null } : undefined,
+            sound: (_x, last) =>
+              Effect.succeed(
+                last
+                  ? reply
+                  : {
+                      ...reply,
+                      add: words.was,
+                      rehear: [{ was: words.was, sound: Float32Array.of(0.5) }],
+                    },
+              ),
+            said: () => Effect.die("unused"),
+            hurry: () => {},
+            cards: () => [],
+            activity: () => [],
+          }),
+      },
+    });
+    const reheard = events.flatMap((event) => ("reheard" in event && event.reheard) || []);
+    expect(events.map(({ type }) => type)).toEqual(["ready", "hex-update", "finished"]);
+    expect(reheard).toEqual(heard ? [words] : []);
+    expect(sounds).toEqual(heard ? [new Uint8Array(Float32Array.of(0.5).buffer)] : []);
+  }).pipe(Effect.scoped);
+});
+
 it.effect("tells the steps of a stop that waits behind sound they still work on", () => {
   const working = Promise.withResolvers<void>();
   const read = Promise.withResolvers<void>();
   const order: string[] = [];
-  const reply = {
-    heard: new Float32Array(0),
-    add: "",
-    tentative: "",
-    open: false,
-    usesEngine: false,
-    textSteps: false,
-    held: "",
-    keepFrom: 0,
-    problems: [],
-  };
   const dictation: SpeechSteps.SteppedDictation = {
     usesEngine: false,
     // The frame is still in work when the socket has read the stop behind it.

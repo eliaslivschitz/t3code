@@ -1,3 +1,5 @@
+import { onlyPlace, reheardPlaces } from "@t3tools/client-runtime/voice-input/rehearing";
+import type { SpeechReheard } from "@t3tools/contracts/speech";
 import { Extension } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import type { Slice } from "@tiptap/pm/model";
@@ -501,6 +503,58 @@ export function applyLiveDictationUpdate(
 
   view.dispatch(tr);
   return true;
+}
+
+/** Where these words stand in what the dictation still owns, when that is one place. */
+function reheardPlace(view: LiveDictationTarget, words: SpeechReheard) {
+  const places = getLiveDictationState(view).committedSpans.flatMap((span) => {
+    const $from = view.state.doc.resolve(span.from);
+    const start = $from.start();
+    // One character for every position, a chip's too.
+    const text = $from.parent.textBetween(0, $from.parent.content.size, undefined, "\uFFFC");
+    if (text.length !== $from.parent.content.size) return [];
+    const dictated = { start: span.from - start, end: span.to - start };
+    return reheardPlaces(text, words, [dictated]).map((place) => ({
+      ...place,
+      from: start + place.start,
+      to: start + place.end,
+    }));
+  });
+  return onlyPlace(places);
+}
+
+/**
+ * Puts words that a computer heard again over the ones this dictation wrote. Gives back those
+ * without a place, and those the user stands in: that place may be free once they are done.
+ */
+export function applyLiveDictationReheard(
+  view: LiveDictationTarget,
+  words: ReadonlyArray<SpeechReheard>,
+): ReadonlyArray<SpeechReheard> {
+  return words.filter((each) => {
+    const place = reheardPlace(view, each);
+    const { selection } = view.state;
+    if (!place || (selection.from < place.to && selection.to > place.from)) return true;
+    const { active: _, ...state } = getLiveDictationState(view);
+    const tr = view.state.tr
+      .setMeta("addToHistory", false)
+      .insertText(place.text, place.from, place.to);
+    const moved = ({ from, to }: DictationSpan): DictationSpan => ({
+      from: tr.mapping.map(from, 1),
+      to: tr.mapping.map(to, -1),
+    });
+    view.dispatch(
+      tr.setMeta(LIVE_DICTATION_META, {
+        kind: "update",
+        ...state,
+        anchorPos: tr.mapping.map(state.anchorPos),
+        pendingSelection: state.pendingSelection && moved(state.pendingSelection),
+        committedSpans: state.committedSpans.map(moved),
+        tentativeSpan: state.tentativeSpan && moved(state.tentativeSpan),
+      } satisfies LiveDictationMeta),
+    );
+    return false;
+  });
 }
 
 /**

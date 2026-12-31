@@ -540,6 +540,7 @@ function storedEditor(): HexLiveEditorBridge {
       write(tentative);
       return "applied";
     },
+    reheard: (words) => words,
     finish: () => {
       write("");
       base = null;

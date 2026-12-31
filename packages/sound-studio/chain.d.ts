@@ -149,6 +149,8 @@ export interface Chain {
 export declare function decodeVoice(text: string): Float32Array;
 /** Node types that need nothing of the page or of the app. */
 export declare const PORTABLE: readonly string[];
+/** Node types that make sound clearer, and never decide whose it is. */
+export declare function cleans(type: string): boolean;
 /**
  * Node types whose work the host does: their input reaches it in `take`, and it answers with `push`
  * and `end`, as an end does. Unlike an end they can be used many times and left out.

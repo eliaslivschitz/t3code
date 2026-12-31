@@ -81,6 +81,7 @@ export function makeStepsRuntime(baseUrl: string) {
     paths: ReadonlyMap<string, string>,
     rewriter: Rewriter,
     tried: boolean,
+    rehear?: { readonly around: number },
   ) => {
     const key = `d${nextId++}`;
     rewriters.set(key, rewriter);
@@ -178,12 +179,17 @@ export function makeStepsRuntime(baseUrl: string) {
         heard: new Float32Array(0),
         add: replies.flatMap((r) => r.add || []).join(" "),
         unsaid: replies.some((r) => r.unsaid === true),
+        rehear: [],
         problems: replies.flatMap((r) => r.problems),
         ...(tried && { activity: replies.flatMap((r) => r.activity ?? []) }),
       };
-      return { ...latest, open: latest.open || waiting > 0 };
+      return {
+        ...latest,
+        open: latest.open || waiting > 0,
+        rehear: replies.flatMap((r) => r.rehear ?? []),
+      };
     };
-    post({ op: "open", key, graph, left, paths, tried });
+    post({ op: "open", key, graph, left, paths, tried, rehear });
     return {
       usesEngine: latest.usesEngine,
       sound: async (x: Float32Array, last: boolean, limitMs?: number) => {

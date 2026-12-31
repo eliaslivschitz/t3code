@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyMobileLiveUpdate,
+  applyMobileReheard,
   cancelMobileLiveDictation,
   createMobileLiveDictationState,
   finishMobileLiveDictation,
@@ -85,6 +86,45 @@ describe("mobileLiveDictation", () => {
     hear({ add: "", tentative: "נלך" });
     hear({ add: "נלך לים", tentative: "" });
     expect(text).toBe("מהר נלך לים");
+  });
+
+  it("replaces only words that still stand as dictated, and not under the user's hands", () => {
+    const { nextState, nextText } = applyMobileLiveUpdate(
+      createMobileLiveDictationState("See ", { start: 4, end: 4 }),
+      { add: "we meat at noon.", tentative: "by the" },
+      "See ",
+      { start: 4, end: 4 },
+    );
+    const first = [{ was: "we meat at noon.", text: "We will meet at noon." }];
+    const inside = { start: 8, end: 8 };
+    const waits = applyMobileReheard(nextState, first, nextText, inside);
+    expect(waits).toMatchObject({ nextText, nextSelection: inside, missed: first });
+
+    const placed = applyMobileReheard(waits.nextState, waits.missed, nextText, {
+      start: nextText.length,
+      end: nextText.length,
+    });
+    expect(placed).toMatchObject({ nextText: "See We will meet at noon. by the", missed: [] });
+    // The dictation goes on where it was, and can still be taken back as a whole.
+    const next = applyMobileLiveUpdate(
+      placed.nextState,
+      { add: "by the gait.", tentative: "" },
+      placed.nextText,
+      placed.nextSelection,
+    );
+    expect(next.nextText).toBe("See We will meet at noon. by the gait.");
+    expect(next.nextSelection.start).toBe(next.nextText.length);
+    expect(
+      cancelMobileLiveDictation(next.nextState, next.nextText, next.nextSelection).nextText,
+    ).toBe("See ");
+
+    const edited = next.nextText.replace("gait", "gates");
+    const second = [{ was: "by the gait.", text: "By the gate." }];
+    expect(applyMobileReheard(next.nextState, second, edited, next.nextSelection)).toMatchObject({
+      nextText: edited,
+      changed: false,
+      missed: second,
+    });
   });
 
   it("cancels only dictation-owned text and restores displaced selection while keeping manual edits", () => {

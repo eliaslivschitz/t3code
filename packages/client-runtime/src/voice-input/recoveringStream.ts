@@ -156,6 +156,10 @@ export function openRecoveringStream(input: {
           signal: input.signal,
           onUpdate: (update) => {
             if (!isCurrent()) return;
+            const { reheard } = update;
+            // The phone's own steps tell this by itself, and then it answers no new sound.
+            if (reheard && !update.add && !stream?.bufferedBytes)
+              return forward({ add: "", tentative, reheard });
             failures = 0;
             sessionId = update.sessionId;
             settle(update);
@@ -165,6 +169,7 @@ export function openRecoveringStream(input: {
               add: update.add,
               tentative: repeats ? tentative : update.tentative,
               ...(update.unsaid && { unsaid: true as const }),
+              ...(reheard && { reheard }),
             });
             flush();
             moved();

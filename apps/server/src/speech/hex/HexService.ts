@@ -7,6 +7,7 @@ import {
   type EnvironmentHexStatus,
   type HexModelEntry,
   type HexPhase,
+  type SpeechReheard,
 } from "@t3tools/contracts/speech";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -89,6 +90,8 @@ export type HexLiveStepResult = LiveReply & {
   readonly seq: number;
   /** Only the user's steps say it: a phrase that `tentative` showed ended without words. */
   readonly unsaid?: true;
+  /** Only with the user's steps: words that were heard once more since the last answer. */
+  readonly reheard?: ReadonlyArray<SpeechReheard>;
 };
 
 export type HexLiveSession = {

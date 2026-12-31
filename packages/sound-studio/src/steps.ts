@@ -1,5 +1,6 @@
 // Dictation through the steps that the user drew, for whoever runs it: a server or a phone. It uses
 // only `chain`, so that it needs neither the types of Node nor those of a browser.
+import { isMarker } from "@t3tools/client-runtime/voice-input/rehearing";
 import type {
   SpeechStepActivity,
   SpeechStepReading,
@@ -8,6 +9,7 @@ import type {
 } from "@t3tools/contracts/speechSteps";
 import {
   Chain,
+  cleans,
   decodeVoice,
   HOSTED,
   plan,
@@ -29,6 +31,7 @@ import {
   type TextItem,
   type Word,
 } from "@t3tools/sound-studio/chain";
+import { Stretches, type SoundStretch } from "./stretches.ts";
 
 export const SR = 16_000;
 /** Raw sound kept to hear again after a step fails; beyond this a broken graph may lose the oldest. */
@@ -250,6 +253,56 @@ function writerOf({ nodes, wires }: ChainGraph, through: (type: string) => boole
   }
   return undefined;
 }
+/** The sound that goes to be heard again ends here. No canvas has it. */
+const EAR = "rehear";
+const EARS: Readonly<Record<string, ChainEnd>> = {
+  ...ALL_ENDS,
+  [EAR]: { inputs: [{ id: "in", kind: "audio" }], outputs: [] },
+};
+/**
+ * Leads the recognizer's sound out once more, for a recognizer that hears whole sentences. A gate
+ * that opens for one voice clips its words, so here it opens at least `around` seconds before and
+ * after. Cleaning that follows a gate is passed by: Hex needs none, and it would run twice.
+ */
+function withEar(graph: ChainGraph, around: number) {
+  const writer = writerOf(graph, isMarker),
+    /** The gates that were added, by the ones they stand for. */
+    ears = new Map<string, string>([[EAR, EAR]]),
+    into = (id: string, port = "in") => graph.wires.find((w) => w.to === id && w.in === port),
+    /** The gate that this sound went through last. */
+    gateOf = (sound: ChainWire | undefined): ChainNode | undefined => {
+      const node = graph.nodes.find((n) => n.id === sound?.from);
+      return node && cleans(node.type) ? gateOf(into(node.id)) : node;
+    };
+  let wire = writer === undefined ? undefined : into(writer);
+  if (!wire) return undefined;
+  const nodes: ChainNode[] = [...graph.nodes, { id: EAR, type: EAR, params: {} }],
+    wires = [...graph.wires];
+  let to = EAR;
+  for (;;) {
+    const gate = gateOf(wire),
+      sound = gate && into(gate.id),
+      when = gate && into(gate.id, "gate");
+    if (gate?.type !== "gate-audio" || !sound || !when) break;
+    const id = `${EAR}/${gate.id}`,
+      { before, invert } = gate.params,
+      wide = typeof before === "number" ? before : 1;
+    ears.set(id, gate.id);
+    nodes.push({
+      ...gate,
+      id,
+      // One that opens where nobody is heard closes around whoever is.
+      params: {
+        ...gate.params,
+        before: invert === true ? Math.max(0, wide - around) : Math.max(wide, around),
+      },
+    });
+    wires.push({ ...when, to: id }, { from: id, out: "out", to, in: "in" });
+    to = id;
+    wire = sound;
+  }
+  return { graph: { nodes, wires: [...wires, { ...wire, to, in: "in" }] }, ears };
+}
 /** The words of these texts in order, when each of them has its own. */
 const wordsOf = (texts: readonly { readonly words?: readonly Word[] | undefined }[]) =>
   texts.length && texts.every((t) => t.words) ? texts.flatMap((t) => t.words!) : undefined;
@@ -275,6 +328,8 @@ export type StepsHost = {
   readonly hurried?: (() => boolean) | undefined;
   /** Ask for the words behind what is written. Off: replies are exactly as before. */
   readonly words?: boolean;
+  /** Give the words that were written with their sound, for a recognizer that hears them again. */
+  readonly rehear?: { readonly around: number } | undefined;
   readonly run: (
     key: string,
     model: string,
@@ -314,6 +369,8 @@ export type StepsReply = {
   readonly textSteps: boolean;
   /** Words that text steps still have. If the thread dies with them, they go on as they are. */
   readonly held: string;
+  /** Words of this `add` or of earlier ones that can be heard again now. */
+  readonly rehear?: readonly SoundStretch[];
   /** The first sample whose words are neither with the recognition nor in `add` or `held`. */
   readonly keepFrom: number;
   readonly problems: ReadonlyArray<ChainProblem>;
@@ -535,6 +592,7 @@ export class StepsDictation {
   private readonly script = new Script();
   private readonly rewrites = new Map<string, Rewrite>();
   private asked: Promise<void>[] = [];
+  private stretches: Stretches | undefined;
   private readonly trace: Trace | undefined;
 
   constructor(
@@ -548,6 +606,7 @@ export class StepsDictation {
     this.base = graph;
     this.key = key;
     this.host = host;
+    this.stretches = host.rehear && new Stretches();
     this.left = new Set(left);
     this.graph = host.assistant ? graph : shapeWithout(graph, this.left);
     this.chain = this.build();
@@ -604,7 +663,8 @@ export class StepsDictation {
       drafts = [...this.openTexts.values()].toSorted((a, b) => a.t0 - b.t0),
       open = drafts.map((i) => i.text),
       // The recognition's own open text comes without words.
-      saying = this.own && !this.engineTentative ? wordsOf(drafts) : undefined;
+      saying = this.own && !this.engineTentative ? wordsOf(drafts) : undefined,
+      rehear = this.stretches?.take(this.head / SR, drafts[0]?.t0, this.micEnded);
     this.adds = [];
     this.forEngine = [];
     this.problems = [];
@@ -618,6 +678,7 @@ export class StepsDictation {
       ...(said && { said }),
       ...(saying && { saying }),
       ...(unsaid && { unsaid }),
+      ...(rehear?.length && { rehear }),
       usesEngine: usesEngine(this.graph),
       textSteps: hasTextSteps(this.graph),
       held: this.held(),
@@ -778,7 +839,10 @@ export class StepsDictation {
     this.own =
       this.host.words === true &&
       writerOf(this.graph, (type) => KEEPS_WORDS.has(type)) !== undefined;
-    return new Chain(this.graph, ALL_ENDS, {
+    const rehear = this.stretches && withEar(this.graph, this.host.rehear!.around),
+      ears = rehear?.ears;
+    if (!rehear) this.stretches = undefined;
+    return new Chain(rehear?.graph ?? this.graph, EARS, {
       profile: this.host.profile,
       now: this.host.now,
       hurried: this.host.hurried,
@@ -800,7 +864,7 @@ export class StepsDictation {
               if (turn !== this.turn) return;
               if (wire.to === recognizer && wire.in === "in" && kind === "audio")
                 this.host.recognitionAudio?.((item as AudioItem).x);
-              if (!this.trace) return;
+              if (!this.trace || ears?.has(wire.to)) return;
               this.trace.passed(wire, kind, item);
               this.host.moved?.();
             },
@@ -809,7 +873,7 @@ export class StepsDictation {
       ...(this.trace && {
         gave: (node, kind, item) => this.trace?.add(node, kind, item),
         working: (node, on) => {
-          if (turn !== this.turn) return;
+          if (turn !== this.turn || ears?.has(node)) return;
           if (on) this.trace?.working.add(node);
           else this.trace?.working.delete(node);
           this.host.moved?.();
@@ -818,8 +882,9 @@ export class StepsDictation {
       ended: (node) => {
         if (turn === this.turn) this.rewrite(node);
       },
-      fail: (node, message) => {
+      fail: (failed, message) => {
         if (turn !== this.turn) return;
+        const node = ears?.get(failed) ?? failed;
         const type = this.graph.nodes.find((n) => n.id === node)?.type ?? "";
         if (this.trace)
           for (const wire of this.graph.wires) if (wire.from === node) this.trace.failure(wire);
@@ -841,19 +906,21 @@ export class StepsDictation {
           this.levels.push({ t: (from + i) / SR, v: loudness(fresh.subarray(i, i + LEVEL)) });
       }
       this.heard = t + x.length;
-    } else if (node === "draft" && kind === "text") {
+    } else if (node === EAR) this.stretches?.hear(item as AudioItem);
+    else if (node === "draft" && kind === "text") {
       const text = item as TextItem,
         shown = this.openTexts.delete(text.id);
       if (!text.final) {
         if (text.text.trim()) this.openTexts.set(text.id, text);
         return;
       }
-      if (text.text.trim())
+      if (text.text.trim()) {
         this.adds.push({
           text: this.script.named(text).text.trim(),
           words: this.own ? text.words : undefined,
         });
-      else if (shown) this.unsaid = true;
+        this.stretches?.write(text);
+      } else if (shown) this.unsaid = true;
       this.drafted = Math.max(this.drafted, text.t1);
     } else if (
       kind === "text" &&

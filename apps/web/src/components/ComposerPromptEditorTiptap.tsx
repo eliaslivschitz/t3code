@@ -149,6 +149,7 @@ import {
 } from "~/composer-draft-correction";
 import type { HexLiveEditorBridge } from "../speech/hexLiveSession";
 import {
+  applyLiveDictationReheard,
   applyLiveDictationUpdate,
   openPhraseSpan,
   cancelLiveDictation,
@@ -2824,6 +2825,10 @@ function ComposerPromptEditorTiptapInner(
           }
           return applyLiveDictationUpdate(editor.view, payload) ? "applied" : false;
         },
+        reheard: (words) =>
+          !editor || editor.isDestroyed || editor.view.composing
+            ? words
+            : applyLiveDictationReheard(editor.view, words),
         finish: () => {
           if (!editor || editor.isDestroyed)
             return {

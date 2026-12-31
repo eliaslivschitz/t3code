@@ -26,6 +26,7 @@ import {
 } from "@t3tools/sound-studio/ways";
 import { shapeForDevice } from "@t3tools/sound-studio/steps";
 import { hasDrawnSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
+import { rehearingOf } from "@t3tools/client-runtime/voice-input/rehearing";
 
 const decodeSettings = Schema.decodeSync(ServerSettings);
 const between = (type: string, params = {}) => ({
@@ -365,8 +366,9 @@ it("offers only explicit Studio recognizers on a phone and keeps the active choi
   try {
     await menu.first();
     const names = menu.ways().map((w) => w.title);
-    expect(names.slice(0, 5)).toEqual([
+    expect(names.slice(0, 6)).toEqual([
       "עברית חיה · Zipformer",
+      "עברית חיה ותיקון ברקע מ־Hex",
       "רק אני · בלי ניקוי",
       "רק אני · ניקוי לפני הזיהוי",
       "רק אני · ניקוי אחרי הזיהוי",
@@ -378,6 +380,26 @@ it("offers only explicit Studio recognizers on a phone and keeps the active choi
     expect(await menu.choose("made:עברית עם ניקוי רעשים")).toBe(true);
     await menu.next();
     expect(menu.now().map((w) => w.title)).toEqual(["עברית חיה עם ניקוי רעשים"]);
+  } finally {
+    menu.close();
+  }
+});
+
+it("sends sound to be heard again only in the way that says so", async () => {
+  const menu = open({});
+  try {
+    await menu.first();
+    expect(await menu.choose("made:עברית חיה ותיקון ברקע מ־Hex")).toBe(true);
+    await menu.next();
+    const steps = menu.settings().speechSteps!;
+    expect(shapeForDevice(steps).problems).toEqual([]);
+    expect(rehearingOf(steps)).toEqual({ around: 0.5, wait: 2, steps: null });
+    expect(menu.now().map((w) => w.title)).toEqual(["עברית חיה ותיקון ברקע מ־Hex"]);
+
+    expect(await menu.choose("made:בלי Hex")).toBe(true);
+    await menu.next();
+    expect(rehearingOf(menu.settings().speechSteps)).toBeUndefined();
+    expect(menu.now().map((w) => w.title)).toEqual(["עברית חיה · Zipformer"]);
   } finally {
     menu.close();
   }

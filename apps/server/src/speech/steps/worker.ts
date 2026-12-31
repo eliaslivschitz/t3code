@@ -19,6 +19,8 @@ export type ToWorker =
       readonly paths: ReadonlyMap<string, string>;
       /** Nobody saved this way: its answers tell what every step did. */
       readonly tried: boolean;
+      /** Its answers bring the words that were written, with their sound. */
+      readonly rehear?: { readonly around: number } | undefined;
     }
   | {
       readonly op: "sound";
@@ -91,6 +93,7 @@ function open(m: Extract<ToWorker, { op: "open" }>) {
       return answer.promise;
     },
     drop,
+    rehear: m.rehear,
   };
   const entry: Entry = {
     dictation: new StepsDictation(m.graph, m.key, host, m.left, m.tried),
@@ -141,7 +144,11 @@ parent.on("message", (m: ToWorker) => {
     return;
   }
   answer(m).then(
-    (reply) => send({ id: m.id, reply }, [reply.heard.buffer]),
+    (reply) =>
+      send({ id: m.id, reply }, [
+        reply.heard.buffer,
+        ...(reply.rehear ?? []).map(({ sound }) => sound.buffer),
+      ]),
     (error: unknown) =>
       send({ id: m.id, error: error instanceof Error ? error.message : String(error) }),
   );

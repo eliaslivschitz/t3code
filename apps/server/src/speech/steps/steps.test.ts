@@ -1,7 +1,13 @@
 import type { Tensors } from "@t3tools/sound-studio/chain";
 import { expect, it } from "vite-plus/test";
 
-import { concat, shape, shapeForAssistant, StepsDictation } from "@t3tools/sound-studio/steps";
+import {
+  concat,
+  shape,
+  shapeForAssistant,
+  StepsDictation,
+  type StepsReply,
+} from "@t3tools/sound-studio/steps";
 
 const nobody = () => Promise.reject(new Error("no model was expected"));
 const node = (id: string, type = id, params = {}) => ({ id, type, params });
@@ -480,14 +486,24 @@ const said = concat([tone(2, 500), tone(2.5, 5_000), tone(1.5, 500)]);
  * Dictates that to a Zipformer that writes whose voice it hears, a tenth of a second at a time. The
  * clock is the test's own: every tenth comes `paceMs` after the one before it.
  */
-async function dictateTones(early: boolean, check?: Record<string, boolean>, paceMs = 100) {
+async function dictateTones(
+  early: boolean,
+  check?: Record<string, boolean>,
+  paceMs = 100,
+  {
+    sound = said,
+    rehear,
+    clean = false,
+  }: { sound?: Float32Array; rehear?: { around: number }; clean?: boolean } = {},
+) {
   // Two half-seconds of the saved voice, then every half-second of what is said.
   const checks = [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1],
     f32 = (data: Float32Array, dims: number[]) => ({ type: "float32" as const, data, dims }),
     clock = { ms: 0 },
     windows: { peek: boolean; mine: boolean; other: boolean }[] = [],
     heard: Float32Array[] = [],
-    texts: string[] = [];
+    texts: string[] = [],
+    replies: StepsReply[] = [];
   const dictation = new StepsDictation(
     {
       nodes: [
@@ -497,11 +513,13 @@ async function dictateTones(early: boolean, check?: Record<string, boolean>, pac
               node("gate", "gate-audio", { before: 0 }),
             ]
           : []),
+        ...(clean ? [node("clean", "gain", { auto: false, db: 0 })] : []),
         node("words", "zipformer", { early }),
       ],
       wires: [
         ...(check ? [wire("mic", "check"), wire("check", "gate.gate"), wire("mic", "gate")] : []),
-        wire(check ? "gate" : "mic", "words"),
+        ...(clean ? [wire(check ? "gate" : "mic", "clean")] : []),
+        wire(clean ? "clean" : check ? "gate" : "mic", "words"),
         wire("words", "draft"),
       ],
     },
@@ -509,6 +527,7 @@ async function dictateTones(early: boolean, check?: Record<string, boolean>, pac
     {
       now: () => clock.ms,
       recognitionAudio: (pcm) => heard.push(pcm),
+      rehear,
       run: async (_key, model, feeds, options) => {
         if (model === "spk-base") {
           const same = checks.shift()!;
@@ -543,10 +562,11 @@ async function dictateTones(early: boolean, check?: Record<string, boolean>, pac
     },
   );
   try {
-    for (let at = 0; at < said.length; at += 1_600) {
+    for (let at = 0; at < sound.length; at += 1_600) {
       clock.ms += paceMs;
-      const reply = await dictation.sound(said.slice(at, at + 1_600), at + 1_600 === said.length);
+      const reply = await dictation.sound(sound.slice(at, at + 1_600), at + 1_600 === sound.length);
       texts.push(`${reply.add} ${reply.tentative}`.trim());
+      replies.push(reply);
     }
   } finally {
     await dictation.close();
@@ -559,6 +579,8 @@ async function dictateTones(early: boolean, check?: Record<string, boolean>, pac
     looks: windows.filter((w) => w.peek && (w.mine || w.other)).length,
     other: windows.some((w) => w.other),
     heard: concat(heard),
+    written: replies.map(({ add }) => add).filter(Boolean),
+    stretches: replies.flatMap((reply) => reply.rehear ?? []),
   };
 }
 
@@ -585,4 +607,25 @@ it("gives an early draft nothing of a voice that the check did not let in", asyn
 it("times an early draft by the clock of its host: sound that comes as it is said gets looks, a recording given at once gets none", async () => {
   expect((await dictateTones(true)).looks).toBeGreaterThan(0);
   expect((await dictateTones(true, undefined, 5)).looks).toBe(0);
+});
+
+it("gives every written word once to be heard again, with more sound than its gate let through", async () => {
+  const long = concat(Array.from({ length: 10 }, () => said));
+  const all = await dictateTones(false, undefined, 100, { sound: long, rehear: { around: 0.5 } });
+  expect(all.stretches.length).toBeGreaterThan(1);
+  expect(all.stretches.map(({ was }) => was).join(" ")).toBe(all.written.join(" "));
+
+  const loud = (sound: Float32Array, from: number, to: number) =>
+    sound.subarray(from * 16_000, to * 16_000).some(Boolean);
+  // What is cleaned after the gate is as clipped as what comes straight from it.
+  for (const clean of [false, true]) {
+    const rehear = { around: 0.5 };
+    const own = await dictateTones(false, { verify: true }, 100, { rehear, clean });
+    const [stretch, another] = own.stretches;
+    expect(another).toBeUndefined();
+    expect(stretch!.was).toBe(own.written.join(" "));
+    // The other voice speaks from 2 s to 4.5 s: a clipped word may go on for a moment, not more.
+    expect([loud(own.heard, 2, 2.4), loud(stretch!.sound, 2, 2.4)]).toEqual([false, true]);
+    expect(loud(stretch!.sound, 2.6, 3.9)).toBe(false);
+  }
 });

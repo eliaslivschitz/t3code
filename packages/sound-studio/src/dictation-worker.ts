@@ -2,6 +2,7 @@
 // Dictation through the drawn steps on the phone itself, with the runner that servers use.
 import type { FromStepsPage, ToStepsPage } from "@t3tools/client-runtime/voice-input";
 import { MAX_PREVIEW_BYTES } from "@t3tools/client-runtime/voice-input/drawn-steps";
+import { rehearingOf } from "@t3tools/client-runtime/voice-input/rehearing";
 import { filesOf } from "@t3tools/sound-studio/chain";
 import {
   askOf,
@@ -159,6 +160,7 @@ function open({
   tried,
   assistant,
   previewAudio,
+  rehears,
 }: Extract<ToStepsPage, { op: "open" }>) {
   const { graph, problems } = assistant
     ? shapeForAssistant(steps, assistant)
@@ -204,6 +206,7 @@ function open({
           post({ op: "audio", key, pcm: base64(pcm16(samples)) });
         },
       }),
+    rehear: rehears && rehearingOf(steps),
     profile: learning,
     localDevice: DEVICE,
     hurried: () => entry.finishing,
@@ -306,6 +309,10 @@ function report(key: string, { failed }: Entry, problems: StepsReply["problems"]
     post({ op: "problem", key, problem });
   }
 }
+const spoken = ({ rehear }: StepsReply) =>
+  rehear && {
+    rehear: rehear.map(({ was, sound }) => ({ was, pcm: base64(pcm16(sound)) })),
+  };
 type Shown = Pick<StepsReply, "activity" | "working">;
 /** Whether a tried way has something to show that was not told yet. */
 function news(entry: Entry, { activity, working = [] }: Shown) {
@@ -337,7 +344,7 @@ function told(key: string, entry: Entry, reply: StepsReply, samples: number) {
     const before = entry.quiet;
     entry.quiet += samples;
     if (before < QUIET && entry.quiet >= QUIET) post({ op: "quiet", key });
-    if (!changed && !reply.unsaid) return;
+    if (!changed && !reply.unsaid && !reply.rehear) return;
   } else {
     entry.quiet = 0;
     entry.tentative = reply.tentative;
@@ -348,6 +355,7 @@ function told(key: string, entry: Entry, reply: StepsReply, samples: number) {
     add: reply.add,
     tentative: reply.tentative,
     ...(reply.unsaid && { unsaid: true as const }),
+    ...spoken(reply),
     ...(reply.activity && { activity: reply.activity, working: reply.working ?? [] }),
     ...perfNow(entry),
   });
@@ -392,6 +400,7 @@ async function work(key: string, entry: Entry) {
           key,
           add: reply.add,
           ...(reply.unsaid && { unsaid: true as const }),
+          ...spoken(reply),
           ...(reply.cards && { cards: triedCards(reply.cards, entry.failed) }),
           ...(perf && { perf }),
           ...(entry.sure && { sure: entry.sure }),

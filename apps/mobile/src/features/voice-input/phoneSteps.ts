@@ -3,8 +3,11 @@ import { translatableError } from "@t3tools/client-runtime/errors";
 import {
   encodePcm16Base64,
   entersAtOnce,
+  getEnvironmentHexStatus,
   openStepsPageStream,
+  rehearingOf,
   rewriteEnvironmentTranscript,
+  trySpeechSteps,
   type FromStepsPage,
   type LiveDraftUpdate,
   type StepsPageProblem,
@@ -99,7 +102,7 @@ const helperAtom = Atom.make((get) => get(drawnWayAtom)?.prepared ?? null).pipe(
 );
 
 const decodeModel = Schema.decodeUnknownSync(Schema.NullOr(ModelSelection));
-/** The words go to a model that a computer reaches. The sound does not leave the phone. */
+/** The words go to a model that a computer reaches, without their sound. */
 async function rewrite({ text, wants, model }: StepsPageRewrite, signal: AbortSignal) {
   if (!wants) throw translatableError(msg("This step does not say what to do with the text."));
   const prepared = appAtomRegistry.get(helperAtom);
@@ -117,6 +120,36 @@ async function rewrite({ text, wants, model }: StepsPageRewrite, signal: AbortSi
   );
   if (!answer.text.trim()) throw translatableError(msg("The model answered nothing."));
   return answer.text;
+}
+
+/** A computer that hears with Hex. The sound of a way that asks for that goes to it, and to no other. */
+export const hexConnectionAtom = Atom.make((get) => {
+  for (const [id, { environment, settings }] of get(environmentServerConfigsAtom)) {
+    if (environment.capabilities.hexVoice !== true || settings.speechEngine !== "hex") continue;
+    const prepared = get(wordsConnectionAtom(id));
+    if (prepared) return prepared;
+  }
+  return null;
+}).pipe(Atom.withLabel("mobile:voice-input:hex-connection"));
+
+/** Hex takes seconds to load, so it begins while the person speaks. */
+function readyToRehear() {
+  const prepared = appAtomRegistry.get(hexConnectionAtom);
+  if (prepared) void runSpeech(getEnvironmentHexStatus(prepared)).catch(() => {});
+}
+/** Its failure is told to nobody: the words that this phone wrote stay. */
+async function rehear(sound: Uint8Array, steps: SpeechSteps | null, signal: AbortSignal) {
+  const prepared = appAtomRegistry.get(hexConnectionAtom);
+  if (!prepared) throw new Error("The computer with Hex is not connected.");
+  const isCurrent = () => appAtomRegistry.get(hexConnectionAtom) === prepared;
+  const { text, cards } = await runSpeech(
+    trySpeechSteps(prepared, { sound, steps }, isCurrent),
+    signal,
+    isCurrent,
+  );
+  // An older server leaves out a card that it does not know, and the marks it writes with it.
+  if (cards.some(({ failed }) => failed !== undefined)) throw new Error("A step was left out.");
+  return text;
 }
 
 export type StepProblems = {
@@ -241,6 +274,7 @@ class PhoneSteps {
       );
     }
     const { page } = this.snapshot;
+    if (!input.localOnly && !input.assistant && rehearingOf(steps)) readyToRehear();
     const opened = openStepsPageStream({
       key,
       steps,
@@ -258,6 +292,7 @@ class PhoneSteps {
       stopOnQuiet: input.stopOnQuiet === true,
       encodeBase64: encodePcm16Base64,
       rewrite: input.localOnly ? async ({ text }) => text : rewrite,
+      ...(!input.localOnly && { rehear }),
       onUpdate: input.onUpdate,
       ...(input.onActivity && { onActivity: input.onActivity }),
       onQuietLimit: () => input.onQuietLimit?.(),

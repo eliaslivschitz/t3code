@@ -19,6 +19,7 @@ const runsAnywhere = (type: string) => {
   return !!def && !def.tool && !def.role && !def.speaks && type in PROCESSORS;
 };
 export const PORTABLE: readonly string[] = [...DEFS.keys()].filter(runsAnywhere);
+export const cleans = (type: string) => DEFS.get(type)?.group === "clean";
 export const HOSTED: Ends = {
   rewrite: { inputs: [{ id: "in", kind: "text" }], outputs: [{ id: "out", kind: "text" }] },
 };

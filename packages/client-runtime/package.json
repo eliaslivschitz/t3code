@@ -334,6 +334,7 @@
     "./peer-link-presentation": "./src/peerLinkPresentation.ts",
     "./machine-status": "./src/machineStatus.ts",
     "./voice-input/drawn-steps": "./src/voice-input/drawnSteps.ts",
+    "./voice-input/rehearing": "./src/voice-input/rehearing.ts",
     "./voice-input/microphone-silence": "./src/voice-input/microphoneSilence.ts",
     "./voice-input/voice-menu": "./src/voice-input/voiceMenu.ts",
     "./camera/pipelines": "./src/camera/pipelines.ts",

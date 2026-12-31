@@ -880,6 +880,31 @@ it("keeps a picture when the user edits its phrase and stops before the words ar
   }
 });
 
+it("keeps a picture between the words around it when those before it are heard again", async () => {
+  const { route, words } = liveWords(async () => ({
+    sessionId: "session",
+    seq: 3,
+    add: "after it",
+    text: "",
+  }));
+  const { session, target } = setup({}, { ...route, atOnce: true });
+  const { pictures } = pictureTarget();
+  try {
+    await session.start({ ...target, pictures });
+    const { onUpdate } = await words;
+    const reheard = [{ was: "words before", text: "many more words before" }];
+    onUpdate({ sessionId: "session", seq: 1, add: "words before", tentative: "", reheard });
+    expect(session.getSnapshot().preview).toBe("many more words before");
+    session.addPicture({ picture: "A", uri: "x", sizeBytes: 1, atMillis: 0, held: false });
+    onUpdate({ sessionId: "session", seq: 2, add: "", tentative: "" });
+    await session.stop();
+    expect(target.readText()).toBe("Draft many more words before ![A](t3:A) after it");
+  } finally {
+    session.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps the recording while the end of a dictation did not reach the draft", async () => {
   const copies = { begin: vi.fn(() => "copy"), keep: vi.fn(), drop: vi.fn() };
   let sound: Uint8Array | null = new Uint8Array(32_000);

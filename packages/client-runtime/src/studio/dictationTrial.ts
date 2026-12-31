@@ -9,8 +9,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { DictationPerf } from "../voice-input/dictationPerf.ts";
+import { REHEARING_CARD, withReheard } from "../voice-input/rehearing.ts";
 import { getEnvironmentSpeechStreamUrl } from "../voice-input/environment.ts";
 import { openHexLiveStream } from "../voice-input/hexStream.ts";
+import type { LiveDraftUpdate } from "../voice-input/stepsPage.ts";
 import { openSpeechStream } from "../voice-input/stream.ts";
 import { first } from "./coreHandlers.ts";
 import type { StudioDictationOps, StudioDictationTopics } from "./dictationProtocol.ts";
@@ -64,8 +66,8 @@ export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
         ...(working && { working }),
         ...(now && { perf: now }),
       });
-    const onUpdate = ({ add, tentative }: { add: string; tentative: string }) => {
-      committed = join(committed, add);
+    const onUpdate = ({ add, tentative, reheard }: LiveDraftUpdate) => {
+      committed = withReheard(join(committed, add), reheard);
       text = join(committed, tentative);
     };
     const open = async () => {
@@ -117,7 +119,14 @@ export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
           feed: stream.feedPcm16le,
           finish: async () => {
             const final = await stream.finish();
-            return join(committed, final.add);
+            const said = withReheard(join(committed, final.add), final.reheard);
+            // The computer tells that it heard the words again, and only here they are together.
+            cards = cards.map((card) =>
+              card.id === REHEARING_CARD && card.failed === undefined
+                ? { ...card, text: said }
+                : card,
+            );
+            return said;
           },
         };
       }

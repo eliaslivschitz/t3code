@@ -101,6 +101,64 @@ it("keeps the trial trace and verified silence result across the phone bridge", 
   });
 });
 
+it("puts what a computer heard again into the draft, and goes on without a computer", async () => {
+  const steps = {
+    nodes: [
+      { id: "words", type: "zipformer", params: {} },
+      { id: "draft", type: "draft", params: { again: "hex" } },
+    ],
+    wires: [
+      { from: "mic", out: "out", to: "words", in: "in" },
+      { from: "words", out: "out", to: "draft", in: "in" },
+    ],
+  };
+  const hears = vi.fn<(pcm: Uint8Array) => Promise<string>>();
+  const onUpdate = vi.fn();
+  const post = vi.fn();
+  const { stream, receive } = openStepsPageStream({
+    key: "again",
+    steps,
+    tried: true,
+    signal: new AbortController().signal,
+    post,
+    encodeBase64: () => "",
+    rewrite: async () => "",
+    rehear: hears,
+    onUpdate,
+    onQuietLimit: vi.fn(),
+    onLoading: vi.fn(),
+    onProblem: vi.fn(),
+    onError: vi.fn(),
+  });
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ op: "open", rehears: true }));
+  const answer = Promise.withResolvers<string>();
+  hears.mockReturnValueOnce(answer.promise);
+  const first = { was: "we meat at noon", pcm: "AQI=" };
+  const update = { op: "update", key: "again", tentative: "" } as const;
+  receive({ ...update, add: "we meat at noon", rehear: [first] });
+  receive({ ...update, add: "by the gait" });
+  answer.resolve("We meet at noon.");
+  await vi.waitFor(() =>
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        add: "",
+        reheard: [{ was: "we meat at noon", text: "We meet at noon." }],
+      }),
+    ),
+  );
+  expect(hears.mock.calls[0]![0]).toEqual(Uint8Array.of(1, 2));
+
+  hears.mockRejectedValueOnce(new Error("The computer with Hex is not connected."));
+  const result = stream.finish();
+  const last = { was: "by the gait", pcm: "AwQ=" };
+  receive({ op: "finished", key: "again", add: "", rehear: [last], cards: [], sure: [0.9] });
+  const { text, cards, sure } = await result;
+  expect(text).toBe("We meet at noon. by the gait");
+  expect(cards).toEqual([{ id: "again", failed: "The computer with Hex is not connected." }]);
+  // The scores are about the words before.
+  expect(sure).toBeUndefined();
+});
+
 it("never delivers a late rewrite to the next page, which can reuse the request number", async () => {
   const post = vi.fn();
   const pending = Promise.withResolvers<string>();

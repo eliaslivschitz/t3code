@@ -3,9 +3,11 @@ import type {
   SpeechSteps,
   SpeechStepActivity,
 } from "@t3tools/contracts/speechSteps";
+import type { SpeechReheard } from "@t3tools/contracts/speech";
 import type { DictationPerf } from "./dictationPerf.ts";
 import { MAX_PREVIEW_BYTES } from "./drawnSteps.ts";
 import { decodeBase64Bytes } from "./livePcm.ts";
+import { openRehearing, rehearingOf, withReheard } from "./rehearing.ts";
 import { msg } from "gt-i18n";
 
 import { translatableError } from "../errors/translatable.ts";
@@ -26,6 +28,8 @@ export type ToStepsPage =
       readonly stopOnQuiet?: boolean;
       /** The way is only tried: `finished` tells what each card did. */
       readonly tried?: true;
+      /** The app has a computer to hear the words again, if the way asks for that. */
+      readonly rehears?: true;
     }
   /** 16 kHz PCM16LE as base64. */
   | { readonly op: "sound"; readonly key: string; readonly pcm: string }
@@ -43,6 +47,8 @@ export type StepsPageProblem = {
   readonly type: string;
   readonly message: string;
 };
+/** Words that `add` told, with their sound as base64 of 16 kHz PCM16LE. */
+export type StepsPageStretch = { readonly was: string; readonly pcm: string };
 export type StepsPageRewrite = {
   readonly text: string;
   /** What the step asks of its model. */
@@ -69,6 +75,7 @@ export type FromStepsPage =
       readonly add: string;
       readonly tentative: string;
       readonly unsaid?: true;
+      readonly rehear?: readonly StepsPageStretch[];
     }
   /** A minute and a half of sound brought no words. */
   | { readonly op: "quiet"; readonly key: string }
@@ -80,6 +87,7 @@ export type FromStepsPage =
       readonly key: string;
       readonly add: string;
       readonly unsaid?: true;
+      readonly rehear?: readonly StepsPageStretch[];
       readonly verifiedQuiet?: boolean;
       readonly cards?: ReadonlyArray<SpeechStepCard>;
       readonly perf?: DictationPerf;
@@ -94,7 +102,7 @@ const MOST_BYTES = 5 * 2 * 16_000;
 /** What a live dictation changes in the draft. */
 export type LiveDraftUpdate = Pick<
   HexLiveUpdate,
-  "sessionId" | "seq" | "add" | "tentative" | "unsaid" | "heldMs"
+  "sessionId" | "seq" | "add" | "tentative" | "unsaid" | "heldMs" | "reheard"
 > &
   Partial<Pick<HexLiveUpdate, "open">>;
 type StepsPageResult = HexLiveFinishResult & {
@@ -128,6 +136,12 @@ export type StepsPageStreamInput = {
   readonly post: (message: ToStepsPage) => void;
   readonly encodeBase64: (bytes: Uint8Array) => string;
   readonly rewrite: (ask: StepsPageRewrite, signal: AbortSignal) => Promise<string>;
+  /** What a computer hears in this sound, through the steps that its words go through. */
+  readonly rehear?: (
+    pcm: Uint8Array,
+    steps: SpeechSteps | null,
+    signal: AbortSignal,
+  ) => Promise<string>;
   readonly onUpdate: (update: LiveDraftUpdate) => void;
   readonly onActivity?: (
     wires: readonly SpeechStepActivity[],
@@ -167,11 +181,38 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
   void final.catch(() => undefined);
   let seq = 0;
   let said = "";
+  let tentative = "";
   let closed = false;
   let finishing = false;
+  /** What was heard again since the last words came. The end of the dictation tells it. */
+  let late: SpeechReheard[] | undefined;
+  /** Some of the words are no longer the recognizer's, so its scores are not about them. */
+  let better = false;
+  const { rehear } = input;
+  const wanted = rehear && !input.assistant ? rehearingOf(input.steps) : undefined;
+  const rehearing =
+    rehear &&
+    wanted &&
+    openRehearing<StepsPageStretch>({
+      wait: wanted.wait,
+      ask: ({ pcm }, signal) => rehear(decodeBase64Bytes(pcm), wanted.steps, signal),
+      onReheard: (words) => {
+        if (closed) return;
+        const before = said;
+        said = withReheard(said, [words]);
+        better ||= said !== before;
+        if (late) return void late.push(words);
+        input.onUpdate({ sessionId: key, seq: ++seq, add: "", tentative, reheard: [words] });
+        input.onActivity?.([]);
+      },
+    });
+  const hearAgain = (stretches: readonly StepsPageStretch[] = []) => {
+    for (const stretch of stretches) rehearing?.add(stretch);
+  };
 
   const end = () => {
     closed = true;
+    rehearing?.close();
     input.signal.removeEventListener("abort", cancel);
     input.onLoading(null, true);
   };
@@ -233,14 +274,16 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
       case "update":
         if (input.assistant?.mode === "audio") break;
         add(message.add);
+        ({ tentative } = message);
         input.onUpdate({
           sessionId: key,
           seq: ++seq,
           add: message.add,
-          tentative: message.tentative,
+          tentative,
           ...(message.unsaid && { unsaid: true as const }),
         });
         input.onActivity?.(message.activity ?? [], message.working, message.perf);
+        hearAgain(message.rehear);
         break;
       case "quiet":
         input.onQuietLimit();
@@ -265,23 +308,35 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
           },
         );
         break;
-      case "finished":
-        add(message.add);
-        end();
+      case "finished": {
+        // The page has nothing left to say, so what happens to it now loses no words.
         post({ op: "close", key });
-        resolveFinal({
-          sessionId: key,
-          seq: ++seq,
-          add: message.add,
-          ...(message.unsaid && { unsaid: true as const }),
-          text: said,
-          ...preview(),
-          ...(message.verifiedQuiet ? { verifiedQuiet: true } : {}),
-          ...(message.cards && { cards: message.cards }),
-          ...(message.perf && { perf: message.perf }),
-          ...(message.sure && { sure: message.sure }),
-        });
+        add(message.add);
+        const reheard = (late = [] as SpeechReheard[]);
+        const complete = () => {
+          if (closed) return;
+          end();
+          resolveFinal({
+            sessionId: key,
+            seq: ++seq,
+            add: message.add,
+            ...(message.unsaid && { unsaid: true as const }),
+            ...(reheard.length && { reheard }),
+            text: said,
+            ...preview(),
+            ...(message.verifiedQuiet ? { verifiedQuiet: true } : {}),
+            ...(message.cards && {
+              cards: rehearing ? [...message.cards, rehearing.card(said)] : message.cards,
+            }),
+            ...(message.perf && { perf: message.perf }),
+            ...(message.sure && !better && { sure: message.sure }),
+          });
+        };
+        if (!rehearing) return complete();
+        hearAgain(message.rehear);
+        void rehearing.settle().then(complete);
         break;
+      }
       case "failed":
         fail(new Error(message.message));
         break;
@@ -297,6 +352,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
     ...(chunks && { previewAudio: true }),
     ...(input.assistant && { assistant: input.assistant.mode }),
     ...(input.tried && { tried: true }),
+    ...(rehearing && { rehears: true }),
     ...(input.stopOnQuiet ? { stopOnQuiet: true } : {}),
   });
   return { stream, receive, fail };

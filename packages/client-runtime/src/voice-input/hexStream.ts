@@ -6,6 +6,7 @@ import {
   HEX_LIVE_MAX_STEP_BYTES,
   HEX_LIVE_PROTOCOL_VERSION,
   SpeechStreamEvent,
+  type SpeechReheard,
 } from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
 import type { SpeechTrial } from "./stream.ts";
@@ -33,6 +34,8 @@ export type HexLiveUpdate = {
   readonly quietMs: number;
   /** Sound that has no final words yet, back from the last that was answered. */
   readonly heldMs?: number;
+  /** Words that are in the draft, or in `add`, and were heard again. */
+  readonly reheard?: readonly SpeechReheard[];
 };
 
 export type HexLiveFinishResult = {
@@ -40,6 +43,7 @@ export type HexLiveFinishResult = {
   readonly seq: number;
   readonly add: string;
   readonly unsaid?: true;
+  readonly reheard?: readonly SpeechReheard[];
   readonly text: string;
 };
 
@@ -228,6 +232,7 @@ export function openHexLiveStream(input: {
         ...(input.trial && { trial: input.trial.steps }),
         protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
         ...(input.clientKey ? { clientKey: input.clientKey } : {}),
+        rehears: true,
       }),
     );
     armStepTimeout(false);
@@ -278,6 +283,7 @@ export function openHexLiveStream(input: {
             open: message.open,
             quietMs: message.quietMs,
             ...(message.heldMs !== undefined && { heldMs: message.heldMs }),
+            ...(message.reheard && { reheard: message.reheard }),
           });
           if (message.activity) input.trial?.onActivity(message.activity);
           if (!finishing && !quietTriggered && message.quietMs >= quietLimitMs) {
@@ -306,6 +312,7 @@ export function openHexLiveStream(input: {
             seq: finalSeq,
             add: message.add ?? message.text,
             ...(message.unsaid && { unsaid: true as const }),
+            ...(message.reheard && { reheard: message.reheard }),
             text: message.text,
           });
           socket.close();

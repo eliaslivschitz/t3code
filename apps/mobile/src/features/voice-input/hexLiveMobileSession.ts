@@ -10,8 +10,10 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import { RecorderSilence } from "@t3tools/client-runtime/voice-input/microphone-silence";
+import { withReheard } from "@t3tools/client-runtime/voice-input/rehearing";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { translatableError } from "@t3tools/client-runtime/errors";
+import type { SpeechReheard } from "@t3tools/contracts/speech";
 import { mSource as m, msg } from "gt-react-native";
 
 import {
@@ -21,6 +23,7 @@ import {
 } from "../../native/hexPcmRecorder";
 import {
   applyMobileLiveUpdate,
+  applyMobileReheard,
   cancelMobileLiveDictation,
   createMobileLiveDictationState,
   finishMobileLiveDictation,
@@ -183,6 +186,8 @@ type ActiveRun = {
   sessionId: string;
   /** What came so far and waits for the end. */
   held: { readonly add: string; readonly tentative: string };
+  /** Words that were heard again and wait: for the end, or for the user to leave their place. */
+  reheard: readonly SpeechReheard[];
 };
 
 /**
@@ -376,9 +381,11 @@ export class HexLiveMobileSession {
     run.pictures?.forgetRemoved();
     run.pictures?.spoken.hear(update, heardMillis);
     if (run.route.atOnce) {
+      // Pictures count the words as they were heard first, so those are what is kept.
       run.held = { add: joined(run.held.add, update.add), tentative: update.tentative };
+      run.reheard = [...run.reheard, ...(update.reheard ?? [])];
       // The IME can show a composing span without committing a single word of a held draft.
-      const preview = joined(run.held.add, run.held.tentative);
+      const preview = joined(withReheard(run.held.add, run.reheard), run.held.tentative);
       run.target.previewDraft?.(preview);
       this.publish({ ...this.snapshot, preview });
       return;
@@ -391,7 +398,7 @@ export class HexLiveMobileSession {
 
   private writeDraft(
     run: ActiveRun,
-    update: Pick<LiveDraftUpdate, "add" | "tentative" | "unsaid">,
+    update: Pick<LiveDraftUpdate, "add" | "tentative" | "unsaid" | "reheard">,
   ): void {
     if (run.target.readResetGeneration() !== run.initialResetGen) return;
     const currentText = run.target.readText();
@@ -403,8 +410,15 @@ export class HexLiveMobileSession {
       currentText,
       currentSelection,
     );
-    run.liveState = applied.nextState;
-    if (applied.changed) this.commit(run, applied.nextText, applied.nextSelection);
+    const again = applyMobileReheard(
+      applied.nextState,
+      [...run.reheard, ...(update.reheard ?? [])],
+      applied.nextText,
+      applied.nextSelection,
+    );
+    run.liveState = again.nextState;
+    run.reheard = again.missed;
+    if (applied.changed || again.changed) this.commit(run, again.nextText, again.nextSelection);
   }
 
   private commit(run: ActiveRun, text: string, selection: TextSpan): void {
@@ -514,6 +528,7 @@ export class HexLiveMobileSession {
       lastSeq: 0,
       sessionId: "",
       held: { add: "", tentative: "" },
+      reheard: [],
     };
     this.openTarget = target.open;
     this.run = run;
@@ -737,6 +752,7 @@ export class HexLiveMobileSession {
           run.pictures?.forgetRemoved();
           run.pictures?.spoken.hear({ ...drained, tentative: "" }, run.stream.heardMillis());
           finalAdd = joined(run.held.add, drained.add);
+          run.reheard = [...run.reheard, ...(drained.reheard ?? [])];
           if (run.pictures) finalAdd = run.pictures.spoken.end(finalAdd);
           unsaid = drained.unsaid === true;
         }
@@ -767,7 +783,9 @@ export class HexLiveMobileSession {
             currentText,
             run.target.readSelection(),
             unsaid,
+            run.reheard,
           );
+          run.reheard = [];
           finishedDictation = finished;
           if (finished.changed) this.commit(run, finished.nextText, finished.nextSelection);
           writeConfirmed = true;

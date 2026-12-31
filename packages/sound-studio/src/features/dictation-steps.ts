@@ -1,5 +1,10 @@
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
 import { deviceDictationSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
+import {
+  REHEARING,
+  REHEARING_CARD as AGAIN,
+  rehearingOf,
+} from "@t3tools/client-runtime/voice-input/rehearing";
 import type { SpeechSteps } from "@t3tools/contracts/speechSteps";
 import { PORTABLE } from "@t3tools/sound-studio/chain";
 import { sameCanvas } from "../bind.ts";
@@ -32,10 +37,19 @@ const END = "draft";
 /** What a new card for rewriting asks, so that it works before anyone writes something in it. */
 export const TIDY = "לסדר את מה שנאמר לטקסט כתוב וקצר, בלי חזרות ובלי מילות גמגום. לא להוסיף כלום.";
 
+const savedDraft = (values: Values) =>
+  savedSteps(values)?.nodes.find((n) => n.type === END)?.params ?? {};
 /** The words wait for the end, and enter the draft together. */
-export const entersOnce = (values: Values) =>
-  savedSteps(values)?.nodes.some((n) => n.type === END && n.params.enter === "once") === true;
-const intoDraft = ({ wires }: Graph) => {
+export const entersOnce = (values: Values) => savedDraft(values).enter === "once";
+/** What the card that hears the words again was left at, or undefined where it is not there. */
+export function savedRehearing(values: Values) {
+  const { again, around, wait } = savedDraft(values);
+  return again === REHEARING.again
+    ? { around: around ?? REHEARING.around, wait: wait ?? REHEARING.wait }
+    : undefined;
+}
+/** The wire that brings the words, past the cleanup that only the message box does. */
+export const intoDraft = ({ wires }: Graph) => {
   const last = wires.find((w) => w.to === END && w.out !== DRAFT);
   return last?.from === "cleanup" ? wires.find((w) => w.to === "cleanup") : last;
 };
@@ -101,20 +115,32 @@ export function drawn(values: Values, see: See): Graph & { readonly recognizes: 
   };
 }
 /** What stands between the microphone and the draft on a canvas, and what the draft adds to it. */
-const between = ({ nodes, wires }: Graph) => ({
-  nodes: nodes.flatMap(({ id, type, params }) =>
-    type === ENGINE
-      ? [{ id, type, params: {} }]
-      : type === END && params.enter === "once"
-        ? [{ id, type, params: { enter: "once" } }]
-        : MIDDLE.has(type)
-          ? [{ id, type, params: params as Record<string, Json> }]
-          : [],
-  ),
-  wires: wires
-    .filter((w) => w.out !== DRAFT && w.from !== "cleanup")
-    .map((w) => (w.to === "cleanup" ? { ...w, to: END } : w)),
-});
+const between = ({ nodes, wires }: Graph) => {
+  const again = nodes.find((n) => n.type === AGAIN)?.params,
+    draft = (params: BoardNode["params"]) =>
+      ({
+        ...(params.enter === "once" && { enter: "once" }),
+        ...(again && { again: REHEARING.again, around: again.around, wait: again.wait }),
+      }) as Record<string, Json>;
+  return {
+    nodes: nodes.flatMap(({ id, type, params }) => {
+      const kept =
+        type === ENGINE
+          ? {}
+          : type === END
+            ? draft(params)
+            : MIDDLE.has(type)
+              ? (params as Record<string, Json>)
+              : undefined;
+      return kept && (type !== END || Object.keys(kept).length) ? [{ id, type, params: kept }] : [];
+    }),
+    wires: wires
+      .filter((w) => w.out !== DRAFT && w.from !== "cleanup")
+      .map((w) => (w.to === "cleanup" ? { ...w, to: END } : w)),
+  };
+};
+/** Whether the words of this way are heard again, by what stands before the draft. */
+export const rehears = (graph: Graph) => rehearingOf(between(graph)) !== undefined;
 
 /** What to save for the way on a canvas. `before` is the canvas of what is saved now. */
 export function stepsOf(graph: Graph, before: Graph, base: Values, see: See): Json {
@@ -174,6 +200,18 @@ export function lacking(type: string, see: See) {
   return !MIDDLE.has(type) || runs
     ? undefined
     : "עוד לא עובד בהכתבה. היא ממשיכה כאילו הכרטיס לא כאן";
+}
+
+/** Why Hex does not hear the words of this way again, or undefined when it does. */
+export function unheard(graph: Graph, values: Values, see: See) {
+  if (!rehears(graph))
+    return onTheWay(graph).has(ENGINE)
+      ? "התמלול כבר קורה במחשב, אז אין מה לתקן אחריו"
+      : "עובד רק כשהמילים עוברות לטיוטה ישר מ־Zipformer או מ־Whisper";
+  const device = onDevice(see);
+  if (device) return device.hex === false ? "אין עכשיו מחשב מחובר עם Hex" : undefined;
+  if (running(see)?.includes(AGAIN) === false) return `צריך גרסה חדשה יותר של T3 Code ${see.at}`;
+  return values.speechEngine === "hex" ? undefined : `מנוע התמלול ${see.at} הוא לא Hex`;
 }
 
 const checksVoice = (graph: Graph) =>

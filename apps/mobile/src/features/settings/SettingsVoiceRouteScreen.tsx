@@ -1,4 +1,5 @@
 import { ReadAloudSection } from "./ReadAloudSection";
+import { rehearingOf } from "@t3tools/client-runtime/voice-input";
 import { type M, msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
@@ -59,7 +60,7 @@ import { StudioSettingsRow } from "./components/StudioSettingsRow";
 import { hasStudio } from "../studio/openStudio";
 import { useDictationPipelines } from "../voice-input/DictationPipelinesList";
 import { KeptRecordingsSection } from "../voice-input/KeptRecordingNotice";
-import { drawnStepsAtom, runsDrawnSteps } from "../voice-input/phoneSteps";
+import { drawnStepsAtom, localRecordingStepsAtom, runsDrawnSteps } from "../voice-input/phoneSteps";
 import { deviceMicrophoneOrder } from "../voice-input/VoiceInputProvider";
 
 type MicrophonePermission = "checking" | "granted" | "ask" | "denied";
@@ -195,6 +196,7 @@ export function SettingsVoiceRouteScreen() {
   const m = useMessages();
   const navigation = useNavigation();
   const runsPipeline = useAtomValue(drawnStepsAtom) !== null && runsDrawnSteps;
+  const correctsOnComputer = rehearingOf(useAtomValue(localRecordingStepsAtom)) !== undefined;
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferencesReady = AsyncResult.isSuccess(preferences) && !preferences.waiting;
@@ -286,7 +288,11 @@ export function SettingsVoiceRouteScreen() {
           <ListRowLayout label={gt`Transcribe on`} />
           <ListChoiceRow
             label={gt`This device`}
-            description={gt`Audio stays on this device and is transcribed here.`}
+            description={
+              correctsOnComputer
+                ? gt`Transcribed on this device. Your dictation pipeline also sends the audio to your computer with Hex, to correct the text.`
+                : gt`Audio stays on this device and is transcribed here.`
+            }
             selected={!grant}
             onPress={() => saveDestination(null, m)}
           />

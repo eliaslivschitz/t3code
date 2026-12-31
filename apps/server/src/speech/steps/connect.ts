@@ -1,6 +1,9 @@
-import { SPEECH_STREAM_MAX_CHUNK_BYTES } from "@t3tools/contracts/speech";
+import { openRehearing, withReheard } from "@t3tools/client-runtime/voice-input/rehearing";
+import { SPEECH_STREAM_MAX_CHUNK_BYTES, type SpeechReheard } from "@t3tools/contracts/speech";
+import type { SpeechStepCard } from "@t3tools/contracts/speechSteps";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
 import * as Scope from "effect/Scope";
 
 import type { HexLiveSession, HexServiceError } from "../hex/HexService.ts";
@@ -13,7 +16,7 @@ import {
   type SpeechStreamWire,
 } from "../SpeechService.ts";
 import { concat, SR, type StepsReply } from "@t3tools/sound-studio/steps";
-import type { SteppedDictation } from "./SpeechSteps.ts";
+import type { SpeechSteps, SteppedDictation } from "./SpeechSteps.ts";
 
 /** Twice in a frame at most. The app gives up on a frame that has no answer after 25 s. */
 const FRAME_LIMIT_MS = 5_000;
@@ -26,6 +29,64 @@ function* pieces(x: Float32Array, size: number) {
   for (let at = 0; at < x.length; at += size) yield x.slice(at, at + size);
 }
 
+type Sound = Float32Array<ArrayBuffer>;
+/** What a recognition writes for some sound. */
+export type Recognize<E, R> = (heard: Sound) => Effect.Effect<string, E, R>;
+export type SecondHearing = {
+  /** Takes new stretches and gives what was answered by now. After the last sound it waits a while. */
+  readonly take: (
+    replies: ReadonlyArray<StepsReply>,
+    last: boolean,
+  ) => Effect.Effect<ReadonlyArray<SpeechReheard>>;
+  /** What a tried way tells about it, with the text that the draft holds then. */
+  readonly card: (text?: string) => SpeechStepCard;
+};
+/**
+ * Hears the words that a dictation wrote once more, while it goes on. They go through the steps
+ * that its own words go through, so they get the same marks.
+ */
+export const secondHearing = Effect.fn("speech.secondHearing")(function* <E, R>(
+  { rehearing }: SteppedDictation,
+  steps: Pick<SpeechSteps["Service"], "open">,
+  recognize: Recognize<E, R>,
+) {
+  if (!rehearing) return undefined;
+  const run = yield* FiberSet.makeRuntimePromise<R>();
+  /** Undefined when a step was left out: the words would lose the marks that they have. */
+  const hear = Effect.fnUntraced(function* (sound: Sound) {
+    if (!rehearing.steps) return yield* recognize(sound);
+    const dictation = yield* steps.open(rehearing.steps);
+    if (!dictation) return undefined;
+    const text = yield* steppedRecording(dictation, sound, recognize);
+    return dictation.cards().some(({ failed }) => failed !== undefined) ? undefined : text;
+  }, Effect.scoped);
+  let ready: SpeechReheard[] = [];
+  const asked = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      openRehearing<NonNullable<StepsReply["rehear"]>[number]>({
+        wait: rehearing.wait,
+        ask: async ({ sound }, signal) => {
+          const text = await run(hear(sound), { signal });
+          if (text === undefined) throw new Error("A step was left out.");
+          return text;
+        },
+        onReheard: (words) => ready.push(words),
+      }),
+    ),
+    ({ close }) => Effect.sync(close),
+  );
+  return {
+    take: Effect.fnUntraced(function* (replies: ReadonlyArray<StepsReply>, last: boolean) {
+      for (const { rehear = [] } of replies) for (const stretch of rehear) asked.add(stretch);
+      if (last) yield* Effect.promise(asked.settle);
+      const words = ready;
+      ready = [];
+      return words;
+    }),
+    card: asked.card,
+  };
+});
+
 /**
  * Hex live dictation through the user's steps, with the same one reply per frame. Hex is opened
  * only once the steps use the recognition; until then the pauses of the reply are measured on the
@@ -34,6 +95,7 @@ function* pieces(x: Float32Array, size: number) {
 export const steppedHexLive = Effect.fn("speech.steppedHexLive")(function* (
   dictation: SteppedDictation,
   openHex: Effect.Effect<HexLiveSession, HexServiceError, Scope.Scope>,
+  second?: SecondHearing,
 ) {
   const open = openHex.pipe(Scope.provide(yield* Effect.scope));
   let hex = dictation.usesEngine ? yield* open : undefined;
@@ -75,6 +137,9 @@ export const steppedHexLive = Effect.fn("speech.steppedHexLive")(function* (
         reply = yield* Effect.promise(() => meter.push(raw, final, async () => ""));
       }
       const { tentative, open: waiting, held } = after ?? before;
+      const reheard = yield* (
+        second?.take(after ? [before, after] : [before], final) ?? Effect.succeed([])
+      );
       fed += sound.length;
       if (!held)
         settled = Math.max(
@@ -86,6 +151,7 @@ export const steppedHexLive = Effect.fn("speech.steppedHexLive")(function* (
         add: join(before.add, after?.add ?? ""),
         tentative,
         ...((before.unsaid || after?.unsaid) && { unsaid: true as const }),
+        ...(reheard.length && { reheard }),
         open: reply.open || waiting,
         heldMs: ((fed - settled) * 1_000) / SR,
         hexMs: (yield* Clock.currentTimeMillis) - began,
@@ -162,10 +228,12 @@ export const samplesOf = (bytes: Uint8Array, encoding: SpeechStreamWire["audioEn
 export const steppedRecording = Effect.fn("speech.steppedRecording")(function* <E, R>(
   dictation: SteppedDictation,
   recording: Float32Array,
-  recognize: (heard: Float32Array<ArrayBuffer>) => Effect.Effect<string, E, R>,
+  recognize: Recognize<E, R>,
+  second?: SecondHearing,
 ) {
   let text = "";
   let usesEngine = dictation.usesEngine;
+  const reheard: SpeechReheard[] = [];
   const heard: Float32Array[] = [];
   let left = recording.length;
   for (const part of pieces(recording, RECORDING_FRAME)) {
@@ -174,7 +242,9 @@ export const steppedRecording = Effect.fn("speech.steppedRecording")(function* <
     text = join(text, reply.add);
     heard.push(reply.heard);
     ({ usesEngine } = reply);
+    if (second) reheard.push(...(yield* second.take([reply], left === 0)));
   }
+  text = withReheard(text, reheard);
   const sound = concat(heard);
   if (!usesEngine || !sound.length) return text;
   return join(text, (yield* dictation.said(yield* recognize(sound), "", true)).add);

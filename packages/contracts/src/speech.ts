@@ -538,6 +538,10 @@ export const SPEECH_STREAM_MAX_CHUNK_BYTES = SPEECH_SAMPLE_RATE * 4;
 export const SpeechAudioEncoding = Schema.Literals(["float32", "pcm16"]);
 export type SpeechAudioEncoding = typeof SpeechAudioEncoding.Type;
 
+/** Words of a live dictation that were heard again: `text` goes where the draft still has `was`. */
+export const SpeechReheard = Schema.Struct({ was: Schema.String, text: Schema.String });
+export type SpeechReheard = typeof SpeechReheard.Type;
+
 /** Hex live dictation WebSocket protocol constants (16 kHz mono signed 16-bit LE PCM). */
 export const HEX_LIVE_PROTOCOL_VERSION = 1;
 const HEX_LIVE_MAX_STEP_SAMPLES = 256_000;
@@ -551,6 +555,8 @@ export const SpeechStreamCommand = Schema.Union([
     protocolVersion: Schema.Literal(HEX_LIVE_PROTOCOL_VERSION),
     trial: Schema.optionalKey(SpeechSteps),
     clientKey: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+    /** The app puts `reheard` into its draft. Without this no words are heard again. */
+    rehears: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("start"),
@@ -606,6 +612,8 @@ export const SpeechStreamEvent = Schema.Union([
     quietMs: Schema.Number,
     /** How much of the sound so far, back from its end, has no final words yet. */
     heldMs: Schema.optionalKey(Schema.Number),
+    /** Of words that an earlier `add`, or this one, wrote. */
+    reheard: Schema.optionalKey(Schema.Array(SpeechReheard)),
   }),
   Schema.Struct({
     type: Schema.Literal("finished"),
@@ -615,6 +623,7 @@ export const SpeechStreamEvent = Schema.Union([
     seq: Schema.optionalKey(Schema.Int),
     add: Schema.optionalKey(Schema.String),
     unsaid: Schema.optionalKey(Schema.Literal(true)),
+    reheard: Schema.optionalKey(Schema.Array(SpeechReheard)),
   }),
   Schema.Struct({ type: Schema.Literal("error"), message: Schema.String }),
 ]);

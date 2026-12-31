@@ -54,7 +54,7 @@ import * as LiveThreadAsk from "./liveThreadAsk.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as HexService from "./hex/HexService.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
-import { samplesOf, steppedRecording } from "./steps/connect.ts";
+import { samplesOf, secondHearing, steppedRecording, type Recognize } from "./steps/connect.ts";
 import * as SpeechSteps from "./steps/SpeechSteps.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
@@ -254,13 +254,15 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
     const throughSteps = Effect.fn("environment.voice.throughSteps")(function* <E, R>(
       recording: Recording,
       recognize: (recording: Recording) => Effect.Effect<string, E, R>,
+      /** Hears words again that the steps wrote themselves, when they ask for that. */
+      hex?: Recognize<HexService.HexServiceError | SpeechService.SpeechInvalidAudioError, never>,
       /** Steps to try instead of the saved ones; `null` for none. */
       tried?: SpeechStepsSettings | null,
       localOnly?: boolean,
     ) {
       const dictation =
         Option.isSome(stepsOption) && tried !== null
-          ? yield* stepsOption.value.open(tried, localOnly)
+          ? yield* stepsOption.value.open(tried, localOnly, hex !== undefined)
           : undefined;
       if (!dictation) {
         const text = yield* recognize(recording);
@@ -271,34 +273,49 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
       const samples = yield* samplesOf(pcm, encoding === "m4a" ? "float32" : encoding).pipe(
         Effect.catch(() => failEnvironmentInvalidRequest("invalid_audio")),
       );
-      const text = yield* steppedRecording(dictation, samples, (heard) =>
-        recognize({ audio: new Uint8Array(heard.buffer), encoding: "float32" }),
+      const second =
+        hex && Option.isSome(stepsOption)
+          ? yield* secondHearing(dictation, stepsOption.value, hex)
+          : undefined;
+      const text = yield* steppedRecording(
+        dictation,
+        samples,
+        (heard) => recognize({ audio: new Uint8Array(heard.buffer), encoding: "float32" }),
+        second,
       );
-      return { text, cards: dictation.cards() };
+      const cards = dictation.cards();
+      return { text, cards: second ? [...cards, second.card(text)] : cards };
     }, Effect.scoped);
-    /** The recognition that the settings choose. */
+    /** The recognition that the settings choose, and Hex when that is the one. */
     const recognizer = Effect.fn("environment.voice.recognizer")(function* (
       options: SpeechTranscriptionOptions,
     ) {
       const engine = yield* readSpeechEngine();
       const { sessionId } = yield* EnvironmentAuthenticatedPrincipal;
-      return Effect.fnUntraced(function* ({ audio, encoding }: Recording) {
-        if (engine !== "hex" || Option.isNone(hexOption))
-          return yield* speech.transcribe(audio, options, encoding).pipe(mapSpeechError);
-        const pcm =
-          encoding === "m4a"
-            ? yield* decodeM4a(audio)
-            : encoding === "pcm16"
-              ? speechPcm16ToFloat32(audio)
-              : audio;
-        return yield* hexOption.value.transcribeFloat32Pcm(pcm, sessionId).pipe(
-          Effect.catchTags({
-            SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
-            HexServiceError: (error) =>
-              failEnvironmentInternal("internal_error", error, error.message),
-          }),
-        );
-      });
+      if (engine !== "hex" || Option.isNone(hexOption))
+        return {
+          recognize: ({ audio, encoding }: Recording) =>
+            speech.transcribe(audio, options, encoding).pipe(mapSpeechError),
+        };
+      const hear = (pcm: Uint8Array) => hexOption.value.transcribeFloat32Pcm(pcm, sessionId);
+      return {
+        hex: (heard: Float32Array<ArrayBuffer>) => hear(new Uint8Array(heard.buffer)),
+        recognize: Effect.fnUntraced(function* ({ audio, encoding }: Recording) {
+          const pcm =
+            encoding === "m4a"
+              ? yield* decodeM4a(audio)
+              : encoding === "pcm16"
+                ? speechPcm16ToFloat32(audio)
+                : audio;
+          return yield* hear(pcm).pipe(
+            Effect.catchTags({
+              SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
+              HexServiceError: (error) =>
+                failEnvironmentInternal("internal_error", error, error.message),
+            }),
+          );
+        }),
+      };
     });
     const guard = Effect.fnUntraced(function* (
       endpoint: string,
@@ -811,10 +828,11 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* guard(args.endpoint.identifier);
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
-          const recognize = yield* recognizer(decoded.value.options);
+          const { recognize, hex } = yield* recognizer(decoded.value.options);
           const { text } = yield* throughSteps(
             decoded.value,
             recognize,
+            hex,
             undefined,
             decoded.value.options.speechLocalOnly,
           );
@@ -826,10 +844,10 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         Effect.fn("environment.voice.trySteps")(function* (args) {
           yield* guard(args.endpoint.identifier);
           const began = yield* Clock.currentTimeMillis;
-          const recognize = yield* recognizer(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+          const { recognize, hex } = yield* recognizer(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
           const { sound, steps } = args.payload;
           const recording: Recording = { audio: Uint8Array.from(sound), encoding: "pcm16" };
-          const tried = yield* throughSteps(recording, recognize, steps);
+          const tried = yield* throughSteps(recording, recognize, hex, steps);
           return { ...tried, ms: (yield* Clock.currentTimeMillis) - began };
         }),
       )

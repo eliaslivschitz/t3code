@@ -1,3 +1,8 @@
+import {
+  REHEARING_CARD,
+  rehearingOf,
+  type Rehearing,
+} from "@t3tools/client-runtime/voice-input/rehearing";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
@@ -37,6 +42,8 @@ import { makeStepsRuntime } from "./runtime.ts";
 /** One dictation on its way through the user's steps. Both calls answer by `limitMs`, except the last. */
 export type SteppedDictation = {
   readonly usesEngine: boolean;
+  /** The words are heard again: the answers bring them with their sound. */
+  readonly rehearing?: Rehearing | undefined;
   /** The microphone's next samples; the answer holds the sound for the recognition. */
   readonly sound: (x: Float32Array, last: boolean, limitMs?: number) => Effect.Effect<StepsReply>;
   /** What the recognition wrote; the answer holds the text for the draft. */
@@ -68,6 +75,8 @@ export class SpeechSteps extends Context.Service<
       tried?: SpeechStepsSettings,
       /** Text models are not asked, and their steps leave the words as they are. */
       localOnly?: boolean,
+      /** Someone is there to hear the words again, if the way asks for that. */
+      rehears?: boolean,
     ) => Effect.Effect<SteppedDictation | undefined, never, Scope.Scope>;
   }
 >()("t3/speech/steps/SpeechSteps") {}
@@ -100,7 +109,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const store = yield* SpeechModelStore.SpeechModelStore;
   const models = yield* Effect.serviceOption(SpeechPostProcessing.SpeechPostProcessing);
-  const steps = Option.isSome(models) ? [...PORTABLE, "rewrite"] : PORTABLE;
+  const steps = [...PORTABLE, REHEARING_CARD, ...(Option.isSome(models) ? ["rewrite"] : [])];
   const scope = yield* Effect.scope;
   const runtime = makeStepsRuntime(import.meta.url);
   yield* Effect.addFinalizer(() => Effect.sync(runtime.dispose));
@@ -178,6 +187,7 @@ const make = Effect.gen(function* () {
   const open = Effect.fn("SpeechSteps.open")(function* (
     tried?: SpeechStepsSettings,
     localOnly = false,
+    rehears = false,
   ) {
     const settings = yield* readSettings;
     const steps = tried ?? settings?.speechSteps;
@@ -232,12 +242,13 @@ const make = Effect.gen(function* () {
       return answer || (yield* new RewriteError({ message: "the model answered nothing" }));
     });
     const idle = settings.speechModelUnloadTimeout;
+    const rehearing = rehears && !localOnly ? rehearingOf(steps) : undefined;
     const dictation = yield* Effect.acquireRelease(
       Effect.sync(() => {
         runtime.retain();
         const ask = (node: string, text: string) =>
           localOnly ? Promise.resolve(text) : run(rewrite(node, text));
-        return runtime.open(graph, [...left], paths, ask, tried !== undefined);
+        return runtime.open(graph, [...left], paths, ask, tried !== undefined, rehearing);
       }),
       ({ close }) =>
         Effect.sync(() => {
@@ -272,6 +283,7 @@ const make = Effect.gen(function* () {
       );
     return {
       usesEngine: dictation.usesEngine,
+      rehearing,
       sound: (x, last, limitMs) => answered(last, () => dictation.sound(x, last, limitMs)),
       said: (add, tentative, last, limitMs) =>
         answered(last, () => dictation.said(add, tentative, last, limitMs)),

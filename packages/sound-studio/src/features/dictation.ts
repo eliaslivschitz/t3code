@@ -1,5 +1,6 @@
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
 import { deviceDictationSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
+import { REHEARING_CARD as AGAIN } from "@t3tools/client-runtime/voice-input/rehearing";
 import type { SpeechSteps } from "@t3tools/contracts/speechSteps";
 import { bind, readFrom, shownOn } from "../bind.ts";
 import {
@@ -30,11 +31,14 @@ import {
   lacking,
   lastRewrite,
   onTheWay,
+  rehears,
+  savedRehearing,
   showEnter,
   stepProblems,
   stepsOf,
   stepWarnings,
   TIDY,
+  unheard,
 } from "./dictation-steps.ts";
 import { savedVoices } from "./dictation-archive.ts";
 import { TRY, tryDictation } from "./dictation-try.ts";
@@ -86,7 +90,7 @@ export const ENGINE_PATHS = [
     bind("correct", "on", CORRECTION),
     bind("correct", "model", MODEL),
   ],
-  AFTER = ["draft", "check", "correct"];
+  AFTER = ["draft", AGAIN, "check", "correct"];
 
 function cleanupFields(values: Values) {
   const prompt = values[PROMPT];
@@ -123,6 +127,7 @@ function arrange(graph: Graph, base: Values = {}) {
 }
 function draw(values: Values, see: See): Graph {
   const { nodes, wires, recognizes } = drawn(values, see),
+    again = savedRehearing(values),
     card = (id: string): BoardNode => ({
       id,
       type: id,
@@ -131,6 +136,7 @@ function draw(values: Values, see: See): Graph {
       params: {
         ...shownOn(BINDS, id, values),
         ...(id === "draft" ? { enter: entersOnce(values) ? "once" : "live" } : {}),
+        ...(id === AGAIN ? again : {}),
       },
     }),
     graph: Graph = {
@@ -140,6 +146,7 @@ function draw(values: Values, see: See): Graph {
         ...nodes,
         ...(values[CLEANUP] === true ? [card("cleanup")] : []),
         card("draft"),
+        ...(again ? [card(AGAIN)] : []),
         ...(values[THRESHOLD] === ALWAYS ? [] : [card("check")]),
         card("correct"),
       ],
@@ -168,6 +175,8 @@ interface Made {
   readonly quickPick?: boolean | "computer";
   readonly title: string;
   readonly local?: true;
+  /** A computer with Hex hears the words again. */
+  readonly again?: true;
   readonly note: string;
   /** What differs from the usual on each card. */
   readonly cards?: Readonly<Record<string, Params>>;
@@ -188,6 +197,14 @@ const USUAL = ["mic > engine > draft"],
       quickPick: true,
       local: true,
       note: "כל מה שנשמע, ישר לטיוטה. בלי סינון או זיהוי דובר.",
+      way: ["mic > zipformer > draft"],
+    },
+    {
+      title: "עברית חיה ותיקון ברקע מ־Hex",
+      quickPick: true,
+      local: true,
+      again: true,
+      note: "המילים נכתבות מיד. Hex במחשב שומע שוב כל כמה משפטים ומתקן אותם בטיוטה. הקול נשלח למחשב שלך.",
       way: ["mic > zipformer > draft"],
     },
     ...(["none", "before", "after"] as const).map((noise): Made => ({
@@ -380,14 +397,21 @@ const USUAL = ["mic > engine > draft"],
     },
   ];
 /** A ready-made canvas. What a person wrote and chose on the cards they have stays. */
-function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see }: PipeEdit) {
+function made(
+  { again, cards = {}, way }: Made,
+  { board: { graph, kit }, base = {}, see }: PipeEdit,
+) {
   const verified = cards.voiceprint?.verify === true || cards.voiceprint?.continuous === true,
     who = personalVoice(voicesOf(see, "person")),
     wires = wiresOf(way),
     stay = graph.nodes.filter(
       (n) => n.type === "cleanup" || n.type === "check" || kit.defs.get(n.type)!.fixed,
     ),
-    ids = new Set([...stay.map((n) => n.id), ...wires.flatMap((w) => [w.from, w.to])]),
+    ids = new Set([
+      ...stay.map((n) => n.id),
+      ...wires.flatMap((w) => [w.from, w.to]),
+      ...(again ? [AGAIN] : []),
+    ]),
     next: Graph = {
       nodes: [...ids].map((id) => {
         const type = kindOfStop(id),
@@ -553,11 +577,19 @@ function below(node: BoardNode, desk: PipeDesk) {
       const late = whyLate(reading.values, see);
       return late === undefined ? undefined : say(late);
     }
+    case AGAIN:
+      return device?.route === "device"
+        ? say("הקול של הקטעים יוצא מהמכשיר הזה ונשלח למחשב שלך עם Hex.")
+        : unheard(desk.board.graph, reading.values, see) === undefined
+          ? say("הקול כבר נשמע במחשב הזה, ולא נשלח למקום נוסף.")
+          : act(toSettings(desk));
     case "check":
     case "correct":
       return say(
         device?.route === "device"
-          ? "המילים עוברות בדיקה ותיקון במחשב. הקול עצמו נשאר במכשיר הזה."
+          ? rehears(desk.board.graph)
+            ? "המילים עוברות בדיקה ותיקון במחשב."
+            : "המילים עוברות בדיקה ותיקון במחשב. הקול עצמו נשאר במכשיר הזה."
           : device?.corrects === "sound"
             ? "מה שמוכתב בטלפון נבדק ומתוקן במחשב שמקבל את הקול."
             : "הבדיקה והתיקון קורים במחשב של השיחה, גם כשהקול הולך למחשב אחר.",
@@ -711,6 +743,8 @@ export const dictation: Pipe = {
             : undefined;
       case "draft":
         return undefined;
+      case AGAIN:
+        return stepsElsewhere ?? unheard(desk.board.graph, desk.reading.values, desk.see);
       case "check":
       case "correct":
         return unfixed;
@@ -751,6 +785,10 @@ export const dictation: Pipe = {
           : cleaned
             ? "בבת אחת, אחרי שמודל מסדר"
             : "בבת אחת, כשמסיימים לדבר";
+      case AGAIN:
+        return node.params.wait === 0
+          ? "כל כמה משפטים, בלי להמתין בסוף"
+          : `כל כמה משפטים, ובסוף ממתינים עד ${String(node.params.wait)} שנ׳`;
       case "check":
         return `כשהסיכוי לטעות ${String(node.params.strict)}% ומעלה`;
       case "correct":

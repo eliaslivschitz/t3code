@@ -10,7 +10,9 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { MicrophoneSilenceEvent } from "@t3tools/client-runtime/voice-input/microphone-silence";
+import { withReheard } from "@t3tools/client-runtime/voice-input/rehearing";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SpeechReheard } from "@t3tools/contracts/speech";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import { useEffect, useSyncExternalStore } from "react";
 import { mSource, msg } from "gt-react";
@@ -39,6 +41,8 @@ export type HexLiveEditorBridge = {
     /** A phrase that `tentative` showed ended without words, so no `add` closes it. */
     readonly unsaid?: boolean;
   }) => "applied" | "deferred" | false;
+  /** Puts words that were heard again over the ones it has, and gives back those without a place. */
+  readonly reheard: (words: ReadonlyArray<SpeechReheard>) => ReadonlyArray<SpeechReheard>;
   readonly finish: () => {
     readonly committed: boolean;
     readonly text: string;
@@ -185,6 +189,8 @@ type ActiveRun = {
   publishedTentative: string;
   /** A phrase ended without words and the editor has not heard of it. */
   unsaid: boolean;
+  /** Words that were heard again and found no place. It may be free later. */
+  reheard: ReadonlyArray<SpeechReheard>;
   editorStarted: boolean;
   /** The editor that has this dictation's words, even while React already took it away. */
   editor: HexLiveEditorBridge | null;
@@ -354,6 +360,16 @@ export class HexLiveSession {
     });
   }
 
+  /** Changes the words that no editor has yet, and gives back what was heard of the others. */
+  private heardAgain(run: ActiveRun, words: ReadonlyArray<SpeechReheard> = []) {
+    return words.filter((each) => {
+      const waiting = run.committedText.slice(run.publishedCommittedLen);
+      const next = withReheard(waiting, [each]);
+      run.committedText = run.committedText.slice(0, run.publishedCommittedLen) + next;
+      return next === waiting;
+    });
+  }
+
   private handleStreamUpdate(run: ActiveRun, update: LiveDraftUpdate): void {
     if (this.run !== run || run.ending === "cancel") return;
     run.sessionId = update.sessionId;
@@ -366,6 +382,7 @@ export class HexLiveSession {
     }
     run.lastTentative = tentative;
     if (update.unsaid) run.unsaid = true;
+    run.reheard = [...run.reheard, ...this.heardAgain(run, update.reheard)];
 
     const unpublishedAdd = run.committedText.slice(run.publishedCommittedLen).trim();
     const bridge = !run.atOnce && run.target.isEditorLive() ? run.target.getEditorBridge() : null;
@@ -379,6 +396,7 @@ export class HexLiveSession {
           run.publishedCommittedLen = run.committedText.length;
           run.publishedTentative = tentative;
           writeJournal(run.target.ownerKey, null);
+          run.reheard = bridge.reheard(run.reheard);
           return;
         }
       }
@@ -482,6 +500,7 @@ export class HexLiveSession {
       lastTentative: "",
       publishedTentative: "",
       unsaid: false,
+      reheard: [],
       editorStarted: false,
       editor: null,
       finishPromise: null,
@@ -699,6 +718,7 @@ export class HexLiveSession {
       let complete = heardAll;
 
       let finalAdd = "";
+      let lastReheard: ReadonlyArray<SpeechReheard> | undefined;
       try {
         if (run.stream) {
           const { result, missingFromMillis, error } = await run.stream.finish();
@@ -710,6 +730,7 @@ export class HexLiveSession {
             );
           finalAdd = result.add.trim();
           if (result.unsaid) run.unsaid = true;
+          lastReheard = result.reheard;
           if (missingFromMillis !== undefined) complete = false;
         }
       } catch (error) {
@@ -729,6 +750,7 @@ export class HexLiveSession {
         run.committedText = joinText(run.committedText, finalAdd);
       }
       run.lastTentative = "";
+      run.reheard = [...run.reheard, ...this.heardAgain(run, lastReheard)];
 
       const generationValid = getComposerDraftGeneration(run.target.ownerKey) === run.generation;
       const unpublished = run.committedText.slice(run.publishedCommittedLen).trim();
@@ -747,6 +769,7 @@ export class HexLiveSession {
             const updateResult = unpublished
               ? bridge.update({ add: unpublished, tentative: "", unsaid: run.unsaid })
               : "applied";
+            bridge.reheard(run.reheard);
             const finalized = bridge.finish();
             if (updateResult === "applied" && !finalized.deferred) {
               run.publishedCommittedLen = run.committedText.length;

@@ -1,3 +1,4 @@
+import { REHEARING, REHEARING_CARD } from "@t3tools/client-runtime/voice-input/rehearing";
 import type { SPEECH_CORRECTION_THRESHOLDS } from "@t3tools/contracts/settings";
 import type { Field, NodeDef, Options, Params, Port } from "../board.ts";
 import { DEFS, NODES, type VoiceKind } from "../registry.ts";
@@ -376,6 +377,40 @@ const endsOn = (see: See): readonly NodeDef[] => {
           placeholder: "למשל: בעצם",
           value: "",
           when: (p) => Boolean(p.mode),
+        },
+      ],
+    },
+    {
+      ...END,
+      type: REHEARING_CARD,
+      group: "fix",
+      title: "תיקון ברקע מהמחשב",
+      hint: "המילים נכנסות לטיוטה מיד. אחרי כל כמה משפטים Hex במחשב שומע שוב את הקול שלהם, ומחליף את מה ששמע אחרת. מילים שהשתנו בינתיים בטיוטה נשארות. כשאין מחשב מחובר עם Hex, הטקסט נשאר כמו שנכתב.",
+      icon: "computer",
+      inputs: [drafts],
+      outputs: [drafts],
+      fields: [
+        {
+          id: "wait",
+          type: "range",
+          label: "כמה להמתין בסוף",
+          hint: "כשמסיימים לדבר, הקטע האחרון עוד נשמע שוב. מה שלא תוקן עד אז נשאר כמו שנכתב. באפס לא ממתינים.",
+          min: 0,
+          max: 10,
+          step: 0.5,
+          unit: "שנ׳",
+          value: REHEARING.wait,
+        },
+        {
+          id: "around",
+          type: "range",
+          label: "כמה לשמוע מסביב לדיבור",
+          hint: "רק כשיש שער לפני התמלול. שער חותך התחלות וסופים של מילים, ולכן Hex שומע לפחות את הזמן הזה לפני הדיבור ואחריו.",
+          min: 0,
+          max: 2,
+          step: 0.1,
+          unit: "שנ׳",
+          value: REHEARING.around,
         },
       ],
     },

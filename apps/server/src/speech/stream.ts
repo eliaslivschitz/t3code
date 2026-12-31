@@ -23,7 +23,12 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as HexService from "./hex/HexService.ts";
 import * as SpeechService from "./SpeechService.ts";
-import { steppedHexLive, steppedStream } from "./steps/connect.ts";
+import {
+  secondHearing,
+  steppedHexLive,
+  steppedStream,
+  type SecondHearing,
+} from "./steps/connect.ts";
 import * as SpeechSteps from "./steps/SpeechSteps.ts";
 
 // A recording client streams audio continuously; behind a proxy a vanished
@@ -42,7 +47,8 @@ const decodeCommand = Schema.decodeUnknownEffect(Schema.fromJsonString(SpeechStr
 export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   socket: Socket.Socket,
   speech: Pick<SpeechService.SpeechService["Service"], "startStream">,
-  hex?: Pick<HexService.HexService["Service"], "openLiveSession">,
+  hex?: Pick<HexService.HexService["Service"], "openLiveSession"> &
+    Partial<Pick<HexService.HexService["Service"], "status" | "transcribeFloat32Pcm">>,
   defaultClientKey?: string,
   isHexActive: Effect.Effect<boolean> = Effect.succeed(false),
   steps?: Pick<SpeechSteps.SpeechSteps["Service"], "open">,
@@ -54,6 +60,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   let hexStream: HexService.HexLiveSession | undefined;
   let stepped: SpeechSteps.SteppedDictation | undefined;
   let trial: SpeechSteps.SteppedDictation | undefined;
+  let second: SecondHearing | undefined;
   let remaining = SPEECH_STEPS_TRY_SECONDS * 32_000;
   const trace = () => (trial ? { activity: trial.activity() } : {});
   let hexMode = false;
@@ -75,9 +82,14 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
           if (stream || hexStream) return yield* fail("Speech stream already started.");
           if (command.trial && "options" in command && command.audioEncoding !== "pcm16")
             return yield* fail("A dictation trial requires PCM16.");
-          const dictation = yield* (steps?.open(command.trial) ?? Effect.undefined).pipe(
-            Scope.provide(scope),
-          );
+          // Only Hex hears words again, because it runs on the graphics card.
+          const again =
+            "rehears" in command && command.rehears && (yield* isHexActive)
+              ? hex?.transcribeFloat32Pcm
+              : undefined;
+          const dictation = yield* (
+            steps?.open(command.trial, false, again !== undefined) ?? Effect.undefined
+          ).pipe(Scope.provide(scope));
           if (command.trial && !dictation)
             return yield* fail("Live dictation trials are unavailable.");
           stepped = dictation;
@@ -89,9 +101,15 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
             const openHex = hex.openLiveSession(
               clientKey !== undefined ? { clientKey } : undefined,
             );
-            hexStream = yield* (dictation ? steppedHexLive(dictation, openHex) : openHex).pipe(
-              Scope.provide(scope),
-            );
+            if (again && steps && dictation)
+              second = yield* secondHearing(dictation, steps, (sound) =>
+                again(new Uint8Array(sound.buffer), clientKey),
+              ).pipe(Scope.provide(scope));
+            // Hex takes seconds to load, so it begins while the person speaks.
+            if (second && hex.status) yield* hex.status.pipe(Effect.ignore, Effect.forkIn(scope));
+            hexStream = yield* (
+              dictation ? steppedHexLive(dictation, openHex, second) : openHex
+            ).pipe(Scope.provide(scope));
             hexMode = true;
             yield* send({
               type: "ready",
@@ -134,12 +152,13 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
           ended = true;
           yield* send({
             type: "finished",
-            ...(trial && { cards: trial.cards() }),
+            ...(trial && { cards: [...trial.cards(), ...(second ? [second.card()] : [])] }),
             text: reply.add,
             sessionId: reply.sessionId,
             seq: reply.seq,
             add: reply.add,
             ...(reply.unsaid && { unsaid: true as const }),
+            ...(reply.reheard && { reheard: reply.reheard }),
           });
           yield* writer.write(new Socket.CloseEvent(1000));
           return;
