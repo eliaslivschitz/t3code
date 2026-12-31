@@ -51,9 +51,12 @@ export function useThreadPageInteractions(
   const editing = useSyncExternalStore(relay.subscribe, relay.editing);
 
   const live = canOperate && visible;
-  const latestRun = useThreadShell(threadRef)?.latestRun ?? null;
-  const moment = live ? `${latestRun?.runId ?? ""}:${latestRun?.completedAt ?? ""}` : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an agent's acknowledgements land while its turn runs, so the page coming on screen and a turn starting or ending are when its state moved
+  const shell = useThreadShell(threadRef);
+  const latestRun = shell?.latestRun ?? null;
+  const moment = live
+    ? `${latestRun?.runId ?? ""}:${latestRun?.completedAt ?? ""}:${shell?.hasPendingUserInput ?? false}`
+    : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an agent's acknowledgements land while its turn runs, so the page coming on screen, a turn starting or ending and a question in the chat coming or going are when its state moved
   useEffect(() => {
     if (moment !== null) void relay.refresh();
   }, [moment, relay]);

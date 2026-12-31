@@ -1,5 +1,6 @@
 import { THREAD_PAGE_WHOLE_PAGE_ITEM_ID } from "@t3tools/contracts/threadPage";
 import { findThreadPageMarkers } from "./threadPageAuthoring.ts";
+import { readThreadPageQuestions } from "./threadPageQuestions.ts";
 
 export interface ThreadPageValidationResult {
   readonly version: "v2" | "v1" | "custom";
@@ -142,6 +143,15 @@ export function validateThreadPageSource(
     }
   } else {
     diagnostics.push("Legacy page format; when redesigning, upgrade to <!--t3-page:v2-->.");
+  }
+
+  const several = readThreadPageQuestions(source).filter(
+    ({ blocking, takes }) => blocking && takes === "mixed",
+  );
+  if (several.length > 0) {
+    diagnostics.push(
+      `The chat cannot ask a data-t3-blocking element that holds several questions: ${several.map(({ itemId }) => itemId).join(", ")}. Give each question its own data-t3-item.`,
+    );
   }
 
   // Advisory quality diagnostics (never block legitimate content).

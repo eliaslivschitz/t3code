@@ -72,7 +72,9 @@ export function useThreadPage(
   const check = options.enabled
     ? `${latestRun?.runId ?? ""}:${
         latestRun?.completedAt ?? ""
-      }:${shell?.pendingBackgroundTasks.length ?? 0}:${options.reloads ?? 0}`
+      }:${shell?.pendingBackgroundTasks.length ?? 0}:${
+        shell?.hasPendingUserInput ?? false
+      }:${options.reloads ?? 0}`
     : null;
   const threadKey = threadRef === null ? null : scopedThreadKey(threadRef);
   const [result, setResult] = useState<{

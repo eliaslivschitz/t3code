@@ -1,4 +1,9 @@
-import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  RuntimeRequestId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   THREAD_PAGE_MESSAGE_ID_PREFIX,
   THREAD_PAGE_WHOLE_PAGE_ITEM_ID,
@@ -22,12 +27,18 @@ import {
   applyAcks,
   autoSendInMs,
   beginFlush,
+  chatAsks,
+  chatQuestion,
+  closingChat,
   completeFlush,
   failFlush,
   hasPending,
+  questionsForChat,
   readStoredPage,
   recordInteraction,
+  settleChat,
   viewState,
+  withChatQuestions,
   writeStoredPage,
   type StoredPage,
   type ThreadPageAck,
@@ -65,6 +76,11 @@ export class ThreadPageInteractions extends Context.Service<
       },
       ThreadPageInteractionError
     >;
+    /**
+     * Asks in the chat too what the page marks as blocking the agent's work, and returns the items
+     * asked there. The question outlives the turn; from then on the page and the chat share one answer.
+     */
+    readonly askInChat: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
   }
 >()("t3/htmlRender/ThreadPageInteractions") {}
 
@@ -125,6 +141,83 @@ const make = Effect.gen(function* () {
   const read = (threadId: ThreadId) =>
     modify(threadId, (page, context) => [{ page, context }, undefined] as const);
 
+  /**
+   * Brings the page and its question in the chat in step: an answer given there lands on the page,
+   * one the agent got from the page closes the question, and what is blocking now is asked.
+   */
+  const syncChat = Effect.fn("ThreadPageInteractions.syncChat")(function* (threadId: ThreadId) {
+    const { thread, runs, runtimeRequests } = yield* orchestrator.getThreadRecords(
+      threadId,
+      ["runs", "runtimeRequests"],
+      // The question stands in the newest turn, and one still in the queue has no place for it.
+      { latestStartedRunOnly: true },
+    );
+    const run = runs.find(
+      ({ rootNodeId, status }) => rootNodeId !== null && status !== "rolled_back",
+    );
+    const putAway = thread.archivedAt !== null || thread.settledOverride === "settled";
+    const { page, questions, now } = yield* modify(threadId, (stored, context) => {
+      const declared = questionsIn(context);
+      const request = runtimeRequests.find(({ id }) => id === stored.inChat?.requestId);
+      const settled = settleChat(stored, request, declared);
+      const questions = run === undefined || putAway ? [] : questionsForChat(settled, declared);
+      const page = chatAsks(settled, questions) ? settled : closingChat(settled);
+      return [{ page, questions, now: context.now }, page === stored ? undefined : page] as const;
+    });
+    if (!chatAsks(page, questions)) {
+      if (page.inChat !== undefined) {
+        const { requestId } = page.inChat;
+        yield* orchestrator.dispatch({
+          type: "thread.user-input.dismiss",
+          commandId: CommandId.make(`server:${requestId}:dismiss`),
+          threadId,
+          requestId,
+        });
+      }
+      const requestId = RuntimeRequestId.make(`thread-page:${threadId}:${now}`);
+      yield* modify(
+        threadId,
+        (stored) => [undefined, withChatQuestions(stored, requestId, questions)] as const,
+      );
+      if (run?.rootNodeId != null && questions.length > 0) {
+        yield* orchestrator.dispatch({
+          type: "user_input_request.record",
+          commandId: CommandId.make(`server:${requestId}:ask`),
+          threadId,
+          runId: run.id,
+          nodeId: run.rootNodeId,
+          requestId,
+          questions: questions.map(chatQuestion),
+        });
+      }
+    }
+    return questions.map(({ itemId }) => itemId);
+  });
+
+  /** What could not be synced is tried again with the next look at the page. */
+  const trySyncChat = (threadId: ThreadId) =>
+    syncChat(threadId).pipe(
+      // The reader may answer in the chat just as the question there is being closed.
+      Effect.retry({ times: 1 }),
+      Effect.catch((cause) =>
+        Effect.logWarning("thread page questions could not be synced with the chat", {
+          threadId,
+          cause,
+        }).pipe(Effect.as([])),
+      ),
+    );
+
+  /** The chat asks nothing, and nothing has to be asked there. */
+  const quiet = ({ page, context }: { page: StoredPage; context: PageContext }) =>
+    page.inChat === undefined && questionsForChat(page, questionsIn(context)).length === 0;
+
+  const followChat = (threadId: ThreadId) =>
+    read(threadId).pipe(
+      Effect.flatMap((stored) =>
+        quiet(stored) ? Effect.void : trySyncChat(threadId).pipe(Effect.asVoid),
+      ),
+    );
+
   const sendBatch = Effect.fn("ThreadPageInteractions.sendBatch")(function* (threadId: ThreadId) {
     const begun = yield* modify(threadId, (page, context) => {
       const next = beginFlush(page, declaredIn(context), THREAD_PAGE_ACK_TOOL_NAME);
@@ -171,9 +264,12 @@ const make = Effect.gen(function* () {
 
   /** A batch left over from a failed send goes first under its own id, then whatever came since. */
   const flushOnce = Effect.fn("ThreadPageInteractions.flushOnce")(function* (threadId: ThreadId) {
+    // An answer given in the chat since then takes the place of an older one that waits here.
+    yield* followChat(threadId);
     const first = yield* sendBatch(threadId);
-    if (first !== "retried") return first === "sent";
-    return (yield* sendBatch(threadId)) !== "failed";
+    const sent = first === "retried" ? (yield* sendBatch(threadId)) !== "failed" : first === "sent";
+    yield* followChat(threadId);
+    return sent;
   });
 
   // The idle clock lives in the sidecar, so a restart or a new interaction only moves the time
@@ -214,7 +310,12 @@ const make = Effect.gen(function* () {
   );
 
   const state = Effect.fn("ThreadPageInteractions.state")(function* (threadId: ThreadId) {
-    const { page, context } = yield* read(threadId);
+    const stored = yield* read(threadId);
+    const { page, context } = quiet(stored)
+      ? stored
+      : yield* flushes
+          .withLock(threadId, trySyncChat(threadId))
+          .pipe(Effect.andThen(read(threadId)));
     const current = view(page, context);
     if (current.pending > 0) yield* armAutoSend(threadId);
     return current;
@@ -260,7 +361,7 @@ const make = Effect.gen(function* () {
     acks: ReadonlyArray<ThreadPageAck>,
     batchId?: string,
   ) {
-    return yield* modify(threadId, (page, context) => {
+    const apply = modify(threadId, (page, context) => {
       const applied = applyAcks(
         page,
         acks,
@@ -272,9 +373,18 @@ const make = Effect.gen(function* () {
         applied.updated.length === 0 ? undefined : applied.page,
       ] as const;
     });
+    // The agent may be acknowledging an answer from the chat that the page does not show yet.
+    return yield* flushes.withLock(
+      threadId,
+      followChat(threadId).pipe(Effect.andThen(apply), Effect.tap(followChat(threadId))),
+    );
   });
 
-  return ThreadPageInteractions.of({ state, interact, flush, ack });
+  const askInChat = Effect.fn("ThreadPageInteractions.askInChat")(function* (threadId: ThreadId) {
+    return yield* flushes.withLock(threadId, trySyncChat(threadId));
+  });
+
+  return ThreadPageInteractions.of({ state, interact, flush, ack, askInChat });
 });
 
 /** One instance for the WebSocket routes and the MCP tools: layers memoize by reference. */

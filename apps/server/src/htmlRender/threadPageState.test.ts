@@ -1,17 +1,26 @@
 import { describe, expect, it } from "@effect/vitest";
+import { NodeId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestrationV2";
 import { THREAD_PAGE_MESSAGE_RECORD } from "@t3tools/contracts/threadPage";
+import * as DateTime from "effect/DateTime";
 
 import { readThreadPageQuestions } from "./threadPageQuestions.ts";
 import {
   applyAcks,
   beginFlush,
+  chatAsks,
+  chatQuestion,
+  closingChat,
   completeFlush,
   emptyPage,
   failFlush,
   MAX_BATCH_ATTEMPTS,
+  questionsForChat,
   readStoredPage,
   recordInteraction,
+  settleChat,
   viewState,
+  withChatQuestions,
   writeStoredPage,
   type StoredPage,
 } from "./threadPageState.ts";
@@ -234,5 +243,101 @@ describe("thread page interactions", () => {
     ).page;
     expect(open(acked)).toBe(2);
     expect(open(record(acked, "r-00000002", "Q1", "answer", "Ship it"))).toBe(1);
+  });
+
+  it("asks in the chat what the agent waits for, and takes the answer from there", () => {
+    const source = `
+      <fieldset data-t3-item="Q1" data-t3-label="Release path" data-t3-blocking>
+        <legend>Which way?</legend>
+        <label><input type="radio" name="q"> Ship it</label>
+        <label><input type="radio" name="q"> <b>Wait</b><small>for the review</small></label>
+        <label>Something else<textarea></textarea></label>
+      </fieldset>
+      <div data-t3-item="FIX-51" data-t3-blocking>
+        <label><input type="checkbox"> Web</label><label><input type="checkbox"> Phone</label>
+      </div>
+      <div data-t3-item="name" data-t3-label="Its name" data-t3-blocking><textarea></textarea></div>
+      <div data-t3-item="later"><label><input type="checkbox"> Tell the team</label></div>`;
+    const questions = readThreadPageQuestions(source);
+    const waiting = (page: StoredPage) =>
+      questionsForChat(page, questions).map(({ itemId }) => itemId);
+    expect(questionsForChat(emptyPage, questions).map(chatQuestion)).toMatchObject([
+      {
+        header: "Release path",
+        question: "Which way?",
+        options: [
+          { label: "Ship it" },
+          { label: "Wait", description: "for the review", value: "Waitfor the review" },
+        ],
+        multiSelect: false,
+      },
+      {
+        id: "FIX-51",
+        options: [{ label: "Web" }, { label: "Phone" }],
+        multiSelect: true,
+        required: true,
+      },
+      { question: "Its name", options: [] },
+    ]);
+
+    const request: OrchestrationV2RuntimeRequest = {
+      id: RuntimeRequestId.make("thread-page:1"),
+      nodeId: NodeId.make("node:1"),
+      providerTurnId: null,
+      nativeRequestRef: null,
+      kind: "user_input",
+      status: "resolved",
+      responseCapability: { type: "message" },
+      createdAt: DateTime.makeUnsafe(500),
+      resolvedAt: DateTime.makeUnsafe(2_000),
+      answers: { Q1: "neither", "FIX-51": ["on the watch", "Phone", "Web"], name: "" },
+    };
+    const asked = withChatQuestions(emptyPage, request.id, questionsForChat(emptyPage, questions));
+    // What the agent was not told yet is still asked. What it was told is not.
+    const chosen = record(asked, "r-00000001", "Q1", "answer", "Ship it");
+    expect(chatAsks(chosen, questionsForChat(chosen, questions))).toBe(true);
+    expect(waiting(completeFlush(beginFlush(chosen, declared, "thread_page_ack")!, 1_500))).toEqual(
+      ["FIX-51", "name"],
+    );
+
+    const settled = settleChat(readStoredPage(writeStoredPage(chosen)), request, questions);
+    expect(viewState(settled, 2_000, questions)).toMatchObject({
+      pending: 0,
+      openQuestions: 2,
+      items: [
+        { itemId: "Q1", answer: "neither", status: "sent" },
+        { itemId: "FIX-51", answer: "Web · Phone · on the watch", status: "sent" },
+        { itemId: "name" },
+      ],
+    });
+    const early = applyAcks(settled, [{ itemId: "Q1", status: "done" }], known, "an-older-batch");
+    expect(early.stale).toEqual(["Q1"]);
+    // The page's own answer could not be sent and goes out again after this one, so it is repeated.
+    const failed = failFlush(beginFlush(chosen, declared, "thread_page_ack")!);
+    const overtaken = settleChat(failed, request, questions);
+    expect(waiting(overtaken)).toEqual([]);
+    const retried = completeFlush(overtaken, 3_000);
+    expect(beginFlush(retried, declared, "thread_page_ack")!.flushing!.text).toMatch(
+      /^- Release path: neither\n\n/,
+    );
+    // Closed there without an answer, so it waits on the page until its author changes it.
+    expect(waiting(settled)).toEqual([]);
+    const reworded = readThreadPageQuestions(source.replace("Its name", "Its new name"));
+    expect(questionsForChat(settled, reworded).map(({ itemId }) => itemId)).toEqual(["name"]);
+
+    const everything = ["Q1", "FIX-51", "name"];
+    const { answers: _answers, ...unanswered } = request;
+    const cancelled = { ...unanswered, status: "cancelled" } as const;
+    expect(waiting(settleChat(asked, cancelled, questions))).toEqual([]);
+    // The server closes it to ask anew, and may stop before it does.
+    const closing = readStoredPage(writeStoredPage(closingChat(asked)));
+    expect(chatAsks(closing, questionsForChat(closing, questions))).toBe(false);
+    expect(waiting(settleChat(closing, cancelled, questions))).toEqual(everything);
+    // Archiving the thread ends it too, and that is no word about the question either.
+    const archived = {
+      ...cancelled,
+      responseCapability: { type: "not_resumable", reason: "The thread was archived." },
+    } as const;
+    expect(waiting(settleChat(asked, archived, questions))).toEqual(everything);
   });
 });

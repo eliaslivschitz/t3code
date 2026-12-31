@@ -9,16 +9,25 @@ export interface ThreadPageQuestion {
   readonly label: string;
   /** The question in the page's own words. */
   readonly text: string;
-  /** In the words the page saves as the answer, so one given elsewhere selects the same control. */
+  /**
+   * In the words the page saves as the answer, so one given elsewhere selects the same control.
+   * Empty only for a blocking item that takes just typed words.
+   */
   readonly choices: ReadonlyArray<string>;
+  /** The first line of a choice that says more under it, by the choice. */
+  readonly titles: ReadonlyMap<string, string>;
   /** How many choices one answer takes; `mixed` holds several questions, which no one answer fits. */
   readonly takes: "one" | "several" | "mixed";
   /** The page comes with something chosen already. */
   readonly preset: boolean;
+  /** Its author cannot go on without the answer. */
+  readonly blocking: boolean;
 }
 
 interface Words {
   text: string;
+  /** What came before its second line. */
+  title?: string;
 }
 
 interface OpenItem {
@@ -26,7 +35,9 @@ interface OpenItem {
   readonly label: string;
   readonly headings: Map<"legend" | "heading", Words>;
   readonly choices: Array<() => string>;
+  readonly titles: Map<string, string>;
   readonly groups: Set<string>;
+  readonly blocking: boolean;
   preset: boolean;
 }
 
@@ -74,8 +85,9 @@ const isTakenAway = (attributes: ReadonlyMap<string, string>) =>
  * retire one, and its reader could never answer it.
  */
 export function readThreadPageQuestions(html: string): ReadonlyArray<ThreadPageQuestion> {
-  // Without a control to choose with, there is nothing to walk the page for.
-  if (!/data-t3-item/i.test(html) || !/<select\b|radio|checkbox/i.test(html)) return [];
+  // Without a control to choose with, or a mark, there is nothing to walk the page for.
+  if (!/data-t3-item/i.test(html)) return [];
+  if (!/<select\b|radio|checkbox|data-t3-blocking/i.test(html)) return [];
   const source = html.replace(NOT_MARKUP, "");
   const items = new Map<string, OpenItem>();
   // `item` is null inside a marked element that asks nothing; its controls are not the outer item's.
@@ -116,7 +128,9 @@ export function readThreadPageQuestions(html: string): ReadonlyArray<ThreadPageQ
             label: squash(attributes.get("data-t3-label") ?? "", MAX_LABEL_CHARS) || mark,
             headings: new Map(),
             choices: [],
+            titles: new Map(),
             groups: new Set(),
+            blocking: (attributes.get("data-t3-blocking") ?? "false") !== "false",
             preset: false,
           }
         : null;
@@ -156,7 +170,9 @@ export function readThreadPageQuestions(html: string): ReadonlyArray<ThreadPageQ
       if (attributes.has("checked")) item.preset = true;
       item.choices.push(() => {
         const words = around ?? (id === undefined ? undefined : labelsFor.get(id));
-        return squash(words?.text ?? "", MAX_LABEL_CHARS) || squash(spare, MAX_LABEL_CHARS);
+        const choice = squash(words?.text ?? "", MAX_LABEL_CHARS) || squash(spare, MAX_LABEL_CHARS);
+        if (words?.title !== undefined) item.titles.set(choice, squash(words.title));
+        return choice;
       });
     }
     if (mark !== undefined && NO_CONTENT.test(tag)) open.pop();
@@ -182,15 +198,23 @@ export function readThreadPageQuestions(html: string): ReadonlyArray<ThreadPageQ
   };
 
   let read = 0;
+  let closed = false;
   for (const match of source.matchAll(TAG)) {
     const [whole, slash, name, attributes] = match;
+    const tag = name!.toLowerCase();
     const heard = [label?.words, heading?.words, option].filter((words) => words !== undefined);
     if (heard.length > 0) {
       const text = decodeHtmlAttribute(source.slice(read, match.index), true);
-      for (const words of heard) words.text += text;
+      const blank = text.trim() === "";
+      // One element after another, as in "<b>Title</b> <span>More", is how a choice gets two lines.
+      const nextLine = tag === "br" || (closed && slash === "" && blank);
+      for (const words of heard) {
+        if (!blank || words.text !== "") words.text += text;
+        if (nextLine && words.text !== "") words.title ??= words.text;
+      }
     }
+    closed = slash === "/";
     read = match.index + whole.length;
-    const tag = name!.toLowerCase();
     if (slash === "/") end(tag);
     else {
       // An image can carry megabytes in an attribute that nothing here asks about.
@@ -199,8 +223,9 @@ export function readThreadPageQuestions(html: string): ReadonlyArray<ThreadPageQ
     }
   }
 
-  return [...items.values()].flatMap(({ itemId, label, headings, choices, groups, preset }) => {
-    if (choices.length === 0) return [];
+  return [...items.values()].flatMap((item) => {
+    const { itemId, label, headings, choices, titles, groups, preset, blocking } = item;
+    if (choices.length === 0 && !blocking) return [];
     const [group] = groups;
     const asked = squash(
       headings.get("legend")?.text || headings.get("heading")?.text || label,
@@ -213,8 +238,10 @@ export function readThreadPageQuestions(html: string): ReadonlyArray<ThreadPageQ
         // Beside its number or its place in the list, a heading often just repeats the label.
         text: asked.endsWith(label) ? label : asked,
         choices: choices.map((words) => words()),
-        takes: groups.size !== 1 ? "mixed" : group!.startsWith("several") ? "several" : "one",
+        titles,
+        takes: groups.size > 1 ? "mixed" : group?.startsWith("several") ? "several" : "one",
         preset,
+        blocking,
       } satisfies ThreadPageQuestion,
     ];
   });

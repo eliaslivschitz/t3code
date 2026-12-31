@@ -1,4 +1,8 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2UserInputQuestion,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   THREAD_PAGE_MESSAGE_RECORD,
   THREAD_PAGE_WHOLE_PAGE_ITEM_ID,
@@ -10,6 +14,7 @@ import {
   type ThreadPageState,
 } from "@t3tools/contracts/threadPage";
 import type { ThreadPageItemDeclaration } from "@t3tools/shared/threadPage";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -54,6 +59,8 @@ const StoredItem = Schema.Struct({
   /** The batch that last carried the item to the agent; an acknowledgement names it. */
   batchId: Schema.optional(Schema.String),
   sentAt: Schema.optional(Schema.Number),
+  /** The question the reader is done with in the chat; asked there again only if it changes. */
+  closedInChat: Schema.optional(Schema.String),
 });
 
 const StoredPage = Schema.Struct({
@@ -75,6 +82,14 @@ const StoredPage = Schema.Struct({
   salt: Schema.optional(Schema.Number),
   sendFailed: Schema.Boolean,
   autoSendAt: Schema.optional(Schema.Number),
+  /** The request that asks this page's blocking questions in the chat, each by its wording. */
+  inChat: Schema.optional(
+    Schema.Struct({
+      requestId: RuntimeRequestId,
+      questions: Schema.Record(Schema.String, Schema.String),
+      closing: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 export type StoredPage = typeof StoredPage.Type;
 
@@ -413,6 +428,146 @@ export function completeFlush(page: StoredPage, now: number): StoredPage {
   const next: StoredPage = { ...rest, events, items, sendFailed: false };
   // Whatever arrived while this batch was on its way waits for the next one.
   return hasPending(next) ? { ...next, autoSendAt: now + AUTO_SEND_IDLE_MS } : next;
+}
+
+const wordingOf = ({ text, choices, takes }: ThreadPageQuestion) =>
+  fingerprint(JSON.stringify([text, takes, choices]));
+
+/**
+ * The questions the agent cannot go on without and has no answer to, which the chat asks too. An
+ * answer still waiting to be sent does not count: the agent does not have it.
+ */
+export const questionsForChat = (
+  page: StoredPage,
+  questions: ReadonlyArray<ThreadPageQuestion>,
+): ReadonlyArray<ThreadPageQuestion> =>
+  questions.filter((question) => {
+    const { itemId, blocking, takes } = question;
+    const item = page.items[itemId];
+    const answer = page.events.findLast(
+      (event) => event.itemId === itemId && event.kind === "answer" && !unsent(event),
+    )?.value;
+    return (
+      blocking &&
+      takes !== "mixed" &&
+      !answer &&
+      !closedByAgent(item) &&
+      item?.closedInChat !== wordingOf(question)
+    );
+  });
+
+/** Whether the chat asks exactly these already, in these words. */
+export const chatAsks = (
+  { inChat }: StoredPage,
+  questions: ReadonlyArray<ThreadPageQuestion>,
+): boolean =>
+  inChat?.closing !== true &&
+  Object.keys(inChat?.questions ?? {}).length === questions.length &&
+  questions.every((question) => inChat?.questions[question.itemId] === wordingOf(question));
+
+export const withChatQuestions = (
+  { inChat: _previous, ...page }: StoredPage,
+  requestId: RuntimeRequestId,
+  questions: ReadonlyArray<ThreadPageQuestion>,
+): StoredPage =>
+  questions.length === 0
+    ? page
+    : {
+        ...page,
+        inChat: {
+          requestId,
+          questions: Object.fromEntries(
+            questions.map((question) => [question.itemId, wordingOf(question)]),
+          ),
+        },
+      };
+
+/** Marked before the server closes the question in the chat, so its end is not the reader's word. */
+export const closingChat = (page: StoredPage): StoredPage =>
+  page.inChat === undefined ? page : { ...page, inChat: { ...page.inChat, closing: true } };
+
+export const chatQuestion = ({
+  itemId,
+  label,
+  text,
+  choices,
+  titles,
+  takes,
+}: ThreadPageQuestion): OrchestrationV2UserInputQuestion => ({
+  id: itemId,
+  header: label.trim(),
+  question: text.trim(),
+  options: [...new Set(choices)].flatMap((value) => {
+    const words = value.trim();
+    if (words === "") return [];
+    const title = titles.get(value) ?? words;
+    return [{ label: title, description: words.slice(title.length).trim() || title, value }];
+  }),
+  multiSelect: takes === "several",
+  // On a page, checking nothing is no answer.
+  required: true,
+});
+
+/** What the page would have saved: its own order, then anything typed, joined as its script does. */
+const answerFromChat = (answer: unknown, choices: ReadonlyArray<string>) => {
+  const given = [answer].flat().filter((part): part is string => typeof part === "string");
+  const typed = given.filter((part) => part !== "" && !choices.includes(part));
+  return [...choices.filter((choice) => given.includes(choice)), ...typed].join(" · ");
+};
+
+/**
+ * Puts on the page what became of its questions in the chat, once the reader answered or closed
+ * them there. The agent already has the answer, as the chat's own message.
+ */
+export function settleChat(
+  page: StoredPage,
+  request: OrchestrationV2RuntimeRequest | undefined,
+  questions: ReadonlyArray<ThreadPageQuestion>,
+): StoredPage {
+  const { inChat, ...rest } = page;
+  if (inChat === undefined || request?.status === "pending") return page;
+  // It never reached the chat, so it is still to be asked.
+  if (request === undefined) return rest;
+  const at = DateTime.toEpochMillis(request.resolvedAt ?? request.createdAt);
+  const batchId = batchIdFor([request.id], undefined);
+  // The server ends one too, to ask anew or because its thread was archived.
+  const closedByReader = inChat.closing !== true && request.responseCapability.type === "message";
+  const older = (event: StoredEvent) => event.kind === "answer" && event.at <= at;
+  const leaving = new Set(page.flushing?.eventIds);
+  const items = { ...page.items };
+  const answers: Array<StoredEvent> = [];
+  for (const [itemId, wording] of Object.entries(inChat.questions)) {
+    const choices = questions.find((question) => question.itemId === itemId)?.choices ?? [];
+    const value = answerFromChat(request.answers?.[itemId], choices);
+    if (value === "") {
+      if (closedByReader) items[itemId] = { ...items[itemId], closedInChat: wording };
+      continue;
+    }
+    const { note: _note, ...item } = items[itemId] ?? {};
+    const answer = { id: `${request.id}:${itemId}`, itemId, kind: "answer", value, at } as const;
+    // The agent hears the page's older answer after this one, so this one has to be said again. The
+    // chat does not ask for it again.
+    const overtaken = page.events.some(
+      (event) =>
+        older(event) &&
+        event.itemId === itemId &&
+        (leaving.has(event.id) || (item.sentAt ?? 0) > at),
+    );
+    items[itemId] = overtaken
+      ? { ...items[itemId], closedInChat: wording }
+      : { ...item, status: "sent", batchId, sentAt: at };
+    answers.push(overtaken ? answer : { ...answer, batchId });
+  }
+  const mayRetract = retractable(page);
+  const answered = new Set(answers.map(({ itemId }) => itemId));
+  // The later of two answers counts, wherever it was given.
+  const outdated = (event: StoredEvent) =>
+    older(event) && answered.has(event.itemId) && mayRetract(event);
+  const kept = page.events.filter((event) => !outdated(event));
+  const later = kept.findIndex((event) => event.at > at);
+  const events = kept.toSpliced(later === -1 ? kept.length : later, 0, ...answers);
+  const next = { ...rest, items, events: trimEvents(events) };
+  return answers.some(unsent) ? { ...next, autoSendAt: at } : next;
 }
 
 export const ThreadPageAck = Schema.Struct({

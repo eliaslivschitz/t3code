@@ -191,14 +191,24 @@ const handlers = {
           baseRevision: input.baseRevision,
         })
         .pipe(Effect.mapError(toFailure));
+      const asked = yield* (yield* ThreadPageInteractions.ThreadPageInteractions).askInChat(
+        threadId,
+      );
       return {
         attachmentId,
         revision,
         changed,
         ...(diagnostics === undefined ? {} : { diagnostics }),
-        message: changed
-          ? "The thread page is updated. Give the conclusion in chat; point to the page for the detail instead of repeating it."
-          : "No changes detected; the thread page was left untouched.",
+        message: [
+          changed
+            ? "The thread page is updated. Give the conclusion in chat; point to the page for the detail instead of repeating it."
+            : "No changes detected; the thread page was left untouched.",
+          asked.length === 0
+            ? undefined
+            : `The chat now asks the reader too: ${asked.join(", ")}. The answer arrives as a message, so don't ask again. Settle it with ${THREAD_PAGE_ACK_TOOL_NAME}, and end your turn once nothing else can go on.`,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" "),
       };
     }),
   ),
@@ -263,10 +273,12 @@ const handlers = {
         scope,
         THREAD_PAGE_ACK_TOOL_NAME,
       );
-      const { updated, unknown, stale } =
-        yield* (yield* ThreadPageInteractions.ThreadPageInteractions)
-          .ack(thread.threadId, input.items, input.batchId)
-          .pipe(Effect.mapError(toFailure));
+      const { updated, unknown, stale } = yield* (
+        (yield* ThreadPageInteractions.ThreadPageInteractions)
+          // Some models fill the unused batchId with "" for an answer from the chat.
+          .ack(thread.threadId, input.items, input.batchId || undefined)
+          .pipe(Effect.mapError(toFailure))
+      );
       return {
         updated,
         unknown,
@@ -278,7 +290,7 @@ const handlers = {
             : `Not on the page and never reacted to, so nothing was shown: ${unknown.join(", ")}. Use the ids from the message or from data-t3-item in the page source.`,
           stale.length === 0
             ? undefined
-            : `The reader sent a newer batch about these, so they still show as waiting: ${stale.join(", ")}. Answer them under that batch's id.`,
+            : `The reader has answered these again since, so they still show as waiting: ${stale.join(", ")}. Answer them under the newer batch's id, or without batchId if that answer came from the chat.`,
         ]
           .filter((part) => part !== undefined)
           .join(" "),

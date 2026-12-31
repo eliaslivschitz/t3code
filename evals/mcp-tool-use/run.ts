@@ -60,6 +60,13 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { SourceControlRateLimitPausedError } from "../../packages/source-control-core/src/server/SourceControlRateLimit.ts";
 import { remoteQuestionNotice } from "../../apps/server/src/peer/remoteQuestion.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
+import {
+  threadPageGuide,
+  threadPageSnippets,
+  threadPageTemplates,
+  type ThreadPageComponentName,
+  type ThreadPageTemplateName,
+} from "../../apps/server/src/htmlRender/threadPageAuthoring.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -2110,6 +2117,22 @@ export const t3Default = (
         htmlRender: { attachmentId: "att-1", title: input.title ?? "Visual", height: 560 },
         message: HTML_RENDERED,
       };
+    // The guide decides what an agent writes on the page, so its text is this checkout's too.
+    case "thread_page_read": {
+      const { template = "status", components } = input as {
+        readonly template?: ThreadPageTemplateName;
+        readonly components?: ReadonlyArray<ThreadPageComponentName>;
+      };
+      return {
+        message:
+          "This thread has no page source yet. Write the page with html using the v2 starter.",
+        guide: threadPageGuide(components),
+        template: threadPageTemplates[template],
+        ...(components ? { components: threadPageSnippets(components) } : {}),
+      };
+    }
+    case "thread_page_update":
+      return { attachmentId: "att-1", revision: "1", changed: true, message: "Page updated." };
     case "preview_status":
       return {
         available: false,
@@ -3061,7 +3084,7 @@ const isPageTool = (tool: string) => tool === "html_preview" || tool === "html_r
 
 /** `page` is the HTML a page tool shows: its inline `html`, or the file the agent wrote at `path`. */
 const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, string>) => {
-  if (!isPageTool(tool) || !isRecord(input)) return input;
+  if (!(isPageTool(tool) || tool === "thread_page_update") || !isRecord(input)) return input;
   const path = valueText(input.path);
   // A patch may name the file relative to the agent's working directory. When written files that
   // could be this one differ, the page is unknown, so page checks fail rather than grade a stale copy.

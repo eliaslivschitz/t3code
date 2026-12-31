@@ -169,6 +169,7 @@ const ThreadPageTool = Tool.make(THREAD_PAGE_TOOL_NAME, {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     HtmlRender.HtmlRender,
+    ThreadPageInteractions.ThreadPageInteractions,
   ],
 })
   .annotate(Tool.Title, "Update thread page")

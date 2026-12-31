@@ -542,8 +542,8 @@ function start(view) {
     drawFoot();
   }
 
-  /** Choices the reader has not made yet and can get to. A box to type in is not one. */
-  const openChoices = () => {
+  /** Questions the reader has not answered yet and can get to. */
+  const openQuestions = () => {
     const open = [];
     // The reader can sort the cards after they were mounted.
     for (const item of document.querySelectorAll(ITEM)) {
@@ -553,7 +553,10 @@ function start(view) {
       const { status, batchId } = items.get(itemId) ?? {};
       if (batchId === undefined && (status === "done" || status === "declined")) continue;
       const controls = controlsOf(item);
-      if (controls.every(isTyped) || answerOf(controls) !== "") continue;
+      // A box to type in may stay empty, unless the agent waits for it.
+      const blocking = item.matches('[data-t3-blocking]:not([data-t3-blocking="false"])');
+      const optional = controls.every(isTyped) && !blocking;
+      if (optional || answerOf(controls) !== "") continue;
       let node = item;
       while (node !== null && getComputedStyle(node).display !== "none") node = node.parentElement;
       if (node === null) open.push(item);
@@ -562,16 +565,16 @@ function start(view) {
   };
 
   const goToNext = () => {
-    const open = openChoices();
+    const open = openQuestions();
     const below = (item) => item.getBoundingClientRect().top > window.innerHeight / 2;
     const next = open.find(below) ?? open[0];
     if (next === undefined) return;
     const controls = controlsOf(next);
     // A card can wrap a closed <details> containing the actual question.
-    for (let node = controls[0]; node !== null; node = node.parentElement) {
+    for (let node = controls[0] ?? next; node !== null; node = node.parentElement) {
       if (node.tagName === "DETAILS") node.open = true;
     }
-    const target = controlBlock(next, controls);
+    const target = controls.length === 0 ? next : controlBlock(next, controls);
     const still = matchMedia("(prefers-reduced-motion:reduce)").matches;
     target.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
     const { outline, outlineOffset } = target.style;
@@ -647,8 +650,8 @@ function start(view) {
     unsent.node.dataset.tone = shown.sendFailed && !flushing ? "failed" : "";
     sendButton.hidden = flushing;
     sendButton.textContent = shown.sendFailed ? text.retry : text.sendNow;
-    const choices = openChoices().length;
-    drawRow(open, choices === 0 ? null : text.open(choices));
+    const questions = openQuestions().length;
+    drawRow(open, questions === 0 ? null : text.open(questions));
     const sentAt = Math.max(0, ...[...items.values()].map((item) => item.sentAt ?? 0));
     const ofPage = lineFor(PAGE);
     const quiet = !waiting && failing === 0 && sentAt > 0 && ofPage === null;

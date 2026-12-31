@@ -53,7 +53,7 @@ Request only the components you need in the same `thread_page_read` call (for ex
 - **Search, filter chips & pagination (`data-t3-collection`)**: instant search (`data-t3-search`), OR/AND filter chips (`data-t3-filter`), live result counter (`data-t3-count`), reset button (`data-t3-reset`), and show-more (`data-t3-more`).
 - **Sortable tables (`table[data-t3-sortable]`)**: accessible `aria-sort` header buttons with numeric/text sorting.
 - **Coordinated media (`<audio>` / `<video>`)**: playing one player pauses the others. Point `<video>` / `<audio>` / `<source>` `src` at an authorized local file path (up to 50 MB); `thread_page_update` automatically stores it as a managed on-demand streaming asset (`t3-page-media://`) instead of bloating the HTML with base64.
-- **Decisions (`decision`)**: one `data-t3-item` per question with unique non-`page` IDs, clear whole-answer radio labels (never pre-checked), and a trailing `<textarea>` for free-text notes/alternatives. Always give a new question a new `data-t3-item` ID.
+- **Decisions (`decision`)**: one `data-t3-item` per question with unique non-`page` IDs, clear whole-answer radio labels (never pre-checked), and a trailing `<textarea>` for free-text notes/alternatives. Always give a new question a new `data-t3-item` ID. Add `data-t3-blocking` only to a question your work cannot go on without: T3 then asks it in the chat too, so do not ask it there yourself.
 - **A2UI (`surface`)**: available on explicit request for static A2UI v0.9.1 cards; prefer native v2 semantic HTML when shorter.
 
 ## Phone-first & Hebrew/RTL craft

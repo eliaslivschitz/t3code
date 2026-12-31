@@ -58,6 +58,7 @@ export function threadPageSyncStamp(
     | "status"
     | "pendingBackgroundTasks"
     | "runningSubagentCount"
+    | "hasPendingRequest"
     | "updatedAtMs"
   >,
 ): string {
@@ -67,6 +68,7 @@ export function threadPageSyncStamp(
     thread.status,
     thread.pendingBackgroundTasks,
     thread.runningSubagentCount,
+    thread.hasPendingRequest,
     thread.updatedAtMs,
   ].join(":");
 }
