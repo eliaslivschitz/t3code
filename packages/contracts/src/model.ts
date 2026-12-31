@@ -128,6 +128,7 @@ export type CustomModelSetting = typeof CustomModelSetting.Type;
 
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
 const CODEX_CLOUD_DRIVER_KIND = ProviderDriverKind.make("codexCloud");
+const CLAUDE_CLOUD_DRIVER_KIND = ProviderDriverKind.make("claudeCloud");
 const CLAUDE_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const COPILOT_DRIVER_KIND = ProviderDriverKind.make("githubCopilot");
 const CURSOR_DRIVER_KIND = ProviderDriverKind.make("cursor");
@@ -160,6 +161,7 @@ export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, strin
   [CODEX_DRIVER_KIND]: DEFAULT_MODEL,
   [CODEX_CLOUD_DRIVER_KIND]: DEFAULT_MODEL,
   [CLAUDE_DRIVER_KIND]: "claude-opus-5-6",
+  [CLAUDE_CLOUD_DRIVER_KIND]: "claude-opus-5-6",
   [CURSOR_DRIVER_KIND]: "auto",
   [COPILOT_DRIVER_KIND]: "auto",
   [FX_DRIVER_KIND]: "default",
@@ -214,6 +216,7 @@ export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>>
   [CODEX_DRIVER_KIND]: "Codex",
   [CODEX_CLOUD_DRIVER_KIND]: "Codex Cloud",
   [CLAUDE_DRIVER_KIND]: "Claude",
+  [CLAUDE_CLOUD_DRIVER_KIND]: "Claude Cloud",
   [CURSOR_DRIVER_KIND]: "Grok Build",
   [COPILOT_DRIVER_KIND]: "GitHub Copilot",
   [GROK_DRIVER_KIND]: "Grok Build (legacy ACP)",

@@ -1,4 +1,5 @@
 import * as Layer from "effect/Layer";
+import { runClaudeWorker } from "../../provider/claudeWorker.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -75,7 +76,6 @@ import {
   type EffortLevel,
   type ForkSessionOptions,
   getSubagentMessages,
-  type GetSubagentMessagesOptions,
   type HookCallback,
   type McpServerStatus as ClaudeMcpServerStatus,
   query,
@@ -209,7 +209,6 @@ import * as Schema from "effect/Schema";
 import * as Scheduler from "effect/Scheduler";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -253,7 +252,6 @@ import { findMyChromeExecutable } from "../../preview/SharedChrome.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import {
   claudeLocalSettingsDirectory,
@@ -1739,54 +1737,6 @@ const sharesServerClaudeHome = Effect.fnUntraced(function* (
     claudeConfigDirOf(path, environment, homeDirectory) ===
     claudeConfigDirOf(path, yield* HostProcess.Environment, homeDirectory)
   );
-});
-
-const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
-  readonly method: "forkSession" | "getSessionMessages" | "getSubagentMessages";
-  readonly sessionId: string;
-  readonly options?:
-    | ForkSessionOptions
-    | (GetSubagentMessagesOptions & { readonly agentId: string });
-  readonly environment: NodeJS.ProcessEnv;
-  readonly timeout?: Duration.Input;
-}) {
-  const path = yield* Path.Path;
-  const fromSource = import.meta.url.endsWith(".ts");
-  // A single executable hosts the worker itself; it has no sibling script.
-  const workerArguments = (yield* HostProcess.IsExecutable)
-    ? ["__claude-history"]
-    : [
-        ...(fromSource ? ["--experimental-strip-types"] : []),
-        yield* path.fromFileUrl(
-          new URL(
-            fromSource ? "../../claude-history-worker.ts" : "./claude-history-worker.mjs",
-            import.meta.url,
-          ),
-        ),
-      ];
-  const executablePath = yield* HostProcess.ExecutablePath;
-  const result = yield* spawnAndCollect(
-    executablePath,
-    ChildProcess.make(
-      executablePath,
-      [...workerArguments, input.method, input.sessionId, encodeClaudeJson(input.options ?? {})],
-      {
-        env: {
-          ...input.environment,
-          ELECTRON_RUN_AS_NODE: "1",
-        },
-      },
-    ),
-    // Complete session histories have no status-probe size limit; stderr stays bounded.
-    input.method === "forkSession" ? undefined : { maxStdoutBytes: Number.POSITIVE_INFINITY },
-  ).pipe(Effect.timeout(input.timeout ?? "30 seconds"));
-  if (result.code !== 0) {
-    return yield* new ClaudeAgentSdkQueryRunnerError({
-      method: input.method,
-      cause: result.stderr.trim() || `Claude history worker exited with code ${result.code}.`,
-    });
-  }
-  return result.stdout;
 });
 
 const forkClaudeSessionInWorker = Effect.fn("forkClaudeSessionInWorker")(function* (

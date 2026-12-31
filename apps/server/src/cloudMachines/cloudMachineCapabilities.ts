@@ -2,6 +2,7 @@ import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orc
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 export const CODEX_CLOUD_DRIVER = ProviderDriverKind.make("codexCloud");
+export const CLAUDE_CLOUD_DRIVER = ProviderDriverKind.make("claudeCloud");
 
 /**
  * A vendor's machine reports messages and how a turn ended. Commands, edits, approvals and T3's

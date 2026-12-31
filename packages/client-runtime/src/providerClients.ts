@@ -1,6 +1,7 @@
 import { isProviderDriverKind, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   AntigravitySettings,
+  ClaudeCloudSettings,
   ClaudeSettings,
   CodexCloudSettings,
   CodexSettings,
@@ -62,6 +63,13 @@ export const providerClients = makeProviderClientRegistry([
     modelFamilies: ["GPT-", "GPT "],
     settingsSchema: CodexCloudSettings,
     cloudFor: ProviderDriverKind.make("codex"),
+  },
+  {
+    driverKind: ProviderDriverKind.make("claudeCloud"),
+    label: "Claude Cloud",
+    modelFamilies: ["Claude "],
+    settingsSchema: ClaudeCloudSettings,
+    cloudFor: ProviderDriverKind.make("claudeAgent"),
   },
   {
     driverKind: ProviderDriverKind.make("claudeAgent"),

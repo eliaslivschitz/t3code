@@ -33,6 +33,7 @@ const REPLAY = { instanceId: "devReplay", model: "showcase" };
 const REAL_PROVIDERS = [
   "codex",
   "codexCloud",
+  "claudeCloud",
   "claudeAgent",
   "cursor",
   "githubCopilot",

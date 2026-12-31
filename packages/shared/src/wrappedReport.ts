@@ -16,6 +16,7 @@ const DAY_MS = 24 * HOUR_MS;
 
 const DRIVER_FAMILY: Readonly<Record<string, WrappedFamily>> = {
   claudeAgent: "claude",
+  claudeCloud: "claude",
   codex: "codex",
   codexCloud: "codex",
   antigravity: "gemini",

@@ -962,6 +962,37 @@ export const CodexCloudSettings = makeProviderSettingsSchema(
 );
 export type CodexCloudSettings = typeof CodexCloudSettings.Type;
 
+export const ClaudeCloudSettings = makeProviderSettingsSchema(
+  {
+    enabled: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(true)),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    binaryPath: makeBinaryPathSetting("claude").pipe(
+      Schema.annotateKey({
+        title: "Command",
+        description: "Program to run, as a name or a full path.",
+        providerSettingsForm: { placeholder: "claude", clearWhenEmpty: "omit" },
+      }),
+    ),
+    homePath: TrimmedString.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Config folder",
+        description:
+          "Where Claude keeps the sign-in that starts cloud sessions. Sets CLAUDE_CONFIG_DIR.",
+        providerSettingsForm: { placeholder: "~/.claude", clearWhenEmpty: "omit" },
+      }),
+    ),
+    customModels: Schema.Array(CustomModelSetting).pipe(
+      Schema.withDecodingDefault(Effect.succeed([])),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+  },
+  { order: ["binaryPath", "homePath"] },
+);
+export type ClaudeCloudSettings = typeof ClaudeCloudSettings.Type;
+
 const CLAUDE_AUTO_COMPACT_WINDOW_PATTERN = /^(?:|[1-9]\d{5}|1000000)$/;
 
 export const IDLE_COMPACTION_MODES = [
@@ -2270,7 +2301,9 @@ const DEFAULT_DISABLED_PROVIDER_DRIVERS: ReadonlySet<ProviderDriverKind> = new S
 );
 
 const DEFAULT_ENABLED_DEFAULT_INSTANCES: ReadonlySet<ProviderInstanceId> = new Set(
-  ["codex", "claudeAgent", "codexCloud"].map((instanceId) => ProviderInstanceId.make(instanceId)),
+  ["codex", "claudeAgent", "codexCloud", "claudeCloud"].map((instanceId) =>
+    ProviderInstanceId.make(instanceId),
+  ),
 );
 
 const isUnconfiguredDefaultInstanceEnabled = (instanceId: ProviderInstanceId): boolean =>

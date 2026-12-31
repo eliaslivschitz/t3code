@@ -13,6 +13,7 @@ import {
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   AntigravitySettings,
+  ClaudeCloudSettings,
   ClaudeSettings,
   CodexCloudSettings,
   CodexSettings,
@@ -77,6 +78,7 @@ const KNOWN_DRIVERS: ReadonlyMap<ProviderDriverKind, KnownDriver> = new Map([
   known("codex", "Codex", CodexSettings),
   known("codexCloud", "Codex Cloud", CodexCloudSettings),
   known("claudeAgent", "Claude", ClaudeSettings),
+  known("claudeCloud", "Claude Cloud", ClaudeCloudSettings),
   known("antigravity", "Antigravity", AntigravitySettings),
   ...PACKAGED_CLIENTS.map((client) =>
     known(client.driverKind, client.label, client.settingsSchema, client.hasDefaultInstance),
@@ -206,6 +208,7 @@ const HOME_VARIABLES: ReadonlyMap<
     { variable: "CODEX_HOME", fields: ["homePath", "shadowHomePath"] },
   ],
   [ProviderDriverKind.make("codexCloud"), { variable: "CODEX_HOME", fields: ["homePath"] }],
+  [ProviderDriverKind.make("claudeCloud"), { variable: "CLAUDE_CONFIG_DIR", fields: ["homePath"] }],
 ]);
 
 const configRecord = (instance: ProviderInstanceConfig | undefined): Record<string, unknown> =>

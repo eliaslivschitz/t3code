@@ -38,10 +38,12 @@ const BUILT_IN_DRIVER_ORDER: ReadonlyArray<string> = [
   "kiro",
 ];
 /** Clients fall back to the first usable provider, and work leaves this computer only when chosen. */
-const LAST_DRIVER = "codexCloud";
+const LAST_DRIVERS: ReadonlyArray<string> = ["codexCloud", "claudeCloud"];
 
 const driverRank = (driver: string): number => {
-  if (driver === LAST_DRIVER) return BUILT_IN_DRIVER_ORDER.length + 1;
+  if (LAST_DRIVERS.includes(driver)) {
+    return BUILT_IN_DRIVER_ORDER.length + 1 + LAST_DRIVERS.indexOf(driver);
+  }
   const index = BUILT_IN_DRIVER_ORDER.indexOf(driver);
   return index === -1 ? BUILT_IN_DRIVER_ORDER.length : index;
 };

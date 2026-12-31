@@ -44,6 +44,18 @@ Add a second Claude instance with **Add provider** in **Settings → Providers**
 - **Task lists**: Add `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the instance's **Environment variables** to show Claude's task list progress in web and desktop threads.
 - **Auto mode**: Uses Claude Code's native auto mode (disabled if `disableAutoMode` is set in Claude's managed, user, or project settings). See [Permission modes](./permission-modes.md).
 
+## Run on Claude Cloud
+
+Under **Run on** in a new thread, choose **Claude Cloud** to have Anthropic's machine do the work instead of your computer. It uses the same Claude subscription and limits, and needs Claude Code 2.1.358 or newer. Choose a computer of yours to go back.
+
+- **What it can work on**: a public GitHub repository, from a commit that is already pushed. T3 Code sends your message, the repository's address, and the commit. It sends no files, and refuses private repositories, unpushed commits, and attachments.
+- **What comes back**: when files changed, T3 Code saves them as a new local branch named `claude-cloud/…` and says so in the reply. Nothing is merged or pushed. You can also follow the session on claude.ai/code.
+- **Stop** only stops T3 Code from listening. Work that already started can continue on Anthropic's machine.
+- **Moving a started thread to Claude Cloud** sends only your new message. Earlier messages stay on your computer. The cloud keeps the model it started with.
+- Only a message you send yourself starts Claude Cloud. Schedules and other agents cannot.
+
+The machine cannot use your computer's files, tools, or MCP servers. To hide Claude Cloud, turn it off in **Settings → Providers**.
+
 ## Skills and MCP sign-in
 
 - **Skills**: Loaded from `<CLAUDE_CONFIG_DIR>/skills`, the project's `.claude/skills` (config dir wins on name collisions), and enabled Claude plugins (e.g. `plugin:review`). Invoke via `$`. Send `disable-model-invocation` skills one per message.
