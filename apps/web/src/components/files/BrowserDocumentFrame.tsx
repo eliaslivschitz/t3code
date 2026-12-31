@@ -33,6 +33,7 @@ import {
   htmlRenderHeightFollower,
   htmlRenderResult,
   readHtmlRenderContentSize,
+  readHtmlRenderFileLinkRequest,
   readHtmlRenderImageRequest,
   readHtmlRenderSelection,
   readHtmlRenderKeyDown,
@@ -426,6 +427,8 @@ export function HtmlRenderDocument(props: {
     | {
         readonly state: ThreadPageShown | null;
         readonly onRequest: (request: ThreadPageRequest) => void;
+        /** Opens the file behind a `file:` link the reader pressed. */
+        readonly onOpenFile: (href: string) => void;
         /** The file on screen, so the reader comes back to where they left it on this device. */
         readonly page: {
           readonly threadRef: ScopedThreadRef;
@@ -700,6 +703,13 @@ export function HtmlRenderDocument(props: {
     if (threadLinkRequest !== undefined) {
       openThreadLink(frame, threadLinkRequest.url);
       frame.contentWindow?.postMessage(htmlRenderResult(threadLinkRequest.id), "*");
+      return;
+    }
+    const fileLinkRequest =
+      props.threadPage === undefined ? undefined : readHtmlRenderFileLinkRequest(event.data);
+    if (fileLinkRequest !== undefined) {
+      props.threadPage?.onOpenFile(fileLinkRequest.url);
+      frame.contentWindow?.postMessage(htmlRenderResult(fileLinkRequest.id), "*");
       return;
     }
     const promptLinkRequest =

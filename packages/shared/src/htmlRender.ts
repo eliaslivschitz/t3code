@@ -394,38 +394,49 @@ export function htmlRenderHeightFollower() {
   };
 }
 
-export function readHtmlRenderLinkRequest(data: unknown):
-  | {
-      readonly id: string | number;
-      readonly url: string;
-      readonly metaKey: boolean;
-      readonly ctrlKey: boolean;
-    }
-  | undefined {
+interface HtmlRenderLinkRequest {
+  readonly id: string | number;
+  readonly url: string;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+}
+
+/** A page's click on any link; each reader below lets through one kind of address. */
+function readOpenLinkRequest(data: unknown): HtmlRenderLinkRequest | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const { jsonrpc, id, method, params } = data as Record<string, unknown>;
   if (jsonrpc !== "2.0" || method !== OPEN_LINK_METHOD) return undefined;
   if (typeof id !== "string" && typeof id !== "number") return undefined;
   if (typeof params !== "object" || params === null) return undefined;
   const { url, metaKey, ctrlKey } = params as Record<string, unknown>;
-  return typeof url === "string" && /^https?:\/\//i.test(url)
+  return typeof url === "string"
     ? { id, url, metaKey: metaKey === true, ctrlKey: ctrlKey === true }
     : undefined;
+}
+
+export function readHtmlRenderLinkRequest(data: unknown): HtmlRenderLinkRequest | undefined {
+  const request = readOpenLinkRequest(data);
+  return request !== undefined && /^https?:\/\//i.test(request.url) ? request : undefined;
 }
 
 /** A page's click on a `t3-thread://` link; the host decides whether and where it opens. */
 export function readHtmlRenderThreadLinkRequest(
   data: unknown,
 ): { readonly id: string | number; readonly url: string } | undefined {
-  if (typeof data !== "object" || data === null) return undefined;
-  const { jsonrpc, id, method, params } = data as Record<string, unknown>;
-  if (jsonrpc !== "2.0" || method !== OPEN_LINK_METHOD) return undefined;
-  if (typeof id !== "string" && typeof id !== "number") return undefined;
-  if (typeof params !== "object" || params === null) return undefined;
-  const { url } = params as Record<string, unknown>;
-  return typeof url === "string" && url.length <= 2048 && /^t3-thread:\/\/v[12]\//.test(url)
-    ? { id, url }
-    : undefined;
+  const request = readOpenLinkRequest(data);
+  if (request === undefined) return undefined;
+  const { id, url } = request;
+  return url.length <= 2048 && /^t3-thread:\/\/v[12]\//.test(url) ? { id, url } : undefined;
+}
+
+/** A thread page's click on a `file:` link, to a file on the thread's computer. */
+export function readHtmlRenderFileLinkRequest(
+  data: unknown,
+): { readonly id: string | number; readonly url: string } | undefined {
+  const request = readOpenLinkRequest(data);
+  if (request === undefined) return undefined;
+  const { id, url } = request;
+  return url.length <= 4096 && /^file:\/\//i.test(url) ? { id, url } : undefined;
 }
 
 /** A page's click on a prompt or thread link that this app opens itself, as its in-app path. */
@@ -433,14 +444,9 @@ export function readHtmlRenderPromptLinkRequest(
   data: unknown,
   hostedAppUrl?: string,
 ): { readonly id: string | number; readonly appPath: string } | undefined {
-  if (typeof data !== "object" || data === null) return undefined;
-  const { jsonrpc, id, method, params } = data as Record<string, unknown>;
-  if (jsonrpc !== "2.0" || method !== OPEN_LINK_METHOD) return undefined;
-  if (typeof id !== "string" && typeof id !== "number") return undefined;
-  if (typeof params !== "object" || params === null) return undefined;
-  const { url } = params as Record<string, unknown>;
-  const appPath = typeof url === "string" ? promptLinkAppPath(url, hostedAppUrl) : null;
-  return appPath === null ? undefined : { id, appPath };
+  const request = readOpenLinkRequest(data);
+  const appPath = request === undefined ? null : promptLinkAppPath(request.url, hostedAppUrl);
+  return request === undefined || appPath === null ? undefined : { id: request.id, appPath };
 }
 
 interface HtmlRenderImage {

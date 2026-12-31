@@ -127,6 +127,7 @@ function setup(id: string) {
           threadPage={{
             state: null,
             onRequest,
+            onOpenFile: () => {},
             page: { threadRef: threadRef(id), fileRevision: "r1", active },
           }}
         />,

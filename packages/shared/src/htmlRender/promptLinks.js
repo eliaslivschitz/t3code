@@ -1,13 +1,10 @@
 import { OPEN_LINK_METHOD } from "./protocol.ts";
 
-// The schemes `promptLinkAppPath` reads. The host decides whether the link itself is one.
-const APP_SCHEME = /^t3code(?:-[a-z]+)?:$/;
-
-/** Hands clicked app links to the host, since a page's frame cannot open their scheme itself. */
-export function listenForPromptLinks(post) {
+/** Hands clicked links of one kind to the host, since a page's frame cannot open their scheme itself. */
+function handLinksToHost(mark, scheme, post) {
   // A page can hold two copies: the one it was published with and the one added as it is served.
-  if (window.__t3PromptLinks) return;
-  window.__t3PromptLinks = true;
+  if (window[mark]) return;
+  window[mark] = true;
   let nextId = 0;
   document.addEventListener(
     "click",
@@ -21,11 +18,11 @@ export function listenForPromptLinks(post) {
       } catch {
         return;
       }
-      if (!APP_SCHEME.test(url.protocol)) return;
+      if (!scheme.test(url.protocol)) return;
       event.preventDefault();
       post({
         jsonrpc: "2.0",
-        id: "t3-prompt-link-" + ++nextId,
+        id: mark + ++nextId,
         method: OPEN_LINK_METHOD,
         params: { url: url.href, metaKey: event.metaKey, ctrlKey: event.ctrlKey },
       });
@@ -33,3 +30,10 @@ export function listenForPromptLinks(post) {
     true,
   );
 }
+
+/** The schemes `promptLinkAppPath` reads. The host decides whether the link itself is one. */
+export const listenForPromptLinks = (post) =>
+  handLinksToHost("__t3PromptLinks", /^t3code(?:-[a-z]+)?:$/, post);
+
+/** Files on the thread's computer, which only the app can show. */
+export const listenForFileLinks = (post) => handLinksToHost("__t3FileLinks", /^file:$/, post);

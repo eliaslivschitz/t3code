@@ -18,6 +18,7 @@ Ask an agent for a page for the thread. It keeps that one page current with wher
 - **Answering on the page**: When the page asks something, pick or type your answer. It is saved at once, and the line under it says where it stands: saved, sent to the agent, in progress, or done. Items also take a reaction or a comment.
 - **When it reaches the agent**: Your choices go together, as one message in the thread, when you leave the page, three minutes after the last one, or when you press **Send now**. Until then you can change them.
 - **Not saved**: The page says so when it could not save a choice, and keeps trying. If you only have view access, write your answer in the thread instead.
+- **Links to files**: A link to a file on the thread's computer opens in T3 Code's file viewer, at the line it names.
 
 ## MCP apps
 

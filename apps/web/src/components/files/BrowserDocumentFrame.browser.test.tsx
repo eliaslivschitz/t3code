@@ -788,12 +788,19 @@ const viewPage = `<!doctype html><html dir="rtl"><head><style>
 const growingPage = `<!doctype html><html><body><p>Top</p><div id="growing"></div>
   ${VIEW_PROBE}${THREAD_PAGE_REACTIONS_SCRIPT}</body></html>`;
 
+const helpfulPage = `<!doctype html><html><body>
+  <button onclick="navigator.clipboard.writeText('Shipped').then(() => { notes.textContent = 'Copied'; })">Copy</button>
+  <a id="notes" href="file:///C:/work/notes.md#L3">Notes</a>
+  <script>addEventListener("load", () => notes.click());</script>
+  ${VIEW_PROBE}${THREAD_PAGE_REACTIONS_SCRIPT}</body></html>`;
+
 describe("a thread page's view", () => {
   /** Shows a page the way the thread panel does: each opening mints another address. */
   function setup(threadId: string, html: string, view: Window = window) {
     const stack = new DisposableStack();
     const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make(threadId));
     const onRequest = vi.fn();
+    const onOpenFile = vi.fn();
     const messages: Array<any> = [];
     const onMessage = (event: MessageEvent) => messages.push(event.data);
     view.addEventListener("message", onMessage);
@@ -811,6 +818,7 @@ describe("a thread page's view", () => {
           threadPage={{
             state: null,
             onRequest,
+            onOpenFile,
             page: { threadRef, fileRevision },
           }}
         />
@@ -840,6 +848,7 @@ describe("a thread page's view", () => {
       ask,
       saved,
       onRequest,
+      onOpenFile,
       [Symbol.dispose]: () => stack.dispose(),
     };
   }
@@ -917,6 +926,17 @@ describe("a thread page's view", () => {
     // None of it may look like a reader who presses or answers something.
     const types = view.onRequest.mock.calls.map(([{ type }]) => type);
     expect(types.filter((type) => type !== "ready" && type !== "place")).toEqual([]);
+  });
+
+  it("copies text and opens a file where the reader presses, and never by itself", async () => {
+    using view = setup("view-helpful", helpfulPage);
+    await using screen = await render(view.open("r1"));
+    const inPage = page.frameLocator(screen.getByTitle("Page"));
+    await inPage.getByRole("button", { name: "Copy" }).click();
+    // The page renames its link once the browser says that the text was copied.
+    await inPage.getByRole("link", { name: "Copied" }).click();
+    await vi.waitFor(() => expect(view.onOpenFile).toHaveBeenCalled());
+    expect(view.onOpenFile.mock.calls).toEqual([["file:///C:/work/notes.md#L3"]]);
   });
 
   it("waits for a page that grows late, until the reader moves on by themselves", async () => {

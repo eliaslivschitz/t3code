@@ -20,7 +20,12 @@ vi.mock("react-native", () => ({
   UIManager: { hasViewManagerConfig: () => false },
   View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
 }));
-vi.mock("@react-navigation/native", () => ({ useFocusEffect: () => {}, useIsFocused: () => true }));
+vi.mock("@react-navigation/native", () => ({
+  useFocusEffect: () => {},
+  useIsFocused: () => true,
+  useNavigation: () => ({}),
+}));
+vi.mock("../../state/entities", () => ({ useProject: () => null, useThreadShell: () => null }));
 vi.mock("../threads/HtmlRenderWebView", () => ({
   HtmlRenderWebView: (props: ShownPage) => {
     shown.page = props;

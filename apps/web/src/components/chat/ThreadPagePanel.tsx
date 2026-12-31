@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { fileLinkPanelTarget } from "@t3tools/client-runtime/project-entry-path";
 import { overviewRevision } from "@t3tools/client-runtime/thread-overview";
 import { environmentThreadShells } from "../../state/threads";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -20,6 +21,7 @@ import { Activity, useEffect, useRef, useState } from "react";
 
 import { useThreadShell } from "../../state/entities";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
+import { openFileLinkFromChat } from "../files/FilePreviewDialog";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import {
@@ -34,6 +36,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { resolvePanelFilePath, threadPanelRoot } from "./ChatMarkdownMedia";
 import { useThreadOpensOnPage } from "./ThreadOpensOnPageToggle";
 import { ThreadOverview } from "./ThreadOverview";
 import { ThreadStatisticsLine } from "./ThreadStatistics";
@@ -214,6 +217,13 @@ export function ThreadPagePanel(props: {
             threadPage={{
               state: interactions.state,
               onRequest: interactions.onRequest,
+              onOpenFile: (href) => {
+                const root = threadPanelRoot(threadRef);
+                const file = fileLinkPanelTarget(href, root);
+                if (file === null) return;
+                const path = resolvePanelFilePath(threadRef, file.path, root);
+                openFileLinkFromChat(threadRef, path, file.line);
+              },
               page: { threadRef, fileRevision: page.fileRevision },
             }}
           />

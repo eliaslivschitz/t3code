@@ -31,6 +31,7 @@ import {
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   injectHtmlRenderTheme,
+  readHtmlRenderFileLinkRequest,
   readHtmlRenderImageRequest,
   readHtmlRenderPromptLinkRequest,
   readHtmlRenderThreadLinkRequest,
@@ -162,6 +163,8 @@ export function HtmlRenderWebView(props: {
     | {
         readonly state: ThreadPageShown | null;
         readonly onRequest: (request: ThreadPageRequest) => void;
+        /** Opens the file behind a `file:` link the reader pressed. */
+        readonly onOpenFile: (href: string) => void;
         /** The file on screen, so the reader comes back to where they left it on this device. */
         readonly page: {
           readonly threadRef: ScopedThreadRef;
@@ -215,14 +218,15 @@ export function HtmlRenderWebView(props: {
   };
   // Giving a view back presses the page's own buttons again, which is not the reader's touch.
   const viewRestoredAt = useRef(Number.NEGATIVE_INFINITY);
-  const openTouchedPromptLink = (appPath: string) => {
-    const touch = takeHtmlRenderTouch({
+  const takeTouch = () =>
+    takeHtmlRenderTouch({
       touchedAt,
       openedAt: Math.max(openedAt, viewRestoredAt.current),
       now: Date.now(),
       takeNativeTouch: (windowMs) => checkRecentAndroidUserInteraction(windowMs, true),
     });
-    if (touch) openPromptLink(appPath);
+  const openTouchedPromptLink = (appPath: string) => {
+    if (takeTouch()) openPromptLink(appPath);
   };
   const pageState = props.threadPage?.state ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the reactions' state into the already loaded WebView
@@ -387,6 +391,12 @@ export function HtmlRenderWebView(props: {
           const promptLink = readHtmlRenderPromptLinkRequest(message);
           if (promptLink !== undefined) {
             openTouchedPromptLink(promptLink.appPath);
+            return;
+          }
+          const fileLink =
+            props.threadPage === undefined ? undefined : readHtmlRenderFileLinkRequest(message);
+          if (fileLink !== undefined) {
+            if (takeTouch()) props.threadPage?.onOpenFile(fileLink.url);
             return;
           }
           const threadLink = readHtmlRenderThreadLinkRequest(message);

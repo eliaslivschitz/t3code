@@ -1,8 +1,10 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { fileLinkPanelTarget } from "@t3tools/client-runtime/project-entry-path";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadPageState } from "@t3tools/contracts/threadPage";
 import { useGT } from "gt-react-native";
-import { useFocusEffect, useIsFocused } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useCallback, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import {
   AppState,
@@ -20,6 +22,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useContentTopInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { dispatchAndroidVoiceTimelineAction } from "../../lib/native/android-control";
+import { useProject, useThreadShell } from "../../state/entities";
 import { HtmlRenderWebView } from "../threads/HtmlRenderWebView";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { RecordingPlayer } from "./RecordingPlayer";
@@ -28,6 +31,7 @@ import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
+import { fileRoutePathSegments } from "./filePath";
 import { SourceFileSurface } from "./SourceFileSurface";
 import { useThreadPageInteractions } from "./useThreadPageInteractions";
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
@@ -472,6 +476,11 @@ function InteractiveThreadPage(props: {
   const { environmentId, threadId } = props.threadRef;
   const focused = useIsFocused();
   const active = useSyncExternalStore(subscribeAppState, readAppActive, () => true) && focused;
+  const navigation = useNavigation();
+  const thread = useThreadShell(props.threadRef);
+  const project = useProject(
+    thread === null ? null : scopeProjectRef(environmentId, thread.projectId),
+  );
   const { state, editing, onRequest } = useThreadPageInteractions(props.threadRef, {
     focused,
     active,
@@ -498,6 +507,16 @@ function InteractiveThreadPage(props: {
       threadPage={{
         state,
         onRequest,
+        onOpenFile: (href) => {
+          const file = fileLinkPanelTarget(href, thread?.worktreePath ?? project?.workspaceRoot);
+          if (file === null) return;
+          navigation.navigate("ThreadFile", {
+            environmentId: String(environmentId),
+            threadId: String(threadId),
+            path: fileRoutePathSegments(file.path),
+            ...(file.line === undefined ? {} : { line: String(file.line) }),
+          });
+        },
         page: { threadRef: props.threadRef, fileRevision: document.fileRevision, active },
       }}
     />

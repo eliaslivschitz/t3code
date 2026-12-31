@@ -8,7 +8,8 @@ import {
   resetControls,
   restoreAnswer,
 } from "./threadPageControls.js";
-import { listenForPromptLinks } from "./promptLinks.js";
+import { installPageClipboard } from "./pageClipboard.js";
+import { listenForFileLinks, listenForPromptLinks } from "./promptLinks.js";
 import { copy } from "./threadPageCopy.js";
 import { installThreadPageView } from "./threadPageView.js";
 import {
@@ -37,6 +38,12 @@ const MISPRESS_MS = 500;
 const native = window.ReactNativeWebView;
 const framed = window.parent !== window;
 const page = document.documentElement;
+
+const toHost = (message) => {
+  if (framed) window.parent.postMessage(message, "*");
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- React Native accepts a single serialized message.
+  else native.postMessage(JSON.stringify(message));
+};
 
 const el = (tag, className, words) => {
   const node = document.createElement(tag);
@@ -124,12 +131,7 @@ function start(view) {
     return field !== null && isAnswerControl(field) && isTyped(field) ? field : null;
   };
 
-  const post = (method, params = {}) => {
-    const message = { jsonrpc: "2.0", method, params };
-    if (framed) window.parent.postMessage(message, "*");
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- React Native accepts a single serialized message.
-    else native.postMessage(JSON.stringify(message));
-  };
+  const post = (method, params = {}) => toHost({ jsonrpc: "2.0", method, params });
 
   /** Asks for the state. Until a host answers, this page has only just loaded. */
   const ask = () => post(THREAD_PAGE_READY_METHOD, { loaded: !hosted });
@@ -850,9 +852,11 @@ function start(view) {
 
 // Pages published before the bootstrap did this get it as they are served. In the phone app only the
 // app's own script listens, because an app that cannot answer would leave the link dead.
-if (framed) listenForPromptLinks((message) => window.parent.postMessage(message, "*"));
+if (framed) listenForPromptLinks(toHost);
 
 if (native || framed) {
+  installPageClipboard();
+  listenForFileLinks(toHost);
   // On its own mark: the copy an older server put in the page keeps no view, so the app's does.
   const view = (window.__t3view ??= installThreadPageView());
   // That copy marks itself 1; it never hears the app's state.
