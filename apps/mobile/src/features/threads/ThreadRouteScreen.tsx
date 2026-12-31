@@ -1,5 +1,5 @@
 import { assistantInbox } from "@t3tools/shared/assistantInbox";
-import { previousLiteThreadId } from "../connection/lite";
+import { isLiteInbox, previousLiteThreadId } from "../connection/lite";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import { AssistantButton } from "../voice-input/AssistantButton";
 import { LiteAssistantCall } from "../voice-input/LiteAssistantCall";
@@ -824,6 +824,9 @@ function ThreadRouteContent(
   const detailWarmRefresh = useSelectedThreadDetailWarmRefresh();
   const detailCacheRead = useSelectedThreadDetailCacheRead();
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
+  const lite = use(LiteAssistantContext);
+  const inbox =
+    lite && !!selectedThread && isLiteInbox(selectedThread.environmentId, selectedThread.id);
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const [studioControls, publishStudio] = useState<ThreadStudioControls | null>(null);
@@ -889,7 +892,8 @@ function ThreadRouteContent(
       isCameraThread(selectedThread.id) ||
       studioVisitedKey === currentThreadStudioKey);
   const composer = useThreadComposerState({
-    startSideChat,
+    startSideChat: (source, message, settings) =>
+      startSideChat(source, inbox ? { ...message, stayInInbox: true } : message, settings),
     workspaceMissing: missingWorkspace !== null,
     studioFocus: studioOpen ? studioControls?.focus : undefined,
   });
@@ -981,7 +985,6 @@ function ThreadRouteContent(
   })();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
-  const lite = use(LiteAssistantContext);
   const liveTools = useLiveThreadTools();
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
@@ -1696,7 +1699,7 @@ function ThreadRouteContent(
     contentPresentation.kind === "ready" && !threadHandoffClosesComposer(selectedThread?.handoff);
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground = canShowActivity && tasks.some((task) => task.needsUserAction !== true);
-  const canShowSideChats = canShowActivity && sideChats.length > pendingSideChats.length;
+  const canShowSideChats = !inbox && canShowActivity && sideChats.length > pendingSideChats.length;
   const [activity, setActivity] = useState<{
     thread: string | null;
     kind: "side-chats" | "background";
@@ -1835,7 +1838,8 @@ function ThreadRouteContent(
           },
         });
       }
-      const visible = activity?.kind === "side-chats" ? sideChats : pendingSideChats;
+      const visible =
+        canShowSideChats && activity?.kind === "side-chats" ? sideChats : pendingSideChats;
       if (visible.length) {
         actions.push(
           {
@@ -2010,8 +2014,12 @@ function ThreadRouteContent(
             />
           ) : null
         }
-        sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
-        onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
+        sideChats={
+          canShowSideChats && activity?.kind === "side-chats" ? sideChats : pendingSideChats
+        }
+        onCloseSideChats={
+          canShowSideChats && activity?.kind === "side-chats" ? hideActivity : undefined
+        }
         onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}

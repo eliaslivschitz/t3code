@@ -1,3 +1,11 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS,
+  type MagicComposerAssessInput,
+  type MagicComposerAssessResult,
+  type MagicComposerSettings,
+} from "@t3tools/contracts/magicComposer";
+import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
@@ -17,6 +25,46 @@ export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;
 
 export type ComposerSendIntent = ActiveTurnComposerAction | "side-chat";
+
+/** A non-delivering assessment. The ordinary composer still sends exactly one original message. */
+export function assistantTopicAssessment(
+  threadId: ThreadId,
+  text: string,
+  settings: Pick<MagicComposerSettings, "instructions" | "allowedDestinations">,
+): MagicComposerAssessInput | null {
+  const allowed = settings.allowedDestinations;
+  if (
+    (allowed && (!allowed.includes("here") || !allowed.includes("sideChat"))) ||
+    shouldSkipMagicAssess(text, "existing")
+  )
+    return null;
+  const instructions = [
+    settings.instructions,
+    "For the personal assistant, keep this request whole. Choose here for a direct answer. Choose sideChat for a topic needing deeper investigation, multiple steps or continued work.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  if (instructions.length > MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS) return null;
+  return {
+    target: { kind: "existing", threadId },
+    text,
+    dryRun: true,
+    settings: { allowedDestinations: ["here", "sideChat"], instructions },
+  };
+}
+
+export function assistantTopicSuggested(
+  result: MagicComposerAssessResult,
+  environmentId: EnvironmentId,
+) {
+  const [task] = result.tasks ?? [];
+  return (
+    result.disposition !== "hold" &&
+    result.tasks?.length === 1 &&
+    task?.destination._tag === "sideChat" &&
+    (task.environmentId === undefined || task.environmentId === environmentId)
+  );
+}
 
 export function defaultToSideChat(input: {
   readonly busy: boolean;

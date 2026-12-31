@@ -69,11 +69,12 @@ import {
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type {
-  EnvironmentId,
-  MessageId,
-  RuntimeRequestId,
-  RunId,
+import {
+  type EnvironmentId,
+  type MessageId,
+  type RuntimeRequestId,
+  type RunId,
+  ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -118,6 +119,7 @@ import {
   useEffect,
   useEffectEvent,
   useMemo,
+  useContext,
   useRef,
   useState,
   useSyncExternalStore,
@@ -193,6 +195,9 @@ import type {
   AcknowledgedThreadMessage,
   QueuedThreadMessage,
 } from "../../state/thread-outbox-model";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { LiteAssistantContext } from "../connection/LiteAssistantContext";
+import { isLiteInbox, liteThreadId } from "../connection/lite";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
@@ -217,6 +222,8 @@ import { useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  assistantTopicOrigin,
+  assistantExchange,
   buildThreadFeed,
   createThreadFeedCache,
   threadFeedEntryMatchesSource,
@@ -558,6 +565,10 @@ function ThreadTimelineFeed(
   const resolve = useMessages();
   const locale = useLocale();
   const timelineVisibleTurnItems = useTimelineVisibleTurnItems(feedProps.detailRef);
+  const origin = useContext(LiteAssistantContext) ? assistantTopicOrigin(feedProps.threadId) : null;
+  const parentItems = useTimelineVisibleTurnItems(
+    origin ? scopeThreadRef(feedProps.environmentId, ThreadId.make(liteThreadId)) : null,
+  );
   const gt = useGT();
   const structure = useQuietThreadStructure(feedProps.detailRef);
   const acknowledgedMessages = useAtomValue(
@@ -607,11 +618,20 @@ function ThreadTimelineFeed(
     runs: structure?.projection.runs,
     messages: projectedMessages,
   });
-  const feed = appendAcceptedThreadMessages(
+  const localFeed = appendAcceptedThreadMessages(
     baseFeed,
     pendingAcknowledgments,
     pendingCreation.length > 0 ? pendingCreationMessage : null,
   );
+  // Side chats omit inherited history. Show just the selected exchange, without sending it again.
+  const feed = origin
+    ? [
+        ...assistantExchange(buildThreadFeed(parentItems), origin).filter(
+          (row) => !localFeed.some((item) => item.id === row.id),
+        ),
+        ...localFeed,
+      ]
+    : localFeed;
   if (
     feedProps.detailRef !== null &&
     feed.length === 0 &&
@@ -1343,7 +1363,10 @@ function ThreadDetailBody(
     if (!target) Dialog.alert(messages(FORK_UNAVAILABLE));
     else if (consumeCommand()) fork(target);
   };
+  const inbox =
+    useContext(LiteAssistantContext) && isLiteInbox(props.environmentId, props.selectedThread.id);
   const freshSessionAvailable =
+    !inbox &&
     canRunThreadCommand &&
     props.selectedThread.latestRun != null &&
     props.serverConfig?.environment.capabilities.freshContext === true;

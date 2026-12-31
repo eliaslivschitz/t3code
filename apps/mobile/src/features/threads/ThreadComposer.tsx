@@ -1,3 +1,4 @@
+import { isLiteInbox } from "../connection/lite";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import { useContext } from "react";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
@@ -165,6 +166,8 @@ import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
 import {
   composerRunsDraftLocally,
+  assistantTopicAssessment,
+  assistantTopicSuggested,
   defaultToSideChat,
   type ComposerSendIntent,
   FORK_UNAVAILABLE,
@@ -537,6 +540,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     magicComposerEnvironment.assess.permissionAtom(props.environmentId),
   );
   const runMagicAssess = useAtomCommand(magicComposerEnvironment.assess);
+  const assessTopic = useAtomCommand(magicComposerEnvironment.assess, { reportFailure: false });
+  const liteAssistant = useContext(LiteAssistantContext);
+  const inbox = liteAssistant && isLiteInbox(props.environmentId, props.selectedThread.id);
   const runMagicCandidate = useAtomCommand(magicComposerEnvironment.candidate, {
     reportFailure: false,
   });
@@ -794,7 +800,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       phoneSteps.accepted(identity.draftKey, identity.text);
     setComposerDraftText(identity.draftKey, remaining);
     changeDraftMessage(remaining);
-    if (remaining !== "" || outcome.review.assessment?.openDestination !== true) return;
+    if (
+      remaining !== "" ||
+      outcome.review.assessment?.openDestination !== true ||
+      (inbox && outcome.review.tasks.some((task) => task.destination._tag === "sideChat"))
+    )
+      return;
     const destinations = new Map<string, { environmentId: string; threadId: string }>();
     for (const receipt of outcome.receipts) {
       if (receipt.status !== "accepted") continue;
@@ -879,7 +890,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     fork: handlesFork && draftContext === undefined,
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
   });
-  const liteAssistant = useContext(LiteAssistantContext);
   const independent =
     liteAssistant &&
     defaultToSideChat({
@@ -1010,7 +1020,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     onForkLatest: props.onForkLatest,
-    offersSideChat: props.offersSideChat === true,
+    offersSideChat: !inbox && props.offersSideChat === true,
     ...(canAddSecret ? { onAddSecret: openAddSecret } : {}),
   });
   const lockedProviderInstanceId = props.canSwitchProvider
@@ -1430,6 +1440,58 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         }
         return;
       }
+      // Explicit routes, approvals and the user's normal Magic Composer flow take precedence.
+      let intent: ComposerSendIntent | undefined =
+        followUp ?? (independent ? "side-chat" : undefined);
+      if (
+        inbox &&
+        intent === undefined &&
+        !props.activeThreadBusy &&
+        !draftRunsLocally &&
+        props.offersSideChat &&
+        props.connectionState === "connected" &&
+        !props.queueCount &&
+        !input.unsupportedTarget &&
+        input.canAssess &&
+        input.wandOverride === undefined &&
+        !input.enabled &&
+        !draftAtSend.attachments.length &&
+        !draftAtSend.context
+      ) {
+        const assessment = assistantTopicAssessment(
+          props.selectedThread.id,
+          draftAtSend.text,
+          magicComposerSettings,
+        );
+        if (assessment) {
+          const result = await assessTopic({
+            environmentId: props.environmentId,
+            input: assessment,
+          });
+          const currentDraft = getComposerDraftSnapshot(composerDraftKey);
+          if (
+            !stillOnSourcePage() ||
+            !ownsActiveDraft() ||
+            magicLatestRef.current.currentInputRevision !== input.revision ||
+            currentDraft.text !== draftAtSend.text ||
+            currentDraft.attachments.length > 0 ||
+            currentDraft.context !== undefined ||
+            appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
+            !magicLatestRef.current.props.canOperateThread ||
+            magicLatestRef.current.props.connectionState !== "connected" ||
+            magicLatestRef.current.sendBlockedReason !== null ||
+            nativePasteSubmit.isPending() ||
+            magicLatestRef.current.props.redirectsApproval ||
+            magicLatestRef.current.props.interactionLocked
+          )
+            return;
+          if (
+            result._tag === "Success" &&
+            assistantTopicSuggested(result.value, props.environmentId)
+          )
+            intent = "side-chat";
+        }
+      }
       magicSendRef.current = {
         identity: {
           draftKey: input.draftKey,
@@ -1438,7 +1500,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           environmentId: input.environmentId,
         },
         attachmentIds: draftAtSend.attachments.map((attachment) => attachment.id),
-        followUp: followUp ?? (independent ? "side-chat" : undefined),
+        followUp: intent,
       };
       await magicSession.submit(input);
     };

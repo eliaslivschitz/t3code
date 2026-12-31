@@ -63,7 +63,7 @@ import {
 import { resolveT3McpToolPresentation } from "@t3tools/shared/t3McpToolPresentationCopy";
 import {
   type EnvironmentId,
-  type MessageId,
+  MessageId,
   type RunAttemptId,
   type ScheduledTaskId,
   type TurnItemId,
@@ -203,6 +203,7 @@ type RawThreadFeedEntry = (
       readonly createdAt: string;
       readonly message: ThreadFeedMessage;
       readonly questionExpanded?: boolean;
+      readonly topicThreadId?: ThreadId;
     }
   | {
       readonly type: "activity";
@@ -2126,6 +2127,106 @@ function keepVisibleInQuestion(row: ThreadFeedEntry): boolean {
   }
 }
 
+const TOPIC_PREFIX = "assistant-topic:";
+
+export function assistantTopicId(messageId: MessageId) {
+  return ThreadId.make(TOPIC_PREFIX + messageId);
+}
+
+export function assistantTopicOrigin(threadId: ThreadId) {
+  return threadId.startsWith(TOPIC_PREFIX)
+    ? MessageId.make(threadId.slice(TOPIC_PREFIX.length))
+    : null;
+}
+
+type TopicMessage = Extract<ThreadFeedEntry, { type: "message" }>;
+
+/** Only the opening exchange belongs in both views. Follow-ups stay in the topic. */
+export function assistantExchange(
+  rows: readonly ThreadFeedEntry[],
+  source?: MessageId,
+): TopicMessage[] {
+  const question = rows.find(
+    (entry): entry is TopicMessage =>
+      entry.type === "message" &&
+      entry.message.role === "user" &&
+      entry.message.createdBy === "user" &&
+      (source === undefined || entry.message.id === source),
+  );
+  if (!question) return [];
+  const answer = rows.findLast(
+    (entry): entry is TopicMessage =>
+      entry.type === "message" &&
+      entry.message.role === "assistant" &&
+      entry.message.runId === question.message.runId &&
+      entry.message.sourceThreadId === question.message.sourceThreadId &&
+      !isAsyncFeedMessage(entry.message),
+  );
+  return answer ? [question, answer] : [question];
+}
+
+/** Insert side-chat slots between whole exchanges, never between a question and its answer. */
+export function withAssistantTopics(
+  rows: readonly ThreadFeedEntry[],
+  chats: readonly {
+    readonly id: ThreadId;
+    readonly title: string;
+    readonly createdAt: string;
+    readonly lineage: { readonly overviewSideChat?: boolean | undefined };
+    readonly latestRun: unknown;
+  }[],
+  choices: ReadonlyMap<MessageId, boolean>,
+): readonly ThreadFeedEntry[] {
+  const topics = chats
+    .filter(
+      (chat) =>
+        !chat.lineage.overviewSideChat && !assistantTopicOrigin(chat.id) && chat.latestRun != null,
+    )
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  if (!topics.length) return rows;
+  const result: ThreadFeedEntry[] = [];
+  let next = 0;
+  const insert = (before?: string) => {
+    while (next < topics.length) {
+      const topic = topics[next]!;
+      if (before && topic.createdAt >= before) break;
+      next++;
+      const id = MessageId.make("side:" + topic.id);
+      result.push({
+        type: "message",
+        id,
+        createdAt: topic.createdAt,
+        questionExpanded: choices.get(id) ?? true,
+        topicThreadId: topic.id,
+        message: {
+          id,
+          sourceThreadId: topic.id,
+          text: topic.title,
+          role: "user",
+          createdBy: "user",
+          attachments: [],
+          streaming: false,
+          visibility: "local",
+          runId: null,
+          createdAt: topic.createdAt,
+          updatedAt: topic.createdAt,
+        },
+      });
+    }
+  };
+  for (const entry of rows) {
+    if (
+      entry.type === "message" &&
+      entry.message.role === "user" &&
+      entry.message.createdBy === "user"
+    )
+      insert(entry.createdAt);
+    result.push(entry);
+  }
+  insert();
+  return result;
+}
+
 // Keep older rows stable while the latest answer streams into the list.
 const questionRows = new WeakMap<ThreadFeedEntry, Extract<ThreadFeedEntry, { type: "message" }>>();
 
@@ -2134,6 +2235,7 @@ export function foldAssistantHistory(
   rows: ReadonlyArray<ThreadFeedEntry>,
   choices: ReadonlyMap<MessageId, boolean>,
   revealedMessageId: MessageId | null,
+  openByDefault = false,
 ): ReadonlyArray<ThreadFeedEntry> {
   const latest = rows.findLastIndex(
     (row) =>
@@ -2172,7 +2274,7 @@ export function foldAssistantHistory(
     const open =
       revealed ||
       (choices.get(prompt.message.id) ??
-        (start === latest || !answered || turn.some(staysOutOfFold)));
+        (openByDefault || start === latest || !answered || turn.some(staysOutOfFold)));
     const historyEndOrdinal = feedEntryHistoryEndOrdinal(open ? prompt : last);
     if (previous?.questionExpanded === open && previous.historyEndOrdinal === historyEndOrdinal) {
       result.push(previous);

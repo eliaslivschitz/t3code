@@ -1,6 +1,55 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
-import { compactionBlocksSteering, composerRunsDraftLocally } from "./composerDispatch.ts";
+import {
+  assistantTopicAssessment,
+  assistantTopicSuggested,
+  compactionBlocksSteering,
+  composerRunsDraftLocally,
+} from "./composerDispatch.ts";
+
+it("keeps one assistant question intact and accepts only a single local topic recommendation", () => {
+  const threadId = ThreadId.make("assistant");
+  const environmentId = EnvironmentId.make("local");
+  const text = "Investigate a regression and explain the cause";
+  const settings = { instructions: "Keep context" };
+  expect(assistantTopicAssessment(threadId, "/clear", settings)).toBeNull();
+  expect(
+    assistantTopicAssessment(threadId, text, { ...settings, allowedDestinations: ["here"] }),
+  ).toBeNull();
+  expect(assistantTopicAssessment(threadId, text, settings)).toMatchObject({
+    dryRun: true,
+    target: { kind: "existing", threadId },
+    text,
+    settings: {
+      allowedDestinations: ["here", "sideChat"],
+      instructions: expect.stringContaining(settings.instructions),
+    },
+  });
+  const task = {
+    id: "topic",
+    title: "Regression",
+    text,
+    confidence: 1,
+    destination: { _tag: "sideChat" as const, projectId: ProjectId.make("project") },
+  };
+  const result = { outcome: "propose" as const, segments: [], tasks: [task], latencyMs: 1 };
+  expect(assistantTopicSuggested(result, environmentId)).toBe(true);
+  expect(assistantTopicSuggested({ ...result, disposition: "hold" }, environmentId)).toBe(false);
+  expect(assistantTopicSuggested({ ...result, tasks: [task, task] }, environmentId)).toBe(false);
+  expect(
+    assistantTopicSuggested(
+      { ...result, tasks: [{ ...task, environmentId: EnvironmentId.make("remote") }] },
+      environmentId,
+    ),
+  ).toBe(false);
+  expect(
+    assistantTopicSuggested(
+      { ...result, tasks: [{ ...task, destination: { _tag: "here" } }] },
+      environmentId,
+    ),
+  ).toBe(false);
+});
 
 it("blocks steering for explicit compaction, and for automatic compaction unless the provider takes steers then", () => {
   const during = (

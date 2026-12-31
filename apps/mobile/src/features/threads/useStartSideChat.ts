@@ -51,6 +51,8 @@ export type SideChatMessage = Pick<
   readonly overviewSideChat?: true;
   /** Starts the side chat in the background without navigating away from the current thread. */
   readonly background?: true;
+  /** The inbox renders the fork in place and retains normal send recovery. */
+  readonly stayInInbox?: true;
 };
 
 /**
@@ -138,7 +140,7 @@ export function useStartSideChat() {
       const shell = readShell(targetThreadId);
       if (shell && threadRuntimeIsActive(shell.runtime))
         armActivity(message.titleSeed || shell.title);
-      openLinkedThread(targetRef);
+      if (!message.stayInInbox) openLinkedThread(targetRef);
       return targetRef;
     }
     // Stored before sending so an app restart while the fork is in flight still resends it.
@@ -211,6 +213,7 @@ export function useStartSideChat() {
       draftAttachments: _draftAttachments,
       overviewSideChat: _overview,
       background: _background,
+      stayInInbox: _stayInInbox,
       ...content
     } = message;
     const turnId = CommandId.make(uuidv4());
@@ -247,7 +250,7 @@ export function useStartSideChat() {
     }
     unconfirmedForks.clear(source, turnId, turnKey);
     armActivity(titleSeed || sideChat.title);
-    if (!silent) openLinkedThread(targetRef);
+    if (!silent && !message.stayInInbox) openLinkedThread(targetRef);
     return targetRef;
   };
   const startSideChat = (

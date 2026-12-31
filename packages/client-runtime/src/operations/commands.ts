@@ -329,6 +329,8 @@ export interface ForkThreadFromRunInput extends CommandMetadata {
 }
 
 export interface ForkSideChatInput extends CommandMetadata {
+  /** Anchor a continuation to the reply the user opened, even after later turns. */
+  readonly sourceRunId?: RunId;
   readonly overviewSideChat?: true;
   readonly sourceThreadId: ThreadId;
   readonly targetThreadId: ThreadId;
@@ -1449,7 +1451,10 @@ export const forkSideChat = Effect.fn("EnvironmentCommands.forkSideChat")(functi
       creationSource: input.creationSource ?? "web",
       sourceThreadId: input.sourceThreadId,
       targetThreadId: input.targetThreadId,
-      sourcePoint: { type: "latest_stable" },
+      sourcePoint:
+        input.sourceRunId === undefined
+          ? { type: "latest_stable" }
+          : { type: "run", runId: input.sourceRunId },
       sideChat: true,
       ...(input.overviewSideChat ? { overviewSideChat: true } : {}),
       ...(input.title === undefined ? {} : { title: input.title }),

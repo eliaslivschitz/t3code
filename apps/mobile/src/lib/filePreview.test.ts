@@ -202,7 +202,16 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
 vi.mock("../state/threads", () => ({ environmentThreadShells: {}, threadEnvironment: {} }));
 vi.mock("../features/threads/useThreadChipIcons", () => ({ useThreadChipIcons: () => new Map() }));
+vi.mock("react-native-gesture-handler", () => ({
+  usePanGesture: () => ({}),
+  GestureDetector: () => null,
+}));
+vi.mock("../features/threads/useOpenAssistantTopic", () => ({
+  useOpenAssistantTopic: () => vi.fn(),
+}));
+vi.mock("../state/use-thread-detail", () => ({ useTimelineVisibleTurnItems: () => [] }));
 vi.mock("../state/entities", () => ({
+  useSideChats: () => [],
   useLiveThreadLinkLabels: (text: string) => text,
   useQuietThreadShell: () => null,
   useEnvironmentPreviewTunnelOff: () => false,

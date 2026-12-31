@@ -1,5 +1,7 @@
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { useContext } from "react";
+import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import { T, useGT } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 
@@ -20,6 +22,7 @@ export function ThreadSideChatsRow(props: {
   readonly onClose?: () => void;
 }) {
   const { sideChats } = props;
+  const requestsOnly = useContext(LiteAssistantContext) && !props.onClose;
   const openLinkedThread = useOpenLinkedThread();
   const { confirmDeleteThread } = useThreadListActions();
   useLiveItemControls(() =>
@@ -55,7 +58,7 @@ export function ThreadSideChatsRow(props: {
         tintColorClassName="accent-foreground-muted"
       />
       <Text className="text-xs text-foreground-muted">
-        <T>Side chats</T>
+        {requestsOnly ? <T>Needs your input</T> : <T>Side chats</T>}
       </Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-1">
         <View className="flex-row gap-1 pr-4">

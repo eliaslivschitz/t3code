@@ -38,6 +38,10 @@ import {
   feedReplyIsInProgress,
   deriveThreadFeedPresentation,
   foldAssistantHistory,
+  withAssistantTopics,
+  assistantTopicId,
+  assistantExchange,
+  assistantTopicOrigin,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
   type ThreadFeedCache,
@@ -2585,6 +2589,29 @@ describe("subagent continued by a later turn", () => {
     expect(latest).toMatchObject({ id: "next", type: "message", questionExpanded: true });
     expect(answer?.id).toBe("latest");
     expect(foldAssistantHistory(rows, new Map(), null)[0]).toBe(question);
+    const inbox = foldAssistantHistory(rows, new Map(), null, true);
+    const firstId = MessageId.make("first");
+    const continuation = assistantTopicId(firstId);
+    const topic = {
+      id: ThreadId.make("side"),
+      createdAt: at(2),
+      title: "Another topic",
+      lineage: {},
+      latestRun: {},
+    };
+    const topics = withAssistantTopics(inbox, [topic, { ...topic, id: continuation }], new Map());
+    expect(topics.filter((row) => row.type === "message").map((row) => row.id)).toEqual([
+      "first",
+      "reply",
+      "side:side",
+      "next",
+      "latest",
+    ]);
+    expect(
+      assistantExchange(feed, assistantTopicOrigin(continuation)!).map((row) => row.id),
+    ).toEqual(["first", "reply"]);
+    expect(assistantExchange(feed).map((row) => row.id)).toEqual(["first", "reply"]);
+
     const choices = new Map([
       [MessageId.make("first"), true],
       [MessageId.make("next"), false],

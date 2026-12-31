@@ -22,6 +22,10 @@ import {
   useLiveItemControls,
   useLiveMessageControl,
 } from "../voice-input/useLiveItemControls";
+import { usePanGesture, GestureDetector } from "react-native-gesture-handler";
+import { useOpenAssistantTopic } from "./useOpenAssistantTopic";
+import { useTimelineVisibleTurnItems } from "../../state/use-thread-detail";
+import { isLiteInbox } from "../connection/lite";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import {
   liveMessageAuthor,
@@ -336,6 +340,10 @@ import {
   resolveMarkdownLinkPresentation,
 } from "../../lib/markdownLinks";
 import {
+  assistantExchange,
+  buildThreadFeed,
+  type ThreadFeedMessage,
+  withAssistantTopics,
   createThreadFeedCache,
   createWorkRowCopyCoordinator,
   feedEntryHistoryEndOrdinal,
@@ -442,6 +450,7 @@ import {
   useLiveThreadLinkLabels,
   useQuietThreadShell,
   useQuietThreadShellSelector,
+  useSideChats,
 } from "../../state/entities";
 import { useThreadChipIcons } from "./useThreadChipIcons";
 import { useEnvironmentPresentation } from "../../state/presentation";
@@ -2286,7 +2295,47 @@ function RunFoldWorking(props: {
 const QUESTION_TOGGLE_WIDTH = 48;
 const USER_BUBBLE_SHAPE = "min-w-0 rounded-[20px]";
 
+// Let the virtual list own the lifetime of side chat subscriptions, even in a large inbox.
+function AssistantTopicPreview(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly expanded: boolean;
+  readonly render: (rows: ReturnType<typeof assistantExchange>) => ReactNode;
+}) {
+  const ref = scopeThreadRef(props.environmentId, props.threadId);
+  const items = useTimelineVisibleTurnItems(ref);
+  const [cache] = useState(createThreadFeedCache);
+  const exchange = assistantExchange(buildThreadFeed(items, { cache }));
+  useChatImages(props.environmentId, exchange);
+  return props.render(props.expanded ? exchange : exchange.slice(0, 1));
+}
+
+function TopicSwipe(props: {
+  readonly open: (() => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  const open = props.open;
+  const swipe = usePanGesture({
+    enabled: open !== undefined,
+    activeOffsetX: [-22, 22],
+    failOffsetY: [-12, 12],
+    runOnJS: true,
+    onDeactivate: (event) => {
+      if (!event.canceled && Math.abs(event.translationX) >= 55) open?.();
+    },
+  });
+  if (!open) return props.children;
+  return (
+    <GestureDetector gesture={swipe}>
+      <View collapsable={false} style={{ direction: "ltr" }} className="items-end">
+        {props.children}
+      </View>
+    </GestureDetector>
+  );
+}
+
 function LiteQuestionBubble(props: {
+  readonly openTopic: (() => void) | undefined;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly bubbleColor: ColorValue;
@@ -2299,7 +2348,16 @@ function LiteQuestionBubble(props: {
   readonly children: ReactNode;
 }) {
   const gt = useGT();
-  const { expanded, attachment } = props;
+  const { expanded, attachment, openTopic } = props;
+  const actions = openTopic
+    ? {
+        accessibilityActions: [{ name: "openTopic", label: gt`Open conversation` }],
+        onAccessibilityAction: (event: { nativeEvent: { actionName: string } }) => {
+          if (event.nativeEvent.actionName === "openTopic") openTopic();
+        },
+        onLongPress: openTopic,
+      }
+    : {};
   const style = { backgroundColor: props.bubbleColor, maxWidth: props.maxWidth };
   const arrow = (
     <SymbolView
@@ -2313,6 +2371,7 @@ function LiteQuestionBubble(props: {
       <View style={style} className={cn(USER_BUBBLE_SHAPE, "min-h-[48px] flex-row items-start")}>
         <Pressable
           accessibilityRole="button"
+          {...actions}
           accessibilityLabel={gt`Collapse question and answer`}
           accessibilityState={{ expanded }}
           style={{ width: QUESTION_TOGGLE_WIDTH }}
@@ -2339,6 +2398,7 @@ function LiteQuestionBubble(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      {...actions}
       accessibilityHint={gt`Show question and answer`}
       accessibilityState={{ expanded }}
       style={style}
@@ -2362,7 +2422,12 @@ function LiteQuestionBubble(props: {
       ) : null}
       <Text
         className="min-w-0 shrink text-user-bubble-foreground"
-        style={{ fontSize: props.fontSize, lineHeight: props.lineHeight }}
+        style={{
+          fontSize: props.fontSize,
+          lineHeight: props.lineHeight,
+          textAlign: "right",
+          writingDirection: "auto",
+        }}
         numberOfLines={2}
         ellipsizeMode="tail"
       >
@@ -2717,6 +2782,7 @@ function renderFeedEntry(
     readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
+    readonly onOpenTopic: ((message: ThreadFeedMessage) => void) | undefined;
     readonly onToggleQuestion: (id: MessageId, open: boolean) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -2765,6 +2831,42 @@ function renderFeedEntry(
   },
 ) {
   const entry = info.item;
+  if (entry.type === "message" && entry.topicThreadId) {
+    const threadId = entry.topicThreadId;
+    const expanded = entry.questionExpanded === true;
+    const ref = scopeThreadRef(props.environmentId, threadId);
+    return (
+      <AssistantTopicPreview
+        environmentId={props.environmentId}
+        threadId={threadId}
+        expanded={expanded}
+        render={([question, answer]) => {
+          const { topicThreadId: _topic, ...slot } = entry;
+          const topicProps = {
+            ...props,
+            threadId,
+            detailRef: ref,
+            onExplain: undefined,
+            onToggleQuestion: () => props.onToggleQuestion(entry.message.id, expanded),
+          };
+          return (
+            <>
+              {renderFeedEntry(
+                { ...info, item: { ...slot, message: question?.message ?? entry.message } },
+                topicProps,
+              )}
+              {answer
+                ? renderFeedEntry(
+                    { ...info, item: { ...slot, ...answer, terminalAssistant: true } },
+                    topicProps,
+                  )
+                : null}
+            </>
+          );
+        }}
+      />
+    );
+  }
   const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
 
   if (entry.type === "guest-pending") {
@@ -3223,6 +3325,7 @@ function renderFeedEntry(
     if (isUser) {
       const enterAnimated = isFreshTimestamp(message.createdAt);
       const question = entry.questionExpanded !== undefined;
+      const openTopic = props.onOpenTopic ? () => props.onOpenTopic?.(message) : undefined;
       const bodyMaxWidth = question
         ? Math.max(1, props.userBubbleMaxWidth - QUESTION_TOGGLE_WIDTH)
         : props.userBubbleMaxWidth;
@@ -3484,6 +3587,7 @@ function renderFeedEntry(
       );
       return (
         <Animated.View
+          style={question && props.onOpenTopic ? { direction: "ltr" } : undefined}
           // A prompt sits close to its own response; the answer's margin separates turns.
           className={cn("items-end", entry.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
           {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
@@ -3499,24 +3603,27 @@ function renderFeedEntry(
             <GuestMessageName name={presentation.guestName} />
           ) : null}
           {question ? (
-            <LiteQuestionBubble
-              expanded={entry.questionExpanded === true}
-              onToggle={() => props.onToggleQuestion(message.id, entry.questionExpanded === true)}
-              bubbleColor={userBubbleColor}
-              maxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
-              text={renderedText}
-              attachment={attachments[0]}
-              fontSize={styles.nativeTextStyle.fontSize}
-              lineHeight={styles.nativeTextStyle.lineHeight}
-              iconColor={iconSubtleColor}
-            >
-              {content}
-            </LiteQuestionBubble>
+            <TopicSwipe open={openTopic}>
+              <LiteQuestionBubble
+                openTopic={openTopic}
+                expanded={entry.questionExpanded === true}
+                onToggle={() => props.onToggleQuestion(message.id, entry.questionExpanded === true)}
+                bubbleColor={userBubbleColor}
+                maxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
+                text={renderedText}
+                attachment={attachments[0]}
+                fontSize={styles.nativeTextStyle.fontSize}
+                lineHeight={styles.nativeTextStyle.lineHeight}
+                iconColor={iconSubtleColor}
+              >
+                {content}
+              </LiteQuestionBubble>
+            </TopicSwipe>
           ) : (
             content
           )}
           {bubbleBodyVisible && entry.questionExpanded !== false ? null : collapsedProblem}
-          {modelSwitchNote}
+          {question && props.onOpenTopic ? null : modelSwitchNote}
           {bubbleBodyVisible && entry.questionExpanded !== false ? (
             <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
@@ -3972,20 +4079,17 @@ function ThreadFeedPlaceholder(props: {
   );
 }
 
-// A hook's return value is frozen to the compiler, so ThreadFeed's later
-// hooks can't drag this derivation into an uncached scope.
-function useThreadFeedPresentation(
+function usePresentationRows(
   props: ThreadFeedProps,
   expandedTurnIds: ReadonlySet<RunId>,
-  questionChoices: ReadonlyMap<MessageId, boolean>,
   expandedWorkGroups: Record<string, boolean>,
   revealedMessageId: MessageId | null,
+  foldActiveWork: boolean,
+  feedCache: ReturnType<typeof createThreadFeedCache>,
 ) {
-  const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
   const locale = useLocale();
-  const foldActiveWork = useContext(LiteAssistantContext);
-  const rows = deriveThreadFeedPresentation(
+  return deriveThreadFeedPresentation(
     props.feed,
     props.latestRun,
     expandedTurnIds,
@@ -4011,8 +4115,34 @@ function useThreadFeedPresentation(
     messages,
     locale,
   );
+}
+
+// A hook's return value is frozen to the compiler, so ThreadFeed's later
+// hooks can't drag this derivation into an uncached scope.
+function useThreadFeedPresentation(
+  props: ThreadFeedProps,
+  expandedTurnIds: ReadonlySet<RunId>,
+  questionChoices: ReadonlyMap<MessageId, boolean>,
+  expandedWorkGroups: Record<string, boolean>,
+  revealedMessageId: MessageId | null,
+) {
+  const [feedCache] = useState(createThreadFeedCache);
+  const foldActiveWork = useContext(LiteAssistantContext);
+  const inbox = foldActiveWork && isLiteInbox(props.environmentId, props.threadId);
+  const chats = useSideChats(inbox ? props.detailRef : null);
+  const rows = usePresentationRows(
+    props,
+    expandedTurnIds,
+    expandedWorkGroups,
+    revealedMessageId,
+    foldActiveWork,
+    feedCache,
+  );
+  const questions = foldActiveWork
+    ? foldAssistantHistory(rows, questionChoices, revealedMessageId, inbox)
+    : rows;
   const presentation = appendPendingThreadMessages(
-    foldActiveWork ? foldAssistantHistory(rows, questionChoices, revealedMessageId) : rows,
+    inbox ? withAssistantTopics(questions, chats, questionChoices) : questions,
     props.feed,
     props.queuedMessages,
   );
@@ -4134,6 +4264,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const formatMessageTime = useMessageTimeFormatter();
   const threadRef = scopeThreadRef(props.environmentId, props.threadId);
   const quietShell = useQuietThreadShell(threadRef);
+  const inbox =
+    useContext(LiteAssistantContext) && isLiteInbox(props.environmentId, props.threadId);
+  const openTopic = useOpenAssistantTopic(threadRef);
   const canOperateThread = readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const startSideChat = useStartSideChat();
   const openLinkedThread = useOpenLinkedThread();
@@ -6260,7 +6393,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       >
         <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
           {gapControls(info.item.id)}
-          {info.item.type === "message" &&
+          {!inbox &&
+          info.item.type === "message" &&
           info.item.message.projectedItem?.item.type === "user_message" &&
           info.item.message.projectedItem.item.freshContext ? (
             <ThreadContextDivider
@@ -6320,6 +6454,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onToggleUserMessage,
             onToggleTurnFold,
             onToggleQuestion,
+            onOpenTopic: inbox ? openTopic : undefined,
             onPressPreview,
             onPlaybackStart: onInlinePlaybackStart,
             markdownLinkHandlers,
