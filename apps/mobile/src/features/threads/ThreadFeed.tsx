@@ -4623,7 +4623,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];
-  const replyActionColor = theme["--color-icon-muted"];
+  const replyActionColor = theme["--color-icon"];
   const { buttonSize: androidButtonSize, smallIconSize: androidIconSize } =
     useAndroidControlSizing();
   const replyActionSize = useMemo(
