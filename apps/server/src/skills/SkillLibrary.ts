@@ -193,6 +193,13 @@ const make = Effect.gen(function* () {
     return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
   };
 
+  /** Two paths can be one folder through a link. Unreadable paths count as the same, so callers never delete on a guess. */
+  const isSameFolder = (left: string, right: string) =>
+    Effect.all([fs.realPath(left), fs.realPath(right)]).pipe(
+      Effect.map(([realLeft, realRight]) => normalize(realLeft) === normalize(realRight)),
+      Effect.orElseSucceed(() => true),
+    );
+
   const personal = path.join(home, ".t3", "skills");
   const disabled = path.join(home, ".t3", "skills-disabled");
   const trash = path.join(home, ".t3", "skills-trash");
@@ -652,6 +659,9 @@ const make = Effect.gen(function* () {
           if (located === undefined) return yield* fail("Local skill folder is missing.");
           if (normalize(located.folder) !== normalize(destination)) {
             if (yield* fs.exists(destination).pipe(Effect.orElseSucceed(() => false))) {
+              if (yield* isSameFolder(located.folder, destination)) {
+                return yield* fail("This folder is linked. Manage the original skill instead.");
+              }
               yield* fs.remove(destination, { recursive: true });
             }
             yield* fs.rename(located.folder, destination);
@@ -756,7 +766,15 @@ const make = Effect.gen(function* () {
           const located = yield* findSkillLocation(entry.name);
           if (located === undefined) {
             const target = path.join(personal, entry.name);
-            yield* fs.rename(source, target);
+            const renamed = yield* fs.rename(source, target).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            );
+            if (!renamed) {
+              // A dead link can hold the name; the other skills still need their turn.
+              conflicts.push(entry.name);
+              continue;
+            }
             const linkedOk = yield* linkDir(target, source).pipe(
               Effect.as(true),
               Effect.orElseSucceed(() => false),
@@ -768,6 +786,11 @@ const make = Effect.gen(function* () {
               continue;
             }
             moved += 1;
+            continue;
+          }
+
+          if (yield* isSameFolder(source, located.folder)) {
+            skipped += 1;
             continue;
           }
 
