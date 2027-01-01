@@ -1,5 +1,6 @@
 import { assistantInbox } from "@t3tools/shared/assistantInbox";
 import { isLiteInbox, previousLiteThreadId } from "../connection/lite";
+import { AssistantFoldContext, type AssistantFoldControl } from "./assistantFolds";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import { AssistantButton } from "../voice-input/AssistantButton";
 import { LiteAssistantCall } from "../voice-input/LiteAssistantCall";
@@ -514,17 +515,20 @@ function ReopenedThreadClose(props: {
 }
 
 export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
+  const [control, publish] = useState<AssistantFoldControl | null>(null);
   return (
-    <ThreadScreenHost>
-      {props.route.params?.draft ? (
-        <NewTaskDraftRouteScreen
-          key={draftRouteIdentity(props.route.params.draft)}
-          route={{ ...props.route, params: props.route.params.draft }}
-        />
-      ) : (
-        <LiveThreadRouteController {...props} />
-      )}
-    </ThreadScreenHost>
+    <AssistantFoldContext value={{ control, publish }}>
+      <ThreadScreenHost>
+        {props.route.params?.draft ? (
+          <NewTaskDraftRouteScreen
+            key={draftRouteIdentity(props.route.params.draft)}
+            route={{ ...props.route, params: props.route.params.draft }}
+          />
+        ) : (
+          <LiveThreadRouteController {...props} />
+        )}
+      </ThreadScreenHost>
+    </AssistantFoldContext>
   );
 }
 
@@ -828,6 +832,7 @@ function ThreadRouteContent(
   const lite = use(LiteAssistantContext);
   const inbox =
     lite && !!selectedThread && isLiteInbox(selectedThread.environmentId, selectedThread.id);
+  const assistantControl = use(AssistantFoldContext)?.control;
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const [studioControls, publishStudio] = useState<ThreadStudioControls | null>(null);
@@ -1946,6 +1951,17 @@ function ThreadRouteContent(
                     onPress={() => navigation.goBack()}
                   >
                     <Text className="font-t3-medium text-sm text-foreground">{gt`T3 Assistant`}</Text>
+                  </Pressable>
+                ) : inbox && assistantControl ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: assistantControl.expanded }}
+                    className="min-h-[48px] justify-center px-3 active:opacity-70"
+                    onPress={assistantControl.toggle}
+                  >
+                    <Text className="font-t3-medium text-sm text-foreground">
+                      {assistantControl.expanded ? gt`Collapse all` : gt`Expand all`}
+                    </Text>
                   </Pressable>
                 ) : canShowSideChats ? (
                   <Pressable

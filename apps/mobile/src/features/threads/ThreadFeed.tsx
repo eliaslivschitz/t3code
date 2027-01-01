@@ -23,6 +23,7 @@ import {
   useLiveMessageControl,
 } from "../voice-input/useLiveItemControls";
 import { usePanGesture, GestureDetector } from "react-native-gesture-handler";
+import { assistantDisclosure, useAssistantHistory } from "./assistantFolds";
 import { useOpenAssistantTopic } from "./useOpenAssistantTopic";
 import { useTimelineVisibleTurnItems } from "../../state/use-thread-detail";
 import { isLiteInbox } from "../connection/lite";
@@ -2309,6 +2310,21 @@ function RunFoldWorking(props: {
 const QUESTION_TOGGLE_WIDTH = 48;
 const USER_BUBBLE_SHAPE = "min-w-0 rounded-[20px]";
 
+function VisibleAnswer(props: {
+  readonly id: MessageId;
+  readonly record: ReturnType<typeof useAssistantHistory>["record"];
+}) {
+  const visible = useContext(ThreadMediaVisibleContext);
+  const { id, record } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A fast scroll through an answer does not count as reading it.
+  useEffect(() => {
+    if (!visible) return;
+    const timer = setTimeout(() => record([id], "seen"), 600);
+    return () => clearTimeout(timer);
+  }, [id, record, visible]);
+  return null;
+}
+
 // Let the virtual list own the lifetime of side chat subscriptions, even in a large inbox.
 function AssistantTopicPreview(props: {
   readonly environmentId: EnvironmentId;
@@ -2833,6 +2849,7 @@ function renderFeedEntry(
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onOpenTopic: ((message: ThreadFeedMessage) => void) | undefined;
     readonly onToggleQuestion: (id: MessageId, open: boolean) => void;
+    readonly recordAnswer: ReturnType<typeof useAssistantHistory>["record"] | undefined;
     readonly onToggleTurnFold: (runId: RunId) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
@@ -2905,6 +2922,9 @@ function renderFeedEntry(
                 { ...info, item: { ...slot, message: question?.message ?? entry.message } },
                 topicProps,
               )}
+              {answer && !answer.message.streaming && props.recordAnswer ? (
+                <VisibleAnswer id={entry.message.id} record={props.recordAnswer} />
+              ) : null}
               {answer
                 ? renderFeedEntry(
                     { ...info, item: { ...slot, ...answer, terminalAssistant: true } },
@@ -4173,6 +4193,7 @@ function useThreadFeedPresentation(
   props: ThreadFeedProps,
   expandedTurnIds: ReadonlySet<RunId>,
   questionChoices: ReadonlyMap<MessageId, boolean>,
+  visit: ReturnType<typeof useAssistantHistory>["visit"],
   expandedWorkGroups: Record<string, boolean>,
   revealedMessageId: MessageId | null,
 ) {
@@ -4188,11 +4209,12 @@ function useThreadFeedPresentation(
     foldActiveWork,
     feedCache,
   );
+  const { choices, replies } = assistantDisclosure(rows, chats, visit, questionChoices);
   const questions = foldActiveWork
-    ? foldAssistantHistory(rows, questionChoices, revealedMessageId, inbox)
+    ? foldAssistantHistory(rows, choices, revealedMessageId, inbox)
     : rows;
   const presentation = appendPendingThreadMessages(
-    inbox ? withAssistantTopics(questions, chats, questionChoices) : questions,
+    inbox ? withAssistantTopics(questions, chats, choices) : questions,
     props.feed,
     props.queuedMessages,
   );
@@ -4205,6 +4227,7 @@ function useThreadFeedPresentation(
       : undefined;
   return {
     presentation,
+    replies,
     failedRunIds,
     openWorkId: openWork?.type === "run-fold" ? openWork.runId : null,
   };
@@ -5493,15 +5516,29 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
+  const {
+    visit,
+    active: assistantActive,
+    record,
+    publish,
+  } = useAssistantHistory(inbox, focused, quietShell?.lastVisitedAt ?? null, () =>
+    setInteractionState((current) => ({
+      ...current,
+      questionChoices: new Map(),
+      revealedMessageId: null,
+    })),
+  );
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   const {
     presentation: basePresentedFeed,
+    replies,
     failedRunIds,
     openWorkId,
   } = useThreadFeedPresentation(
     props,
     expandedTurnIds,
     interactionState.questionChoices,
+    visit,
     expandedWorkGroups,
     revealedMessageId,
   );
@@ -5710,6 +5747,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const historyLoading = props.historyControls?.loading ?? false;
   const listExtraData = {
     appearance: listAppearanceData,
+    trackingAnswers: assistantActive && !settling,
     pendingFoldMessageId,
     setupAnchorId: presentedFeed[setupAnchorIndex]?.id,
     setupFoldRowId,
@@ -6257,6 +6295,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             (next) =>
               next.feedThreadKey === feedThreadKey && next.interactionState !== interactionState,
           );
+          if (inbox)
+            record(
+              folds.flatMap((fold) => (fold.kind === "question" ? [fold.key] : [])),
+              open,
+            );
           setInteractionState((current) => setThreadFolds(current, folds, open));
           await confirmed;
         },
@@ -6275,8 +6318,32 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     ],
   );
 
+  const questions = inbox
+    ? basePresentedFeed.filter(
+        (entry): entry is Extract<ThreadFeedEntry, { type: "message" }> =>
+          entry.type === "message" && entry.questionExpanded !== undefined,
+      )
+    : [];
+  const anyOpen = questions.some((entry) => entry.questionExpanded);
+  const hasQuestions = questions.length > 0;
+  const toggleAll = useStableCallback(() => {
+    const folds = questions.map((entry) => ({ kind: "question" as const, key: entry.message.id }));
+    record(
+      folds.map((fold) => fold.key),
+      !anyOpen,
+    );
+    setInteractionState((current) => setThreadFolds(current, folds, !anyOpen));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The app bar lives outside the virtualized feed.
+  useLayoutEffect(() => {
+    if (!publish || !hasQuestions) return;
+    publish({ expanded: anyOpen, toggle: toggleAll });
+    return () => publish(null);
+  }, [publish, hasQuestions, anyOpen, toggleAll]);
+
   const onToggleQuestion = useStableCallback((id: MessageId, open: boolean) => {
     preserveDisclosurePosition(id);
+    if (inbox) record([id], !open);
     setInteractionState((current) =>
       setThreadFolds(current, [{ kind: "question", key: id }], !open),
     );
@@ -6429,6 +6496,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     reflowAnchorRef,
   ]);
 
+  const recordAnswer = assistantActive && !settling ? record : undefined;
+  const answerMarker = (entry: GroupedThreadFeedRow) => {
+    if (
+      !recordAnswer ||
+      entry.type !== "message" ||
+      feedReplyIsInProgress(entry.message, { unsettledRunId: unsettledTurnId, runlessWorkActive })
+    )
+      return null;
+    const id = replies?.get(entry.message.id);
+    return id ? <VisibleAnswer id={id} record={recordAnswer} /> : null;
+  };
   const renderItem = (info: { item: GroupedThreadFeedRow; index: number }) => (
     <DisclosureRow
       key={info.item.id}
@@ -6443,6 +6521,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         workspaceRoot={props.workspaceRoot}
       >
         <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
+          {answerMarker(info.item)}
           {gapControls(info.item.id)}
           {!inbox &&
           info.item.type === "message" &&
@@ -6505,6 +6584,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onToggleUserMessage,
             onToggleTurnFold,
             onToggleQuestion,
+            recordAnswer,
             onOpenTopic: inbox ? openTopic : undefined,
             onPressPreview,
             onPlaybackStart: onInlinePlaybackStart,
