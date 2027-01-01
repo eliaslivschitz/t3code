@@ -130,7 +130,7 @@ fn millis(since: Instant) -> f64 {
 }
 
 /// As `tinyasr.h` advises: the cores whose capacity is at least nine tenths of the largest. Returns
-/// how many there are, and 0 where that cannot be read.
+/// how many there are, and 0 where nothing was pinned.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn pin_to_big_cores() -> usize {
     const WORDS: usize = 16;
@@ -152,11 +152,10 @@ fn pin_to_big_cores() -> usize {
             big += 1;
         }
     }
-    if big > 0 {
-        // SAFETY: the mask is as long as the size given. A refusal leaves the thread where it was.
-        unsafe { sched_setaffinity(0, size_of_val(&mask), mask.as_ptr()) };
-    }
-    big
+    // SAFETY: the mask is as long as the size given.
+    let pinned = big > 0 && unsafe { sched_setaffinity(0, size_of_val(&mask), mask.as_ptr()) } == 0;
+    // Android can refuse. Steps that several threads share would then wait for a little core.
+    if pinned { big } else { 0 }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]

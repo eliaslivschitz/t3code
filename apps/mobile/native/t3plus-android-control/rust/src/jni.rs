@@ -55,7 +55,7 @@ unsafe fn text(env: Env, array: Object) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Runs `work` and gives its answer to Kotlin. Nothing unwinds into Java.
+/// Runs `work`, which also reads what Kotlin gave, and answers Kotlin. Nothing unwinds into Java.
 ///
 /// # Safety
 /// `env` is the calling thread's.
@@ -105,8 +105,8 @@ pub unsafe extern "system" fn Java_com_t3tools_t3code_plus_control_sound_TinyAsr
     known: Object,
 ) -> Object {
     unsafe {
-        let [node, asr, vad, lang, known] = [node, asr, vad, lang, known].map(|a| text(env, a));
         answer(env, || {
+            let [node, asr, vad, lang, known] = [node, asr, vad, lang, known].map(|a| text(env, a));
             with(|engine| {
                 let load = engine.open(&node, &asr, &vad, &lang, &known)?;
                 let threads = engine.threads();
@@ -124,9 +124,9 @@ pub unsafe extern "system" fn Java_com_t3tools_t3code_plus_control_sound_TinyAsr
     samples: Object,
 ) -> Object {
     unsafe {
-        let node = text(env, node);
-        let samples = copied::<f32>(env, samples, GET_FLOAT_ARRAY_REGION);
         answer(env, || {
+            let node = text(env, node);
+            let samples = copied::<f32>(env, samples, GET_FLOAT_ARRAY_REGION);
             with(|engine| engine.push(&node, &samples)).map(|events| json(&events))
         })
     }
@@ -139,8 +139,8 @@ pub unsafe extern "system" fn Java_com_t3tools_t3code_plus_control_sound_TinyAsr
     node: Object,
 ) -> Object {
     unsafe {
-        let node = text(env, node);
         answer(env, || {
+            let node = text(env, node);
             with(|engine| engine.finish(&node)).map(|events| json(&events))
         })
     }
@@ -153,8 +153,8 @@ pub unsafe extern "system" fn Java_com_t3tools_t3code_plus_control_sound_TinyAsr
     node: Object,
 ) -> Object {
     unsafe {
-        let node = text(env, node);
         answer(env, || {
+            let node = text(env, node);
             with(|engine| {
                 engine.close(&node);
                 Ok(String::new())
@@ -171,8 +171,8 @@ pub unsafe extern "system" fn Java_com_t3tools_t3code_plus_control_sound_TinyAsr
     asr: Object,
 ) -> Object {
     unsafe {
-        let asr = text(env, asr);
         answer(env, || {
+            let asr = text(env, asr);
             with(|engine| {
                 engine.keep(&asr.lines().collect::<Vec<_>>());
                 Ok(String::new())
