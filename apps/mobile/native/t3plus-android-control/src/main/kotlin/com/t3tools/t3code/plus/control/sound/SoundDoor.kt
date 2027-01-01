@@ -41,7 +41,10 @@ internal class SoundDoor private constructor(private val web: WebView, private v
         val checks by lazy { NpuChecks.of(app, root) }
         private val runner = lazy { SoundModels(root, processors, checks, ::send) { BbLog.w(TAG, "A model failed", it) } }
         private val kit = lazy { SoundTools(app, ::send) }
-        private val hearing = lazy { PhoneTinyAsr(root, processors::strictNpu, ::send) { BbLog.w(TAG, "TinyASR failed", it) } }
+        private val hearing = lazy {
+            val notes = File(app.getExternalFilesDir(null), "tinyasr-npu.log")
+            PhoneTinyAsr(root, notes, processors::strictNpu, ::send) { BbLog.w(TAG, "TinyASR failed", it) }
+        }
         val models by runner
         val tools by kit
         val tinyAsr by hearing

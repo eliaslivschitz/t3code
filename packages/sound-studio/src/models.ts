@@ -37,13 +37,13 @@ export interface Trial {
   readonly open: Omit<Pinned, "url">;
   readonly data: Omit<Pinned, "url">;
 }
-export const trialFiles = ({ open, data }: Trial, folder: string) => ({
+export const trialFiles = ({ open, data }: Omit<Trial, "chip">, folder: string) => ({
   open: { ...open, url: `${folder}/${open.sha256}.onnx` },
   data: { ...data, url: `${folder}/${data.sha256}.bin` },
 });
 /** Why the phone cannot try it, or nothing when it can. `chip` is unset in an app that is too old. */
 export function trialBlocked(
-  { chip }: Trial,
+  { chip }: Pick<Trial, "chip">,
   native: ReadonlySet<Device>,
   own: string | undefined,
   available = native.has("npu-trial"),
@@ -425,55 +425,81 @@ const tiny = (kind: "web" | "models", file: string) =>
     ? `https://raw.githubusercontent.com/dkaraush/tinyasr/caecfc07cc1ebc5cc13337642ae7641c56455a6d/web/${file}`
     : hf("TelegramMessenger/TinyASR", "e536ec4abc61625b162a37275b9bdb6b23c1cc5d", `models/${file}`);
 
+const TINYASR_SHARED = {
+  bytes: 170663936,
+  sha256: "af700ec04668d67b9138fb0c90874eac353a627a032a94f46990c10699c68ffe",
+};
 /**
- * The encoder of `tinyasr-he` for the NPU of one chip. Each file is one fixed size, in frames of
- * 20 ms: the window of the live pass, and the sizes of the pass that corrects a whole sentence.
- * Its weights are inside, so another `tinyasr-he` needs these compiled again.
+ * The encoder of `tinyasr-he` with its weights, so another one needs these compiled again. The best
+ * set is first: it keeps one copy of the weights for all sizes, which only a phone can prove. Each
+ * size is in frames of 20 ms: the window of the live pass, then those that correct a sentence.
  */
 export const TINYASR_NPU = {
   of: "dcda824d137c690816796803af6dfccaab82beb3a1d9387e446803b12aa2d365",
-  live: {
-    frames: 148,
-    chip: "SM8850",
-    open: {
-      bytes: 988,
-      sha256: "aa5c6d2b9fe7f773d3e1e88731014ed5099219790cbee4a251adcba4850fe8f6",
-    },
-    data: {
-      bytes: 140054528,
-      sha256: "a0e8e2d114d0fb3fea4f5eb4a8a1f8db5fb751ca8b30793e0250634f10f78e5b",
-    },
-  },
-  whole: [
-    {
-      frames: 500,
-      chip: "SM8850",
-      open: {
-        bytes: 1173,
-        sha256: "1e88250a8c74628a5ade43d41a9352fd4bdf1d60fc0488bef2685c7b6348fbca",
+  chip: "SM8850",
+  sets: [
+    [
+      {
+        frames: 148,
+        open: {
+          bytes: 986,
+          sha256: "aefdd7a9ddeee89692b53a9b89e69fdc55e298dc376f69b79b8ca8085eb62695",
+        },
+        data: TINYASR_SHARED,
       },
-      data: {
-        bytes: 145145856,
-        sha256: "cffcfe830ac8eafe9a8a77733e56c725a315baec6ec2410ca3645f59086d8252",
+      {
+        frames: 500,
+        open: {
+          bytes: 1173,
+          sha256: "276290dcdbdd7eb49db8f3c41cd2cdb270e264e3be11bdfafe4b1ec0472e4b39",
+        },
+        data: TINYASR_SHARED,
       },
-    },
-    {
-      frames: 1228,
-      chip: "SM8850",
-      open: {
-        bytes: 1174,
-        sha256: "f2e58721fb0aaf020d41b2ab233d13f96bf1c4de5f978e1eebe646fd23981c7f",
+      {
+        frames: 1228,
+        open: {
+          bytes: 1174,
+          sha256: "04b226b3d0b84155b25aaf2fc6cda6a244323f50ecb3d82bfa62e21df64ddcd2",
+        },
+        data: TINYASR_SHARED,
       },
-      data: {
-        bytes: 164560896,
-        sha256: "a12673e1b7e9488ddf6f20174e344ccb158de29cdbaf8f645a34941672c49330",
+    ],
+    [
+      {
+        frames: 148,
+        open: {
+          bytes: 988,
+          sha256: "aa5c6d2b9fe7f773d3e1e88731014ed5099219790cbee4a251adcba4850fe8f6",
+        },
+        data: {
+          bytes: 140054528,
+          sha256: "a0e8e2d114d0fb3fea4f5eb4a8a1f8db5fb751ca8b30793e0250634f10f78e5b",
+        },
       },
-    },
+      {
+        frames: 500,
+        open: {
+          bytes: 1173,
+          sha256: "1e88250a8c74628a5ade43d41a9352fd4bdf1d60fc0488bef2685c7b6348fbca",
+        },
+        data: {
+          bytes: 145145856,
+          sha256: "cffcfe830ac8eafe9a8a77733e56c725a315baec6ec2410ca3645f59086d8252",
+        },
+      },
+      {
+        frames: 1228,
+        open: {
+          bytes: 1174,
+          sha256: "f2e58721fb0aaf020d41b2ab233d13f96bf1c4de5f978e1eebe646fd23981c7f",
+        },
+        data: {
+          bytes: 164560896,
+          sha256: "a12673e1b7e9488ddf6f20174e344ccb158de29cdbaf8f645a34941672c49330",
+        },
+      },
+    ],
   ],
-} satisfies {
-  of: string;
-  live: Trial & { frames: number };
-  whole: readonly (Trial & { frames: number })[];
 };
 
 export const FILES: Record<string, Pinned> = {

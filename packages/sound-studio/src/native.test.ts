@@ -148,7 +148,7 @@ it("tells the phone when a run only looks at what a model remembers", async () =
 it("leaves TinyASR's heavy part to the NPU only where it can, and says what came of it", async () => {
   const open = { do: "open", lang: "he", known: "", npu: true } as const,
     answers: Record<string, unknown>[] = [
-      { runs: 0, ms: 0, why: null },
+      { runs: 0, ms: 0, why: null, next: "on its way" },
       { runs: 2, ms: 60, why: null },
       { runs: 1, ms: 30, why: "stopped" },
     ];
@@ -160,17 +160,20 @@ it("leaves TinyASR's heavy part to the NPU only where it can, and says what came
     }),
     push = { do: "push", x: new Float32Array(8) } as const,
     run = native.tinyasr!.run;
-  expect((await run("card", open)).npu).toEqual({ runs: 0, ms: 0 });
+  expect((await run("card", open)).npu).toEqual({ runs: 0, ms: 0, next: "on its way" });
   expect((await run("card", push)).npu).toEqual({ runs: 2, ms: 60 });
   expect((await run("card", push)).npu).toEqual({ runs: 3, ms: 90, why: "stopped" });
   expect(TINYASR_NPU.of).toBe(FILES["tinyasr-he"]!.sha256);
-  const windows = asked[0]!.npu as { live: unknown; whole: { frames: number }[] };
-  expect(windows.live).toMatchObject({
-    frames: 148,
-    open: { url: `${READY.trialFolder}/${TINYASR_NPU.live.open.sha256}.onnx` },
-    data: { url: `${READY.trialFolder}/${TINYASR_NPU.live.data.sha256}.bin` },
+  const sets = asked[0]!.npu as { sizes: { frames: number; data: { url: string } }[] }[];
+  expect(sets.map(({ sizes }) => sizes.map(({ frames }) => frames))).toEqual([
+    [148, 500, 1228],
+    [148, 500, 1228],
+  ]);
+  expect(sets[0]!.sizes[0]).toMatchObject({
+    open: { url: `${READY.trialFolder}/${TINYASR_NPU.sets[0]![0]!.open.sha256}.onnx` },
+    data: { url: `${READY.trialFolder}/${TINYASR_NPU.sets[0]![0]!.data.sha256}.bin` },
   });
-  expect(windows.whole.map(({ frames }) => frames)).toEqual([500, 1228]);
+  expect(new Set(sets[0]!.sizes.map(({ data }) => data.url)).size).toBe(1);
 
   for (const other of [
     { ...able, chip: "SM8750" },

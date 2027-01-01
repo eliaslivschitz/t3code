@@ -96,7 +96,8 @@ function tinyasrPlace(ended: boolean, { threads, npu }: Heard) {
   return {
     text:
       "TinyASR רץ בטלפון, והחלק הכבד שלו על ה־NPU." +
-      (ended && npu.runs ? ` ${npu.runs} חלונות, ${each} מילישניות בממוצע לחלון.` : ""),
+      (ended && npu.runs ? ` ${npu.runs} חלונות, ${each} מילישניות בממוצע לחלון.` : "") +
+      (npu.next ? ` ${npu.next}` : ""),
     ran: ["npu-trial", "cpu"] as const,
   };
 }

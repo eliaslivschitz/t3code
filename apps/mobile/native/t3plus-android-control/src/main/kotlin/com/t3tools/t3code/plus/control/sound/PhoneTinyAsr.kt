@@ -14,6 +14,7 @@ import java.util.zip.GZIPInputStream
  */
 internal class PhoneTinyAsr(
     private val root: File,
+    npuNotes: File,
     npuOptions: () -> OrtSession.SessionOptions,
     private val send: (ByteArray) -> Unit,
     private val failed: (Throwable) -> Unit,
@@ -25,7 +26,7 @@ internal class PhoneTinyAsr(
 
     /** The cards that asked for the NPU. */
     private val onNpu = mutableSetOf<String>()
-    private val npu = TinyAsrNpu(root, npuOptions)
+    private val npu = TinyAsrNpu(root, npuNotes, npuOptions)
 
     /** The recognizer whose heavy part is open there. */
     private var npuFor = ""
@@ -43,7 +44,7 @@ internal class PhoneTinyAsr(
                 when (val op = head.getString("op")) {
                     "tinyasr" -> run(head, blocks, reply)
                     "forget" -> {
-                        onNpu -= head.getString("node")
+                        if (onNpu.remove(head.getString("node")) && onNpu.isEmpty()) npu.rest()
                         answered(TinyAsrNative.close(head.getString("node").toByteArray()))
                     }
                     "keep" -> {
@@ -84,7 +85,10 @@ internal class PhoneTinyAsr(
             else -> throw IllegalArgumentException("Unknown request $step")
         }
         reply.put("events", events)
-        if (npu != null) reply.put("npu", npu.report())
+        if (npu != null) {
+            reply.put("npu", npu.report())
+            if (head.getString("do") == "finish") npu.rest()
+        }
     }
 
     private fun open(node: ByteArray, head: JSONObject, reply: JSONObject) {
@@ -109,9 +113,9 @@ internal class PhoneTinyAsr(
         JSONObject(about).let { reply.put("loadMs", it.getInt("loadMs")).put("threads", it.getInt("threads")) }
         val name = head.getString("node")
         onNpu -= name
-        val windows = head.optJSONObject("npu")
-        if (windows != null) {
-            npu.open(windows)
+        val sets = head.optJSONArray("npu")
+        if (sets != null) {
+            npu.open(sets)
             reply.put("npu", npu.report())
             npuFor = head.getJSONObject("model").getString("sha256")
             onNpu += name

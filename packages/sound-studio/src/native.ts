@@ -17,7 +17,15 @@ export interface Heard {
   /** 0 when the node was not opened through this page. */
   readonly threads: number;
   /** Set when the card asked for the NPU: what ran there since it opened, and why it no longer does. */
-  readonly npu?: { readonly runs: number; readonly ms: number; readonly why?: string } | undefined;
+  readonly npu?:
+    | {
+        readonly runs: number;
+        readonly ms: number;
+        readonly why?: string;
+        /** A better model on its way, while this one works. */
+        readonly next?: string;
+      }
+    | undefined;
 }
 /** TinyASR as the phone's own code. A node has a session there from "open" to "finish" or `close`. */
 export interface NativeTinyasr {
@@ -334,22 +342,20 @@ export async function connect(
   /** Why TinyASR's heavy part cannot run on this phone's NPU. */
   const tinyasrBlocked = () =>
     hello.head.tinyasrNpu === true
-      ? trialBlocked(TINYASR_NPU.live, devices, chip, !!folder)
+      ? trialBlocked(TINYASR_NPU, devices, chip, !!folder)
       : "צריך גרסה חדשה יותר של T3Code+\u200e.";
-  const tinyasrWindows = () => {
-    const file = ({ frames, ...trial }: (typeof TINYASR_NPU)["live"]) => ({
-      frames,
-      ...trialFiles(trial, folder!),
-    });
-    return { live: file(TINYASR_NPU.live), whole: TINYASR_NPU.whole.map(file) };
-  };
+  const tinyasrSets = () =>
+    TINYASR_NPU.sets.map((sizes) => ({
+      sizes: sizes.map((size) => ({ frames: size.frames, ...trialFiles(size, folder!) })),
+    }));
   const npuRan = (said: unknown, before: Heard["npu"]): Heard["npu"] => {
     if (typeof said !== "object" || said === null) return before;
-    const { runs, ms, why } = said as Record<string, unknown>;
+    const { runs, ms, why, next } = said as Record<string, unknown>;
     return {
       runs: (before?.runs ?? 0) + Number(runs),
       ms: (before?.ms ?? 0) + Number(ms),
       ...(typeof why === "string" && { why }),
+      ...(typeof next === "string" && { next }),
     };
   };
   /** How each open TinyASR node was opened. */
@@ -370,7 +376,7 @@ export async function connect(
         open = { lang: request.lang, known: request.known, model, vad };
         if (request.npu) {
           refused = tinyasrBlocked();
-          if (!refused) open.npu = tinyasrWindows();
+          if (!refused) open.npu = tinyasrSets();
         }
       }
       const { head } = await ask(
