@@ -73,7 +73,7 @@ export function useThreadPageInteractions(
   }, [polling, relay]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the reader going back, or on to another screen, is what sends their choices without a wait
-  useEffect(() => (focused ? () => relay.leave() : undefined), [focused, relay]);
+  useEffect(() => (focused ? relay.enter() : undefined), [focused, relay]);
 
   return {
     state,

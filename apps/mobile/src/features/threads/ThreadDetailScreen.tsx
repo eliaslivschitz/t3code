@@ -197,6 +197,7 @@ import type {
   QueuedThreadMessage,
 } from "../../state/thread-outbox-model";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { sendThreadPageAnswers } from "@t3tools/client-runtime/thread-page-relay";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import { isLiteInbox, liteThreadId } from "../connection/lite";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -307,6 +308,8 @@ import type {
   ThreadStudioControls,
 } from "@t3tools/client-runtime/studio/session";
 import { ThreadStudio } from "../studio/StudioScreen";
+import { ThreadPagePane, type ThreadPageControls } from "./ThreadPagePane";
+import { ThreadPageSlotContext, type ThreadPageSlot } from "./threadPageSlot";
 
 export interface ThreadDetailScreenProps {
   readonly floatingCall?: React.ReactNode;
@@ -316,6 +319,9 @@ export interface ThreadDetailScreenProps {
   readonly studioControls?: ThreadStudioControls | null | undefined;
   readonly publishStudio?: PublishStudioControls | undefined;
   readonly onCloseStudio?: (() => void) | undefined;
+  /** Set while the thread's page is shown in the place of its conversation. */
+  readonly onClosePage?: (() => void) | undefined;
+  readonly publishPage?: ((controls: ThreadPageControls | null) => void) | undefined;
   readonly draftMode?: {
     /** viewportHeight excludes the composer so draft chrome can resize it without feedback. */
     readonly content: (
@@ -767,9 +773,25 @@ function ThreadDetailBody(
     setKeyboardStateSuspect(false);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Any keyboard visibility or height report clears the suspect flag set when the app resumed.
   }, [isKeyboardVisible, liveKeyboardHeight]);
+  const pageShown = props.onClosePage !== undefined;
+  // The page and the composer share one keyboard: whoever took the cursor last stays above it.
+  const [pageOwnsKeyboard, setPageOwnsKeyboard] = useState(false);
+  if (!pageShown && pageOwnsKeyboard) setPageOwnsKeyboard(false);
+  const lastTouchOutsidePage = useRef(Number.NEGATIVE_INFINITY);
+  const pageOwnsKeyboardNow = useStableCallback(() => pageOwnsKeyboard);
+  const [pageSlot] = useState<ThreadPageSlot>(() => ({
+    // Typing in the composer counts as touching the app too.
+    touchWindow: (windowMs) =>
+      ownedInputFocusedRef.current
+        ? -1
+        : Math.min(windowMs, Date.now() - lastTouchOutsidePage.current - 1),
+    ownsKeyboard: pageOwnsKeyboardNow,
+    onFieldFocus: () => setPageOwnsKeyboard(true),
+  }));
   const handleOwnedInputFocusChange = (focused: boolean) => {
     ownedInputFocusedRef.current = focused;
     if (focused) {
+      setPageOwnsKeyboard(false);
       if (deviceType === "duo-folded" || deviceType === "duo-unfolded")
         setComposerOwnsKeyboard(true);
       setKeyboardStateSuspect(false);
@@ -1473,8 +1495,9 @@ function ThreadDetailBody(
   // Waiting for a visibility render misses the first keyboard frames.
   const keyboardStickyEnabled =
     Platform.OS === "ios"
-      ? deviceType !== "duo-unfolded" || (composerOwnsKeyboard && !sidebarSearchActive)
-      : !keyboardStateSuspect;
+      ? !pageOwnsKeyboard &&
+        (deviceType !== "duo-unfolded" || (composerOwnsKeyboard && !sidebarSearchActive))
+      : !keyboardStateSuspect && !pageOwnsKeyboard;
   const estimatedOverlayHeight = composerOverlapHeight;
   const contentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
   const composerOverlayRef = useAnimatedRef<Animated.View>();
@@ -1563,7 +1586,7 @@ function ThreadDetailBody(
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
     if (!questionInFlow) scheduleOnUI(measureComposerOverlay);
     const overlay = Math.round(event.nativeEvent.layout.height);
-    if (props.onCloseStudio && overlay > 0) {
+    if ((props.onCloseStudio || pageShown) && overlay > 0) {
       setStudioOverlayHeight((current) => (current === overlay ? current : overlay));
     }
     if (!usageLimitsOpen) return;
@@ -1928,6 +1951,7 @@ function ThreadDetailBody(
   const [itemControls] = useState(createLiveItemControls);
   const enableControls =
     !props.onCloseStudio &&
+    !pageShown &&
     !props.draftMode &&
     props.canOperateThread &&
     contentPresentationKind === "ready";
@@ -1966,7 +1990,11 @@ function ThreadDetailBody(
   ]);
   const confirmScroll = useLiveConfirmation({ selectedThreadKey, isAtEnd });
   const showScrollToEndButton =
-    !props.onCloseStudio && !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+    !props.onCloseStudio &&
+    !pageShown &&
+    !props.draftMode &&
+    contentPresentationKind === "ready" &&
+    !isAtEnd;
   useLiveScreenActions(
     props.environmentId,
     props.selectedThread.id,
@@ -2165,6 +2193,8 @@ function ThreadDetailBody(
       ) : showContent ? (
         <View
           style={{ flex: 1 }}
+          accessibilityElementsHidden={pageShown}
+          importantForAccessibility={pageShown ? "no-hide-descendants" : "auto"}
           onTouchStart={handleFeedTouchStart}
           onTouchMove={handleFeedTouchMove}
           onTouchEnd={handleFeedTouchEnd}
@@ -2209,7 +2239,32 @@ function ThreadDetailBody(
         <View className="flex-1" />
       )}
 
-      {showContent && !props.onCloseStudio ? (
+      {props.onClosePage && props.selectedThreadDetailRef && showContent ? (
+        // Over the conversation, which keeps its place under it.
+        <View
+          className="absolute inset-0 bg-thread-canvas"
+          style={{
+            paddingTop: navigationHeaderHeight,
+            paddingBottom:
+              pageOwnsKeyboard && liveKeyboardHeight > 0
+                ? liveKeyboardHeight
+                : (studioOverlayHeight ?? estimatedOverlayHeight) +
+                  Math.max(0, liveKeyboardHeight - composerKeyboardOffset),
+          }}
+        >
+          <ThreadPageSlotContext value={pageSlot}>
+            <ThreadPagePane
+              key={selectedThreadKey}
+              threadRef={props.selectedThreadDetailRef}
+              title={props.selectedThread.title}
+              onClose={props.onClosePage}
+              publish={props.publishPage!}
+            />
+          </ThreadPageSlotContext>
+        </View>
+      ) : null}
+
+      {showContent && !props.onCloseStudio && !pageShown ? (
         <ThreadBrowserFloat
           key={selectedThreadKey}
           environmentId={props.environmentId}
@@ -2285,6 +2340,11 @@ function ThreadDetailBody(
                 pushes the resting content floor up by the same amount. */}
               <Animated.View
                 ref={composerOverlayRef}
+                onTouchStartCapture={() => {
+                  lastTouchOutsidePage.current = Date.now();
+                  setPageOwnsKeyboard(false);
+                  if (pageShown) sendThreadPageAnswers(selectedThreadKey);
+                }}
                 onLayout={handleComposerOverlayLayout}
                 className="w-full"
                 style={Platform.OS === "android" ? composerDropMotion : undefined}
@@ -2698,7 +2758,9 @@ function ThreadDetailBody(
                         rowHeight={composerRowHeight}
                         drop={composerDrop}
                         staysFull={
-                          props.draftMode !== undefined || props.onCloseStudio !== undefined
+                          props.draftMode !== undefined ||
+                          props.onCloseStudio !== undefined ||
+                          pageShown
                         }
                         onChangeDraftMessage={props.onChangeDraftMessage}
                         onPickDraftMedia={props.onPickDraftMedia}

@@ -72,7 +72,7 @@ export function useThreadPageInteractions(
   }, [polling, relay]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page closing, or giving way to another thread's, is what sends the reader's choices without a wait
-  useEffect(() => (visible ? () => relay.leave() : undefined), [visible, relay]);
+  useEffect(() => (visible ? relay.enter() : undefined), [visible, relay]);
 
   return {
     state,

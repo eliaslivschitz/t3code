@@ -48,6 +48,7 @@ import { StudioActionsSheet } from "./StudioActionsSheet";
 import { useLiveScreenActions } from "../voice-input/useLiveScreenActions";
 import { useThreadCanvasLook } from "./useThreadCanvasLook";
 import { buildThreadHeaderActions, type ThreadMenuRow } from "./threadHeaderItems";
+import type { ThreadPageControls } from "./ThreadPagePane";
 
 /** The thread bar's chrome, shared by saved threads and drafts. */
 interface StudioTitle {
@@ -58,8 +59,15 @@ interface StudioTitle {
   readonly onOpenThreadActions?: (() => void) | undefined;
 }
 
+interface PageTitle {
+  /** `null` until the page reports itself. */
+  readonly controls: ThreadPageControls | null;
+  readonly close: () => void;
+}
+
 export function ThreadBar(props: {
   readonly studio?: StudioTitle | undefined;
+  readonly page?: PageTitle | undefined;
   /** Set where the canvas can open from the chat: the bar then shows Canvas, Page and Chat. */
   readonly onOpenStudio?: (() => void) | undefined;
   /** Missing only for the Studio's draft. */
@@ -141,9 +149,22 @@ export function ThreadBar(props: {
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
   const canvasOpen = props.studio !== undefined;
+  const { page } = props;
+  const closeView = props.studio?.close ?? page?.close;
   const studio = props.studio?.controls;
   const canvas = useThreadCanvasLook(props.threadId);
-  const pageActions = (props.actions ?? []).filter((action) => action.icon === "doc.text");
+  const overviewShown = page?.controls?.overviewShown === true;
+  const pageActions = (props.actions ?? [])
+    .filter((action) => action.icon === "doc.text")
+    .map((action) =>
+      page
+        ? {
+            ...action,
+            selected: !overviewShown,
+            onPress: () => page.controls?.showOverview?.(false),
+          }
+        : action,
+    );
 
   const choosesPipeline = studio?.pipelines?.length !== 0;
   if (!studio && studioSheetOpen) setStudioSheetOpen(false);
@@ -162,29 +183,55 @@ export function ThreadBar(props: {
   const showChat: AppBarAction = {
     accessibilityLabel: gt`Show chat`,
     icon: "bubble.left.and.bubble.right",
-    selected: !canvasOpen,
+    selected: closeView === undefined,
     separateBackground: false,
     pinned: true,
-    onPress: () => props.studio?.close(),
+    onPress: () => closeView?.(),
   };
   const views: ReadonlyArray<AppBarAction> = [
-    {
-      accessibilityLabel: canvas.title,
-      icon: canvas.icon,
-      selected: canvasOpen,
-      // The open canvas chooses among its pipelines, where it has any.
-      onPress: () => (!canvasOpen || choosesPipeline) && showCanvas?.(),
-      separateBackground: false,
-      pinned: true,
-    },
+    ...(canvasOpen || props.onOpenStudio
+      ? [
+          {
+            accessibilityLabel: canvas.title,
+            icon: canvas.icon,
+            selected: canvasOpen,
+            // The open canvas chooses among its pipelines, where it has any.
+            onPress: () => (!canvasOpen || choosesPipeline) && showCanvas?.(),
+            separateBackground: false,
+            pinned: true,
+          },
+        ]
+      : []),
     ...pageActions,
     showChat,
   ];
-  const chatActions =
-    canvasOpen || props.onOpenStudio ? [...views, ...otherActions] : props.actions;
+  const showOverview = page?.controls?.showOverview;
+  const actions = page
+    ? [
+        ...views,
+        ...(showOverview
+          ? [
+              {
+                accessibilityLabel: gt`Thread overview`,
+                icon: "square.grid.2x2" as const,
+                selected: overviewShown,
+                separateBackground: false,
+                pinned: true,
+                onPress: () => showOverview(!overviewShown),
+              },
+            ]
+          : []),
+      ]
+    : canvasOpen || props.onOpenStudio
+      ? [...views, ...otherActions]
+      : props.actions;
   useLiveScreenActions(thread?.environmentId, thread?.id, !canvasOpen && customFor === null, () => {
-    const buttons = (chatActions ?? []).filter(
-      (action) => action !== showChat && !action.disabled && !action.loading && !action.destructive,
+    const buttons = (actions ?? []).filter(
+      (action) =>
+        !(action.selected && views.includes(action)) &&
+        !action.disabled &&
+        !action.loading &&
+        !action.destructive,
     );
     const menuItems = titleMenu.flatMap((item) => ("items" in item ? item.items : [item]));
     /* oxlint-disable t3code/no-untranslated-copy -- live action metadata */
@@ -269,10 +316,10 @@ export function ThreadBar(props: {
           }
         : {
             titleMenu: { items: titleMenu, paneWidth: panes.contentPaneWidth },
-            subtitle: props.subtitle,
+            subtitle: page?.controls?.subtitle ?? props.subtitle,
           })}
       subtitleAccent={props.subtitleAccent}
-      {...(props.studio ? { onBack: props.studio.close, guardBack: true } : {})}
+      {...(closeView ? { onBack: closeView, guardBack: true } : {})}
       onBackToList={showBack ? goBack : undefined}
       backInSplitView={
         props.onReturnToThread
@@ -310,9 +357,9 @@ export function ThreadBar(props: {
                 pinned: true,
               },
             ]
-          : chatActions
+          : actions
       }
-      menus={studio ? [] : props.menu ? [props.menu] : []}
+      menus={studio ? [] : page?.controls ? [page.controls.menu] : props.menu ? [props.menu] : []}
       hideBottomBorder
     />
   );
@@ -380,6 +427,7 @@ export function useOpenInDevinRow(
 /** A saved thread's bar: Beads, the thread page, and the Thread actions pane. */
 export function ThreadHeader(props: {
   readonly studio?: StudioTitle | undefined;
+  readonly page?: PageTitle | undefined;
   readonly onOpenStudio?: (() => void) | undefined;
   readonly thread?: EnvironmentThreadShell;
   readonly title: string;
@@ -461,6 +509,7 @@ export function ThreadHeader(props: {
             }
           : undefined
       }
+      page={props.page}
       onOpenStudio={props.onOpenStudio}
       threadId={threadId}
       thread={props.thread}

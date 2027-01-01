@@ -32,7 +32,9 @@ export interface ThreadPageRelay {
   readonly refresh: () => Promise<void>;
   /** Settles once the server has everything the reader did, or can never take it. */
   readonly request: (request: ThreadPageRequest) => Promise<void>;
-  /** The reader closed the page: what they did here goes to the agent without waiting. */
+  /** The page came on screen. Returns what to call once the reader closed it. */
+  readonly enter: () => () => void;
+  /** The reader is done here: what they did goes to the agent without waiting. */
   readonly leave: () => void;
 }
 
@@ -96,6 +98,14 @@ const withAnswers = (
 
 /** Relays that still owe the server something: a page opened again goes on from there. */
 const owing = new Map<string, HeldRelay>();
+
+/** The pages on screen, with the key of each. */
+const onScreen = new Map<ThreadPageRelay, string>();
+
+/** The reader went from the page to the message box: their message must not overtake their choices. */
+export const sendThreadPageAnswers = (key: string) => {
+  for (const [relay, shownKey] of onScreen) if (shownKey === key) relay.leave();
+};
 
 /** Whether a restart of the app would lose something the reader did on a thread page. */
 export const holdsThreadPageAnswers = () => [...owing.values()].some((relay) => relay.unsaved());
@@ -309,6 +319,13 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
         }
         await read;
       }
+    },
+    enter: () => {
+      onScreen.set(relay, key);
+      return () => {
+        onScreen.delete(relay);
+        relay.leave();
+      };
     },
     leave: () => {
       saveDrafts();

@@ -321,6 +321,8 @@ interface RightPanelStoreState {
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean, pageFirst?: boolean) => void;
   toggleVisibility: (ref: ScopedThreadRef, inPopout?: boolean) => void;
+  /** Opens the panel on its last tab that is not the page, or on the launcher. */
+  openWithoutPage: (ref: ScopedThreadRef, inPopout?: boolean) => void;
   setThreadPanelOpen: (
     ref: ScopedThreadRef,
     presentation: ThreadPanelPresentation,
@@ -1791,6 +1793,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               return { ...rest, isOpen: true, activeSurfaceId: null };
             }
             return { ...current, isOpen: !current.isOpen };
+          }),
+        ),
+      openWithoutPage: (ref, inPopout) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const { maximized: _maximized, pageFirst: _pageFirst, ...rest } = current;
+            const tab = current.surfaces.findLast(
+              (surface) =>
+                surface.kind !== "thread-page" && !(inPopout && isConversationSurface(surface)),
+            );
+            return { ...rest, isOpen: true, activeSurfaceId: tab?.id ?? null };
           }),
         ),
       setThreadPanelOpen: (ref, presentation, open) =>

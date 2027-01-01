@@ -15,8 +15,9 @@ Ask an agent for a visual (e.g. "show this as a chart" or "make a collage of the
 
 Ask an agent for a page for the thread. It keeps that one page current with where the work stands, and you open it from the thread's header on web, desktop, and mobile. The number on its button is how many questions on the page still wait for your answer.
 
+- **While it is open**: On a phone or in a narrow window the page takes the conversation's place, with the message box still below it. In a wide window it opens beside the conversation, and maximizing it gives it the conversation's place there too.
 - **Answering on the page**: When the page asks something, pick or type your answer. It is saved at once, and the line under it says where it stands: saved, sent to the agent, in progress, or done. Items also take a reaction or a comment.
-- **When it reaches the agent**: Your choices go together, as one message in the thread, when you leave the page, three minutes after the last one, or when you press **Send now**. Until then you can change them.
+- **When it reaches the agent**: Your choices go together, as one message in the thread, when you leave the page or go from it to the message box below, three minutes after the last one, or when you press **Send now**. Until then you can change them.
 - **Questions that hold up the work**: The chat asks these too, and the thread shows that it waits for you. Answer in either place; the page and the chat show the same answer.
 - **Not saved**: The page says so when it could not save a choice, and keeps trying. If you only have view access, write your answer in the thread instead.
 - **Links to files**: A link to a file on the thread's computer opens in T3 Code's file viewer, at the line it names.

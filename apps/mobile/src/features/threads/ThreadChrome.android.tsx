@@ -14,8 +14,7 @@ export function ThreadChrome(props: ThreadChromeProps) {
   const { layout, startNewTask } = useAdaptiveWorkspaceLayout();
   const { scale } = useAndroidControlSizing();
   // A split shows the tabs beside the chat, and T3 Lite has none.
-  const showsTabs =
-    useWorkspaceTabControls() !== null && !layout.usesSplitView && !props.studioOpen;
+  const showsTabs = useWorkspaceTabControls() !== null && !layout.usesSplitView && !props.viewOpen;
   return (
     <FixedChrome>
       <ScrollLinkedChrome

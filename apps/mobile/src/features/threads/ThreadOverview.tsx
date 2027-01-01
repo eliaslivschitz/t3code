@@ -10,11 +10,12 @@ import {
 } from "@t3tools/client-runtime/thread-overview";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages, useGT } from "gt-react-native";
-import { useState } from "react";
+import { use, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useContentTopInset } from "../../components/ui/useBarInset";
+import { ThreadPageSlotContext } from "./threadPageSlot";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useQuietThreadShell } from "../../state/entities";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
@@ -61,7 +62,9 @@ export function ThreadOverview({
   const projection = useQuietThreadStructure(threadRef)?.projection;
   const history = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
   const status = useAtomValue(environmentThreadDetails.statusAtom(threadRef));
-  const inset = useContentTopInset();
+  const slot = use(ThreadPageSlotContext);
+  const barInset = useContentTopInset();
+  const inset = slot ? 0 : barInset;
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const [selected, setSelected] = useState<string[]>([]);
@@ -439,6 +442,7 @@ export function ThreadOverview({
           <TextInput
             accessibilityLabel={copy.search}
             placeholder={copy.search}
+            onFocus={() => slot?.onFieldFocus()}
             value={search}
             onChangeText={(value) => {
               setSearch(value);

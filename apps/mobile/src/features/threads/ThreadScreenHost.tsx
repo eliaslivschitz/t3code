@@ -123,7 +123,7 @@ function ThreadScreenOutlet() {
     <ThreadChrome
       header={content.header}
       threadKey={screenProps === null ? null : threadKey(screenProps)}
-      studioOpen={screenProps?.onCloseStudio !== undefined}
+      viewOpen={screenProps?.onCloseStudio !== undefined || screenProps?.onClosePage !== undefined}
       questionOpen={screenProps !== null && screenProps.activePendingUserInput !== null}
     >
       <ScreenContent surface="canvas">

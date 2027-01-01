@@ -65,6 +65,8 @@ interface RightPanelActionsInput {
   readonly diffOpen: boolean;
   readonly previewPanelOpen: boolean;
   readonly rightPanelOpen: boolean;
+  /** The selected page shows in the conversation's place, never in the panel. */
+  readonly pageTakesColumn: boolean;
   readonly canMaximizeRightPanel: boolean;
   readonly rightPanelMaximized: boolean;
   readonly supportsPullRequests: boolean;
@@ -106,6 +108,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     diffOpen,
     previewPanelOpen,
     rightPanelOpen,
+    pageTakesColumn,
     canMaximizeRightPanel,
     rightPanelMaximized,
     supportsPullRequests,
@@ -300,6 +303,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       closePreviewPanel();
       return;
     }
+    if (pageTakesColumn) {
+      useRightPanelStore.getState().openWithoutPage(activeThreadRef, view !== window);
+      return;
+    }
     useRightPanelStore.getState().toggleVisibility(activeThreadRef, view !== window);
     dockFloatingPreviewInPanel(activeThreadRef);
     focusActivePanelTerminal(activeThreadRef);
@@ -324,6 +331,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
   const toggleRightPanelMaximized = () => {
     if (!activeThreadRef) return;
+    if (pageTakesColumn) {
+      const { byThreadKey, open, setMaximized } = useRightPanelStore.getState();
+      if (selectThreadRightPanelState(byThreadKey, activeThreadRef).isOpen)
+        setMaximized(activeThreadRef, false);
+      else open(activeThreadRef, "thread-page");
+      return;
+    }
     if (!rightPanelOpen) {
       // A closed panel opens straight into maximized.
       requestWorkspaceFocus({ area: "panel" }, view.document);

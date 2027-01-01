@@ -11,6 +11,7 @@ import type { AtomCommandResult } from "./state/runtime.ts";
 import {
   holdsThreadPageAnswers,
   openThreadPageRelay,
+  sendThreadPageAnswers,
   type ThreadPageRelayOptions,
 } from "./threadPageRelay.ts";
 
@@ -184,13 +185,14 @@ describe("openThreadPageRelay", () => {
         return served("sent");
       },
     });
+    const close = relay.enter();
     await relay.request(ready);
     expect(relay.shown()).toMatchObject({ pending: 1, sendsOnLeave: false });
-    relay.leave();
+    sendThreadPageAnswers("thread");
     void relay.request(interact("e1", "Wait"));
     expect(relay.shown()).toMatchObject({ sendsOnLeave: true });
-    relay.leave();
-    relay.leave();
+    sendThreadPageAnswers("thread");
+    close();
     await relay.request(ready);
     await relay.request(interact("e2", "Ship"));
     expect(flushes).toBe(1);

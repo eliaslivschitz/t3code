@@ -69,11 +69,19 @@ import { PromptLinkOpenerContext } from "../prompt-links/PromptLinkOpenerContext
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { htmlRenderNavigation, takeHtmlRenderTouch } from "./htmlRenderLinks";
+import { ThreadPageSlotContext } from "./threadPageSlot";
 import { useOpenThreadLink } from "./useOpenThreadLink";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
 const FULL_SCREEN_GUTTER = 16;
+
+const FIELD_FOCUS_MESSAGE = "t3:page-field-focus";
+// The page's own controls sit in a shadow root, which only the event's path looks into. A press
+// on a field that still has the cursor opens the keyboard again without a new focus.
+const FIELD_FOCUS_SCRIPT = `;for(const type of ["focusin","click"])document.addEventListener(type,(event)=>{if(event.composedPath()[0].closest?.("textarea,[contenteditable],input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=range],[type=file],[type=color])"))window.ReactNativeWebView.postMessage("${FIELD_FOCUS_MESSAGE}")},true);`;
+// The keyboard makes the page shorter here, and the page's own bar would lie over the words in it.
+const BAR_ASIDE_SCRIPT = `;{let width=0,height=0;const room=()=>{height=width===innerWidth?Math.max(height,innerHeight):innerHeight;width=innerWidth;const bar=document.querySelector("body>t3-reactions");if(bar)bar.style.visibility=innerHeight<height*.8?"hidden":""};room();addEventListener("resize",room)}`;
 
 export function htmlRenderRowHeight(frameHeight: number) {
   return ACTION_ROW_HEIGHT + frameHeight + ROW_BOTTOM_MARGIN;
@@ -178,8 +186,11 @@ export function HtmlRenderWebView(props: {
   const gt = useGT();
   const locale = useFormattingLocale();
   const [selected, setSelected] = useState("");
-  const barOverlap = useBarOverlap();
-  const bottomInset = useUnadjustedBottomInset();
+  const slot = use(ThreadPageSlotContext);
+  const screenBarOverlap = useBarOverlap();
+  const screenBottomInset = useUnadjustedBottomInset();
+  const barOverlap = slot ? 0 : screenBarOverlap;
+  const bottomInset = slot ? 0 : screenBottomInset;
   const [citeTop, setCiteTop] = useState(8);
   const container = useRef<ViewInstance>(null);
   const theme = useHtmlRenderTheme();
@@ -216,6 +227,9 @@ export function HtmlRenderWebView(props: {
   const touched = () => {
     touchedAt.current = Date.now();
   };
+  /** The system's record of a touch in the app, which the page shares with what is around it. */
+  const nativeTouch = (windowMs: number, consume: boolean) =>
+    checkRecentAndroidUserInteraction(slot?.touchWindow(windowMs) ?? windowMs, consume);
   // Giving a view back presses the page's own buttons again, which is not the reader's touch.
   const viewRestoredAt = useRef(Number.NEGATIVE_INFINITY);
   const takeTouch = () =>
@@ -223,7 +237,7 @@ export function HtmlRenderWebView(props: {
       touchedAt,
       openedAt: Math.max(openedAt, viewRestoredAt.current),
       now: Date.now(),
-      takeNativeTouch: (windowMs) => checkRecentAndroidUserInteraction(windowMs, true),
+      takeNativeTouch: (windowMs) => nativeTouch(windowMs, true),
     });
   const openTouchedPromptLink = (appPath: string) => {
     if (takeTouch()) openPromptLink(appPath);
@@ -342,6 +356,7 @@ export function HtmlRenderWebView(props: {
           (props.nested ? OVERFLOW_SCRIPT : "") +
           // The page's controls come with the app, so they do not wait for the server to update.
           (props.threadPage === undefined ? "" : THREAD_PAGE_REACTIONS_CODE) +
+          (slot === null ? "" : FIELD_FOCUS_SCRIPT + BAR_ASIDE_SCRIPT) +
           HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
           HTML_RENDER_NATIVE_SELECTION_SCRIPT
         }
@@ -360,8 +375,8 @@ export function HtmlRenderWebView(props: {
               const window = Math.min(2500, since);
               // The OS-level touch covers Android Fabric, where this view can miss the gesture.
               const localTouch = Date.now() - touchedAt.current < window;
-              const nativeTouch = checkRecentAndroidUserInteraction(window, consume);
-              if (localTouch || nativeTouch) {
+              const systemTouch = nativeTouch(window, consume);
+              if (localTouch || systemTouch) {
                 if (consume) touchedAt.current = Number.NEGATIVE_INFINITY;
                 if (action === "close") props.timeline.close();
                 else if (
@@ -372,6 +387,13 @@ export function HtmlRenderWebView(props: {
                   props.timeline.action(action);
               }
             }
+            return;
+          }
+          if (slot !== null && event.nativeEvent.data === FIELD_FOCUS_MESSAGE) {
+            // The page can say this at any time too, and would then take the composer's keyboard.
+            const window = Math.min(THREAD_PAGE_GESTURE_MS, Date.now() - openedAt);
+            if (Date.now() - touchedAt.current < window || nativeTouch(window, false))
+              slot.onFieldFocus();
             return;
           }
           const message = parseMessage(event.nativeEvent.data);
@@ -422,12 +444,16 @@ export function HtmlRenderWebView(props: {
               // Android Fabric can hide a touch from this view, but not from the activity. The
               // press that opened this page was not one in it.
               const window = Math.min(THREAD_PAGE_GESTURE_MS, now - openedAt);
-              if (checkRecentAndroidUserInteraction(window, false)) touchedAt.current = now;
+              if (nativeTouch(window, false)) touchedAt.current = now;
               return;
             }
             const answers = isThreadPageAnswer(pageRequest);
             // An open keyboard is a reader still typing their answer, long after that touch.
-            const typing = answers && touchedAt.current >= openedAt && Keyboard.isVisible();
+            const typing =
+              answers &&
+              touchedAt.current >= openedAt &&
+              Keyboard.isVisible() &&
+              (slot === null || slot.ownsKeyboard());
             const lastTouch = typing ? now : touchedAt.current;
             if (!threadPageGestureAllows(pageRequest, lastTouch, now)) return;
             if (!answers) {

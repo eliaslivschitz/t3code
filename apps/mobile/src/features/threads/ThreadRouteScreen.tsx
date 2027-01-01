@@ -118,6 +118,7 @@ import { GitOverviewSheet } from "./git/GitOverviewSheet";
 import { ThreadAgentsSheet } from "./ThreadAgentsSheet";
 import { ThreadBeadsPane } from "../beads/ThreadBeadsPane";
 import { ThreadActionsPane } from "./ThreadActionsPane";
+import type { ThreadPageControls } from "./ThreadPagePane";
 import { useOpenOnThreadPage } from "./useOpenOnThreadPage";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -270,6 +271,8 @@ type ThreadRouteScreenRouteProps = StaticScreenProps<{
   readonly environmentId?: string;
   readonly threadId?: string;
   readonly studio?: import("@t3tools/client-runtime/studio/thread").ThreadStudioRequest | undefined;
+  /** The thread's page is open in the place of its conversation. */
+  readonly page?: "1" | undefined;
   readonly draft?: NewTaskDraftRouteParams;
   readonly inspector?: ThreadInspectorTarget;
   readonly prompt?: string | string[];
@@ -837,40 +840,43 @@ function ThreadRouteContent(
   const [studioControls, publishStudio] = useState<ThreadStudioControls | null>(null);
   const lastStudioPlaceRef = useRef<{ threadKey: string; place: ThreadStudioRequest } | null>(null);
   const route = props.route;
-  const canShowStudio =
-    selectedThread &&
+  const showsRoutedThread =
+    selectedThread !== null &&
     !props.inspectorPresentation &&
-    hasStudio() &&
     selectedThread.id === route.params?.threadId &&
     selectedThread.environmentId === route.params.environmentId;
+  const canShowStudio = showsRoutedThread && hasStudio();
   const studioOpen = canShowStudio && route.params?.studio !== undefined;
+  const [pageControls, publishPage] = useState<ThreadPageControls | null>(null);
   const currentThreadStudioKey = selectedThread
     ? scopedThreadKey(selectedThread.environmentId, selectedThread.id)
     : null;
+  const rememberStudioPlace = () => {
+    if (!selectedThread || currentThreadStudioKey === null) return;
+    const focused = studioControls?.focus;
+    if (focused?.feature) {
+      lastStudioPlaceRef.current = {
+        threadKey: currentThreadStudioKey,
+        place: {
+          feature: focused.feature,
+          ...(focused.canvasId ? { at: focused.canvasId } : {}),
+          env: selectedThread.environmentId,
+        },
+      };
+    } else if (route.params?.studio?.feature) {
+      lastStudioPlaceRef.current = {
+        threadKey: currentThreadStudioKey,
+        place: route.params.studio,
+      };
+    }
+  };
+  const showChat = () => {
+    if (studioOpen) rememberStudioPlace();
+    navigation.dispatch(CommonActions.setParams({ studio: undefined, page: undefined }));
+  };
   const setStudio = (open: boolean) => {
     if (!selectedThread) return;
-    if (!open) {
-      if (currentThreadStudioKey !== null) {
-        const focused = studioControls?.focus;
-        if (focused?.feature) {
-          lastStudioPlaceRef.current = {
-            threadKey: currentThreadStudioKey,
-            place: {
-              feature: focused.feature,
-              ...(focused.canvasId ? { at: focused.canvasId } : {}),
-              env: selectedThread.environmentId,
-            },
-          };
-        } else if (route.params?.studio?.feature) {
-          lastStudioPlaceRef.current = {
-            threadKey: currentThreadStudioKey,
-            place: route.params.studio,
-          };
-        }
-      }
-      navigation.dispatch(CommonActions.setParams({ studio: undefined }));
-      return;
-    }
+    if (!open) return showChat();
     const remembered =
       lastStudioPlaceRef.current?.threadKey === currentThreadStudioKey
         ? lastStudioPlaceRef.current.place
@@ -882,10 +888,10 @@ function ThreadRouteContent(
           env: selectedThread.environmentId,
           lastPlace: remembered,
         }),
+        page: undefined,
       }),
     );
   };
-  const closeStudio = () => setStudio(false);
   const composer = useThreadComposerState({
     startSideChat: (source, message, settings) =>
       startSideChat(source, inbox ? { ...message, stayInInbox: true } : message, settings),
@@ -1167,32 +1173,25 @@ function ThreadRouteContent(
     };
     navigation.navigate("ThreadFile", params);
   };
-  const threadPageId = selectedThread ? threadPageAttachmentId(selectedThread.id) : null;
-  const handleOpenThreadPage =
-    selectedThread &&
-    threadPageId !== null &&
+  const canShowPage =
+    showsRoutedThread &&
+    threadPageAttachmentId(selectedThread.id) !== null &&
     // Lite uses this route only for files. The cover screen has no attachment route.
     !lite &&
-    navigation.getState()?.routeNames.includes("ThreadAttachment")
-      ? () => {
-          const ref = {
-            environmentId: selectedThread.environmentId,
-            threadId: selectedThread.id,
-          };
-          warmCachedThreadPage(ref);
-          requestThreadPageSync(ref, { force: true });
-          void navigation.navigate("ThreadAttachment", {
-            environmentId: String(selectedThread.environmentId),
-            threadId: String(selectedThread.id),
-            attachmentId: threadPageId,
-            name: selectedThread.title || gt`Thread page`,
-            mimeType: "text/html",
-            sizeBytes: "0",
-            htmlRender: "1",
-            threadPage: "1",
-          });
-        }
-      : undefined;
+    navigation.getState()?.routeNames.includes("ThreadAttachment") === true;
+  const pageOpen = canShowPage && !studioOpen && route.params?.page !== undefined;
+  const handleOpenThreadPage = canShowPage
+    ? () => {
+        const ref = {
+          environmentId: selectedThread.environmentId,
+          threadId: selectedThread.id,
+        };
+        warmCachedThreadPage(ref);
+        requestThreadPageSync(ref, { force: true });
+        if (studioOpen) rememberStudioPlace();
+        navigation.dispatch(CommonActions.setParams({ page: "1", studio: undefined }));
+      }
+    : undefined;
   useOpenOnThreadPage(
     // The page opens over the thread itself, not over its files or a link into a preview.
     selectedThread &&
@@ -1749,7 +1748,7 @@ function ThreadRouteContent(
   useLiveScreenActions(
     selectedThread?.environmentId,
     selectedThread?.id,
-    canShowActivity && canOperateThread && !studioOpen,
+    canShowActivity && canOperateThread && !studioOpen && !pageOpen,
     () => {
       const actions: LiveScreenAction[] = [];
       /* oxlint-disable t3code/no-untranslated-copy -- live screen action descriptors and receipts */
@@ -1919,7 +1918,9 @@ function ThreadRouteContent(
         studioPlace={route.params?.studio}
         studioControls={studioOpen ? studioControls : null}
         publishStudio={publishStudio}
-        onCloseStudio={studioOpen ? closeStudio : undefined}
+        onCloseStudio={studioOpen ? showChat : undefined}
+        publishPage={publishPage}
+        onClosePage={pageOpen ? showChat : undefined}
         header={
           props.inspectorPresentation ? null : lite ? (
             <AppBar
@@ -1968,7 +1969,8 @@ function ThreadRouteContent(
             />
           ) : (
             <ThreadRouteHeader
-              studio={studioOpen ? { controls: studioControls, close: closeStudio } : undefined}
+              studio={studioOpen ? { controls: studioControls, close: showChat } : undefined}
+              page={pageOpen ? { controls: pageControls, close: showChat } : undefined}
               onOpenStudio={
                 canShowStudio && !studioOpen && !selectedThread.lineage.sideChat
                   ? () => setStudio(true)
@@ -2002,6 +2004,7 @@ function ThreadRouteContent(
           selectedThreadCreation === null ? (
             <LiteAssistantCall thread={selectedThread} options={live} />
           ) : !lite &&
+            !pageOpen &&
             !props.inspectorPresentation &&
             selectedThreadProject !== null &&
             selectedThreadCreation === null ? (

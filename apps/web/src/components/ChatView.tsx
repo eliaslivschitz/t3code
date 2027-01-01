@@ -29,6 +29,7 @@ import { useScrollLinkedHeader } from "../hooks/useScrollLinkedHeader";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import type { TimelineViewport } from "./chat/timelineViewport";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
+import { ThreadPagePanel } from "./chat/ThreadPagePanel";
 import { useOpenOnThreadPage } from "./chat/useOpenOnThreadPage";
 import { useThreadPageNews } from "./chat/useThreadPage";
 import {
@@ -458,6 +459,7 @@ import { defaultThreadStudioPlace, hostsStudio } from "@t3tools/client-runtime/s
 import { ThreadStudioSlot, useStudioControls, useStudioTarget } from "./studio/StudioWorkspace";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import { sendThreadPageAnswers } from "@t3tools/client-runtime/thread-page-relay";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
@@ -1469,7 +1471,11 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && browserAvailable;
-  const rightPanelOpen = rightPanelState.isOpen;
+  // A page on a narrow or maximized panel takes the conversation's place instead, over the composer.
+  const pageOpensInColumn =
+    !embedded && (prefersPlanSidebarSheet || rightPanelState.maximized === true);
+  const pageTakesColumn = pageOpensInColumn && rightPanelState.activeSurfaceId === "thread-page";
+  const rightPanelOpen = rightPanelState.isOpen && !pageTakesColumn;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
@@ -1477,7 +1483,8 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelPresence = usePanelPresence(
     rightPanelOpen && activeThreadRef !== null,
     storedRightPanelState,
-    panelAnimationsActive,
+    // A panel animating away would run the page a second time beside the one in the column.
+    panelAnimationsActive && !pageTakesColumn,
     activeThreadKey,
     panelAnimationDurationMs,
   );
@@ -2623,6 +2630,12 @@ export default function ChatView(props: ChatViewProps) {
     studioThread === activeThreadKey &&
     !isThreadFindActive;
   if (studioThread !== null && !studioOpen) setStudioThread(null);
+  const pageFillsColumn = rightPanelState.isOpen && pageTakesColumn && !isThreadFindActive;
+  const canvasShown = studioOpen && !pageFillsColumn;
+  const conversationCovered = canvasShown || pageFillsColumn;
+  const uncoverColumn = () => {
+    if (pageFillsColumn && activeThreadRef) useRightPanelStore.getState().close(activeThreadRef);
+  };
   const openStudio = useStableCallback((place?: StudioPlace) => {
     if (place?.env && place.env !== environmentId) return false;
     const resolved = place
@@ -2645,6 +2658,7 @@ export default function ChatView(props: ChatViewProps) {
         : undefined,
     );
     setStudioThread(activeThreadKey);
+    uncoverColumn();
     return true;
   });
   const openPipelineHere = useStableCallback((place?: StudioPlace) =>
@@ -2652,10 +2666,14 @@ export default function ChatView(props: ChatViewProps) {
   );
   useStudioTarget(canShowStudio && !isThreadFindActive, openPipelineHere);
   const showCanvas = useStableCallback(() => {
-    if (!studioOpen) openStudio();
+    if (studioOpen) uncoverColumn();
+    else openStudio();
   });
-  const showChat = useStableCallback(() => setStudioThread(null));
-  const detailsCardThread = embedded || studioOpen ? null : activeThreadRef;
+  const showChat = useStableCallback(() => {
+    setStudioThread(null);
+    uncoverColumn();
+  });
+  const detailsCardThread = embedded || conversationCovered ? null : activeThreadRef;
   const defaultDetailsCardInlineOpen = !isDraftHeroState;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(
@@ -3247,6 +3265,7 @@ export default function ChatView(props: ChatViewProps) {
     diffOpen,
     previewPanelOpen,
     rightPanelOpen,
+    pageTakesColumn,
     canMaximizeRightPanel,
     rightPanelMaximized,
     supportsPullRequests,
@@ -3255,6 +3274,17 @@ export default function ChatView(props: ChatViewProps) {
     gitCwd,
     activeProjectCwd,
     onDiffPanelOpen,
+  });
+  const toggleThreadPage = useStableCallback(() => {
+    if (isThreadFindActive && pageOpensInColumn && activeThreadKey !== null) {
+      closeThreadFindIn(activeThreadKey);
+      // Find keeps the chat on screen, over a page that is open already.
+      if (rightPanelState.isOpen && pageTakesColumn) return;
+    }
+    toggleThreadPageStable();
+  });
+  const sendPageAnswers = useStableCallback(() => {
+    if (pageFillsColumn && activeThreadKey !== null) sendThreadPageAnswers(activeThreadKey);
   });
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
@@ -4110,7 +4140,7 @@ export default function ChatView(props: ChatViewProps) {
     setFeedbackSubmissionsByThreadKey,
     setThreadError,
     setKeepFullHistory,
-    studioFocus: studioOpen ? studioControls?.focus : undefined,
+    studioFocus: canvasShown ? studioControls?.focus : undefined,
     anchorNewTurn,
     acknowledgeActiveThreadWoke,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
@@ -4745,19 +4775,20 @@ export default function ChatView(props: ChatViewProps) {
     runShellCommand: runSideChatShellCommandStable,
   };
 
-  const threadPageOpen = rightPanelOpen && activeRightPanelSurface?.kind === "thread-page";
+  const threadPageOpen =
+    pageFillsColumn || (rightPanelOpen && activeRightPanelSurface?.kind === "thread-page");
   const threadPageNews = useThreadPageNews(isServerThread ? activeThreadRef : null, threadPageOpen);
   const viewSwitch = canShowStudio ? (
     <ThreadViewSwitch
       threadId={threadId}
-      canvasOpen={studioOpen}
+      shown={pageFillsColumn ? "page" : canvasShown ? "canvas" : "chat"}
       onShowCanvas={isThreadFindActive ? undefined : showCanvas}
       onShowChat={showChat}
       page={{
         open: threadPageOpen,
         updated: threadPageNews.updated,
         questions: threadPageNews.questions,
-        onToggle: toggleThreadPageStable,
+        onToggle: toggleThreadPage,
       }}
     />
   ) : null;
@@ -4779,7 +4810,11 @@ export default function ChatView(props: ChatViewProps) {
     headerRef,
     headerFadeRef,
     timelineViewport,
-    embedded || isDraftHeroState || studioOpen || isThreadFindActive || isWorkspaceFileDragActive
+    embedded ||
+      isDraftHeroState ||
+      conversationCovered ||
+      isThreadFindActive ||
+      isWorkspaceFileDragActive
       ? null
       : activeThreadKey,
   );
@@ -4787,6 +4822,13 @@ export default function ChatView(props: ChatViewProps) {
     return embedded ? null : <NoActiveThreadState />;
   }
 
+  const threadPageTerminal = activeProject?.workspaceRoot
+    ? {
+        projectScripts: activeProjectScripts,
+        onRunScript: runProjectScriptStable,
+        onOpenTerminal: addTerminalSurfaceStable,
+      }
+    : undefined;
   const rightPanelContent = activeThreadRef ? (
     <ThreadRightPanelSurfaceContent
       surface={renderedRightPanelSurface}
@@ -4807,15 +4849,7 @@ export default function ChatView(props: ChatViewProps) {
       sideChatParentPanel={sideChatParentPanel}
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
       onOpenInMainView={openSurfaceInMainView}
-      threadPageTerminal={
-        activeProject?.workspaceRoot
-          ? {
-              projectScripts: activeProjectScripts,
-              onRunScript: runProjectScriptStable,
-              onOpenTerminal: addTerminalSurfaceStable,
-            }
-          : undefined
-      }
+      threadPageTerminal={threadPageTerminal}
       terminal={{
         launchContext: activeTerminalLaunchContext ?? null,
         keybindings,
@@ -4877,7 +4911,7 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelAvailable: activeProject !== null,
     rightPanelOpen,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
-    onToggleThreadPage: toggleThreadPageStable,
+    onToggleThreadPage: toggleThreadPage,
     onToggleThreadPanel: toggleThreadPanelStable,
     onToggleRightPanel: toggleRightPanelStable,
   } satisfies PanelLayoutControlsProps;
@@ -4888,7 +4922,7 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      showThreadPanelControl={!inlineRightPanelOwnsTitleBar && !pageFillsColumn}
       // A maximized panel covers the header's view switch.
       showThreadPageControl={isServerThread && (!canShowStudio || rightPanelMaximized)}
     />
@@ -4896,11 +4930,11 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
-      hidden={studioOpen && !rightPanelOpen}
-      showMaximizeControl={!shouldUsePlanSidebarSheet}
-      rightPanelOpen={rightPanelOpen}
+      hidden={canvasShown && !rightPanelOpen}
+      showMaximizeControl={pageFillsColumn ? !prefersPlanSidebarSheet : !shouldUsePlanSidebarSheet}
+      rightPanelOpen={rightPanelOpen || pageFillsColumn}
       animationsActive={panelAnimationsActive}
-      maximized={rightPanelMaximized}
+      maximized={rightPanelMaximized || pageFillsColumn}
       onToggleMaximized={toggleRightPanelMaximizedStable}
       maximizeShortcutLabel={rightPanelMaximizeShortcutLabel}
     >
@@ -4969,9 +5003,9 @@ export default function ChatView(props: ChatViewProps) {
               />
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-            {!studioOpen && inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {!canvasShown && inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
-              studioOpen={studioOpen}
+              studioOpen={canvasShown}
               viewSwitch={viewSwitch}
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -5043,16 +5077,25 @@ export default function ChatView(props: ChatViewProps) {
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
-            {studioOpen ? <ThreadStudioSlot place={studioPlace} /> : null}
+            {canvasShown ? <ThreadStudioSlot place={studioPlace} /> : null}
+            {pageFillsColumn && activeThreadRef ? (
+              <div className="min-h-0 flex-1">
+                <ThreadPagePanel
+                  key={scopedThreadKey(activeThreadRef)}
+                  threadRef={activeThreadRef}
+                  terminal={threadPageTerminal}
+                />
+              </div>
+            ) : null}
             <div
               {...conversationArea}
-              hidden={studioOpen}
+              hidden={conversationCovered}
               onPointerDownCapture={(event) => {
                 if (!event.isPrimary || event.button !== 0) return;
                 lockSelectionDuringTimelineDrag(composerOverlayElement, view);
               }}
               className={
-                studioOpen
+                conversationCovered
                   ? "hidden"
                   : "relative -mt-(--chat-top-inset) flex min-h-0 flex-1 flex-col bg-background"
               }
@@ -5209,7 +5252,7 @@ export default function ChatView(props: ChatViewProps) {
                   bottom={scrollToEndClearance + 4}
                   end={
                     !isDraftHeroState &&
-                    !studioOpen &&
+                    !conversationCovered &&
                     serverThread !== null &&
                     activeProject !== null && (
                       <ThreadAssistantButton
@@ -5245,10 +5288,12 @@ export default function ChatView(props: ChatViewProps) {
                 attachFollowComposerOverlay(overlay);
               }}
               inert={isRevertingCheckpoint}
+              onFocusCapture={sendPageAnswers}
+              onPointerDownCapture={sendPageAnswers}
               data-chat-composer-overlay="true"
               className={cn(
                 TIMELINE_SELECTION_DRAG_LOCK_CLASS,
-                studioOpen
+                conversationCovered
                   ? "relative z-20 shrink-0 pt-1.5 sm:pt-2"
                   : isDraftHeroState
                     ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
@@ -5293,7 +5338,7 @@ export default function ChatView(props: ChatViewProps) {
                       onOpenThread={onOpenRelatedThreadStable}
                     />
                     <div className="relative">
-                      {studioOpen && studioControls?.focus ? (
+                      {canvasShown && studioControls?.focus ? (
                         <div className="mb-1 flex h-[26px] items-center gap-2 px-2 text-xs text-muted-foreground">
                           <span className="font-semibold text-primary">
                             <span aria-hidden="true">✦</span> {gt`Studio agent`}
@@ -5472,7 +5517,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 scrollToEndShown={
-                                  showScrollToBottom && !isThreadFindActive && !studioOpen
+                                  showScrollToBottom && !isThreadFindActive && !conversationCovered
                                 }
                                 bannerItems={
                                   isDraftHeroState || allComposerBannerItems.length === 0

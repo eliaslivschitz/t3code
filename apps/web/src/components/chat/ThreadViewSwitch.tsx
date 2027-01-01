@@ -61,18 +61,19 @@ export function ThreadPageToggle({ open, updated, questions, onToggle }: ThreadP
 }
 
 /**
- * The thread's three views. Canvas and Chat share the main column, so one of them is always on;
- * the page opens beside either.
+ * The thread's three views. One of them is always in the main column; where there is room, the
+ * page opens beside the other two instead.
  */
 export function ThreadViewSwitch({
   threadId,
-  canvasOpen,
+  shown,
   onShowCanvas,
   onShowChat,
   page,
 }: {
   readonly threadId: ThreadId;
-  readonly canvasOpen: boolean;
+  /** The view in the main column. */
+  readonly shown: "canvas" | "page" | "chat";
   /** Omitted while find in thread is open, which needs the chat. */
   readonly onShowCanvas: (() => void) | undefined;
   readonly onShowChat: () => void;
@@ -86,7 +87,7 @@ export function ThreadViewSwitch({
     <ToggleGroup
       multiple
       variant="default"
-      value={[canvasOpen ? "canvas" : "chat", ...(page.open ? ["page"] : [])]}
+      value={[shown, ...(page.open && shown !== "page" ? ["page"] : [])]}
       aria-label={gt`Thread views`}
       className="shrink-0"
       data-panel-layout-controls
