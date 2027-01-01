@@ -600,7 +600,7 @@ it.each(["new", "existing"] as const)(
   },
 );
 
-it("switching to Studio and back keeps the thread and its unsent draft", async () => {
+it("switching to the canvas and back keeps the thread and its unsent draft", async () => {
   await page.viewport(1280, 840);
   const thread = threadWithHistory("thread-studio", 1);
   using _environment = installFakeEnvironment([thread]);
@@ -613,7 +613,7 @@ it("switching to Studio and back keeps the thread and its unsent draft", async (
   await userEvent.click(editor);
   await userEvent.keyboard("keep this draft");
   const original = editor.element();
-  const open = page.getByRole("button", { name: "Studio", exact: true });
+  const open = page.getByRole("button", { name: "Canvas", exact: true });
   await open.click();
   await expect.element(editor).toHaveTextContent("keep this draft");
   const frame = page.getByTitle("Studio", { exact: true });
@@ -624,7 +624,7 @@ it("switching to Studio and back keeps the thread and its unsent draft", async (
   await expect.element(details).not.toBeInTheDocument();
   await userEvent.click(editor);
   await userEvent.keyboard("{End} here");
-  const back = page.getByRole("button", { name: "Messages", exact: true });
+  const back = page.getByRole("button", { name: "Chat", exact: true });
   await back.click();
   await expect.element(answer).toBeVisible();
   await expect.element(details).toBeVisible();

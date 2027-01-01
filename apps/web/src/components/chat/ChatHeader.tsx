@@ -15,8 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { AudioLinesIcon, ChevronDownIcon, MessagesSquareIcon } from "lucide-react";
-import { Button } from "../ui/button";
+import { ChevronDownIcon } from "lucide-react";
 import { ThreadStudioToolbar } from "../studio/StudioWorkspace";
 import {
   memo,
@@ -25,6 +24,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
@@ -58,7 +58,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
   studioOpen?: boolean;
-  onToggleStudio?: (() => void) | undefined;
+  viewSwitch?: ReactNode;
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
@@ -92,7 +92,7 @@ function resolveRenameCommit(input: {
 
 export const ChatHeader = memo(function ChatHeader({
   studioOpen,
-  onToggleStudio,
+  viewSwitch,
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
@@ -329,6 +329,8 @@ export const ChatHeader = memo(function ChatHeader({
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
         rightPanelOpen ? "pr-10" : "pr-(--workspace-titlebar-controls-inset)",
+        // On a phone the canvas toolbar needs the room that the hidden panel controls keep.
+        studioOpen && "max-sm:pr-0",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -495,22 +497,8 @@ export const ChatHeader = memo(function ChatHeader({
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
       )}
-      {onToggleStudio ? (
-        <SharedTooltipTrigger
-          label={studioOpen ? gt`Messages` : gt`Studio`}
-          render={
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={studioOpen ? gt`Messages` : gt`Studio`}
-              onClick={onToggleStudio}
-            />
-          }
-        >
-          {studioOpen ? <MessagesSquareIcon /> : <AudioLinesIcon />}
-        </SharedTooltipTrigger>
-      ) : null}
       {isServerThread && !studioOpen ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {viewSwitch}
     </div>
   );
 });

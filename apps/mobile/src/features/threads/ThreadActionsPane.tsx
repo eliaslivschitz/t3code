@@ -32,6 +32,7 @@ import {
 } from "./ThreadGitControls";
 import { useOpenInDevinRow } from "./ThreadHeader";
 import { useThreadTerminalControls } from "./useThreadTerminalControls";
+import { useThreadCanvasLook } from "./useThreadCanvasLook";
 
 const PRISTINE_TOOL_LABELS: Record<PristineThreadTool, string> = {
   browser: msg("Browser"),
@@ -94,6 +95,7 @@ export function ThreadActionsPane(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const canvas = useThreadCanvasLook(props.threadId);
   const context = props.studio?.context;
   const [expandedThread, expand] = useState<ThreadId | null>(null);
   const expanded = context && expandedThread === context.id;
@@ -145,8 +147,8 @@ export function ThreadActionsPane(props: {
           : props.studio
             ? {
                 id: "thread-studio",
-                title: props.studio.shown ? gt`Show chat` : gt`Studio`,
-                icon: "waveform",
+                title: props.studio.shown ? gt`Show chat` : canvas.title,
+                icon: canvas.icon,
                 selected: props.studio.shown,
                 onPress: props.studio.onPress,
               }
@@ -375,14 +377,14 @@ export function ThreadActionsPane(props: {
                       )
                     ) : null}
                     <ListActionRow
-                      icon="waveform"
-                      label={gt`Edit in Studio`}
+                      icon={canvas.icon}
+                      label={gt`Edit on the canvas`}
                       description={gt`Changes here affect only this thread.`}
                       onPress={() =>
                         props.studio &&
                         press({
                           id: "thread-studio",
-                          title: gt`Studio`,
+                          title: canvas.title,
                           onPress: props.studio.onPress,
                         })
                       }

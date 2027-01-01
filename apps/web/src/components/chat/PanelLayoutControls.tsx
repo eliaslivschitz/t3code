@@ -1,13 +1,12 @@
 import {
   CircleDotIcon,
-  LayoutTemplateIcon,
   PanelRightIcon,
   SquareMenuIcon,
   Maximize2Icon,
   Minimize2Icon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { part, plural, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
@@ -20,6 +19,7 @@ import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ThreadPageToggle } from "./ThreadViewSwitch";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
@@ -113,16 +113,6 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
     </SharedTooltipTrigger>
   );
 
-  const threadPageQuestionsLabel =
-    threadPageQuestions > 0
-      ? gt`Thread page, ${plural(
-          { count: threadPageQuestions },
-          {
-            one: part`${{ count: threadPageQuestions }} question waits for you`,
-            other: part`${{ count: threadPageQuestions }} questions wait for you`,
-          },
-        )}`
-      : null;
   const hasRightPanelControls =
     (showBeadsControl && beads !== null) || showThreadPageControl || showRightPanelControl;
 
@@ -163,41 +153,13 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
-      {showThreadPageControl ? (
-        <SharedTooltipTrigger
-          render={<span className="flex shrink-0" />}
-          label={
-            !threadPageAvailable
-              ? gt`Thread page is unavailable`
-              : (threadPageQuestionsLabel ??
-                (threadPageUpdated ? gt`Thread page (updated)` : gt`Thread page`))
-          }
-          side="bottom"
-        >
-          <Toggle
-            className="relative shrink-0 [-webkit-app-region:no-drag]"
-            pressed={threadPageOpen}
-            onPressedChange={onToggleThreadPage}
-            aria-label={threadPageQuestionsLabel ?? gt`Toggle thread page`}
-            variant="ghost"
-            size="sm"
-            disabled={!threadPageAvailable}
-          >
-            <span className="relative flex">
-              <LayoutTemplateIcon className="size-4" />
-              {/* desktop-only: the phone's page button opens the page fresh each visit, so it does not say what changed */}
-              {threadPageUpdated ? (
-                <span
-                  className="absolute -top-px -right-0.75 size-1.5 rounded-full bg-info"
-                  aria-hidden
-                />
-              ) : null}
-            </span>
-            {threadPageQuestions > 0 ? (
-              <span className="font-mono text-xs tabular-nums">{threadPageQuestions}</span>
-            ) : null}
-          </Toggle>
-        </SharedTooltipTrigger>
+      {showThreadPageControl && threadPageAvailable ? (
+        <ThreadPageToggle
+          open={threadPageOpen}
+          updated={threadPageUpdated}
+          questions={threadPageQuestions}
+          onToggle={onToggleThreadPage}
+        />
       ) : null}
       {showRightPanelControl ? (
         <SharedTooltipTrigger
@@ -302,6 +264,8 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
 
 /** The window's top-right panel controls, with the maximize toggle while the panel is open. */
 export function WorkspaceTitlebarControls(props: {
+  /** Out of sight but still holding its width, so what the header puts beside it stays in place. */
+  readonly hidden: boolean;
   readonly showMaximizeControl: boolean;
   readonly rightPanelOpen: boolean;
   readonly animationsActive: boolean;
@@ -359,8 +323,11 @@ export function WorkspaceTitlebarControls(props: {
       ref={controlsRef}
       className={cn(
         "pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
+        props.hidden && "invisible",
         mobileSidebarSheetMounted && "hidden",
       )}
+      aria-hidden={props.hidden}
+      inert={props.hidden}
       data-workspace-titlebar-controls
     >
       {props.showMaximizeControl ? (

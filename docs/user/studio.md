@@ -9,9 +9,9 @@ On mobile, Studio always returns to its own thread, with the conversation you ha
 
 ## Settings of one thread
 
-**Studio** inside a thread is something else: a small canvas with what belongs to that thread only. It has its model, what its agent may do without asking, whether it opens on its page, whether it settles by itself, and Gortex where that is installed. Saving there changes no other thread and none of your general settings, and the pipelines below are not offered. To move the thread to another provider, use its composer.
+**Canvas** inside a thread is something else: a small canvas with what belongs to that thread only. It has its model, what its agent may do without asking, whether it opens on its page, whether it settles by itself, and Gortex where that is installed. Saving there changes no other thread and none of your general settings, and the pipelines below are not offered. To move the thread to another provider, use its composer.
 
-On web and desktop, choose **Studio** in the thread header and **Messages** to return. On mobile, open the thread's actions and choose **Thread pipeline**, then **Edit in Studio**. Tap the chat icon to return. Your draft stays in the composer throughout.
+On web and desktop, choose **Canvas** in the thread header and **Chat** to return. On mobile, tap **Canvas** at the top of the thread, beside the page and chat icons. Tap the chat icon to return. Your draft stays in the composer throughout.
 
 ## The pipelines
 

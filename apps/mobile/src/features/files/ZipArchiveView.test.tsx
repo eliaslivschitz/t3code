@@ -15,6 +15,7 @@ const server = vi.hoisted(() => ({
 
 vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({ environment: { capabilities: server.capabilities } }),
+  useThreadShell: () => null,
 }));
 vi.mock("../../state/assets", () => ({
   useNewSession: () => undefined,
@@ -154,6 +155,7 @@ vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
 vi.mock("./useThreadPageInteractions", () => ({}));
+vi.mock("../studio/openStudio", () => ({ hasStudio: () => false }));
 vi.mock("../threads/ThreadOverview", () => ({ ThreadOverview: () => null }));
 vi.mock("../threads/ThreadGitControls", () => ({ threadTerminalMenu: () => null }));
 vi.mock("../threads/useOpenOnThreadPage", () => ({ useOpensOnPageMenuItem: () => null }));

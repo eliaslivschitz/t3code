@@ -158,6 +158,7 @@ function convertToolbarChild(
       axisBehavior: child.props.axisBehavior as NativeStackHeaderAxisBehavior,
       badge: typeof child.props.badge === "number" ? { value: child.props.badge } : undefined,
       disabled: Boolean(child.props.disabled),
+      selected: Boolean(child.props.selected),
       icon: iconFromProp(child.props.icon),
       onPress: register(child.props.onPress),
       sharesBackground: !child.props.separateBackground,

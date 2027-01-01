@@ -59,7 +59,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
-import { isCameraThread } from "@t3tools/contracts/cameraTakes";
 import { isStudioThread } from "@t3tools/contracts/studioCanvases";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useConnectionsReady, workspaceConnections } from "../../state/workspace";
@@ -836,7 +835,6 @@ function ThreadRouteContent(
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const [studioControls, publishStudio] = useState<ThreadStudioControls | null>(null);
-  const [studioVisitedKey, setStudioVisitedKey] = useState<string | null>(null);
   const lastStudioPlaceRef = useRef<{ threadKey: string; place: ThreadStudioRequest } | null>(null);
   const route = props.route;
   const canShowStudio =
@@ -849,9 +847,6 @@ function ThreadRouteContent(
   const currentThreadStudioKey = selectedThread
     ? scopedThreadKey(selectedThread.environmentId, selectedThread.id)
     : null;
-  if (studioOpen && currentThreadStudioKey !== null) {
-    if (studioVisitedKey !== currentThreadStudioKey) setStudioVisitedKey(currentThreadStudioKey);
-  }
   const setStudio = (open: boolean) => {
     if (!selectedThread) return;
     if (!open) {
@@ -891,12 +886,6 @@ function ThreadRouteContent(
     );
   };
   const closeStudio = () => setStudio(false);
-  const showStudioToggleInHeader =
-    canShowStudio &&
-    !studioOpen &&
-    (isStudioThread(selectedThread.id) ||
-      isCameraThread(selectedThread.id) ||
-      studioVisitedKey === currentThreadStudioKey);
   const composer = useThreadComposerState({
     startSideChat: (source, message, settings) =>
       startSideChat(source, inbox ? { ...message, stayInInbox: true } : message, settings),
@@ -1979,13 +1968,12 @@ function ThreadRouteContent(
             />
           ) : (
             <ThreadRouteHeader
-              studio={
-                studioOpen && studioControls
-                  ? { controls: studioControls, close: closeStudio }
+              studio={studioOpen ? { controls: studioControls, close: closeStudio } : undefined}
+              onOpenStudio={
+                canShowStudio && !studioOpen && !selectedThread.lineage.sideChat
+                  ? () => setStudio(true)
                   : undefined
               }
-              onOpenStudio={canShowStudio && !studioOpen ? () => setStudio(true) : undefined}
-              showStudioToggle={Boolean(showStudioToggleInHeader)}
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
               title={selectedThread.title}
               project={selectedThreadProject}

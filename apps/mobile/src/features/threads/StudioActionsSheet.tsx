@@ -30,6 +30,7 @@ function symbolForTool(icon: string | undefined): AppSymbolName {
 
 /** Native bottom sheet for Studio actions and run tools, matching ThreadActionsPane. */
 export function StudioActionsSheet(props: {
+  readonly title: string;
   readonly studio: ThreadStudioControls;
   readonly onClose: () => void;
   readonly onSwitchToChat?: (() => void) | undefined;
@@ -48,7 +49,7 @@ export function StudioActionsSheet(props: {
   const tools = studio.tools?.filter((tool) => tool.id !== "about") ?? [];
 
   return (
-    <Sheet title={gt`Studio actions`} onClose={props.onClose}>
+    <Sheet title={props.title} onClose={props.onClose}>
       <SheetScrollView
         contentContainerStyle={{
           paddingHorizontal: 20,

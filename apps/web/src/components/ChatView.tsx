@@ -452,6 +452,7 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
+import { ThreadViewSwitch } from "./chat/ThreadViewSwitch";
 import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
 import { defaultThreadStudioPlace, hostsStudio } from "@t3tools/client-runtime/studio/thread";
 import { ThreadStudioSlot, useStudioControls, useStudioTarget } from "./studio/StudioWorkspace";
@@ -2650,10 +2651,10 @@ export default function ChatView(props: ChatViewProps) {
     activeThread && hostsStudio(activeThread.id, place) ? openStudio(place) : false,
   );
   useStudioTarget(canShowStudio && !isThreadFindActive, openPipelineHere);
-  const toggleStudio = useStableCallback(() => {
-    if (studioOpen) setStudioThread(null);
-    else openStudio();
+  const showCanvas = useStableCallback(() => {
+    if (!studioOpen) openStudio();
   });
+  const showChat = useStableCallback(() => setStudioThread(null));
   const detailsCardThread = embedded || studioOpen ? null : activeThreadRef;
   const defaultDetailsCardInlineOpen = !isDraftHeroState;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
@@ -4746,6 +4747,20 @@ export default function ChatView(props: ChatViewProps) {
 
   const threadPageOpen = rightPanelOpen && activeRightPanelSurface?.kind === "thread-page";
   const threadPageNews = useThreadPageNews(isServerThread ? activeThreadRef : null, threadPageOpen);
+  const viewSwitch = canShowStudio ? (
+    <ThreadViewSwitch
+      threadId={threadId}
+      canvasOpen={studioOpen}
+      onShowCanvas={isThreadFindActive ? undefined : showCanvas}
+      onShowChat={showChat}
+      page={{
+        open: threadPageOpen,
+        updated: threadPageNews.updated,
+        questions: threadPageNews.questions,
+        onToggle: toggleThreadPageStable,
+      }}
+    />
+  ) : null;
   const threadBeads = useSetUpThreadBeads(
     environmentId,
     isServerThread ? (activeProject?.id ?? null) : null,
@@ -4874,11 +4889,14 @@ export default function ChatView(props: ChatViewProps) {
     <PanelLayoutControls
       {...panelToggleControlProps}
       showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      // A maximized panel covers the header's view switch.
+      showThreadPageControl={isServerThread && (!canShowStudio || rightPanelMaximized)}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
+      hidden={studioOpen && !rightPanelOpen}
       showMaximizeControl={!shouldUsePlanSidebarSheet}
       rightPanelOpen={rightPanelOpen}
       animationsActive={panelAnimationsActive}
@@ -4950,13 +4968,11 @@ export default function ChatView(props: ChatViewProps) {
                 className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-(--workspace-titlebar-controls-no-drag-width) [-webkit-app-region:no-drag]"
               />
             ) : null}
-            {!studioOpen && !rightPanelControlsAtRoot && !rightPanelControlsInPanel
-              ? panelLayoutControls
-              : null}
+            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {!studioOpen && inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
               studioOpen={studioOpen}
-              onToggleStudio={canShowStudio && !isThreadFindActive ? toggleStudio : undefined}
+              viewSwitch={viewSwitch}
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
@@ -5294,7 +5310,7 @@ export default function ChatView(props: ChatViewProps) {
                           {isWorking ? (
                             <button
                               type="button"
-                              onClick={toggleStudio}
+                              onClick={showChat}
                               className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-primary hover:bg-primary/20"
                             >
                               <span

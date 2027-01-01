@@ -16,6 +16,7 @@ import { IconButton } from "./IconButton";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { splitAndroidHeaderActions } from "./headerMenu.android";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
+import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useToolbarLayout } from "./useToolbarLayout";
 import { useControlTheme } from "./useControlTheme";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
@@ -55,6 +56,8 @@ export function AndroidHeaderIconButton(props: {
   return <IconButton {...props} tintColorClassName="accent-header-foreground" />;
 }
 
+const MIN_TITLE_WIDTH = 56;
+
 export function AndroidScreenHeader(props: {
   readonly title: string;
   readonly titleContent?: ReactNode;
@@ -63,6 +66,8 @@ export function AndroidScreenHeader(props: {
   readonly actions?: ReadonlyArray<AndroidHeaderAction>;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
+  /** How many buttons `trailing` holds. */
+  readonly trailingCount?: number;
   readonly onBack?: () => void;
   readonly embedded?: boolean;
   readonly hideBottomBorder?: boolean;
@@ -80,9 +85,14 @@ export function AndroidScreenHeader(props: {
   const hidden = useChromeHidden() && !inFormSheet && !props.embedded;
   const { paddingTop, paddingBottom } = useToolbarLayout(props.embedded || inFormSheet);
   const [headerWidth, setHeaderWidth] = useState(0);
+  const { buttonSize } = useAndroidControlSizing();
+  const sideButtons = (props.onBack || props.leading ? 1 : 0) + (props.trailingCount ?? 0);
   const { visibleActions, overflowActions } = splitAndroidHeaderActions(
     props.actions ?? [],
     headerWidth >= 600,
+    headerWidth === 0
+      ? undefined
+      : Math.floor((headerWidth - MIN_TITLE_WIDTH) / buttonSize) - sideButtons,
   );
 
   const headerBars = useHeaderBars();

@@ -17,7 +17,7 @@ import { IconBadge } from "./IconBadge";
 export function IconButton(props: IconButtonProps) {
   const { colors } = useControlTheme();
   const { iconSize, buttonSize } = useAndroidControlSizing();
-  const variant = props.variant ?? "standard";
+  const variant = props.variant ?? (props.selected ? "tonal" : "standard");
   const Component =
     variant === "standard"
       ? ComposeIconButton
@@ -29,7 +29,9 @@ export function IconButton(props: IconButtonProps) {
       ? colors["--color-primary"]
       : variant === "danger"
         ? colors["--color-danger"]
-        : colors["--color-secondary"];
+        : props.variant === undefined
+          ? colors["--color-subtle-strong"]
+          : colors["--color-secondary"];
   const iconTint = props.disabled
     ? "accent-icon-subtle"
     : variant === "primary"

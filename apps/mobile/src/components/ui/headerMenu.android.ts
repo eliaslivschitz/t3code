@@ -1,6 +1,13 @@
 export function splitAndroidHeaderActions<
   Action extends { readonly overflowOnly?: boolean; readonly pinned?: boolean },
->(actions: ReadonlyArray<Action>, wide: boolean) {
+>(actions: ReadonlyArray<Action>, wide: boolean, room = Number.POSITIVE_INFINITY) {
+  // Large text makes the buttons larger too; the last ones then share one menu.
+  if (actions.length > room && actions.every((action) => action.pinned)) {
+    return {
+      visibleActions: actions.slice(0, Math.max(room - 1, 0)),
+      overflowActions: actions.slice(Math.max(room - 1, 0)),
+    };
+  }
   const pinnedCount = actions.filter((action) => action.pinned).length;
   const inline = actions.filter((action) => !action.overflowOnly && !action.pinned);
   const directCount =

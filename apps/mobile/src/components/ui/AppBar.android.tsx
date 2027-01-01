@@ -279,6 +279,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             ]
           : actions
       }
+      trailingCount={(menuView?.length ?? 0) + (closeInspector ? 1 : 0)}
       trailing={
         menuView?.length || props.trailing || props.confirm || closeInspector ? (
           <>

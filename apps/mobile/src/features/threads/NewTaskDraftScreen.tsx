@@ -1306,12 +1306,11 @@ export function NewTaskDraftScreen(props: {
           props.studioPlace !== undefined ? (
             <ThreadBar
               studio={
-                studioOpen && studioControls
+                studioOpen
                   ? { controls: studioControls, close: () => setStudioOpen(false) }
                   : undefined
               }
               onOpenStudio={!studioOpen ? () => setStudioOpen(true) : undefined}
-              showStudioToggle={!studioOpen}
               title={gt`Studio`}
               subtitle={selectedEnvironmentLabel}
             />

@@ -5,7 +5,6 @@ import type { ProjectScript } from "@t3tools/contracts/project";
 import { useSideChats, useThreadShell } from "../../state/entities";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import * as Dialog from "../../components/ui/Dialog";
-import { isStudioThread } from "@t3tools/contracts/studioCanvases";
 import { defaultThreadStudioPlace } from "@t3tools/client-runtime/studio/thread";
 import {
   CommonActions,
@@ -57,6 +56,8 @@ import { useThreadStatistics } from "../threads/useThreadStatistics";
 import { threadTerminalMenu } from "../threads/ThreadGitControls";
 import { useThreadTerminalControls } from "../threads/useThreadTerminalControls";
 import { useOpensOnPageMenuItem } from "../threads/useOpenOnThreadPage";
+import { useThreadCanvasLook } from "../threads/useThreadCanvasLook";
+import { hasStudio } from "../studio/openStudio";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 
@@ -124,30 +125,32 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     threadPage && environmentId && params.threadId
       ? { environmentId, threadId: ThreadId.make(params.threadId) }
       : null;
-  const studioThread = pageRef && isStudioThread(pageRef.threadId) ? pageRef : null;
+  const pageLineage = useThreadShell(pageRef)?.lineage;
+  const viewsThread = !pageLineage?.sideChat && hasStudio() ? pageRef : null;
+  const canvasLook = useThreadCanvasLook(pageRef?.threadId);
   const openThreadView = (canvas: boolean) => {
-    if (!studioThread) return;
+    if (!viewsThread) return;
     const state = navigation.getState();
     const previous = state?.routes[state.index - 1];
     const target = previous?.params as
       | { threadId?: string; environmentId?: string; studio?: object }
       | undefined;
     const studio = canvas
-      ? target?.threadId === studioThread.threadId && target.studio
+      ? target?.threadId === viewsThread.threadId && target.studio
         ? target.studio
         : defaultThreadStudioPlace({
-            threadId: studioThread.threadId,
-            env: studioThread.environmentId,
+            threadId: viewsThread.threadId,
+            env: viewsThread.environmentId,
           })
       : undefined;
     if (
       previous?.name === "Thread" &&
-      target?.threadId === studioThread.threadId &&
-      target.environmentId === studioThread.environmentId
+      target?.threadId === viewsThread.threadId &&
+      target.environmentId === viewsThread.environmentId
     ) {
       navigation.dispatch({ ...CommonActions.setParams({ studio }), source: previous.key });
       navigation.goBack();
-    } else navigation.dispatch(StackActions.push("Thread", { ...studioThread, studio }));
+    } else navigation.dispatch(StackActions.push("Thread", { ...viewsThread, studio }));
   };
   const pageEnvId = pageRef?.environmentId ?? null;
   const pageThreadId = pageRef?.threadId ?? null;
@@ -402,25 +405,28 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         subtitle={subtitle}
         onBack={handleBack}
         actions={[
-          ...(studioThread
+          ...(viewsThread
             ? [
                 {
-                  accessibilityLabel: gt`Studio`,
-                  icon: "waveform" as const,
+                  accessibilityLabel: canvasLook.title,
+                  icon: canvasLook.icon,
                   onPress: () => openThreadView(true),
+                  separateBackground: false,
                   pinned: true,
                 },
                 {
                   accessibilityLabel: gt`Thread page`,
                   icon: "doc.text" as const,
-                  selected: true,
+                  selected: !showOverview,
                   onPress: () => setOverview(null),
+                  separateBackground: false,
                   pinned: true,
                 },
                 {
                   accessibilityLabel: gt`Show chat`,
                   icon: "bubble.left.and.bubble.right" as const,
                   onPress: () => openThreadView(false),
+                  separateBackground: false,
                   pinned: true,
                 },
               ]
@@ -428,8 +434,9 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           ...(pageKey && (localPage !== null || (uri && !confirmedMissing))
             ? [
                 {
-                  accessibilityLabel: showOverview ? gt`Thread page` : gt`Thread overview`,
-                  icon: showOverview ? ("doc.text" as const) : ("square.grid.2x2" as const),
+                  accessibilityLabel: gt`Thread overview`,
+                  icon: "square.grid.2x2" as const,
+                  selected: showOverview,
                   pinned: true,
                   separateBackground: false,
                   onPress: () => setOverview({ key: pageKey, open: !showOverview }),

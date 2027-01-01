@@ -26,6 +26,19 @@ it("keeps a saved thread's three buttons in the bar at any width", () => {
   }
 });
 
+it("folds the last buttons into one menu when large text leaves no room for them", () => {
+  const actions = ["Canvas", "Page", "Chat", "Beads", "Actions"].map((id) => ({
+    id,
+    pinned: true,
+  }));
+  const ids = (list: typeof actions) => list.map(({ id }) => id);
+  const fits = splitAndroidHeaderActions(actions, false, 5);
+  expect(ids(fits.visibleActions)).toEqual(ids(actions));
+  const tight = splitAndroidHeaderActions(actions, false, 4);
+  expect(ids(tight.visibleActions)).toEqual(["Canvas", "Page", "Chat"]);
+  expect(ids(tight.overflowActions)).toEqual(["Beads", "Actions"]);
+});
+
 // A titled group would become a submenu on Android.
 it("gives a draft one menu of untitled inline sections", () => {
   const menu = buildDraftThreadMenu({
