@@ -314,14 +314,19 @@ function ThreadRouteMessage(props: {
           >
             {props.detail}
           </Text>
-          <View className="mt-6 flex-row justify-center gap-2 self-stretch">{props.children}</View>
+          <View className="mt-6 flex-row flex-wrap justify-center gap-2 self-stretch">
+            {props.children}
+          </View>
         </View>
       </ScreenScrollView>
     </ThreadRouteFallbackLayout>
   );
 }
 
-/** One of the thread route's pill buttons; they split the message column's width evenly. */
+/**
+ * One of the thread route's pill buttons. Two split the message column's width evenly; a label
+ * too wide for its half puts each button on its own line.
+ */
 function ThreadRouteButton(props: {
   readonly label: string;
   readonly onPress: () => void;
@@ -336,20 +341,16 @@ function ThreadRouteButton(props: {
       disabled={busy}
       onPress={props.onPress}
       className={cn(
-        "min-h-[44px] flex-1 flex-row items-center justify-center gap-2 rounded-full px-3 active:opacity-70 android:min-h-[48px]",
+        "min-h-[44px] min-w-[124px] max-w-full grow flex-row items-center justify-center gap-2 rounded-full px-3 py-2 active:opacity-70 android:min-h-[48px]",
         props.tone === "primary" ? "bg-primary" : "border border-foreground/15",
         busy && "opacity-55",
       )}
     >
       {busy ? <AppActivityIndicator size={14} colorClassName="accent-primary-foreground" /> : null}
-      {/* Large text sizes shrink the label rather than clip it, so both buttons keep their width. */}
       <Text
         textRole="footnote"
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.7}
         className={cn(
-          "shrink font-t3-bold",
+          "shrink text-center font-t3-bold",
           props.tone === "primary" ? "text-primary-foreground" : "text-foreground",
         )}
       >
