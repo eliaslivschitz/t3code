@@ -2708,18 +2708,13 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPlaybackStart={props.onPlaybackStart}
       />
       {showAssistantMeta ? (
-        <View className="mt-1 flex-row items-center gap-1">
+        // Shared actions keep web's order; Share stands where web has Reply.
+        <View className="mt-1 flex-row flex-wrap items-center gap-1">
           <CopyTextButton
             accessibilityLabel={m(msg("Copy message"))}
             text={renderedText}
             onBeforeCopy={props.onCancelPendingWorkRowCopy}
             tintColor={replyActionColor}
-            buttonSize={props.replyActionSize.button}
-            iconSize={props.replyActionSize.icon}
-          />
-          <AssistantShareButton
-            text={renderedText}
-            iconColor={replyActionColor}
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
@@ -2733,6 +2728,12 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
               sourceTitle={props.threadTitle}
             />
           ) : null}
+          <AssistantShareButton
+            text={renderedText}
+            iconColor={replyActionColor}
+            buttonSize={props.replyActionSize.button}
+            iconSize={props.replyActionSize.icon}
+          />
           <ReadAloudButton
             id={readAloudId}
             text={renderedText}
