@@ -2,6 +2,7 @@ import {
   conversationRestsOut,
   readerHeading,
   readerTravel,
+  readsHistory,
   restsOut,
   rideConversation,
   rideScroll,
@@ -23,6 +24,7 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnRN } from "react-native-worklets";
 
 import { useBarInset } from "../../components/ui/useBarInset";
 import { useControlTheme } from "../../components/ui/useControlTheme";
@@ -53,6 +55,9 @@ interface LinkedBars {
   readonly bottomInset: number;
   readonly bottomOut: SharedValue<number>;
   readonly bottomSize: number;
+  /** What the screen shows, and the same key again while the reader is in its history. */
+  readonly resetKey: string | null;
+  readonly readingKey: SharedValue<string | null>;
 }
 
 const BodyBarsContext = createContext<LinkedBars | null>(null);
@@ -70,7 +75,20 @@ export function ScrollLinkedChrome(props: ScrollLinkedChromeProps) {
   const bottomHeight = props.bottomBar ? props.bottomBarHeight : 0;
   const bottomInset = props.bottomBarFloats ? 0 : bottomHeight;
   const bottomSize = props.bottomBarStays ? 0 : bottomHeight;
-  const bars = { topInset, topOut, topSize, bottomInset, bottomOut, bottomSize };
+  const { resetKey } = props;
+  const readingKey = useSharedValue<string | null>(null);
+  const bars = {
+    topInset,
+    topOut,
+    topSize,
+    bottomInset,
+    bottomOut,
+    bottomSize,
+    resetKey,
+    readingKey,
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync, react/exhaustive-effect-dependencies -- a conversation opened again starts outside its history, which lives on the UI thread
+  useLayoutEffect(() => () => readingKey.set(null), [resetKey, readingKey]);
   const hidden = useChromeHidden();
   const setHidden = useSetChromeHidden();
   // A page tab that scrolled its bars away must not hand that on to the next tab, which may have
@@ -88,6 +106,7 @@ export function ScrollLinkedChrome(props: ScrollLinkedChromeProps) {
     () => keyboard.get() > 0,
     (open, wasOpen) => {
       if (!open || wasOpen) return;
+      readingKey.set(null);
       topOut.set(withTiming(0, SETTLE));
       bottomOut.set(withTiming(0, SETTLE));
     },
@@ -286,6 +305,21 @@ export function useLinkedBottomMotion() {
   );
 }
 
+/** Whether the reader is in the history of the conversation on screen. */
+export function useReadingHistory(): boolean {
+  const bars = use(BodyBarsContext);
+  const readingKey = bars?.readingKey;
+  const [key, setKey] = useState<string | null>(null);
+  useAnimatedReaction(
+    () => readingKey?.get() ?? null,
+    (next, previous) => {
+      if (next !== previous) scheduleOnRN(setKey, next);
+    },
+    [readingKey],
+  );
+  return key !== null && key === bars?.resetKey;
+}
+
 interface ReaderScroll extends ScrollPosition {
   readonly travel: number;
   readonly heading: number;
@@ -305,7 +339,17 @@ export function useLinkedScrollRef(
   const topSize = bars?.topSize;
   const bottomOut = bars?.bottomOut;
   const bottomSize = bars?.bottomSize ?? 0;
+  const resetKey = bars?.resetKey ?? null;
+  const readingKey = bars?.readingKey;
 
+  const updateReading = (out: number, heading: number, position: ScrollPosition) => {
+    "worklet";
+    if (content !== "conversation" || !topSize || !readingKey || resetKey === null) return;
+    const reading = readingKey.get() === resetKey;
+    const size = Math.max(topSize.get(), bottomSize);
+    const next = readsHistory(reading, out, size, heading, position);
+    if (next !== reading) readingKey.set(next ? resetKey : null);
+  };
   const positionOf = (event: ScrollEvent): ScrollPosition => {
     "worklet";
     const end = Math.max(
@@ -322,14 +366,14 @@ export function useLinkedScrollRef(
     // Without a finger or its fling, the list is following new text: only the ends move the bars.
     const travel = from === null ? 0 : readerTravel(from, position, from.travel);
     const ridden = keyboard.get() > 0 ? 0 : travel;
-    if (from !== null) {
-      last.set({ ...position, travel, heading: readerHeading(from.heading, ridden) });
-    }
+    const heading = from === null ? 0 : readerHeading(from.heading, ridden);
+    if (from !== null) last.set({ ...position, travel, heading });
     const ride = content === "conversation" ? rideConversation : rideScroll;
     const top = ride(topOut.get(), topSize.get(), ridden, position);
     const bottom = ride(bottomOut.get(), bottomSize, ridden, position);
     if (top !== topOut.get()) topOut.set(top);
     if (bottom !== bottomOut.get()) bottomOut.set(bottom);
+    updateReading(Math.max(top, bottom), heading, position);
   };
   const handler = useAnimatedScrollHandler(
     {
@@ -351,9 +395,10 @@ export function useLinkedScrollRef(
             : restsOut(out, size, position);
         topOut.set(withTiming(leaves ? topSize.get() : 0, SETTLE));
         bottomOut.set(withTiming(leaves ? bottomSize : 0, SETTLE));
+        updateReading(leaves ? size : 0, heading, position);
       },
     },
-    [content, topOut, topSize, bottomOut, bottomSize, endInset, keyboard],
+    [content, topOut, topSize, bottomOut, bottomSize, resetKey, readingKey, endInset, keyboard],
   );
   const linked = bars !== null && active;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the UI-thread handler to the native list, beside the list's own scroll handlers

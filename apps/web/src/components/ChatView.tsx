@@ -3090,9 +3090,14 @@ export default function ChatView(props: ChatViewProps) {
   const publishComposerOverlayHeight = (height: number) => {
     const nextHeight = Math.ceil(height);
     if (nextHeight <= 0) return;
-    if (composerTimelineInsetRef.current !== nextHeight) {
-      composerTimelineInsetRef.current = nextHeight;
-      setComposerTimelineInset(nextHeight);
+    // The timeline keeps the full composer's room while the reader is in its history, so the
+    // composer changes size over a list that does not lay out again.
+    const nextInset = composerOverlayElement?.querySelector('[data-chat-composer-reading="true"]')
+      ? Math.max(nextHeight, composerTimelineInsetRef.current)
+      : nextHeight;
+    if (composerTimelineInsetRef.current !== nextInset) {
+      composerTimelineInsetRef.current = nextInset;
+      setComposerTimelineInset(nextInset);
     }
     // Reserve the expanded composer height for the terminal drawer and empty placeholder.
     // Keep it while the mobile strip collapses, but allow growth from approvals or tasks.
@@ -4753,7 +4758,7 @@ export default function ChatView(props: ChatViewProps) {
       setTimelineViewport((current) => (current === viewport ? null : current));
     };
   });
-  useScrollLinkedHeader(
+  const readingHistory = useScrollLinkedHeader(
     headerRef,
     headerFadeRef,
     timelineViewport,
@@ -5407,6 +5412,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThread={activeThread}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                 readPromptHistory={readPromptHistoryStable}
+                                readingHistory={readingHistory}
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState
                                 }
@@ -5599,7 +5605,7 @@ export default function ChatView(props: ChatViewProps) {
                             className="relative z-0"
                           >
                             {showComposerContextStrip && (
-                              <div className="pointer-events-auto">
+                              <div className="pointer-events-auto group-has-data-[chat-composer-reading=true]/composer-surface:hidden">
                                 <BranchToolbar
                                   forceNewWorktree={multipleModelSelections !== null}
                                   ref={branchToolbarRef}

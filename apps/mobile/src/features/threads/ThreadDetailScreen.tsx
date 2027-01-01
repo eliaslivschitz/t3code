@@ -865,6 +865,11 @@ function ThreadDetailBody(
   const composerBottomInset = useComposerBottomInset() + useLinkedBottomInset();
   const composerKeyboardOffset = composerBottomInset;
   const bottomMotion = useLinkedBottomMotion();
+  // The compact composer sinks with everything on it. Its layout, and so the feed's end, stays.
+  const composerDrop = useSharedValue(0);
+  const composerDropMotion = useAnimatedStyle(() => ({
+    transform: [{ translateY: composerDrop.get() }],
+  }));
   const contentPresentationKind = props.contentPresentation.kind;
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, {
     reportFailure: false,
@@ -2279,6 +2284,7 @@ function ThreadDetailBody(
                 ref={composerOverlayRef}
                 onLayout={handleComposerOverlayLayout}
                 className="w-full"
+                style={Platform.OS === "android" ? composerDropMotion : undefined}
               >
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
                   <FloatingWorkingControl
@@ -2687,6 +2693,10 @@ function ThreadDetailBody(
                         bottomInset={composerBottomInset}
                         rowRef={composerRowRef}
                         rowHeight={composerRowHeight}
+                        drop={composerDrop}
+                        staysFull={
+                          props.draftMode !== undefined || props.onCloseStudio !== undefined
+                        }
                         onChangeDraftMessage={props.onChangeDraftMessage}
                         onPickDraftMedia={props.onPickDraftMedia}
                         onPickDraftFiles={props.onPickDraftFiles}
@@ -2706,13 +2716,14 @@ function ThreadDetailBody(
                 </View>
               </Animated.View>
               {showFloatingCall ? (
-                <View
+                <Animated.View
                   pointerEvents="box-none"
                   className="absolute top-[6px] right-2"
+                  style={Platform.OS === "android" ? composerDropMotion : undefined}
                   onLayout={(event) => setFloatingCallWidth(event.nativeEvent.layout.width)}
                 >
                   {props.floatingCall}
-                </View>
+                </Animated.View>
               ) : null}
             </Animated.View>
           </ComposerPopoverHost>

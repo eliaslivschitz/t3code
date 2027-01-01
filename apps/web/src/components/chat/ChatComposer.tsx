@@ -432,6 +432,8 @@ import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
 
+const COMPOSER_COLLAPSE_MAX_MS = 180;
+
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;
   deadline.current = 0;
@@ -554,6 +556,8 @@ export interface ChatComposerProps {
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
+  /** The reader scrolled up into older messages, so the composer shrinks to one line. */
+  readingHistory: boolean;
   projectSelectionRequired: boolean;
 
   phase: SessionPhase;
@@ -804,6 +808,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadRuns,
     readPromptHistory,
     forceExpandedOnMobile,
+    readingHistory,
     projectSelectionRequired,
     phase,
     canInterrupt,
@@ -1522,15 +1527,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
   const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
-  // A pending question stays expanded: its card moves into the banner dock,
-  // so collapsing would leave the surface empty and squashed beneath it.
-  const isComposerCollapsedMobile =
-    isMobileViewport &&
-    keys.length === 0 &&
-    !forceExpandedOnMobile &&
-    !isComposerFocused &&
-    !hasMultilinePrompt &&
-    pendingUserInputs.length === 0;
 
   const composerEditorRef = useRef<ComposerPromptEditorHandle>(null);
   const footerStopRef = useRef<ComposerStopHandle>(null);
@@ -1714,7 +1710,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
   const showComposerTopDrawer = pendingUserInputs.length > 0;
-  const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
     fileStagingLimit !== null &&
     (!activePendingProgress ||
@@ -1777,8 +1772,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : props.resumeCompactionTokens !== null && !props.keepFullHistory
         ? gt`Open composer to compact and send`
         : gt`Send message`;
-  const showMobilePendingAnswerActions =
-    isMobileViewport && !isComposerCollapsedMobile && activePendingProgress !== null;
 
   const setPrompt = (nextPrompt: string) => {
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
@@ -2592,6 +2585,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
   });
   const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
+  // A pending question stays expanded: its card moves into the banner dock,
+  // so collapsing would leave the surface empty and squashed beneath it.
+  const canCollapseComposer =
+    keys.length === 0 &&
+    !forceExpandedOnMobile &&
+    !isComposerFocused &&
+    pendingUserInputs.length === 0;
+  // At any width, the composer is one line while the reader is in the history and nothing in it
+  // is in use.
+  const isCompactForReading =
+    readingHistory &&
+    canCollapseComposer &&
+    activePendingApproval === null &&
+    !isEditingQueuedMessage &&
+    !isComposerModelPickerOpen &&
+    !isDragOverComposer &&
+    allPreparingComposerImages.length === 0 &&
+    !liveCallHere &&
+    !voiceInputActive &&
+    speechInput.state.phase === "idle" &&
+    !speechInput.download &&
+    !speechInput.setup.open;
+  const isComposerCollapsedMobile =
+    isCompactForReading || (isMobileViewport && canCollapseComposer && !hasMultilinePrompt);
+  const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
+  const showMobilePendingAnswerActions =
+    isMobileViewport && !isComposerCollapsedMobile && activePendingProgress !== null;
   // Another question in the same card may still be recording or transcribing while on the last question.
   const otherQuestionVoiceActive =
     speechInput.busyElsewhere &&
@@ -3589,8 +3609,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const hasBlockingComposerTopDrawer = pendingUserInputs.length > 0;
   const composerControlsCollapsed = isComposerCollapsedMobile;
   // The collapsed mobile web composer keeps a second controls row inside the card.
-  const showInlineRestingControls = isComposerCollapsedMobile;
-  const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
+  const showInlineRestingControls = isComposerCollapsedMobile && !isCompactForReading;
+  const composerControlsHidden =
+    isCompactForReading || (showInlineRestingControls && !restingControlsVisible);
   // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
   const composerMenusClosed = composerControlsHidden || hiddenThread || speechInput.freezesEditor;
   if (composerMenusClosed && isComposerModelPickerOpen) {
@@ -3615,7 +3636,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     restingComposerControlsRef,
     onComposerOverlayHeightChange,
     panelAnimationsActive,
-    panelAnimationDurationMs,
+    Math.min(panelAnimationDurationMs, COMPOSER_COLLAPSE_MAX_MS),
   );
   const restingHiddenBlockCount = showInlineRestingControls
     ? restingControlsHiddenBlockCount
@@ -4734,7 +4755,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const handleInterruptPrimaryActionStable = useStableCallback(handleInterruptPrimaryAction);
   const scheduleComposerCollapseCheck = () => {
-    if (!isMobileViewport || mobileComposerExpandInFlightRef.current) {
+    if (mobileComposerExpandInFlightRef.current) {
       return;
     }
     if (composerBlurFrameRef.current !== null) {
@@ -4804,10 +4825,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useImperativeHandle(
     composerRef,
     () => ({
+      // The compact bar hides the editor, and a typed key goes to whatever has the focus now.
       focusAtEnd: () => {
+        if (isCompactForReading) flushSync(() => setIsComposerFocused(true));
         composerEditorRef.current?.focusAtEnd();
       },
       focusAt: (cursor: number) => {
+        if (isCompactForReading) flushSync(() => setIsComposerFocused(true));
         composerEditorRef.current?.focusAt(cursor);
       },
       addDroppedFiles: addComposerAttachmentsAndFocus,
@@ -5142,6 +5166,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
       openModelPickerStable,
+      isCompactForReading,
       readComposerSnapshotStable,
       resetComposerTrigger,
       setComposerTrigger,
@@ -5266,6 +5291,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (isInsideCollapsedComposerControls(activeElement)) {
           return;
         }
+        if (isCompactForReading) {
+          // Banners above the bar keep their own focus.
+          if (composerSurfaceRef.current?.contains(activeElement)) expandMobileComposer();
+          return;
+        }
         if (composerBlurFrameRef.current !== null) {
           window.cancelAnimationFrame(composerBlurFrameRef.current);
           composerBlurFrameRef.current = null;
@@ -5371,6 +5401,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ref={composerSurfaceRef}
             data-chat-composer-surface="true"
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
+            data-chat-composer-reading={isCompactForReading ? "true" : undefined}
             className={cn(
               "rounded-2xl transition-[background-color] duration-200",
               "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",

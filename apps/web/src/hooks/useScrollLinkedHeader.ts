@@ -2,10 +2,11 @@ import {
   conversationRestsOut,
   readerHeading,
   readerTravel,
+  readsHistory,
   rideConversation,
   type ScrollPosition,
 } from "@t3tools/client-runtime/scroll-chrome";
-import { useLayoutEffect, type RefObject } from "react";
+import { useLayoutEffect, useState, type RefObject } from "react";
 
 import type { TimelineViewport } from "../components/chat/timelineViewport";
 import { observeResize } from "../lib/observeResize";
@@ -21,7 +22,12 @@ const IN_USE = ":focus-visible, [data-popup-open]";
  * pixel for pixel, and with it the fade under it and the sidebar button over it. Nothing but their
  * transform changes, so the timeline never lays out again.
  */
-function linkHeader(header: HTMLElement, fade: HTMLElement | null, viewport: TimelineViewport) {
+function linkHeader(
+  header: HTMLElement,
+  fade: HTMLElement | null,
+  viewport: TimelineViewport,
+  onReadingChange: (reading: boolean) => void,
+) {
   const { scrollNode } = viewport;
   const page = scrollNode.ownerDocument;
   const view = page.defaultView ?? window;
@@ -32,12 +38,19 @@ function linkHeader(header: HTMLElement, fade: HTMLElement | null, viewport: Tim
   // Set while the reader moves the timeline. It also scrolls by itself, following new text.
   let last: (ScrollPosition & { readonly travel: number; readonly heading: number }) | null = null;
   let idle: number | undefined;
+  let reading = false;
 
   const readPosition = (): ScrollPosition => {
     const end = Math.max(0, scrollNode.scrollHeight - scrollNode.clientHeight);
     return { offset: Math.max(0, Math.min(end, scrollNode.scrollTop)), end };
   };
   let seen = readPosition();
+  const updateReading = (barsOut: number, heading: number, position: ScrollPosition) => {
+    const next = readsHistory(reading, barsOut, header.offsetHeight, heading, position);
+    if (next === reading) return;
+    reading = next;
+    onReadingChange(next);
+  };
   const markAway = (away: boolean) => {
     header.toggleAttribute("data-away", away);
     scrollNode.toggleAttribute("data-header-away", away);
@@ -79,8 +92,10 @@ function linkHeader(header: HTMLElement, fade: HTMLElement | null, viewport: Tim
       const heading = last?.heading ?? 0;
       last = null;
       const size = header.offsetHeight;
-      const leaves = !isInUse() && conversationRestsOut(out, size, heading, readPosition());
+      const position = readPosition();
+      const leaves = !isInUse() && conversationRestsOut(out, size, heading, position);
       settle(leaves ? size : 0);
+      updateReading(out, heading, position);
     }, IDLE_MS);
   };
   const handleScroll = () => {
@@ -94,6 +109,7 @@ function linkHeader(header: HTMLElement, fade: HTMLElement | null, viewport: Tim
     }
     if (travel !== 0) interruptSettle();
     const next = rideConversation(out, header.offsetHeight, ridden, position);
+    updateReading(next, last?.heading ?? 0, position);
     if (next === out) return;
     interruptSettle();
     out = next;
@@ -132,20 +148,28 @@ function linkHeader(header: HTMLElement, fade: HTMLElement | null, viewport: Tim
     interruptSettle();
     out = 0;
     place();
+    if (reading) onReadingChange(false);
   };
 }
 
-/** Links the chat header to its timeline. A new `scope` brings it back; null keeps it in place. */
+/**
+ * Links the chat header to its timeline. A new `scope` brings it back; null keeps it in place.
+ * Returns whether the reader is in the history of that scope.
+ */
 export function useScrollLinkedHeader(
   headerRef: RefObject<HTMLElement | null>,
   fadeRef: RefObject<HTMLElement | null>,
   viewport: TimelineViewport | null,
   scope: string | null,
 ) {
+  const [readingScope, setReadingScope] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the header to the timeline's scroll, outside React so a frame renders nothing
   useLayoutEffect(() => {
     const header = headerRef.current;
     if (!header || !viewport || scope === null) return;
-    return linkHeader(header, fadeRef.current, viewport);
+    return linkHeader(header, fadeRef.current, viewport, (reading) =>
+      setReadingScope(reading ? scope : null),
+    );
   }, [headerRef, fadeRef, viewport, scope]);
+  return scope !== null && readingScope === scope;
 }

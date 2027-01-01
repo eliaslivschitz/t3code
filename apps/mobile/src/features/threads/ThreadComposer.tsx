@@ -144,6 +144,8 @@ import {
   useComposerChrome,
   useCompactComposerEditor,
 } from "../../components/ComposerSurface";
+import { COMPOSER_PADDING_TOP, CompactComposerBar } from "./CompactComposerBar";
+import { useReadingHistory } from "../layout/ScrollLinkedChrome";
 import { fileRoutePathSegments } from "../files/filePath";
 import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
@@ -222,6 +224,16 @@ import {
 export const COMPOSER_COLLAPSED_CHROME = 60;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 const COMPOSER_FADE_HEIGHT = 24;
+/** The Magic Composer card in the composer shows its progress or asks for an answer. */
+const MAGIC_IN_PROGRESS: ReadonlySet<string> = new Set([
+  "assessing",
+  "holding",
+  "review",
+  "sending",
+  "retry",
+  "not-sent",
+  "unknown",
+]);
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
@@ -248,6 +260,10 @@ export interface ThreadComposerProps {
   /** The editor row, and its height on the UI thread, which leads the row's layout while it animates. */
   readonly rowRef?: AnimatedRef<Animated.View>;
   readonly rowHeight?: SharedValue<number | null>;
+  /** Pixels the compact bar leaves free above it. The screen sinks the composer by them. */
+  readonly drop?: SharedValue<number>;
+  /** Keeps the whole composer on a screen without a conversation to read. */
+  readonly staysFull?: boolean;
   readonly connectionState: RemoteClientConnectionState;
   readonly environmentLabel: string | null;
   readonly selectedThread: EnvironmentThreadShell;
@@ -1269,6 +1285,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       isPastePending: () => nativePasteSubmit.isPending(),
     };
   }, [props, currentModelSelection, refreshProviders, sendBlockedReason, nativePasteSubmit]);
+  const readingHistory = useReadingHistory();
+  // One line while the reader is in the history and nothing in the composer is in use.
+  const isCompact =
+    readingHistory &&
+    !props.staysFull &&
+    !props.hidden &&
+    !isExpanded &&
+    !showsCommandMenu &&
+    voiceInput.state.phase === "idle" &&
+    isGeminiLiveIdle &&
+    queuedEdit === null &&
+    !props.redirectsApproval &&
+    !MAGIC_IN_PROGRESS.has(magicSnapshot.status) &&
+    !attachmentsUploading &&
+    pendingNativeImageCount === 0 &&
+    pendingPastedTextAttachmentCount === 0 &&
+    !contextImports[composerDraftKey];
   // Dictation adds the content and lifts its own lock before the queued send runs.
   const canSendAfterDictation =
     (props.canOperateThread || props.connectionState !== "connected") &&
@@ -1679,7 +1712,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     <View
       onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
       className="justify-end px-[12px]"
-      style={{ paddingTop: 6, paddingBottom }}
+      style={{ paddingTop: COMPOSER_PADDING_TOP, paddingBottom }}
     >
       {Platform.OS === "android" ? (
         <View pointerEvents="none" className="absolute inset-0">
@@ -1698,7 +1731,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           className="absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90"
         />
       )}
-      <View className="w-full shrink-0 self-center" style={{ maxWidth: props.contentMaxWidth }}>
+      <CompactComposerBar
+        isCompact={isCompact}
+        drop={props.drop}
+        draft={editorText}
+        attachmentCount={draftAttachments.length}
+        placeholder={editorPlaceholder}
+        maxWidth={props.contentMaxWidth}
+        onExpand={() => inputRef.current?.focus()}
+      >
         {props.draftControls}
         {independent && props.canStopThread && !dictationOwnsSend ? (
           <View className="min-h-11 flex-row items-center gap-2 px-3">
@@ -2698,7 +2739,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             <T>This connection cannot control this task. You can still edit your draft.</T>
           </Text>
         ) : null}
-      </View>
+      </CompactComposerBar>
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
       <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
     </View>

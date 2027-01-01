@@ -84,3 +84,23 @@ export function conversationRestsOut(
   if (heading === 0) return restsOut(out, size, position);
   return heading < 0 && Math.min(position.offset, position.end - position.offset) >= size;
 }
+
+/**
+ * Whether the reader of a conversation is in its history, where the composer is compact. It starts
+ * once the bars are away and ends as they come back or at the newest message. The bars also come
+ * back at the oldest message, which is still history. Without a heading nothing but the end counts,
+ * so new text and a resize leave it alone.
+ */
+export function readsHistory(
+  reading: boolean,
+  out: number,
+  size: number,
+  heading: number,
+  position: ScrollPosition,
+) {
+  "worklet";
+  if (position.end - position.offset <= size / 2) return false;
+  if (heading < 0) return reading || (size > 0 && out >= size);
+  if (heading > 0 && out <= 0 && position.offset >= size) return false;
+  return reading;
+}

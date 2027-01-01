@@ -62,3 +62,9 @@ export function useLinkedScrollRef(
 export function useLinkedBottomMotion(): undefined {
   return undefined;
 }
+
+/** Whether the reader is in the history of the conversation, where Android makes room for it. */
+// oxlint-disable-next-line t3code/no-hookless-use-function -- iOS stub of a hook; the .android.tsx file calls hooks.
+export function useReadingHistory(): boolean {
+  return false;
+}
