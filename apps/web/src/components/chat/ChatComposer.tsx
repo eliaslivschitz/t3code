@@ -4468,7 +4468,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!png) return true;
         if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey)
           return false;
-        if (appendAtEnd) composerEditorRef.current?.focusAtEnd();
+        if (appendAtEnd) focusComposer();
         const file = new File([Uint8Array.from(png)], "image.png", { type: "image/png" });
         const result = await stageComposerAttachments([file]);
         return result.staged > 0;
@@ -4507,7 +4507,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           htmlIsOnlyImage: htmlImageContent === "only-image",
         }))
     ) {
-      if (appendAtEnd) composerEditorRef.current?.focusAtEnd();
+      if (appendAtEnd) focusComposer();
       if (folders.length > 0) addComposerFoldersStable(folders);
       if (files.length > 0) {
         const draftKey = attachmentTargetKeyRef.current;
@@ -4540,7 +4540,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           (pastedContext && htmlImageContent === "only-image"),
       });
       if (imagesBesideText.length > 0) {
-        if (appendAtEnd) composerEditorRef.current?.focusAtEnd();
+        if (appendAtEnd) focusComposer();
         void addComposerAttachments(imagesBesideText);
       }
     }
@@ -4890,8 +4890,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         if (routed.handled) return true;
         const paste = routed.paste;
-        if (composerEditorRef.current?.pasteAtCodeBlockEnd(readPastedPlainText(clipboardData)))
+        if (composerEditorRef.current?.pasteAtCodeBlockEnd(readPastedPlainText(clipboardData))) {
+          if (isComposerCollapsedMobile) expandMobileComposerStable();
           return true;
+        }
         const promptLength = promptRef.current.length;
         if (
           !paste.hasCopiedContext &&
@@ -5183,6 +5185,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedProvider,
       selectedProviderModels,
       compactThreadContextStable,
+      expandMobileComposerStable,
       isComposerCollapsedMobile,
       routeComposerPasteStable,
     ],
