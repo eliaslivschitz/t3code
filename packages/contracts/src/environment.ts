@@ -316,6 +316,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   userSettingsSync: Schema.optionalKey(Schema.Boolean),
   /** Keeps `savedPrompts` and takes `updateSavedPrompts`; older servers drop both without a word. */
   savedPrompts: Schema.optionalKey(Schema.Boolean),
+  /** Keeps `allProjectsHidden`; older servers drop it without a word. */
+  allProjectsHidden: Schema.optionalKey(Schema.Boolean),
   /** Consolidates personal skills into `~/.t3/skills` and serves skill library sync RPCs. */
   skillLibrarySync: Schema.optionalKey(Schema.Boolean),
   /**

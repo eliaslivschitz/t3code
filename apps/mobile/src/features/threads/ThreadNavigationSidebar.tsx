@@ -12,6 +12,7 @@ import {
   threadListRowsAreEqual,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
+import { useAllProjectsThreadScope } from "../../state/allProjectsVisibility";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -286,6 +287,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     [projects, projectScopes],
   );
   const selectedProjectScope = resolveHomeProjectFilterScope(projectScopes, projects, options);
+  const allProjects = useAllProjectsThreadScope(projects, projectScopes);
+  // A search still finds the threads of projects left out of "All projects".
+  const listedProjectRefs =
+    selectedProjectScope?.projectRefs ??
+    (props.searchQuery.trim().length > 0 ? null : allProjects.projectRefs);
   // This map reaches LegendList's extraData, which re-renders every row whenever it changes
   // identity; the hook keeps it stable.
   const {
@@ -354,7 +360,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
-    projectScopes,
+    projectScopes: allProjects.projectScopes,
     threads: launchingThreads,
     filterScope: selectedProjectScope,
     collapsedKeys: collapsedProjectFolderKeys,
@@ -410,7 +416,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     threads: launchingThreads,
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
-    projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
+    projectRefs: listedProjectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,

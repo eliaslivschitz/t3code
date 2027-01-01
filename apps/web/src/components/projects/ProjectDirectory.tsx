@@ -5,7 +5,7 @@ import { ProjectDirectoryDom, type ProjectDirectorySort } from "@t3tools/project
 import "@t3tools/project-dashboard-dom/style.css";
 import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { XIcon } from "lucide-react";
+import { Settings2Icon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 
@@ -27,6 +27,16 @@ import {
   toggleSidebarProjectScopeKey,
 } from "../../sidebarProjectGrouping";
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+  DialogTrigger,
+} from "../ui/dialog";
+import { AllProjectsVisibilityList } from "./AllProjectsVisibility";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -144,6 +154,22 @@ export function ProjectDirectory() {
           density={density}
           onDensityChange={setDensity}
         />
+        <Dialog>
+          <DialogTrigger
+            render={<Button size="icon-xs" variant="ghost" aria-label={gt`Projects settings`} />}
+          >
+            <Settings2Icon aria-hidden />
+          </DialogTrigger>
+          <DialogPopup className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>{gt`Show in All projects`}</DialogTitle>
+              <DialogDescription>{gt`Only checked projects list their threads.`}</DialogDescription>
+            </DialogHeader>
+            <DialogPanel>
+              <AllProjectsVisibilityList />
+            </DialogPanel>
+          </DialogPopup>
+        </Dialog>
       </WorkspacePageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <WorkspacePageContainer width="wide">

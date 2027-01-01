@@ -141,7 +141,7 @@ function listSetting<Entry>(
 const decodeNames = Schema.decodeUnknownOption(Schema.Array(TrimmedNonEmptyString));
 const decodeScripts = Schema.decodeUnknownOption(Schema.Array(ProjectScript));
 
-const nameList = (key: "disabledAgentMcpServers" | "disabledSkills") =>
+const nameList = (key: "allProjectsHidden" | "disabledAgentMcpServers" | "disabledSkills") =>
   listSetting(
     decodeNames,
     (name) => name,
@@ -206,6 +206,7 @@ function actionList(project?: ProjectId): ListSetting {
  * apart is all kept, and what was taken out on one of them does not come back from the other.
  */
 const LIST_SETTINGS: ReadonlyMap<string, ListSetting> = new Map([
+  ["allProjectsHidden", nameList("allProjectsHidden")],
   ["disabledAgentMcpServers", nameList("disabledAgentMcpServers")],
   ["disabledSkills", nameList("disabledSkills")],
   ["defaultProjectScripts", actionList()],

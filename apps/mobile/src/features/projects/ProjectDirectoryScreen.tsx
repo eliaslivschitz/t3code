@@ -33,6 +33,11 @@ export function ProjectDirectoryScreen() {
         projects.length
           ? [
               {
+                icon: "gearshape",
+                accessibilityLabel: gt`Projects settings`,
+                onPress: () => navigation.navigate("SettingsAllProjects"),
+              },
+              {
                 icon: searchOpen ? "xmark" : "magnifyingglass",
                 accessibilityLabel: searchOpen ? gt`Close search` : labels.projectSearch,
                 onPress: () => {

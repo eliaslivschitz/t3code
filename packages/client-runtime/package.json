@@ -362,6 +362,7 @@
     "./state/magic-composer": "./src/state/magicComposer.ts",
     "./state/magic-composer-sync": "./src/state/magicComposerSync.ts",
     "./state/user-settings-sync": "./src/state/userSettingsSync.ts",
+    "./state/all-projects-visibility": "./src/state/allProjectsVisibility.ts",
     "./state/top-git": "./src/state/topGit.ts",
     "./lifecycle-hooks": "./src/lifecycleHooks.ts",
     "./semantic-zoom": "./src/semanticZoom.ts"

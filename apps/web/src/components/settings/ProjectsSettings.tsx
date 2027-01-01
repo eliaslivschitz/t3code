@@ -8,6 +8,7 @@ import { openCommandPalette } from "../../commandPaletteBus";
 import { useRemoveProjectMembers } from "../../hooks/useRemoveProjectMembers";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { PageEmptyState } from "../PageEmptyState";
+import { AllProjectsVisibilityList } from "../projects/AllProjectsVisibility";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
@@ -83,6 +84,11 @@ export function ProjectsSettings() {
             {projectScopeMenuGroups(groups, value).length > 0 ? (
               <SettingsSection title={gt`Your projects`} variant="plain">
                 <ProjectList />
+              </SettingsSection>
+            ) : null}
+            {projectScopeMenuGroups(groups, value).length > 0 ? (
+              <SettingsSection title={gt`Show in All projects`} variant="plain">
+                <AllProjectsVisibilityList />
               </SettingsSection>
             ) : null}
             <ProjectActionsSettings />

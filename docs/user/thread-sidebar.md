@@ -10,6 +10,8 @@ On web and desktop, open **Projects** beside Search. If you have multiple enviro
 
 The app remembers your choices on this device. New environments appear by default. If you hide the last environment that contains your selected project, the filter switches to **All projects**. If you uncheck every environment, the app remembers the project and restores it when you select an environment that contains it.
 
+To keep a project out of **All projects**, open the settings button on the Projects page and uncheck it. The web app also has the list under **Settings** > **Projects**, and the mobile app under **Settings** > **General**. Its threads stay listed when you choose that project in the filter, and search still finds them. The choice follows you to your other computers.
+
 ## Start a thread
 
 - **Web and desktop**: **New thread** opens the project picker when you have multiple open projects (unless the sidebar is filtered to one project). `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.

@@ -207,6 +207,14 @@ export function ThreadHomeProjects(props: {
                   accessibilityLabel={labels.projectSearch}
                   clearAccessibilityLabel={gt`Clear search`}
                 />
+                {/* The Projects route has this in its bar. */}
+                {isRoute || expandedSearch ? null : (
+                  <IconButton
+                    accessibilityLabel={gt`Projects settings`}
+                    icon="gearshape"
+                    onPress={() => navigation.navigate("SettingsAllProjects")}
+                  />
+                )}
               </View>
             )}
             <ProjectDirectoryList

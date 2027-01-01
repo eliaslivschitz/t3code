@@ -192,6 +192,7 @@ import {
   SettingsOpenSourceLicenseRouteScreen,
   SettingsOpenSourceLicensesRouteScreen,
 } from "./features/settings/SettingsOpenSourceLicensesRouteScreen";
+import { SettingsAllProjectsRouteScreen } from "./features/settings/SettingsAllProjectsRouteScreen";
 import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageBreakdownScreen } from "./features/usage/UsageBreakdown";
@@ -271,6 +272,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsAppearance: msg("Appearance"),
   SettingsProjectGrouping: msg("General"),
   SettingsOrganization: msg("General"),
+  SettingsAllProjects: msg("Show in All projects"),
   SettingsLanguage: msg("Language"),
   SettingsProjectOverview: msg("Projects"),
   SettingsKeyboard: msg("Keyboard"),
@@ -540,6 +542,11 @@ const SETTINGS_SCREENS = {
   SettingsProjectGrouping: createNativeStackScreen({
     screen: SettingsProjectGroupingRouteScreen,
     linking: "settings/project-grouping",
+    options: settingsPage(),
+  }),
+  SettingsAllProjects: createNativeStackScreen({
+    screen: SettingsAllProjectsRouteScreen,
+    linking: "settings/all-projects",
     options: settingsPage(),
   }),
   SettingsOrganization: createNativeStackScreen({

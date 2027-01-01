@@ -37,6 +37,13 @@ export function ProjectDirectoryScreen() {
       <AppBar
         title={gt`Projects`}
         onBack={leave}
+        actions={[
+          {
+            icon: "gearshape",
+            accessibilityLabel: gt`Projects settings`,
+            onPress: () => navigation.navigate("SettingsAllProjects"),
+          },
+        ]}
         menus={[projectDirectoryDensityMenu(labels, density, setDensity)]}
       />
       <View className="min-h-0 flex-1" style={{ paddingTop: barOverlap }}>

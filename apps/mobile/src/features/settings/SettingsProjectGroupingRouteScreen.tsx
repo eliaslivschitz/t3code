@@ -5,6 +5,7 @@ import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import {
   mobileProjectGroupingModePatch,
@@ -74,6 +75,13 @@ export function SettingsProjectGroupingRouteScreen() {
               }}
             />
           ))}
+        </SettingsSection>
+        <SettingsSection title={gt`Thread list`}>
+          <SettingsRow
+            icon="folder"
+            label={gt`Show in All projects`}
+            target="SettingsAllProjects"
+          />
         </SettingsSection>
         <WorkingSectionSettings />
         <NewThreadSettingsSection />

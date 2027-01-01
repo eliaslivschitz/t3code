@@ -1890,6 +1890,10 @@ export const ServerSettings = Schema.Struct({
   dismissedMcpSignIns: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** Projects the user left out of the thread list's "All projects", as `magicComposerProjectKey`. */
+  allProjectsHidden: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   /** MCP servers from the agents' own configs that T3's agent sessions skip, by name. */
   disabledAgentMcpServers: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -2717,6 +2721,7 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({ name: Schema.String, eager: Schema.Boolean }),
   ),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
+  allProjectsHidden: Schema.optionalKey(Schema.Array(Schema.String)),
   disabledAgentMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
   setAgentMcpServerOff: Schema.optionalKey(
     Schema.Struct({ name: Schema.String, off: Schema.Boolean }),

@@ -321,6 +321,11 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`pinned projects`,
     msg("Archive project"),
   ],
+  SettingsAllProjects: [
+    msg({ context: "settings search keyword" })`all projects`,
+    msg({ context: "settings search keyword" })`hide project`,
+    msg({ context: "settings search keyword" })`thread list`,
+  ],
   SettingsOrganization: [
     msg({ context: "settings search keyword" })`language`,
     msg({ context: "settings search keyword" })`locale`,

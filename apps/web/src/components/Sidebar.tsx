@@ -187,6 +187,8 @@ import {
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
+import { allProjectsRefs } from "@t3tools/client-runtime/state/all-projects-visibility";
+import { useAllProjectsVisibility } from "../state/allProjectsVisibility";
 import { usePagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -1453,11 +1455,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const {
     projectScopeKeys,
     projectGroups: scopedProjectGroups,
-    scopedProjectKeys,
+    scopedProjectKeys: chosenProjectKeys,
   } = widenedProjectScopeKeys === null
     ? chosenProjectScope
     : resolveProjectScope(widenedProjectScopeKeys);
-  const projectScopeKey = JSON.stringify([projectScopeKeys, excludedIds]);
+  // "All projects" leaves out the projects the user unchecked; choosing one still shows it.
+  const { hiddenKeys } = useAllProjectsVisibility();
+  const allProjects = useProjects();
+  const listedProjects = allProjectsRefs(allProjects, hiddenKeys);
+  const allProjectsKeys =
+    listedProjects === null
+      ? null
+      : new Set(listedProjects.map((ref) => `${ref.environmentId}:${ref.projectId}`));
+  const scopedProjectKeys = chosenProjectKeys ?? allProjectsKeys;
+  const inAllProjects = (group: SidebarProjectSnapshot) =>
+    allProjectsKeys === null ||
+    group.memberProjectRefs.some((ref) =>
+      allProjectsKeys.has(`${ref.environmentId}:${ref.projectId}`),
+    );
+  const projectScopeKey = JSON.stringify([
+    projectScopeKeys,
+    excludedIds,
+    chosenProjectKeys === null ? [...hiddenKeys] : [],
+  ]);
   const changeEnvironmentFilter = useStableCallback((next: ReadonlySet<EnvironmentId>) => {
     const keys = filterSidebarProjectScopeKeysByEnvironment({
       groups: projectGroups,
@@ -1682,7 +1702,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
         ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+          [...scopeGroups, ...projectGroups.filter((project) => project.archived)].filter(
+            inAllProjects,
+          )
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
@@ -4390,6 +4412,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     <T>Show all projects</T>
                   </button>
                 </>
+              ) : allProjectsKeys !== null ? (
+                <span>
+                  <T>No threads in the projects shown in All projects</T>
+                </span>
               ) : hasEnvironmentFilter ? (
                 <>
                   <span>
