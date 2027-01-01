@@ -586,13 +586,22 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           command = {
             ...common,
             type: "thread.settings.set",
-            settingsThread: { standing: true },
+            settingsThread: {
+              standing: true,
+              ...(input.machineEnvironmentId === undefined
+                ? {}
+                : { machine: input.machineEnvironmentId }),
+            },
           };
           break;
         case "mark_settings":
         case "unmark_settings": {
           // Omitted fields keep what the thread already shows; `unmark_settings` clears them.
-          const { standing: _standing, ...current } = projection.thread.settingsThread ?? {};
+          const {
+            standing: _standing,
+            machine: _machine,
+            ...current
+          } = projection.thread.settingsThread ?? {};
           command = {
             ...common,
             type: "thread.settings.set",

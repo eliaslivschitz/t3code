@@ -1,5 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { machineStandingThreads } from "@t3tools/client-runtime/state/project-board";
 import { environmentWorkingThreads } from "@t3tools/client-runtime/state/thread-inbox";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -17,6 +19,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useAppForeground } from "../../lib/appState";
 import { useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
+import { environmentThreadShells } from "../../state/threads";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { MachineLoad, MachineProcesses } from "./ProjectsFleetStrip";
@@ -41,6 +44,11 @@ export function MachineDetailScreen({
   const environment = environments.find((candidate) => candidate.environmentId === environmentId);
   const connected = environment?.connection.phase === "connected";
   const running = connected ? environmentWorkingThreads(threads, environmentId) : [];
+  // Another server may hold these, so they show while this machine is offline too.
+  const operations = machineStandingThreads(
+    useAtomValue(environmentThreadShells.standingThreadsAtom),
+    environmentId,
+  );
   return (
     <SettingsScreen title={environment?.label ?? gt`Machine`}>
       <ScreenScrollView
@@ -83,6 +91,25 @@ export function MachineDetailScreen({
                 />
               ) : null}
             </View>
+            {operations.length > 0 ? (
+              <ListSection title={gt`Operations`}>
+                {operations.map((thread) => (
+                  <ListActionRow
+                    key={`${thread.environmentId}:${thread.id}`}
+                    label={thread.title}
+                    accessibilityLabel={isolateText(thread.title)}
+                    onPress={() =>
+                      navigation.dispatch(
+                        StackActions.push("Thread", {
+                          environmentId: thread.environmentId,
+                          threadId: thread.id,
+                        }),
+                      )
+                    }
+                  />
+                ))}
+              </ListSection>
+            ) : null}
             <ListSection title={gt`Running threads`}>
               {running.length === 0 ? (
                 <AppText textRole="body" className="px-4 py-3 text-foreground-muted">

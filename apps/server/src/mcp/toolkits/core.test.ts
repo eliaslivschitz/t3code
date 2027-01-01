@@ -519,7 +519,7 @@ it.effect("moves a thread to Settings with its skill, and back to the list", () 
       },
       { action: "mark_settings", skillName: "prompt-library" },
       { action: "unmark_settings" },
-      { action: "mark_standing" },
+      { action: "mark_standing", machineEnvironmentId: "vps" },
       { action: "mark_settings" },
     ]) {
       yield* server
@@ -547,10 +547,11 @@ it.effect("moves a thread to Settings with its skill, and back to the list", () 
         },
       },
       { type: "thread.settings.set", settingsThread: null },
-      { type: "thread.settings.set", settingsThread: { standing: true } },
+      { type: "thread.settings.set", settingsThread: { standing: true, machine: "vps" } },
       { type: "thread.settings.set", settingsThread: {} },
     ]);
     expect(dispatched.at(-1)).not.toHaveProperty("settingsThread.standing");
+    expect(dispatched.at(-1)).not.toHaveProperty("settingsThread.machine");
   }).pipe(
     Effect.provide(
       layerThreadServer({

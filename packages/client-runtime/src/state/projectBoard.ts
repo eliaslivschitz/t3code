@@ -9,6 +9,7 @@ import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 
 type ProjectBoardShell = Pick<
   EnvironmentThreadShell,
+  | "settingsThread"
   | "title"
   | "updatedAt"
   | "archivedAt"
@@ -235,9 +236,8 @@ export function projectStandingThreads<
       (thread) =>
         thread.environmentId === environmentId &&
         thread.projectId === projectId &&
-        !thread.deletedAt &&
-        !thread.archivedAt &&
-        (!thread.lineage || isListedThreadLineage(thread.lineage)),
+        !thread.settingsThread?.machine &&
+        isListedStandingThread(thread),
     )
     .map((thread) => {
       const own = tasks
@@ -245,6 +245,21 @@ export function projectStandingThreads<
         .sort((left, right) => rank(left) - rank(right) || 0);
       return { thread, mark: markOf(thread), task: own[0] ?? null };
     });
+}
+
+const isListedStandingThread = (thread: ProjectBoardShell) =>
+  !thread.deletedAt &&
+  !thread.archivedAt &&
+  (!thread.lineage || isListedThreadLineage(thread.lineage));
+
+/** The standing threads that look after one machine, whichever server and project holds them. */
+export function machineStandingThreads<Thread extends ProjectBoardShell>(
+  threads: readonly Thread[],
+  machine: string,
+) {
+  return threads.filter(
+    (thread) => thread.settingsThread?.machine === machine && isListedStandingThread(thread),
+  );
 }
 
 /**

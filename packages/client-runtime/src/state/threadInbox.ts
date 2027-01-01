@@ -119,7 +119,8 @@ export function projectDirectoryActivity(
     projects.set(key, activity);
   }
   for (const thread of standing) {
-    if (!hasListRow(thread)) continue;
+    // A machine's page lists its own, so it says nothing about the project.
+    if (!hasListRow(thread) || thread.settingsThread?.machine) continue;
     const key = scopedProjectKey(thread);
     const activity = projects.get(key) ?? {
       threadCount: 0,

@@ -43,6 +43,8 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 
 For a thread with a lasting job, such as a nightly check or a cleanup, choose **Move to Operations** from the thread's menu. The thread leaves the thread list and search, and its project's page lists it in an **Operations** topic, first among the topics, with its scheduled task and next run, if it has one. The topic shows only while it has threads. Open it there and choose **Return to thread list** to move it back. While one waits for your approval or answer, it also counts under **Needs you** on the project page and the project list. The project list also shows how many threads each project has in Operations.
 
+Some jobs belong to a computer rather than a project, such as its backups or disk cleanup. Ask an agent to list the thread under that machine: it then appears in **Operations** on the machine's page (open it from the machine strip on the Projects page) and no longer in its project. **Return to thread list** moves it back.
+
 You can also ask an agent to do this, or to move an idle thread to another project.
 
 ## Sidebar layout and organization

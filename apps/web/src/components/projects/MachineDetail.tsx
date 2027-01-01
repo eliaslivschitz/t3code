@@ -1,4 +1,6 @@
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { useAtomValue } from "@effect/atom-react";
+import { machineStandingThreads } from "@t3tools/client-runtime/state/project-board";
 import { environmentWorkingThreads } from "@t3tools/client-runtime/state/thread-inbox";
 import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import { Link } from "@tanstack/react-router";
@@ -8,6 +10,7 @@ import { isElectron } from "../../env";
 import { useQuietThreadShells } from "../../state/entities";
 import { useEnvironmentMachine, useEnvironments } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
+import { environmentThreadShells } from "../../state/threads";
 import { ThreadDetailsMachineLoad } from "../chat/ThreadDetailsMachineLoad";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -35,6 +38,11 @@ export function MachineDetail({ environmentId }: { readonly environmentId: strin
   );
   const connected = environment?.connection.phase === "connected";
   const running = connected ? environmentWorkingThreads(threads, environment.environmentId) : [];
+  // Another server may hold these, so they show while this machine is offline too.
+  const operations = machineStandingThreads(
+    useAtomValue(environmentThreadShells.standingThreadsAtom),
+    environmentId,
+  );
   return (
     <>
       <WorkspacePageHeader electron={isElectron} className="border-b">
@@ -83,6 +91,25 @@ export function MachineDetail({ environmentId }: { readonly environmentId: strin
                 <div className="rounded-xl border bg-card">
                   <ThreadDetailsMachineLoad environmentId={environment.environmentId} />
                 </div>
+              ) : null}
+              {operations.length > 0 ? (
+                <section aria-label={gt`Operations`} className="rounded-xl border bg-card">
+                  <h2 className="px-4.5 pt-2.5 text-sm font-medium">{gt`Operations`}</h2>
+                  <ul className="flex flex-col py-1">
+                    {operations.map((thread) => (
+                      <li key={`${thread.environmentId}:${thread.id}`}>
+                        <Link
+                          to="/$environmentId/$threadId"
+                          params={{ environmentId: thread.environmentId, threadId: thread.id }}
+                          dir="auto"
+                          className="block truncate px-4.5 py-1.5 text-sm hover:bg-accent/40 focus-visible:outline-2"
+                        >
+                          {thread.title}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               ) : null}
               <section aria-label={gt`Running threads`} className="rounded-xl border bg-card">
                 <h2 className="px-4.5 pt-2.5 text-sm font-medium">{gt`Running threads`}</h2>

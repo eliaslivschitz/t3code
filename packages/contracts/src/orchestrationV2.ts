@@ -669,6 +669,8 @@ export type SettingsThreadPageId = typeof SettingsThreadPageId.Type;
 export const SettingsThread = Schema.Struct({
   /** A standing thread: its project's page lists it, and Settings does not. */
   standing: Schema.optional(Schema.Boolean),
+  /** The machine a standing thread looks after: that machine's page lists it, not its project's. */
+  machine: ForwardCompatibleOptional(EnvironmentId),
   /** Display label shown as the primary item in Settings → Settings threads. */
   featureName: Schema.optional(TrimmedNonEmptyString),
   /** Settings page opened when clicking the row in Settings → Settings threads. */

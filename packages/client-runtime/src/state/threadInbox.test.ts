@@ -96,6 +96,8 @@ it("counts the threads the list shows, and those that need you apart from ones s
     { ...thread("watch", true), ...listed },
     { ...thread("asks", false), ...listed, hasPendingApprovals: true },
     { ...thread("helper", true), ...listed, lineage: { relationshipToParent: "subagent" } },
+    // A machine's page lists this one.
+    { ...thread("disk", false), ...listed, settingsThread: { standing: true, machine: "pc" } },
   ] as never;
   expect(projectDirectoryActivity(threads, standing).get(`${environmentId}:app`)).toEqual({
     threadCount: 3,
