@@ -1046,6 +1046,14 @@ export function Dashboard({
                 <ListActionRow
                   key={thread.id}
                   label={thread.title}
+                  mark={
+                    <View
+                      className={cn(
+                        "size-1.5 rounded-full",
+                        LANE_BAR[projectThreadLane({ archivedAt: null }, thread.mark)],
+                      )}
+                    />
+                  }
                   description={[
                     stateWord(thread.mark, labels) ?? noteWord(thread.mark.note, labels),
                     thread.paused ? labels.paused : null,

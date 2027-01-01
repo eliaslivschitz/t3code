@@ -141,7 +141,7 @@ export function ThreadUndoNotice(props: {
             : notice.action === "MovedToSettings"
               ? gt`Moved to Settings threads`
               : notice.action === "MovedToProject"
-                ? gt`Moved to standing threads`
+                ? gt`Moved to Operations`
                 : notice.action === "ReturnedToList"
                   ? gt`Returned to thread list`
                   : gt`Unpinned thread`;

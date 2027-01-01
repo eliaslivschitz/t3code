@@ -2055,7 +2055,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               ? [
                   {
                     id: "move-to-project-page",
-                    title: gt`Move to standing threads`,
+                    title: gt`Move to Operations`,
                     image: "folder",
                   },
                 ]

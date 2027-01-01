@@ -367,7 +367,7 @@ function settingsPlacementItems(
       ? [
           {
             id: "move-to-project-page" as const,
-            label: resolve(msg("Move to standing threads")),
+            label: resolve(msg("Move to Operations")),
             icon: "folder",
           },
         ]

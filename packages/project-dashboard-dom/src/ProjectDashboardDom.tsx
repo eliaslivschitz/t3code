@@ -617,7 +617,12 @@ const GroupThreads = memo(function GroupThreads({
   );
 });
 
-/** Recurring threads, which the thread lists leave out: what each is doing and when it runs next. */
+function markTone(mark: ProjectThreadMark) {
+  const lane = projectThreadLane({ archivedAt: null }, mark);
+  return lane === "needsYou" ? "warn" : lane === "working" ? "live" : "idle";
+}
+
+/** The Operations list, which the thread lists leave out: what each is doing and when it runs next. */
 function StandingThreads({
   threads,
   elsewhere,
@@ -663,6 +668,7 @@ function StandingThreads({
                   <>
                     <span className="pd-row-line">
                       <span className="pd-row-title" dir="auto">
+                        <i className="pd-dot" data-tone={markTone(thread.mark)} aria-hidden />{" "}
                         {thread.title}
                       </span>{" "}
                       {state && <span className="pd-row-when">{state}</span>}

@@ -279,12 +279,12 @@ it("shows an empty project without automations", async () => {
   await expect.element(screen.getByRole("button", { name: /Automations/ })).not.toBeInTheDocument();
 });
 
-it("explains empty standing threads and points to the checkout that has some", async () => {
+it("explains an empty Operations list and points to the checkout that has some", async () => {
   const onOpenCheckout = vi.fn();
   const elsewhere = {
     environmentId: "vps",
     projectId: "p",
-    label: "1 standing on VPS",
+    label: "1 in Operations on VPS",
     path: null,
   };
   const watch = {
@@ -297,20 +297,20 @@ it("explains empty standing threads and points to the checkout that has some", a
     paused: false,
   };
   await using screen = await render(dashboard([]));
-  const heading = screen.getByRole("heading", { name: /^Standing threads/ });
+  const heading = screen.getByRole("heading", { name: /^Operations/ });
   const none = screen.getByText(/^None yet/);
   await expect.element(screen.getByText("No threads yet.")).toBeVisible();
   await expect.element(heading).not.toBeInTheDocument();
   await screen.rerender(dashboard([], { standingThreads: [] }));
   await expect.element(none).toBeVisible();
   await screen.rerender(dashboard([], { standingThreads: [watch] }));
-  await expect.element(heading).toHaveTextContent("Standing threads 1");
+  await expect.element(heading).toHaveTextContent("Operations 1");
   await expect.element(none).not.toBeInTheDocument();
   await screen.rerender(
     dashboard([], { standingThreads: [], standingElsewhere: [elsewhere], onOpenCheckout }),
   );
   await expect.element(none).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "1 standing on VPS" }).click();
+  await screen.getByRole("button", { name: "1 in Operations on VPS" }).click();
   expect(onOpenCheckout).toHaveBeenCalledWith(elsewhere);
 });
 

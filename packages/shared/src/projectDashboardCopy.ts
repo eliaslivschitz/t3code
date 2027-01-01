@@ -65,12 +65,12 @@ export function projectDashboardLabels(resolve: M) {
     measuredTurns: resolve(msg("Turns with token usage")),
     pricedTurns: resolve(msg("Priced turns")),
     scheduledTasks: resolve(msg("Scheduled tasks")),
-    standingThreads: resolve(msg("Standing threads")),
+    standingThreads: resolve(msg("Operations")),
     standingExplanation: resolve(
-      msg("Recurring threads kept out of the thread list. A schedule is optional."),
+      msg("Threads with a lasting job, kept out of the thread list. A schedule is optional."),
     ),
     noStandingThreads: resolve(
-      msg("None yet. Choose “Move to standing threads” from a thread's menu to add one."),
+      msg("None yet. Choose “Move to Operations” from a thread's menu to add one."),
     ),
     noSchedule: resolve(msg("No schedule")),
     standingNextRun: resolve(msg`Next run ${{ time: "{time}" }}`),
@@ -273,7 +273,7 @@ export function projectCountLabels(resolve: M) {
       resolve(
         msg`${plural(
           { count },
-          { one: part`${{ count }} standing`, other: part`${{ count }} standing` },
+          { one: part`${{ count }} in Operations`, other: part`${{ count }} in Operations` },
         )}`,
       ),
     standingOn: (count: number, machine: string) =>
@@ -281,8 +281,8 @@ export function projectCountLabels(resolve: M) {
         msg`${plural(
           { count },
           {
-            one: part`${{ count }} standing on ${{ machine }}`,
-            other: part`${{ count }} standing on ${{ machine }}`,
+            one: part`${{ count }} in Operations on ${{ machine }}`,
+            other: part`${{ count }} in Operations on ${{ machine }}`,
           },
         )}`,
       ),

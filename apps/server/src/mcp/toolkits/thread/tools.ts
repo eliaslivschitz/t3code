@@ -48,7 +48,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. This thread settles or archives at turn end; a failed turn or queued message cancels it. `open_on_page`: opening the thread shows its thread page before the chat; `open_on_chat` undoes it. `mark_settings` moves it from the thread list to Settings (optional `featureName`, `settingsPage`, `skillName`); `mark_standing` moves it to its project page's standing threads, for ones that recur; `unmark_settings` returns it from either. `move_project` moves an idle thread to `projectId`.",
+    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. This thread settles or archives at turn end; a failed turn or queued message cancels it. `open_on_page`: opening the thread shows its thread page before the chat; `open_on_chat` undoes it. `mark_settings` moves it from the thread list to Settings (optional `featureName`, `settingsPage`, `skillName`); `mark_standing` moves it to its project page's Operations list, for threads with a lasting job; `unmark_settings` returns it from either. `move_project` moves an idle thread to `projectId`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),

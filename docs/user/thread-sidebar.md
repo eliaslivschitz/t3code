@@ -39,9 +39,9 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 - **Change project folder** opens the folder picker on the thread's machine. Threads that use the project folder pick up the new path. For a thread in a missing worktree, **Choose folder** changes that thread's workspace.
 - **Continue without project** moves only this thread to an empty folder managed by T3 Code. Use **Move to project…** when you want to attach it to a project again.
 
-## Standing threads
+## Operations
 
-For work that keeps coming back, such as a nightly check or a cleanup, choose **Move to standing threads** from the thread's menu. The thread leaves the thread list and search, and its project's page lists it under **Standing threads** with its scheduled task and next run, if it has one. Open it there and choose **Return to thread list** to move it back. While one waits for your approval or answer, it also counts under **Needs you** on the project page and the project list. The project list also shows how many standing threads each project has.
+For a thread with a lasting job, such as a nightly check or a cleanup, choose **Move to Operations** from the thread's menu. The thread leaves the thread list and search, and its project's page lists it first, under **Operations**, with its scheduled task and next run, if it has one. Open it there and choose **Return to thread list** to move it back. While one waits for your approval or answer, it also counts under **Needs you** on the project page and the project list. The project list also shows how many threads each project has in Operations.
 
 You can also ask an agent to do this, or to move an idle thread to another project.
 

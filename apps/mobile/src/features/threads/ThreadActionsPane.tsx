@@ -167,7 +167,7 @@ export function ThreadActionsPane(props: {
         thread !== null && settingsPlacement === "list" && supportsStandingThreads
           ? {
               id: "thread-project-page",
-              title: gt`Move to standing threads`,
+              title: gt`Move to Operations`,
               icon: "folder",
               disabled: !canOperate,
               onPress: () => void setThreadSettings(thread, { standing: true }),
