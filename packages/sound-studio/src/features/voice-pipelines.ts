@@ -672,5 +672,11 @@ export const transcription: Pipe = makeVoiceRolePipe({
         "voiceprint > gate/gate-audio-2",
       ],
     },
+    {
+      id: "tinyasr-hebrew",
+      title: "תמלול בעברית (TinyASR)",
+      note: "המודל החדש של טלגרם, עם פיסוק",
+      way: ["file-source > tinyasr > transcript-out"],
+    },
   ],
 });

@@ -23,7 +23,7 @@ export type Rehearing = {
   /** What Hex's words go through, so that they get the same marks. Null when there is nothing. */
   readonly steps: SpeechSteps | null;
 };
-const WRITERS = new Set(["zipformer", "whisper"]);
+const WRITERS = new Set(["zipformer", "tinyasr", "whisper"]);
 /** They take words out or write marks. After any other card, what Hex heard is no longer the same text. */
 const MARKERS = new Set(["fluent", "punctuate"]);
 export const isMarker = (type: string) => MARKERS.has(type);

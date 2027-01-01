@@ -395,6 +395,13 @@ const USUAL = ["mic > engine > draft"],
       },
       way: ["mic > highpass > gtcrn > zipformer > draft"],
     },
+    {
+      title: "עברית חיה · TinyASR",
+      quickPick: true,
+      local: true,
+      note: "לבדיקה: המודל החדש של טלגרם, עם פיסוק. הורדה ראשונה של כ־40MB.",
+      way: ["mic > tinyasr > draft"],
+    },
   ];
 /** A ready-made canvas. What a person wrote and chose on the cards they have stays. */
 function made(
@@ -444,7 +451,7 @@ function made(
   return next;
 }
 
-const recognizers = ["engine", "zipformer", "whisper"];
+const recognizers = ["engine", "zipformer", "tinyasr", "whisper"];
 
 /** Only a computer's recognition node has a reserved id. */
 function switchRecognizer(desk: PipeEdit, id: string, type: string) {
@@ -490,6 +497,7 @@ function recognizerPicker(node: BoardNode, desk: PipeDesk) {
     [
       ["engine", "תמלול במחשב"],
       ["zipformer", "Zipformer · עברית חיה"],
+      ["tinyasr", "TinyASR · עברית או אנגלית"],
       ["whisper", "Whisper Turbo · לפי שפה"],
     ] as const
   ).filter(
@@ -725,6 +733,7 @@ export const dictation: Pipe = {
   name(node) {
     if (node.type === "engine" && node.params.speechEngine === "hex") return "Hex · תמלול במחשב";
     if (node.type === "zipformer") return "עברית חיה · Zipformer";
+    if (node.type === "tinyasr") return "תמלול · TinyASR";
     if (node.type === "whisper") return "תמלול מדויק · Whisper Turbo";
     return undefined;
   },

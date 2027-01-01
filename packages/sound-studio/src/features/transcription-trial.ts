@@ -1,12 +1,12 @@
 import { trialAudio } from "./trial-audio.ts";
+import { filesOf } from "../chain.ts";
 import { rms } from "../dsp.ts";
 import type { Graph, Params } from "../board.ts";
 import { button, clock, fill, h, megabytes } from "../dom.ts";
 import { Engine } from "../engine.ts";
-import { MODELS } from "../models.ts";
 import type { Note } from "../pipe.ts";
 import { line, type Tab } from "../pipe-panel.ts";
-import { DEFS, modelsOf, type Graph as SoundGraph, type GraphNode } from "../registry.ts";
+import { DEFS, type Graph as SoundGraph, type GraphNode } from "../registry.ts";
 import type { See } from "../see.ts";
 import { Store } from "../store.ts";
 import { SR, type TextItem } from "../types.ts";
@@ -98,8 +98,8 @@ export function filePlan(graph: Graph, see: See): Trial | Note {
   for (const id of used) for (const w of wires) if (w.to === id) used.add(w.from);
   const loose = nodes.find((n) => !used.has(n.id));
   if (loose) return { node: loose.id, text: "אין חיבור מהכרטיס לפלט התמלול." };
-  const models = new Set(nodes.flatMap(modelsOf));
-  const bytes = [...models].reduce((sum, key) => sum + (MODELS[key]?.cpu.bytes ?? 0), 0);
+  const files = new Map(nodes.flatMap((node) => [...filesOf(node)]));
+  const bytes = [...files.values()].reduce((sum, file) => sum + file.bytes, 0);
   return {
     graph: { nodes, wires },
     source: source.id,

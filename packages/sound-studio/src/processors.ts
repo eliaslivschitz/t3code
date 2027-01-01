@@ -26,6 +26,7 @@ import {
   written,
 } from "./punctuation.ts";
 import { speak } from "./speak.ts";
+import { tinyasr } from "./tinyasr.ts";
 import { logChance, spells, sureOf, translate, whisper } from "./words.ts";
 
 const gtcrn: CreateProcessor = (c) => {
@@ -1296,6 +1297,7 @@ export const PROCESSORS: Record<string, CreateProcessor> = {
   voiceprint,
   diarize,
   zipformer,
+  tinyasr,
   phrase,
   fluent,
   punctuate,

@@ -420,7 +420,37 @@ export const MODELS: Record<string, Model> = {
     devices: ["cpu"],
   },
 };
+const tiny = (kind: "web" | "models", file: string) =>
+  kind === "web"
+    ? `https://raw.githubusercontent.com/dkaraush/tinyasr/caecfc07cc1ebc5cc13337642ae7641c56455a6d/web/${file}`
+    : hf("TelegramMessenger/TinyASR", "e536ec4abc61625b162a37275b9bdb6b23c1cc5d", `models/${file}`);
+
 export const FILES: Record<string, Pinned> = {
+  "tinyasr-wasm": {
+    url: tiny("web", "tinyasr.wasm"),
+    bytes: 885977,
+    sha256: "feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7",
+  },
+  "tinyasr-wasm-relaxed": {
+    url: tiny("web", "tinyasr-relaxed.wasm"),
+    bytes: 881201,
+    sha256: "02f5b68c069a71596817992adfdfeb1657e979b39fdb9463c48ecbef7acf1e1d",
+  },
+  "tinyasr-vad": {
+    url: tiny("models", "silero_vad.onnx.gz"),
+    bytes: 1936861,
+    sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+  },
+  "tinyasr-he": {
+    url: tiny("models", "he.tzf.gz"),
+    bytes: 37799563,
+    sha256: "dcda824d137c690816796803af6dfccaab82beb3a1d9387e446803b12aa2d365",
+  },
+  "tinyasr-en": {
+    url: tiny("models", "en-ru-uk.tzf.gz"),
+    bytes: 33400935,
+    sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+  },
   "asr-tokens": {
     url: hf(...ASR, "onnx/tokens.txt"),
     bytes: 17086,

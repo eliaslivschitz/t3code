@@ -226,7 +226,7 @@ export function shapeForDevice(steps: SpeechSteps): ReturnType<typeof shape> {
     problems.push({
       id: "draft",
       type: "draft",
-      message: "צריך לחבר בקנבס את Zipformer או Whisper Turbo לטיוטה.",
+      message: "צריך לחבר בקנבס את Zipformer, TinyASR או Whisper Turbo לטיוטה.",
     });
   for (const node of given.nodes) {
     if (!filtersVoice(node)) continue;
@@ -248,7 +248,7 @@ function writerOf({ nodes, wires }: ChainGraph, through: (type: string) => boole
     if (!input) return undefined;
     at = input.from;
     const type = nodes.find((node) => node.id === at)?.type ?? "";
-    if (type === "zipformer" || type === "whisper") return at;
+    if (type === "zipformer" || type === "tinyasr" || type === "whisper") return at;
     if (!through(type)) return undefined;
   }
   return undefined;

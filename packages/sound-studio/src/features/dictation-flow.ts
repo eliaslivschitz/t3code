@@ -186,7 +186,7 @@ export class TrialFlow {
     const got = this.last(input);
     if (!got || !input) return;
     const type = this.nodes.get(id)?.type;
-    if (type === "zipformer" || type === "whisper" || type === "engine") {
+    if (["zipformer", "tinyasr", "whisper", "engine"].includes(type!)) {
       const sound = this.sounded.get(wireKey(input));
       if (!sound) return "קיבל שקט בלבד";
       return got.state === "blocked" || got.state === "quiet"
@@ -263,7 +263,7 @@ export class TrialFlow {
           ? "שקט במיקרופון"
           : "שקט אחרי עיבוד השמע";
       if (node.type === "gate-audio" && !r && this.last(this.input(id))) return "ממתין להחלטת השער";
-      if (["zipformer", "whisper", "engine"].includes(node.type)) {
+      if (["zipformer", "tinyasr", "whisper", "engine"].includes(node.type)) {
         const input = this.last(this.input(id));
         if (input?.state === "sound" || input?.state === "open")
           return "שמע הגיע לתמלול · ממתין למילים";

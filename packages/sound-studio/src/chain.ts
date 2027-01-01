@@ -2,6 +2,7 @@ import type * as Api from "../chain.d.ts";
 import { FILES, MODELS } from "./models.ts";
 import { PROCESSORS } from "./processors.ts";
 import { DEFS, modelsOf } from "./registry.ts";
+import { tinyasrFiles } from "./tinyasr.ts";
 import type { AudioItem, Item, Kind, NodeContext, Params, Processor } from "./types.ts";
 import { decodeVoice } from "./voice-code.ts";
 
@@ -35,7 +36,10 @@ export const filesOf = (node: ChainNode) =>
       // A setting can name a model that this build does not have; then the step itself says so.
       MODELS[name] ? [[name, MODELS[name].cpu] as const] : [],
     ),
-    ...(TEXT_FILES[node.type] ?? []).map((name) => [name, FILES[name]!] as const),
+    ...(node.type === "tinyasr"
+      ? tinyasrFiles(node.params as Params)
+      : (TEXT_FILES[node.type] ?? [])
+    ).map((name) => [name, FILES[name]!] as const),
   ]);
 
 const portsOf = (ends: Ends, type: string): ChainEnd | undefined =>

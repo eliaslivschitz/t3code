@@ -623,6 +623,36 @@ export const NODES: readonly NodeDef[] = [
     wait: 1.4,
   },
   {
+    type: "tinyasr",
+    group: "text",
+    title: "תמלול TinyASR",
+    hint: "TinyASR של טלגרם. הטקסט מופיע תוך כדי דיבור, עם פיסוק. רץ על המעבד, בהורדה של כ־40MB.",
+    icon: "text",
+    inputs: [AUDIO_IN],
+    outputs: [TEXT_OUT],
+    fields: [
+      {
+        id: "lang",
+        label: "שפה",
+        type: "select",
+        value: "he",
+        options: [
+          ["he", "עברית"],
+          ["en", "אנגלית"],
+        ],
+      },
+      {
+        id: "known",
+        label: "מילים שכדאי להכיר",
+        type: "text",
+        value: "",
+        placeholder: "שמות ומונחים",
+      },
+    ],
+    cost: 1,
+    wait: 1,
+  },
+  {
     type: "whisper",
     group: "text",
     title: "תמלול מדויק",
