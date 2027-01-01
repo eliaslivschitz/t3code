@@ -1739,6 +1739,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         placeholder={editorPlaceholder}
         maxWidth={props.contentMaxWidth}
         onExpand={() => inputRef.current?.focus()}
+        stop={
+          props.canStopThread
+            ? {
+                label: independent ? gt`Stop background work` : gt`Stop agent`,
+                disabled: !props.canOperateThread,
+                onPress: props.onStopThread,
+              }
+            : null
+        }
       >
         {props.draftControls}
         {independent && props.canStopThread && !dictationOwnsSend ? (
