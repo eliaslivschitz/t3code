@@ -2312,8 +2312,10 @@ function AssistantTopicPreview(props: {
 
 function TopicSwipe(props: {
   readonly open: (() => void) | undefined;
+  readonly expanded: boolean;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
   const open = props.open;
   const swipe = usePanGesture({
     enabled: open !== undefined,
@@ -2327,7 +2329,20 @@ function TopicSwipe(props: {
   if (!open) return props.children;
   return (
     <GestureDetector gesture={swipe}>
-      <View collapsable={false} style={{ direction: "ltr" }} className="items-end">
+      <View
+        collapsable={false}
+        style={{ direction: "ltr" }}
+        className={cn("max-w-full flex-row", props.expanded ? "items-start" : "items-center")}
+      >
+        {/* Beside the bubble, in the margin its 85% width leaves, so the text keeps its room. */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Open conversation`}
+          className="size-[48px] items-center justify-center active:opacity-60"
+          onPress={open}
+        >
+          <SymbolView name="arrow.up.right" size={16} tintColorClassName="accent-icon-muted" />
+        </Pressable>
         {props.children}
       </View>
     </GestureDetector>
@@ -2368,7 +2383,10 @@ function LiteQuestionBubble(props: {
   );
   if (expanded)
     return (
-      <View style={style} className={cn(USER_BUBBLE_SHAPE, "min-h-[48px] flex-row items-start")}>
+      <View
+        style={style}
+        className={cn(USER_BUBBLE_SHAPE, "min-h-[48px] shrink flex-row items-start")}
+      >
         <Pressable
           accessibilityRole="button"
           {...actions}
@@ -2404,7 +2422,7 @@ function LiteQuestionBubble(props: {
       style={style}
       className={cn(
         USER_BUBBLE_SHAPE,
-        "min-h-[48px] flex-row items-center py-2.5 pr-3.5 active:opacity-70",
+        "min-h-[48px] shrink flex-row items-center py-2.5 pr-3.5 active:opacity-70",
       )}
       onPress={props.onToggle}
     >
@@ -3603,7 +3621,7 @@ function renderFeedEntry(
             <GuestMessageName name={presentation.guestName} />
           ) : null}
           {question ? (
-            <TopicSwipe open={openTopic}>
+            <TopicSwipe open={openTopic} expanded={entry.questionExpanded === true}>
               <LiteQuestionBubble
                 openTopic={openTopic}
                 expanded={entry.questionExpanded === true}
