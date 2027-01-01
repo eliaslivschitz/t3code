@@ -201,7 +201,11 @@ import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t3too
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
-import { textDirection } from "@t3tools/shared/textDirection";
+import {
+  markdownProseDirection,
+  textDirection,
+  withTextDirectionMark,
+} from "@t3tools/shared/textDirection";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType } from "../../native/native-layout-metrics";
@@ -2412,6 +2416,7 @@ function LiteQuestionBubble(props: {
       ? ""
       : " · " + Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
   const label = text || (voice ? gt`Voice message` + time : attachment?.name || gt`Message`);
+  const direction = markdownProseDirection(label) ?? textDirection(label);
   return (
     <Pressable
       accessibilityRole="button"
@@ -2443,13 +2448,13 @@ function LiteQuestionBubble(props: {
         style={{
           fontSize: props.fontSize,
           lineHeight: props.lineHeight,
-          textAlign: "right",
-          writingDirection: "auto",
+          direction,
+          writingDirection: direction ?? "auto",
         }}
         numberOfLines={2}
         ellipsizeMode="tail"
       >
-        {label}
+        {withTextDirectionMark(label, direction)}
       </Text>
     </Pressable>
   );

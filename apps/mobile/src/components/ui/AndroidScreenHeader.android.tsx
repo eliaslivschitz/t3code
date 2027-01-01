@@ -1,5 +1,10 @@
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { Column, Text as NativeText, RNHostView } from "@expo/ui/jetpack-compose";
+import {
+  POP_DIRECTIONAL_ISOLATE,
+  textDirection,
+  textDirectionIsolate,
+} from "@t3tools/shared/textDirection";
 import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
 import { View } from "react-native";
@@ -63,6 +68,11 @@ export function AndroidScreenHeader(props: {
   readonly hideBottomBorder?: boolean;
 }) {
   const gt = useGT();
+  // Compose text has no direction prop and can follow the screen's layout, not its first letter.
+  const title =
+    textDirection(props.title) === "rtl"
+      ? textDirectionIsolate(props.title) + props.title + POP_DIRECTIONAL_ISOLATE
+      : props.title;
   const { colors } = useControlTheme();
   const titleTypography = useScaledTextRole("title");
   const subtitleTypography = useScaledTextRole("label");
@@ -112,7 +122,7 @@ export function AndroidScreenHeader(props: {
             overflow="ellipsis"
             style={titleTypography}
           >
-            {props.title}
+            {title}
           </NativeText>
         ) : (
           <Column>
@@ -122,7 +132,7 @@ export function AndroidScreenHeader(props: {
               overflow="ellipsis"
               style={titleTypography}
             >
-              {props.title}
+              {title}
             </NativeText>
             {props.subtitle ? (
               <NativeText

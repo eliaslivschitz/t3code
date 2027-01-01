@@ -1,3 +1,4 @@
+import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { useGT } from "gt-react-native";
 import { type RefObject, use, useRef, useState } from "react";
 import { Keyboard, type TextInputInstance, View } from "react-native";
@@ -182,7 +183,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     >
       <View className="flex-row items-center gap-1.5">
         <AppText textRole="title" numberOfLines={1} className="shrink text-header-foreground">
-          {props.title}
+          {withTextDirectionMark(props.title)}
         </AppText>
         <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
       </View>
