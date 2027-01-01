@@ -724,7 +724,11 @@ effectIt.effect("tries steps on a recording and tells what each one did", () =>
       body: {
         text,
         ms: expect.any(Number),
-        cards: [{ id: "engine", text }, { id: "low" }, { id: "new", failed: "unknown node type" }],
+        cards: [
+          { id: "engine", text },
+          { id: "low", previews: [{ port: "out", sound: expect.any(String) }] },
+          { id: "new", failed: "unknown node type" },
+        ],
       },
     });
     expect(yield* tryOn(1, null)).toMatchObject({
