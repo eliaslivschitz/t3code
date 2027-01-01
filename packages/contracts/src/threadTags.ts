@@ -28,6 +28,9 @@ export const QUICK_DICTATION_SOURCE_TAG = "source:quick-dictation";
 export const isQuickDictationThread = (tags: ReadonlyArray<string> | null | undefined): boolean =>
   tags?.includes(QUICK_DICTATION_SOURCE_TAG) === true;
 
+/** Hides a thread from the Notifications tab only. The thread stays in the thread list. */
+export const NOTIFICATION_DISMISSED_TAG = "notification:dismissed";
+
 /** Collapses whitespace and trims a dictated request into a clean 1-2 line preview snippet. */
 export function quickDictationRequestSnippet(text: string, maxLength = 140): string {
   const normalized = text.replace(/\s+/gu, " ").trim();

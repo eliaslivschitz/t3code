@@ -3,9 +3,12 @@ import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type {
   QuickDictationFeedCategory,
   QuickDictationFeedEntry,
+  QuickDictationFeedItem,
   QuickDictationFeedSort,
   QuickDictationFeedStatus,
 } from "@t3tools/client-runtime/state/quick-dictation-feed";
+import { NOTIFICATION_DISMISSED_TAG } from "@t3tools/contracts/threadTags";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
@@ -33,15 +36,20 @@ import { Menu } from "../../components/ui/Menu";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useProjects } from "../../state/entities";
+import { useEnvironmentScope } from "../../state/session";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { useWorkspaceState } from "../../state/workspace";
 import { FabTopContext } from "../home/FabScrollContext";
 import { ThreadListFilters } from "../home/ThreadListFilters";
+import { ThreadSwipeable, type ThreadSwipeAccessibility } from "../home/thread-swipe-actions";
 import { homeListFilterEnvironments } from "../home/home-list-filter-menu";
 import { useHomeListOptions } from "../home/home-list-options";
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
@@ -107,6 +115,7 @@ function FeedCard(props: {
   readonly timestamp: string;
   readonly nowMs: number;
   readonly onPress?: () => void;
+  readonly swipeAccessibility?: ThreadSwipeAccessibility;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -184,6 +193,7 @@ function FeedCard(props: {
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={gt`Opens thread`}
+      {...props.swipeAccessibility}
       className={cn(className, "active:bg-subtle")}
       onPress={props.onPress}
     >
@@ -193,6 +203,57 @@ function FeedCard(props: {
     <View accessible accessibilityLabel={accessibilityLabel} className={className}>
       {content}
     </View>
+  );
+}
+
+/** Swiping a notification away hides it here only; in the Removed filter it swipes back. */
+function SwipeableFeedCard(props: {
+  readonly item: QuickDictationFeedItem;
+  readonly card: Omit<Parameters<typeof FeedCard>[0], "swipeAccessibility">;
+  readonly dismissed: boolean;
+  readonly sidebar: boolean;
+}) {
+  const gt = useGT();
+  const { width } = useWindowDimensions();
+  const background = useUniwindTheme()[props.sidebar ? "--color-header" : "--color-screen"];
+  const { thread, key, summary: title } = props.item;
+  const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+  const setTag = useAtomCommand(threadEnvironment.setTag);
+  if (!canOperate) return <FeedCard {...props.card} />;
+  return (
+    <ThreadSwipeable
+      resetKey={key}
+      threadKey={`notification:${key}`}
+      backgroundColor={background}
+      fullSwipeWidth={width - 32}
+      fullSwipeAction="primary"
+      secondaryAction={null}
+      onDelete={() => {}}
+      primaryAction={{
+        accessibilityLabel: props.dismissed
+          ? gt`Restore notification ${{ title }}`
+          : gt`Remove notification ${{ title }}`,
+        icon: props.dismissed ? "arrow.uturn.backward" : "xmark",
+        label: props.dismissed
+          ? gt({ context: "verb, swipe action" })`Restore`
+          : gt({ context: "verb, swipe action" })`Remove`,
+        onPress: () => {
+          void setTag({
+            environmentId: thread.environmentId,
+            input: {
+              threadId: thread.id,
+              tag: NOTIFICATION_DISMISSED_TAG,
+              tagged: !props.dismissed,
+            },
+          });
+        },
+      }}
+      threadTitle={title}
+    >
+      {(_close, swipeAccessibility) => (
+        <FeedCard {...props.card} swipeAccessibility={swipeAccessibility} />
+      )}
+    </ThreadSwipeable>
   );
 }
 
@@ -304,6 +365,11 @@ export function QuickDictationFeedScreen(props: { readonly sidebar?: boolean }) 
         return {
           label: gt`Unread`,
           accessibilityLabel: gt`Unread notifications, ${{ count }}`,
+        };
+      case "dismissed":
+        return {
+          label: gt({ context: "filter, notifications that were removed" })`Removed`,
+          accessibilityLabel: gt`Removed notifications, ${{ count }}`,
         };
       case "topic":
         return {
@@ -475,19 +541,23 @@ export function QuickDictationFeedScreen(props: { readonly sidebar?: boolean }) 
               nowMs={nowMs}
             />
           ) : (
-            <FeedCard
-              summary={item.summary}
-              status={item.status}
-              unread={item.isUnread}
-              topic={item.topic}
-              projectLabel={item.projectLabel}
-              timestamp={
-                sort === "updated"
-                  ? new Date(item.updatedAtMs).toISOString()
-                  : item.thread.createdAt
-              }
-              nowMs={nowMs}
-              onPress={() => openEntry(item)}
+            <SwipeableFeedCard
+              item={item}
+              sidebar={sidebar}
+              dismissed={resolvedCategoryKey === "dismissed"}
+              card={{
+                summary: item.summary,
+                status: item.status,
+                unread: item.isUnread && resolvedCategoryKey !== "dismissed",
+                topic: item.topic,
+                projectLabel: item.projectLabel,
+                timestamp:
+                  sort === "updated"
+                    ? new Date(item.updatedAtMs).toISOString()
+                    : item.thread.createdAt,
+                nowMs,
+                onPress: () => openEntry(item),
+              }}
             />
           )
         }

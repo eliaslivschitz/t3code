@@ -8,6 +8,7 @@ import type {
   ReorderPinnedThreadInput,
   SetThreadAutoSettleInput,
   SetThreadGortexInput,
+  SetThreadTagInput,
   SetThreadGroupInput,
   SetThreadMagicComposerOverrideInput,
   SetThreadContextModeInput,
@@ -125,6 +126,13 @@ export const setMagicComposerOverride =
       return rest;
     }
     return { ...thread, magicComposerOverride: input.override };
+  };
+
+export const setTag =
+  (input: Pick<SetThreadTagInput, "tag" | "tagged">): ThreadShellUpdate =>
+  (thread) => {
+    const others = (thread.tags ?? []).filter((tag) => tag !== input.tag);
+    return { ...thread, tags: input.tagged ? [...others, input.tag] : others };
   };
 
 export const setGortex =

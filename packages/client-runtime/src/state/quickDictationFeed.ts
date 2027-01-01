@@ -2,6 +2,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import {
   isQuickDictationThread,
+  NOTIFICATION_DISMISSED_TAG,
   quickDictationRequestSnippet,
   threadTopicFromTags,
   threadTopicKey,
@@ -22,6 +23,7 @@ export type QuickDictationFeedStatus = "unseen-reply" | "attention" | "working" 
 export type QuickDictationFeedCategory =
   | { readonly kind: "all"; readonly key: "all"; readonly count: number }
   | { readonly kind: "unread"; readonly key: "unread"; readonly count: number }
+  | { readonly kind: "dismissed"; readonly key: "dismissed"; readonly count: number }
   | {
       readonly kind: "topic";
       readonly key: string;
@@ -124,6 +126,7 @@ export function buildQuickDictationFeed(input: {
   readonly selectedProjectKeys?: ReadonlySet<string> | null;
 }): {
   readonly items: ReadonlyArray<QuickDictationFeedEntry>;
+  /** Every notification that was not dismissed. */
   readonly allItems: ReadonlyArray<QuickDictationFeedItem>;
   readonly categories: ReadonlyArray<QuickDictationFeedCategory>;
   readonly activeCategoryKey: string;
@@ -134,6 +137,7 @@ export function buildQuickDictationFeed(input: {
   const now = DateTime.formatIso(DateTime.makeUnsafe(input.nowMs));
   const threadKeys = new Set<string>();
   const allItems: QuickDictationFeedItem[] = [];
+  const dismissedItems: QuickDictationFeedItem[] = [];
 
   for (const thread of input.threads) {
     if (thread.deletedAt || thread.archivedAt || !isListedThreadLineage(thread.lineage)) continue;
@@ -149,7 +153,8 @@ export function buildQuickDictationFeed(input: {
     const summary = serverSummary ? serverSummary : thread.title;
     const key = `${thread.environmentId}:${thread.id}`;
     threadKeys.add(key);
-    allItems.push({
+    const dismissed = tags?.includes(NOTIFICATION_DISMISSED_TAG) === true;
+    (dismissed ? dismissedItems : allItems).push({
       kind: "thread",
       key,
       thread,
@@ -207,6 +212,9 @@ export function buildQuickDictationFeed(input: {
     matchesScope({ environmentId: item.thread.environmentId, projectKey: item.projectKey }),
   );
   const scopedPending = pendingItems.filter(matchesScope);
+  const scopedDismissed = dismissedItems.filter((item) =>
+    matchesScope({ environmentId: item.thread.environmentId, projectKey: item.projectKey }),
+  );
 
   const topicCounts = new Map<string, { label: string; count: number }>();
   const projectCounts = new Map<
@@ -270,6 +278,9 @@ export function buildQuickDictationFeed(input: {
         label: entry.label,
         count: entry.count,
       })),
+    ...(scopedDismissed.length > 0
+      ? [{ kind: "dismissed" as const, key: "dismissed" as const, count: scopedDismissed.length }]
+      : []),
   ];
 
   const activeCategoryKey = categories.some((category) => category.key === categoryKey)
@@ -293,7 +304,11 @@ export function buildQuickDictationFeed(input: {
   const entryUnreadRank = (entry: QuickDictationFeedEntry) =>
     entry.kind === "thread" ? (entry.isUnread ? 0 : 1) : 1;
 
-  const items = [...scopedPending, ...scopedItems].filter(matchesCategory).sort((a, b) => {
+  const visible =
+    activeCategoryKey === "dismissed"
+      ? scopedDismissed
+      : [...scopedPending, ...scopedItems].filter(matchesCategory);
+  const items = visible.sort((a, b) => {
     if (sort === "unread") {
       const rankDiff = entryUnreadRank(a) - entryUnreadRank(b);
       if (rankDiff !== 0) return rankDiff;
