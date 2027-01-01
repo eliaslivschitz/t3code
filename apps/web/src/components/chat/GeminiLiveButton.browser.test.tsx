@@ -165,8 +165,12 @@ it("ends screen sharing independently and carries the call on past its composer"
     });
     expect(callSignal.aborted).toBe(false);
   };
-  const pressMenuItem = (name: string) =>
-    act(() => (page.getByRole("menuitem", { name, exact: true }).element() as HTMLElement).click());
+  const pressMenuItem = async (name: string) => {
+    await act(() =>
+      (page.getByRole("menuitem", { name, exact: true }).element() as HTMLElement).click(),
+    );
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  };
   await openOptions();
   expect(rowsOf("Live voice")).toEqual([
     "Share screen",
