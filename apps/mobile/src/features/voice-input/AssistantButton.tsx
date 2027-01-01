@@ -7,9 +7,10 @@ import {
   type AssistantIntent,
   type AssistantSourceThread,
 } from "@t3tools/client-runtime/voice-input";
-import { useRef, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { useGT, useMessages } from "gt-react-native";
 import { Alert, AppState, Pressable, type ViewStyle } from "react-native";
+import { AppText as Text } from "../../components/ui/AppText";
 import { AssistantWave } from "./LiveCallPill";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -29,6 +30,7 @@ export function useOpenAssistant(
   select?: ReturnType<typeof useSelectWorkspaceDetail>,
   sourceThread?: AssistantSourceThread,
   intent?: AssistantIntent,
+  onOpeningChange?: (opening: boolean) => void,
 ) {
   const gt = useGT();
   const m = useMessages();
@@ -110,6 +112,7 @@ export function useOpenAssistant(
     }
     if (sourceThread) {
       openingRef.current = true;
+      onOpeningChange?.(true);
       void ensureMobileProjectDevAssistantThread({
         environmentId: sourceThread.environmentId,
         projectId: sourceThread.projectId,
@@ -128,6 +131,7 @@ export function useOpenAssistant(
         })
         .finally(() => {
           openingRef.current = false;
+          onOpeningChange?.(false);
         });
       return;
     }
@@ -163,7 +167,8 @@ export function AssistantButton(props: {
   hideWhenKeyboardVisible?: boolean;
 }) {
   const gt = useGT();
-  const open = useOpenAssistant(undefined, props.sourceThread);
+  const [opening, setOpening] = useState(false);
+  const open = useOpenAssistant(undefined, props.sourceThread, undefined, setOpening);
   const dictate = useStartQuickDictation();
   const keyboardVisible = useSoftKeyboardShowing();
   const { floatingSidebarOpen } = useWorkspacePaneState();
@@ -182,16 +187,18 @@ export function AssistantButton(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={opening ? gt`Connecting to ${{ name: label }}...` : label}
+      accessibilityLiveRegion="polite"
+      accessibilityState={{ busy: opening }}
       accessibilityHint={gt`Hold to dictate a message`}
       accessibilityActions={[{ name: "longpress", label: gt`Dictate to Assistant` }]}
       onAccessibilityAction={() => dictate(dictateIntent)}
       delayLongPress={QUICK_DICTATION_HOLD_MS}
       onLongPress={() => dictate(dictateIntent)}
       onPress={open}
-      className="absolute items-center justify-center bg-primary shadow-md shadow-black/10 active:scale-95 active:opacity-80"
+      className="absolute flex-row items-center justify-center gap-2 bg-primary shadow-md shadow-black/10 active:scale-95 active:opacity-80"
       style={{
-        width: props.size,
+        ...(opening ? { paddingHorizontal: 12 } : { width: props.size }),
         height: props.size,
         borderRadius: props.size / 2,
         borderCurve: "continuous",
@@ -199,6 +206,11 @@ export function AssistantButton(props: {
       }}
     >
       <AssistantWave size={props.size * 0.53} />
+      {opening ? (
+        <Text className="font-t3-medium text-sm text-primary-foreground" numberOfLines={1}>
+          {gt`Connecting...`}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }

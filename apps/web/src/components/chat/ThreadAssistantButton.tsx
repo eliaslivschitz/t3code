@@ -89,10 +89,11 @@ export function ThreadAssistantButton(props: {
             data-thread-assistant-button="true"
             type="button"
             variant="glass"
-            size="icon-xl"
+            size={opening ? "xl" : "icon-xl"}
             className="pointer-events-auto"
             disabled={opening}
-            aria-label={label}
+            aria-busy={opening}
+            aria-label={opening ? gt`Connecting to ${{ name: label }}...` : label}
             aria-description={holdHint}
             onClick={handleClick}
             {...holdProps}
@@ -106,6 +107,7 @@ export function ThreadAssistantButton(props: {
         }
       >
         <AudioLinesIcon />
+        {opening ? <span className="text-sm">{gt`Connecting...`}</span> : null}
       </SharedTooltipTrigger>
     </div>
   );
