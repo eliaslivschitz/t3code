@@ -210,6 +210,7 @@ function Harness(props: {
       pendingAction={null}
       isRunning={false}
       canInterrupt={false}
+      stopPhase={null}
       isSendBusy={result.isSaving}
       sendDisabledReason={null}
       isEnvironmentUnavailable={false}
@@ -218,7 +219,7 @@ function Harness(props: {
       isEditingQueuedMessage
       onSubmitMessage={() => void result.saveEdit(savedContent(draft.prompt), () => {})}
       onPreviousPendingQuestion={() => {}}
-      onInterrupt={() => {}}
+      onStop={() => {}}
     />
   ) : null;
 }

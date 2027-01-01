@@ -1,6 +1,6 @@
 import "~/index.css";
 
-import { createRef, type ComponentProps } from "react";
+import { createRef, useImperativeHandle, type ComponentProps, type Ref } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { act, fakeTimers, render } from "../../../test/render";
 
@@ -16,8 +16,51 @@ vi.mock("../SidebarStageBackdrop", () => ({
 import {
   CollapsedComposerStopAction,
   ComposerPrimaryActions,
-  type ComposerStopHandle,
+  useStopPhase,
 } from "./ComposerPrimaryActions";
+
+type StopProps = { onInterrupt: () => void; runId?: string | null | undefined };
+type StopHandle = { requestStop: () => void };
+
+const useTestStop = (
+  props: StopProps & { canInterrupt: boolean; canOperateThread: boolean },
+  stopRef?: Ref<StopHandle>,
+) => {
+  const [stopPhase, requestStop] = useStopPhase({
+    threadKey: "thread",
+    runId: props.runId ?? null,
+    canInterrupt: props.canInterrupt,
+    canOperateThread: props.canOperateThread,
+    onInterrupt: props.onInterrupt,
+  });
+  useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
+  return { stopPhase, onStop: () => requestStop(true) };
+};
+
+function PrimaryActions({
+  onInterrupt,
+  runId,
+  stopRef,
+  ...props
+}: Omit<ComponentProps<typeof ComposerPrimaryActions>, "stopPhase" | "onStop"> &
+  StopProps & { stopRef?: Ref<StopHandle> }) {
+  return (
+    <ComposerPrimaryActions
+      {...props}
+      {...useTestStop({ ...props, onInterrupt, runId }, stopRef)}
+    />
+  );
+}
+
+function CollapsedStopAction({
+  onInterrupt,
+  runId,
+  ...props
+}: Omit<ComponentProps<typeof CollapsedComposerStopAction>, "stopPhase" | "onStop"> & StopProps) {
+  return (
+    <CollapsedComposerStopAction {...props} {...useTestStop({ ...props, onInterrupt, runId })} />
+  );
+}
 
 function setup() {
   return {
@@ -36,7 +79,7 @@ function setup() {
     onInterrupt: vi.fn(),
     onResume: vi.fn(),
     onSubmitMessage: vi.fn(),
-  } satisfies ComponentProps<typeof ComposerPrimaryActions>;
+  } satisfies ComponentProps<typeof PrimaryActions>;
 }
 
 it.each(["resume", "draft", "question"] as const)(
@@ -54,7 +97,7 @@ it.each(["resume", "draft", "question"] as const)(
             isComplete: true,
           }
         : null;
-    const view = (overrides: Partial<ComponentProps<typeof ComposerPrimaryActions>> = {}) => (
+    const view = (overrides: Partial<ComponentProps<typeof PrimaryActions>> = {}) => (
       <form
         style={{ display: "flex", justifyContent: "flex-end", width: "400px" }}
         onSubmit={(event) => {
@@ -62,7 +105,7 @@ it.each(["resume", "draft", "question"] as const)(
           submit();
         }}
       >
-        <ComposerPrimaryActions {...props} pendingAction={pendingAction} {...overrides} />
+        <PrimaryActions {...props} pendingAction={pendingAction} {...overrides} />
       </form>
     );
     await using screen = await render(view());
@@ -112,14 +155,14 @@ it.each(["resume", "draft", "question"] as const)(
 
 it("shows a shortcut stop as Stopping without guarding the action that replaces Stop", async () => {
   const props = setup();
-  const stopRef = createRef<ComposerStopHandle>();
-  await using screen = await render(<ComposerPrimaryActions {...props} stopRef={stopRef} />);
+  const stopRef = createRef<StopHandle>();
+  await using screen = await render(<PrimaryActions {...props} stopRef={stopRef} />);
   await act(() => stopRef.current?.requestStop());
   await act(() => stopRef.current?.requestStop());
   expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
   expect(props.onInterrupt).toHaveBeenCalledTimes(1);
   await screen.rerender(
-    <ComposerPrimaryActions
+    <PrimaryActions
       {...props}
       stopRef={stopRef}
       isRunning={false}
@@ -135,7 +178,7 @@ it("shows a shortcut stop as Stopping without guarding the action that replaces 
 
 it("allows retry after ten seconds and protects a late stop", async () => {
   const props = setup();
-  await using screen = await render(<ComposerPrimaryActions {...props} />);
+  await using screen = await render(<PrimaryActions {...props} />);
   using _timers = fakeTimers();
   await act(() =>
     (
@@ -151,7 +194,7 @@ it("allows retry after ten seconds and protects a late stop", async () => {
     ).click(),
   );
   await screen.rerender(
-    <ComposerPrimaryActions {...props} isRunning={false} canInterrupt={false} canResume />,
+    <PrimaryActions {...props} isRunning={false} canInterrupt={false} canResume />,
   );
   await act(() =>
     (screen.getByRole("button", { name: "Resume thread" }).element() as HTMLButtonElement).click(),
@@ -162,15 +205,15 @@ it("allows retry after ten seconds and protects a late stop", async () => {
 
 it("keeps a pending stop when the run id clears and resets it for a different run", async () => {
   const props = setup();
-  await using screen = await render(<ComposerPrimaryActions {...props} runId="first" />);
+  await using screen = await render(<PrimaryActions {...props} runId="first" />);
   await act(() =>
     (
       screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
     ).click(),
   );
-  await screen.rerender(<ComposerPrimaryActions {...props} runId={null} />);
+  await screen.rerender(<PrimaryActions {...props} runId={null} />);
   expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
-  await screen.rerender(<ComposerPrimaryActions {...props} runId="second" />);
+  await screen.rerender(<PrimaryActions {...props} runId="second" />);
   expect(screen.getByRole("button", { name: "Stop generation" }).element()).toBeEnabled();
 });
 
@@ -178,7 +221,7 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
   const onInterrupt = vi.fn();
   const onSend = vi.fn();
   const collapsed = (overrides: { canInterrupt?: boolean; hasSendableContent?: boolean } = {}) => (
-    <CollapsedComposerStopAction
+    <CollapsedStopAction
       canOperateThread
       canInterrupt={overrides.canInterrupt ?? true}
       runId="run"
@@ -189,7 +232,7 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
       <button type="button" onClick={onSend}>
         Send message
       </button>
-    </CollapsedComposerStopAction>
+    </CollapsedStopAction>
   );
   await using screen = await render(collapsed({ hasSendableContent: true }));
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
@@ -216,7 +259,7 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
 
 it("previews the action the held modifier selects after paste resets shortcut state", async () => {
   const props = setup();
-  await using screen = await render(<ComposerPrimaryActions {...props} hasSendableContent />);
+  await using screen = await render(<PrimaryActions {...props} hasSendableContent />);
   const send = () => screen.getByRole("button", { name: /(Steer|Queue) message/ }).element();
   const modifier = navigator.platform.toLowerCase().includes("mac") ? "metaKey" : "ctrlKey";
   const key = modifier === "metaKey" ? "Meta" : "Control";

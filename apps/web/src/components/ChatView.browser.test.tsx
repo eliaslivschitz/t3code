@@ -857,6 +857,12 @@ it("Escape in the empty composer shows Stop as Stopping, like a click", async ()
   await expect
     .element(page.getByRole("button", { name: "Stopping" }), { timeout: 2_000 })
     .toBeDisabled();
+
+  // The one-line phone composer has a Stop of its own, for the same stop.
+  await page.viewport(390, 844);
+  (page.getByTestId("composer-editor").element() as HTMLElement).blur();
+  await expect.element(page.getByRole("button", { name: "Expand composer" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Stopping" })).toBeDisabled();
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
