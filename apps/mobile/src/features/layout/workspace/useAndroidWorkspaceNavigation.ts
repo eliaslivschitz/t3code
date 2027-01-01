@@ -1,7 +1,8 @@
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
-import { useCallback } from "react";
+import { use, useCallback } from "react";
 import { BackHandler, Keyboard, Platform } from "react-native";
 import { returnToAndroidWorkspaceList } from "../../../lib/android-workspace-navigation";
+import { OwnsHardwareBackContext } from "../../../lib/backHandler";
 
 function stackHasHome(navigation: { getState(): { routeNames: readonly string[] } | undefined }) {
   return navigation.getState()?.routeNames.includes("Home") ?? false;
@@ -25,9 +26,10 @@ export function useWorkspaceBackNavigation() {
 export function useAndroidWorkspaceBack() {
   const navigation = useNavigation();
   const goBack = useWorkspaceBackNavigation();
+  const ownsBack = use(OwnsHardwareBackContext);
   useFocusEffect(
     useCallback(() => {
-      if (Platform.OS !== "android") return;
+      if (Platform.OS !== "android" || !ownsBack) return;
       const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
         if (Keyboard.isVisible()) {
           Keyboard.dismiss();
@@ -38,7 +40,7 @@ export function useAndroidWorkspaceBack() {
         return true;
       });
       return () => subscription.remove();
-    }, [goBack, navigation]),
+    }, [goBack, navigation, ownsBack]),
   );
   return goBack;
 }

@@ -52,6 +52,7 @@ import {
   isWorkspaceListPath,
   nativeInspectorColumnWidth,
 } from "../../lib/layout";
+import { OwnsHardwareBackContext } from "../../lib/backHandler";
 import {
   resolveSidebarWidth,
   sidebarPostureKey,
@@ -903,9 +904,10 @@ function AdaptiveWorkspaceLayoutContent(
     scrimOpacity.set(withTiming(floatingSidebarOpen ? 0.32 : 0, WORKSPACE_PANE_TIMING));
   }, [floatingSidebarOpen, scrimOpacity]);
   const scrimAnimatedStyle = useAnimatedStyle(() => ({ opacity: scrimOpacity.value }));
+  const ownsBack = use(OwnsHardwareBackContext);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Back closes a floating sidebar before it leaves the page
   useEffect(() => {
-    if (!floatingSidebarOpen || nativeWorkspace) return;
+    if (!floatingSidebarOpen || nativeWorkspace || !ownsBack) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       // A sheet or modal over the workspace takes Back first.
       const state = rootStackState(navigation);
@@ -916,7 +918,7 @@ function AdaptiveWorkspaceLayoutContent(
       return true;
     });
     return () => subscription.remove();
-  }, [floatingSidebarOpen, nativeWorkspace, navigation, setPrimarySidebarVisible]);
+  }, [floatingSidebarOpen, nativeWorkspace, navigation, ownsBack, setPrimarySidebarVisible]);
   // Showing or hiding the sidebar clips a fixed-width list. A hinge resize instead tracks the
   // animated edge, so the header actions slide with it rather than jumping or being covered.
   const listPaneGap = layout.listPaneGap ?? 0;

@@ -138,6 +138,8 @@ dependencies {
     implementation("com.facebook.react:react-android")
     implementation("androidx.core:core-ktx:1.18.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
+    // Only the types, to read a screen's Compose views; the app brings Compose itself.
+    compileOnly("androidx.compose.ui:ui-android:1.10.6")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.health.connect:connect-client:1.1.0")

@@ -42,8 +42,8 @@ function startAppLoad(): Promise<LoadedApp> {
 void startAppLoad();
 
 /** A root that shows once the app has loaded, because loading it starts what every root needs. */
-function afterAppLoad(render: (app: LoadedApp) => ReactNode) {
-  return function LaunchRoot() {
+function afterAppLoad<Props extends object>(render: (app: LoadedApp, props: Props) => ReactNode) {
+  return function LaunchRoot(props: Props) {
     const [app, setApp] = useState(() => loadedApp);
     useEffect(() => {
       if (app !== null) return;
@@ -55,7 +55,7 @@ function afterAppLoad(render: (app: LoadedApp) => ReactNode) {
         active = false;
       };
     }, [app]);
-    return app && render(app);
+    return app && render(app, props);
   };
 }
 
@@ -67,6 +67,16 @@ if (Platform.OS === "android") {
     return (
       require("./src/features/voice-input/FloatingDictation") as typeof import("./src/features/voice-input/FloatingDictation")
     ).FloatingDictation;
+  });
+  AppRegistry.registerHeadlessTask("T3HeadlessWindow", () => () => new Promise<void>(() => {}));
+  AppRegistry.registerComponent("T3HeadlessWindow", () => {
+    // The window can open before T3 itself, and then no splash screen ends the launch.
+    markLaunchSettled();
+    return afterAppLoad((_app, props: { readonly path: string }) => {
+      const { HeadlessWindow } =
+        require("./src/features/headless-window/HeadlessWindow") as typeof import("./src/features/headless-window/HeadlessWindow");
+      return createElement(HeadlessWindow, props);
+    });
   });
   AppRegistry.registerComponent("T3Assistant", () => {
     markLaunchSettled();

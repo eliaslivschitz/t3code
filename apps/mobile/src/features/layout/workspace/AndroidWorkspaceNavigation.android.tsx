@@ -7,7 +7,7 @@ import {
 import { requireNativeView } from "expo";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { CommonActions, useNavigation } from "@react-navigation/native";
-import { useRef } from "react";
+import { use, useRef } from "react";
 import {
   I18nManager,
   Keyboard,
@@ -23,7 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { useToolbarLayout } from "../../../components/ui/useToolbarLayout";
 import { openAndroidControlScreen } from "../../../lib/native/android-control";
-import { rootNavigationRef } from "../../../lib/rootNavigation";
+import { WindowNavigationContext } from "../../../lib/rootNavigation";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { androidWorkspaceNavigationColors } from "./android-workspace-navigation-colors";
 import {
@@ -130,6 +130,7 @@ export function AndroidWorkspaceNavigation(props: {
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout();
   const connectionState = useWorkspaceConnectionState();
+  const windowNavigation = use(WindowNavigationContext);
   const keyboardVisible = useSoftKeyboardShowing();
   const chromeHidden = useChromeHidden();
   const hidden = !props.linked && (chromeHidden || keyboardVisible);
@@ -173,7 +174,7 @@ export function AndroidWorkspaceNavigation(props: {
     // Reset the root stack even when a nested settings navigator has focus.
     // The provider renders inside the root stack's layout, so the container's root state is
     // that stack's current state.
-    const rootState = rootNavigationRef.getRootState();
+    const rootState = windowNavigation.getRootState();
     // Between list tabs over Home alone the reset changes nothing, but its new state object
     // still re-renders every screen that reads focus.
     const alreadyHome =

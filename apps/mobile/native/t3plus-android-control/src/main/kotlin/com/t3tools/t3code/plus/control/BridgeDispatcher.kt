@@ -117,6 +117,9 @@ object BridgeDispatcher {
             else -> if (fromAgent) ControlAction(deviceActionText(appCtx, r), requiresConsent = false, pauseable = true) else null
         }
         is AndroidBridge.ScreenAction -> screenActionText(appCtx, r)?.let { ControlAction(it, requiresConsent = r.action != "ui_tree", pauseable = true) }
+        // The window shows T3's own screens, settings included, so touching it is the person's to allow.
+        is AndroidBridge.HeadlessWindow -> headlessTouchText(appCtx, r)?.let { ControlAction(it, true) }
+            ?: passive(fromAgent, appCtx, R.string.control_what_headless_view)
         is AndroidBridge.Apps -> passive(fromAgent, appCtx, R.string.control_what_read_apps)
         is AndroidBridge.Notifications -> passive(fromAgent, appCtx, R.string.control_what_read_notifications)
         is AndroidBridge.Files -> passive(fromAgent, appCtx, R.string.control_what_files)
@@ -140,6 +143,17 @@ object BridgeDispatcher {
         "set_alarm" -> appCtx.getString(R.string.control_what_alarm_silent)
         "set_timer" -> appCtx.getString(R.string.control_what_timer_silent)
         else -> appCtx.getString(R.string.control_what_device_action, r.action.take(40))
+    }
+
+    /** What the person allows, or null when the action only looks. */
+    private fun headlessTouchText(appCtx: Context, r: AndroidBridge.HeadlessWindow): String? {
+        val text = ControlConsent.CallerInfo.sanitize(r.params.optString("text"), 40).orEmpty()
+        return when (r.action) {
+            "tap", "swipe" -> appCtx.getString(R.string.control_what_headless_touch)
+            "click_text" -> appCtx.getString(R.string.control_what_headless_click_text, text)
+            "type_text" -> appCtx.getString(R.string.control_what_headless_type_text, text)
+            else -> null
+        }
     }
 
     private fun screenActionText(appCtx: Context, r: AndroidBridge.ScreenAction): String? {
@@ -222,6 +236,7 @@ object BridgeDispatcher {
                     ?: return AndroidBridge.error(r.id, "Accessibility service is not enabled for T3Code+: ask with requestSpecial accessibility")
                 AndroidBridge.ok(r.id, a11y.performScreenAction(r.action, r.params))
             }
+            is AndroidBridge.HeadlessWindow -> AndroidBridge.ok(r.id, HeadlessWindow.handle(appCtx, r.action, r.params))
             is AndroidBridge.UserActions -> AndroidBridge.ok(
                 r.id,
                 JSONObject()

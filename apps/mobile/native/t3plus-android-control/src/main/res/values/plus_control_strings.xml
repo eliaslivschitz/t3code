@@ -152,6 +152,10 @@
     <string name="control_what_alarm_silent">Set an alarm</string>
     <string name="control_what_timer_silent">Set a timer</string>
     <string name="control_what_device_action">Phone action: %1$s</string>
+    <string name="control_what_headless_view">View T3Code+ in the background</string>
+    <string name="control_what_headless_touch">Tap in the background T3Code+ window</string>
+    <string name="control_what_headless_click_text">Tap \"%1$s\" in the background T3Code+ window</string>
+    <string name="control_what_headless_type_text">Type \"%1$s\" in the background T3Code+ window</string>
     <string name="control_what_read_apps">Read installed apps</string>
     <string name="control_what_read_notifications">Read notifications</string>
     <string name="control_what_files">Access files</string>

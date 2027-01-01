@@ -1,9 +1,12 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PhoneBridgeDeviceSummary, PhoneBridgeError } from "@t3tools/contracts/phoneBridge";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
+import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as PhoneBridgeBroker from "../../PhoneBridgeBroker.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -54,6 +57,7 @@ const AndroidActMethod = Schema.Literals([
   "open",
   "deviceAction",
   "screenAction",
+  "headlessWindow",
   "notifications",
   "notify",
   "files",
@@ -145,8 +149,14 @@ const AndroidReadPrivateTool = Tool.make("android_read_private", {
 
 const AndroidActTool = Tool.make("android_act", {
   ...shared,
+  dependencies: [
+    ...shared.dependencies,
+    ServerConfig.ServerConfig,
+    FileSystem.FileSystem,
+    Path.Path,
+  ],
   description:
-    "Perform an action on a connected Android phone via T3 Connect. Methods: `launch` (package, activity?), `open` (uri: geo/https/http/tel/mailto/sms), `deviceAction` (action: set_volume/get_volume/set_brightness/flashlight/clipboard_get/clipboard_set/set_alarm/set_timer/create_event...), `screenAction` (accessibility: tree/tap/click/swipe/type/global/back/home/recents/screenshot...), `notifications` (action: reply/dismiss/list...), `notify` (post/cancel local notification), `files` (write/delete/mkdir/move...), `startIntent`, `requestPermissions` (permissions[]), `requestRole` (role: 'home'), `requestSpecial` (name), `openHost` (screen: roles/permissions/apps/webapps), `saveWebApp`/`openWebApp`/`pinWebApp`, `writePage`/`deletePage`/`setPage`/`show`/`preview`.",
+    "Perform an action on a connected Android phone via T3 Connect. Methods: `launch` (package, activity?), `open` (uri: geo/https/http/tel/mailto/sms), `deviceAction` (action: set_volume/get_volume/set_brightness/flashlight/clipboard_get/clipboard_set/set_alarm/set_timer/create_event...), `screenAction` (accessibility: tree/tap/click/swipe/type/global/back/home/recents/screenshot...), `headlessWindow` (check or use T3Code+'s own screens in a second window the user does not see, without interrupting them; action: open with path such as / or /settings or /threads/<environmentId>/<threadId>, ui_tree, screenshot returns screenshotPath, click_text, type_text replaces the tapped field's text, tap with xPct/yPct, swipe with x1Pct/y1Pct/x2Pct/y2Pct, back, close; it is the user's real app and data), `notifications` (action: reply/dismiss/list...), `notify` (post/cancel local notification), `files` (write/delete/mkdir/move...), `startIntent`, `requestPermissions` (permissions[]), `requestRole` (role: 'home'), `requestSpecial` (name), `openHost` (screen: roles/permissions/apps/webapps), `saveWebApp`/`openWebApp`/`pinWebApp`, `writePage`/`deletePage`/`setPage`/`show`/`preview`.",
   parameters: Schema.Struct({
     clientId: OptionalClientId,
     method: AndroidActMethod,

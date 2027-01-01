@@ -1,9 +1,12 @@
 import { useIsFocused } from "@react-navigation/native";
-import { use, useEffect, useEffectEvent } from "react";
+import { createContext, use, useEffect, useEffectEvent } from "react";
 import { BackHandler } from "react-native";
 
 import { usePaneRole } from "../components/ui/Pane";
 import { NativeWorkspaceTabActivityContext } from "../native/v5-workspace-context";
+
+/** False in the headless window: Back belongs to the window the person is using. */
+export const OwnsHardwareBackContext = createContext(true);
 
 /**
  * Android hardware back while `active` and the owning screen is focused.
@@ -15,7 +18,8 @@ export function useHardwareBack(active: boolean, onBack: () => boolean) {
   const inSidebar = usePaneRole() === "sidebar";
   // A retained tab stays mounted while another tab is shown.
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
-  const focused = (useIsFocused() || inSidebar) && tabActive;
+  const ownsBack = use(OwnsHardwareBackContext);
+  const focused = (useIsFocused() || inSidebar) && tabActive && ownsBack;
   const handleBack = useEffectEvent(onBack);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to BackHandler for the focused screen's lifetime
   useEffect(() => {

@@ -153,6 +153,7 @@ interface NativeT3PlusAndroidControl {
   isThreadDictationButtonEnabled?(): boolean;
   isAccessibilityServiceEnabled?(): boolean;
   openAccessibilitySettings?(): void;
+  hasHeadlessWindow?(): boolean;
   checkRecentUserInteraction?(windowMs: number, consume: boolean): boolean;
   dispatchVoiceTimelineAction?(action: string): boolean;
 }
@@ -223,6 +224,7 @@ export const ANDROID_BRIDGE_CAPABILITIES = [
   "activity",
   "screenAction",
   "userActions",
+  ...(typeof getNativeModule()?.hasHeadlessWindow === "function" ? ["headlessWindow"] : []),
   "files",
   "notify",
   "installApk",

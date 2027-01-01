@@ -3,6 +3,7 @@ import {
   type NavigationAction,
   type NavigationContainerRef,
 } from "@react-navigation/native";
+import { createContext } from "react";
 
 /**
  * The app's single navigation container. Work that outlives a screen (a draft
@@ -10,6 +11,9 @@ import {
  * onboarding) navigates through it instead of mounting hooks in the navigator.
  */
 export const rootNavigationRef = createNavigationContainerRef<ReactNavigation.RootParamList>();
+
+/** The container of the window a screen is in: the headless window has one of its own. */
+export const WindowNavigationContext = createContext(rootNavigationRef);
 
 /**
  * Ref callback for the container. Android activity replacement mounts the new

@@ -476,6 +476,10 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         }
     }
 
+    /** Lets JavaScript, which can be newer than this build, offer the window only where it exists. */
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun hasHeadlessWindow(): Boolean = true
+
     @ReactMethod(isBlockingSynchronousMethod = true)
     fun isFloatingDictationBubbleEnabled(): Boolean = FloatingDictationStore.isEnabled(reactContext)
 

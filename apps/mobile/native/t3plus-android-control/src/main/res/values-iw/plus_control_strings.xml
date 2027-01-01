@@ -156,6 +156,10 @@
     <string name="control_what_alarm_silent">הגדרת התראה</string>
     <string name="control_what_timer_silent">הגדרת טיימר</string>
     <string name="control_what_device_action">פעולה בטלפון: %1$s</string>
+    <string name="control_what_headless_view">צפייה ב-T3Code+ ברקע</string>
+    <string name="control_what_headless_touch">הקשה בחלון הרקע של T3Code+</string>
+    <string name="control_what_headless_click_text">הקשה על \"%1$s\" בחלון הרקע של T3Code+</string>
+    <string name="control_what_headless_type_text">הקלדת \"%1$s\" בחלון הרקע של T3Code+</string>
     <string name="control_what_read_apps">קריאת רשימת האפליקציות</string>
     <string name="control_what_read_notifications">קריאת התראות</string>
     <string name="control_what_files">גישה לקבצים</string>

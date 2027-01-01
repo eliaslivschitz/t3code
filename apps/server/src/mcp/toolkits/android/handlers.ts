@@ -4,9 +4,14 @@ import {
   type PhoneBridgeDeviceSummary,
   type PhoneBridgeRequestCaller,
 } from "@t3tools/contracts/phoneBridge";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
+import * as ServerConfig from "../../../config.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { readAndroidApkTarget } from "../../androidApkTarget.ts";
@@ -261,6 +266,45 @@ const resolvePhoneBridgeCaller = Effect.fn("android.resolveCaller")(function* (
   return Object.values(caller).some((value) => value !== undefined) ? caller : undefined;
 });
 
+const PhonePicture = Schema.Struct({
+  width: Schema.Number,
+  height: Schema.Number,
+  mimeType: Schema.Literal("image/jpeg"),
+  data: Schema.String,
+});
+const decodePhonePicture = Schema.decodeUnknownOption(PhonePicture);
+
+/** Providers replay tool results on later requests, so the agent gets a path instead of the pixels. */
+const savePhonePicture = Effect.fn("android.savePhonePicture")(function* (result: unknown) {
+  const picture = decodePhonePicture(result);
+  if (Option.isNone(picture)) return result;
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const millis = yield* Clock.currentTimeMillis;
+  const screenshotPath = path.join(
+    config.browserArtifactsDir,
+    `phone-headless-${millis.toString(36)}.jpg`,
+  );
+  yield* fileSystem.makeDirectory(config.browserArtifactsDir, { recursive: true }).pipe(
+    Effect.andThen(
+      fileSystem.writeFile(
+        screenshotPath,
+        new Uint8Array(Buffer.from(picture.value.data, "base64")),
+      ),
+    ),
+    Effect.tapError((cause) => Effect.logWarning("Could not save a phone screenshot", cause)),
+    Effect.mapError(
+      () =>
+        new PhoneBridgeError({
+          code: "bridge_error",
+          message: `Could not save the phone screenshot to ${screenshotPath}.`,
+        }),
+    ),
+  );
+  return { screenshotPath, width: picture.value.width, height: picture.value.height };
+});
+
 export const layer = McpToolAccess.toLayer(AndroidToolkit, {
   android_devices: McpToolAccess.reads(() => listAndroidDevicesWithMailbox()),
   android_status: McpToolAccess.reads(({ clientId }) =>
@@ -300,7 +344,10 @@ export const layer = McpToolAccess.toLayer(AndroidToolkit, {
         const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
         const caller = yield* resolvePhoneBridgeCaller(reason);
         const result = yield* broker.invoke({ clientId, method, params, timeoutMs, caller });
-        return { method, result };
+        return {
+          method,
+          result: method === "headlessWindow" ? yield* savePhonePicture(result) : result,
+        };
       }),
     { linkedCallers: "allowed" },
   ),

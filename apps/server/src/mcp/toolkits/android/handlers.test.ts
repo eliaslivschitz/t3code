@@ -1,13 +1,16 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../../../config.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -17,9 +20,14 @@ import * as PhoneBridgeBroker from "../../PhoneBridgeBroker.ts";
 import * as AndroidHandlers from "./handlers.ts";
 import { AndroidToolkit } from "./tools.ts";
 
+const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "t3-android-tools-" }).pipe(
+  Layer.provideMerge(NodeServices.layer),
+);
+
 const layerAndroid = (
   caller: AuthMcpClientAccess | "thread",
   sent: Array<PhoneBridgeBroker.PhoneBridgeInvokeInput>,
+  reply: unknown = { ok: true },
 ) =>
   McpToolAccess.HandlersLayer.layer(AndroidHandlers.layer).pipe(
     Layer.provideMerge(
@@ -47,9 +55,10 @@ const layerAndroid = (
           invoke: (input) =>
             Effect.sync(() => {
               sent.push(input);
-              return { ok: true };
+              return reply;
             }),
         }),
+        layerFiles,
       ),
     ),
   );
@@ -82,6 +91,7 @@ const layerAndroidCaller = (
               return { ok: true };
             }),
         }),
+        layerFiles,
       ),
     ),
   );
@@ -143,6 +153,26 @@ it.effect("android_act sends who is driving the phone and why", () =>
         reason: "Open the settings page",
       },
     ]);
+  }),
+);
+
+it.effect("android_act saves a headless window picture and returns its path, not its pixels", () =>
+  Effect.gen(function* () {
+    const picture = { width: 2, height: 1, mimeType: "image/jpeg", data: "/9j/" };
+    yield* Effect.gen(function* () {
+      const toolkit = yield* AndroidToolkit;
+      const replies = yield* toolkit
+        .handle("android_act", { method: "headlessWindow", params: { action: "screenshot" } })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const { result } = Array.from(replies).at(-1)!.result as {
+        readonly result: { readonly screenshotPath: string };
+      };
+      expect(result).toEqual({ screenshotPath: expect.any(String), width: 2, height: 1 });
+      const files = yield* FileSystem.FileSystem;
+      expect(new Uint8Array(yield* files.readFile(result.screenshotPath))).toEqual(
+        new Uint8Array([0xff, 0xd8, 0xff]),
+      );
+    }).pipe(Effect.provide(layerAndroid("full-access", [], picture)));
   }),
 );
 

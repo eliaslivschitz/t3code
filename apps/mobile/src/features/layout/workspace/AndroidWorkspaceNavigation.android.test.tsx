@@ -158,10 +158,10 @@ vi.mock("../../../lib/native/android-control", () => ({
   isAndroidControlAvailable: () => mocks.androidControlAvailable,
   openAndroidControlScreen: mocks.openAndroidControlScreen,
 }));
-vi.mock("../../../lib/rootNavigation", () => ({
-  rootNavigationRef: {
+vi.mock("../../../lib/rootNavigation", async () => ({
+  WindowNavigationContext: (await import("react")).createContext({
     getRootState: () => ({ key: "root-key", index: 0, routes: [{ name: "Home", key: "home-1" }] }),
-  },
+  }),
 }));
 vi.mock("../../../state/workspace", () => ({
   useWorkspaceConnectionState: () => ({ hasConnections: true }),

@@ -12,6 +12,7 @@ object AndroidBridge {
     val FILES_ACTIONS = setOf("list", "stat", "read", "write", "delete", "mkdir", "move", "download")
     val NOTIFY_ACTIONS = setOf("post", "cancel", "cancelAll")
     val SCREEN_ACTIONS = setOf("tap", "swipe", "click_text", "type_text", "back", "home", "recents", "notifications", "quick_settings", "ui_tree")
+    val HEADLESS_ACTIONS = setOf("open", "screenshot", "ui_tree", "tap", "click_text", "type_text", "swipe", "back", "close")
     private const val MAX_MESSAGE_CHARS = 2 * 1024 * 1024
     private const val MAX_PERMISSIONS = 64
     private const val MAX_ROWS = 500
@@ -85,6 +86,7 @@ object AndroidBridge {
     const val SMS_READ_ONLY = "SMS is read-only in T3Code+: read messages with query content://sms/inbox, or open the messaging app with open sms:<number>"
 
     data class ScreenAction(override val id: Any?, val action: String, val params: JSONObject) : Request
+    data class HeadlessWindow(override val id: Any?, val action: String, val params: JSONObject) : Request
     data class UserActions(override val id: Any?, val limit: Int) : Request
     data class Files(override val id: Any?, val action: String, val params: JSONObject) : Request
     data class Notify(override val id: Any?, val action: String, val params: JSONObject) : Request
@@ -100,7 +102,7 @@ object AndroidBridge {
         "setPage", "show", "apps", "launch", "activity", "openHost", "listPages", "writePage",
         "deletePage", "saveWebApp", "openWebApp", "pinWebApp", "preview", "notifications",
         "deviceAction", "files", "notify", "installApk", "intent", "events",
-        "screenAction", "userActions",
+        "screenAction", "userActions", "headlessWindow",
     )
 
     private fun action(id: Any?, params: JSONObject, method: String, allowed: Set<String>): String {
@@ -288,6 +290,7 @@ object AndroidBridge {
                 )
             }
             "screenAction" -> ScreenAction(id, action(id, params, "screenAction", SCREEN_ACTIONS), params)
+            "headlessWindow" -> HeadlessWindow(id, action(id, params, "headlessWindow", HEADLESS_ACTIONS), params)
             "userActions" -> UserActions(id, params.optInt("limit", 20).coerceIn(1, 30))
             "files" -> Files(id, action(id, params, "files", FILES_ACTIONS), params)
             "notify" -> Notify(id, action(id, params, "notify", NOTIFY_ACTIONS), params)
