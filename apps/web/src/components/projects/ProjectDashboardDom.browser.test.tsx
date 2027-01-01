@@ -125,7 +125,7 @@ it("draws thread rows as plain rows when the host renders links as buttons", asy
       ),
     }),
   );
-  await screen.getByRole("button", { name: /^Billing 1/ }).click();
+  await screen.getByRole("button", { name: /^Billing (?!notes)/ }).click();
   await expect.element(screen.getByRole("button", { name: /Billing notes/ })).toBeVisible();
   const style = getComputedStyle(document.querySelector<HTMLElement>(".pd-thread-row")!);
   expect([style.borderTopWidth, style.paddingInlineStart, style.textAlign]).toEqual([
