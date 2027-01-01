@@ -6,13 +6,15 @@ case "$2" in
   *) [ "$1" = origin ] || exit 0 ;;
 esac
 
+# Elias approved only this exact file. Include the mode and path so a rename or edit needs fresh approval.
+approved=$(printf '100644 blob c4de04437172b96a44963fb86b5e501bebc5821d\t.github/workflows/connection-check.yml')
 while read -r local_ref local_oid remote_ref remote_oid; do
   [ "$local_ref" != "(delete)" ] || continue
   # Inspect each outgoing tree, including new branches, tags and upstream merges.
-  workflows=$(git ls-tree -r --name-only "$local_oid" -- .github/workflows)
-  if [ -n "$workflows" ]; then
+  workflows=$(git ls-tree -r "$local_oid" -- .github/workflows)
+  if [ -n "$workflows" ] && [ "$workflows" != "$approved" ]; then
     echo "Blocked $remote_ref. GitHub Actions workflows require Elias's approval before upload." >&2
-    printf '%s\n' "$workflows" >&2
+    git ls-tree -r --name-only "$local_oid" -- .github/workflows >&2
     exit 1
   fi
 done

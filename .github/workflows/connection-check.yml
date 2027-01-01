@@ -1,0 +1,16 @@
+name: GitHub Actions connection check
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    if: github.repository == 'eliaslivschitz/t3code' && github.ref == 'refs/heads/main' && github.actor == 'eliaslivschitz' && github.triggering_actor == 'eliaslivschitz'
+    environment: owner-approval
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Confirm the hosted runner started
+        run: echo "GitHub-hosted runner is ready"
