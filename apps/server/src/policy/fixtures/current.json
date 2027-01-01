@@ -4,6 +4,7 @@
   "supportUrl": "https://it.example/t3",
   "settings": {
     "addProjectBaseDirectory": { "value": "", "locked": true },
+    "allProjectsHidden": { "value": [], "locked": true },
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },
     "agentInstructions": { "value": { "own": "", "linkPullRequests": true }, "locked": true },
     "autoResumeLimitedThreads": { "value": false, "locked": true },
