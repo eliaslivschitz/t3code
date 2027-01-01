@@ -6,8 +6,25 @@ import type {
   StudioBrowserState,
 } from "@t3tools/client-runtime/studio/protocol";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
-import { Pressable, ScrollView, TextInput, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Modal, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
+import { useIsFocused } from "@react-navigation/native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import type { ThreadStudioControls } from "@t3tools/client-runtime/studio/session";
+import { AppBar } from "../../components/ui/AppBar";
+import { FixedChrome } from "../layout/ScrollChrome";
+import { PaneContext } from "../../components/ui/Pane";
+import {
+  useAdaptiveWorkspaceLayout,
+  useWorkspacePaneState,
+} from "../layout/adaptive-workspace-context";
+import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
+import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
+import {
+  AndroidWorkspaceNavigation,
+  FloatingWorkspaceTabs,
+} from "../layout/workspace/AndroidWorkspaceNavigation";
+import { usePublishStudioSidebar, useStudioSidebar } from "../layout/workspace/studio-sidebar";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -56,36 +73,120 @@ function belongs(choice: StudioBrowserChoice, filter: StudioBrowserFilter, scope
   }
 }
 
-/** Keep the same WebView mounted when the list opens, including during a trial. */
-export function StudioSplit({
+/** The workspace owns the width, hinge, gestures and bottom tabs. Never resize the WebView here. */
+export function StudioSidebarSession({
   controls,
-  children,
+  showChat,
 }: {
-  readonly controls?:
-    | import("@t3tools/client-runtime/studio/session").ThreadStudioControls
-    | null
-    | undefined;
-  readonly children: React.ReactNode;
+  readonly controls: ThreadStudioControls;
+  readonly showChat: () => void;
 }) {
+  const focused = useIsFocused();
+  const { layout, revealPrimarySidebar, setPrimarySidebarVisible } = useAdaptiveWorkspaceLayout();
+  const { panes, sidebarToggleable } = useWorkspacePaneState();
+  const split = layout.usesSplitView && sidebarToggleable;
+  const visible = panes.primarySidebarVisible;
+  const open = Boolean(controls.browser?.open);
+  const previous = useRef<{ open: boolean; visible: boolean } | null>(null);
+  usePublishStudioSidebar(focused ? controls : null, showChat);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize the WebView picker and native workspace, including gestures, Back and changes of posture.
+  useEffect(() => {
+    const before = previous.current;
+    if (!split || !focused) {
+      previous.current = null;
+      return;
+    }
+    previous.current = { visible, open };
+    if (open === visible) return;
+    // A command from Studio (including Back) changes the native pane. A native
+    // gesture or the existing list on entry changes Studio. Never echo an update.
+    if (before ? before.open !== open : open) {
+      if (open) revealPrimarySidebar();
+      else setPrimarySidebarVisible(false);
+    } else if (!before || before.visible !== visible) {
+      if (visible) controls.choose();
+      else controls.sendBrowser?.({ op: "close" });
+    }
+  }, [split, focused, visible, open, controls, revealPrimarySidebar, setPrimarySidebarVisible]);
+
+  if (!focused || split || !open || !controls.sendBrowser || !controls.browser) return null;
+  return <CompactStudioList state={controls.browser} send={controls.sendBrowser} />;
+}
+
+function CompactStudioList({ state, send }: Pick<ListProps, "state" | "send">) {
+  const { startNewTask } = useAdaptiveWorkspaceLayout();
+  const floating = useAndroidFloatingTabs();
+  const tabs = useWorkspaceTabControls();
+  const close = () => send({ op: "close" });
+  const showTabs = Platform.OS === "android" && !!tabs;
   return (
-    <View className="flex-1 flex-row" style={{ direction: "ltr" }}>
-      {controls?.browser?.open && controls.sendBrowser ? (
-        <StudioBrowserSheet state={controls.browser} send={controls.sendBrowser} />
-      ) : null}
-      <View key="canvas" className="min-w-0 flex-1">
-        {children}
-      </View>
-    </View>
+    <Modal visible animationType="slide" onRequestClose={close}>
+      <FixedChrome>
+        <PaneContext value="sidebar">
+          <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-screen">
+            <StudioPipelineList
+              state={state}
+              send={send}
+              compact
+              bottomClearance={showTabs && floating ? 100 : 16}
+            />
+            {showTabs ? (
+              floating ? (
+                <FloatingWorkspaceTabs fillWidth onNewThread={startNewTask} />
+              ) : (
+                <AndroidWorkspaceNavigation onNewThread={startNewTask} />
+              )
+            ) : null}
+          </SafeAreaView>
+        </PaneContext>
+      </FixedChrome>
+    </Modal>
   );
 }
 
-export function StudioBrowserSheet(props: {
+export function WorkspaceStudioList({ bottomClearance }: { readonly bottomClearance?: number }) {
+  const gt = useGT();
+  const controls = useStudioSidebar()?.controls;
+  const { floatingSidebarOpen } = useWorkspacePaneState();
+  if (!controls) return null;
+  if (!controls.browser?.open || !controls.sendBrowser)
+    return (
+      <View className="flex-1 items-center justify-center bg-screen">
+        <Button label={gt`Show pipelines`} onPress={controls.choose} />
+      </View>
+    );
+  return (
+    <StudioPipelineList
+      state={controls.browser}
+      send={controls.sendBrowser}
+      compact={floatingSidebarOpen}
+      bottomClearance={bottomClearance ?? 24}
+    />
+  );
+}
+
+interface ListProps {
   readonly state: StudioBrowserState;
   readonly send: (command: StudioBrowserCommand) => void;
-}) {
+  readonly compact?: boolean;
+  readonly bottomClearance: number;
+}
+
+function StudioPipelineList(props: ListProps) {
   const gt = useGT();
   const { state, send } = props;
   const [query, setQuery] = useState("");
+  const opening = useRef<string | null>(null);
+  const selected = state.choices.find((choice) => choice.active)?.key;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Close the overlay only after the WebView confirms the selection.
+  useEffect(() => {
+    if (!opening.current) return;
+    if (selected === opening.current && !state.confirm) {
+      opening.current = null;
+      send({ op: "close" });
+    } else if (state.notice || state.saveError) opening.current = null;
+  }, [selected, send, state.confirm, state.notice, state.saveError]);
   const [choosingFeature, setChoosingFeature] = useState(false);
   const [actionsKey, setActionsKey] = useState<string | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
@@ -188,6 +289,10 @@ export function StudioBrowserSheet(props: {
             }}
             onPress={() => {
               setActionsKey(null);
+              if (props.compact && !choice.disabledReason) {
+                if (choice.active) return send({ op: "close" });
+                opening.current = choice.key;
+              }
               send({ op: "commit", key: choice.key });
             }}
             className="min-h-12 min-w-0 flex-1 justify-center gap-0.5 active:opacity-75"
@@ -329,6 +434,7 @@ export function StudioBrowserSheet(props: {
                   label={gt`Cancel`}
                   onPress={() => {
                     setNaming(false);
+                    opening.current = null;
                     send({ op: "cancelConfirm" });
                   }}
                 />
@@ -353,29 +459,32 @@ export function StudioBrowserSheet(props: {
   };
 
   return (
-    <View
-      className="border-r border-border bg-thread-canvas"
-      style={{ width: "47%", maxWidth: 340, direction: "rtl" }}
-    >
-      <View className="flex-row items-center px-1">
-        <AppText
-          textRole="footnote"
-          className="flex-1 text-right font-t3-semibold"
-        >{gt`Pipelines`}</AppText>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Close`}
-          onPress={() => send({ op: "close" })}
-          className="size-11 items-center justify-center"
-        >
-          <SymbolView name="xmark" size={16} tintColorClassName="accent-foreground-muted" />
-        </Pressable>
-      </View>
+    <View className="flex-1 bg-screen">
+      <AppBar
+        title={gt`Pipelines`}
+        {...(props.compact ? { sheet: true, onClose: () => send({ op: "close" }) } : {})}
+        search={{
+          value: query,
+          placeholder: gt`Search`,
+          accessibilityLabel: gt`Search canvases or templates`,
+          onChangeText: (value) => {
+            setQuery(value);
+            setConfirmDeleteKey(null);
+            setActionsKey(null);
+            if (state.confirm) {
+              setNaming(false);
+              opening.current = null;
+              send({ op: "cancelConfirm" });
+            }
+          },
+        }}
+      />
       <ScrollView
+        style={{ direction: "rtl" }}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
-          paddingHorizontal: 6,
-          paddingBottom: 28,
+          paddingHorizontal: 12,
+          paddingBottom: props.bottomClearance,
           gap: 6,
         }}
       >
@@ -383,7 +492,11 @@ export function StudioBrowserSheet(props: {
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ expanded: choosingFeature }}
-            onPress={() => setChoosingFeature((open) => !open)}
+            onPress={() => {
+              setChoosingFeature((open) => !open);
+              setQuery("");
+              opening.current = null;
+            }}
             className="min-h-11 flex-row items-center gap-1 rounded-lg bg-grouped-card px-2 active:opacity-80"
           >
             <SymbolView
@@ -406,25 +519,6 @@ export function StudioBrowserSheet(props: {
             />
           </Pressable>
         ) : null}
-
-        <TextInput
-          accessibilityLabel={gt`Search canvases or templates`}
-          placeholder={gt`Search`}
-          value={query}
-          onChangeText={(value) => {
-            setQuery(value);
-            setConfirmDeleteKey(null);
-            if (state.confirm) {
-              setNaming(false);
-              setCopyName("");
-              send({ op: "cancelConfirm" });
-            }
-            if (choosingFeature && value.trim()) setChoosingFeature(false);
-            setActionsKey(null);
-          }}
-          clearButtonMode="while-editing"
-          className="min-h-10 rounded-lg border border-border bg-grouped-card px-2 text-right text-sm text-foreground"
-        />
 
         {!choosingFeature && state.filters.length > 2 ? (
           <View className="flex-row flex-wrap gap-2">

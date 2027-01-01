@@ -37,6 +37,7 @@ import { useQuickDictationUnreadCount } from "../../notifications/useQuickDictat
 import { useStartQuickDictation } from "../../voice-input/useQuickDictation";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
+import { useStudioSidebar } from "./studio-sidebar";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import {
   FLOATING_TABS,
@@ -121,6 +122,7 @@ export function AndroidWorkspaceNavigation(props: {
   readonly onOverlayChange?: (overlay: boolean) => void;
 }) {
   const workspace = useWorkspaceTabs()!;
+  const studio = useStudioSidebar();
   const gt = useGT();
   const m = useMessages();
   const root = useAndroidWorkspaceRoot();
@@ -161,6 +163,12 @@ export function AndroidWorkspaceNavigation(props: {
 
   const selectTab = (tab: AndroidWorkspaceNavigationTab) => {
     Keyboard.dismiss();
+    if (tab === "threads" && studio) {
+      workspace.dispatch({ type: "select", tab });
+      studio.showChat();
+      props.onSelect?.();
+      return;
+    }
     if (tab !== "settings") workspace.dispatch({ type: "select", tab });
     // Reset the root stack even when a nested settings navigator has focus.
     // The provider renders inside the root stack's layout, so the container's root state is

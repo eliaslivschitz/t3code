@@ -1,4 +1,3 @@
-import { StudioSplit } from "./StudioBrowserSheet";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -2197,16 +2196,14 @@ function ThreadDetailBody(
             marginBottom: studioOverlayHeight ?? estimatedOverlayHeight,
           }}
         >
-          <StudioSplit controls={props.studioControls}>
-            <ThreadStudio
-              params={props.studioPlace}
-              onClose={
-                props.studioPlace?.feature === "video" ? closeVideoStudio : props.onCloseStudio
-              }
-              publish={props.publishStudio}
-              bottomCovered
-            />
-          </StudioSplit>
+          <ThreadStudio
+            params={props.studioPlace}
+            onClose={
+              props.studioPlace?.feature === "video" ? closeVideoStudio : props.onCloseStudio
+            }
+            publish={props.publishStudio}
+            bottomCovered
+          />
         </View>
       ) : showContent ? (
         <View

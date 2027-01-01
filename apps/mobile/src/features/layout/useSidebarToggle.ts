@@ -1,5 +1,6 @@
 import { useGT } from "gt-react-native";
 
+import { useStudioSidebar } from "./workspace/studio-sidebar";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./adaptive-workspace-context";
 
@@ -9,7 +10,18 @@ export function useSidebarToggle() {
   const role = usePaneRole();
   const { layout, togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
   const { panes, sidebarToggleable } = useWorkspacePaneState();
-  if (role !== "content" || !sidebarToggleable) return null;
+  const studio = useStudioSidebar();
+  if (role !== "content") return null;
+  if (studio) {
+    const visible = studio.controls.browser?.open === true;
+    return {
+      visible,
+      accessibilityLabel: visible ? gt`Hide pipelines` : gt`Show pipelines`,
+      icon: "sidebar.left",
+      onPress: studio.controls.choose,
+    } as const;
+  }
+  if (!sidebarToggleable) return null;
   const maximizes = panes.primarySidebarVisible && layout.variant !== "medium";
   return {
     visible: panes.primarySidebarVisible,

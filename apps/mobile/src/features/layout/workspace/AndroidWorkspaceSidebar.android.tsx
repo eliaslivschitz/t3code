@@ -24,6 +24,8 @@ import {
   useWorkspaceTabsSelector,
 } from "./WorkspaceTabsContext";
 import { WorkspaceTabPanes } from "./WorkspaceTabPanes";
+import { WorkspaceStudioList } from "../../threads/StudioBrowserSheet";
+import { useStudioSidebarActive } from "./studio-sidebar";
 import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
 import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.android";
 
@@ -32,6 +34,7 @@ export function AndroidWorkspaceSidebar() {
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const controls = useWorkspaceTabControls()!;
   const selectedTab = useWorkspaceTabsSelector((state) => state.selectedTab)!;
+  const studio = useStudioSidebarActive();
   const enabled = useEnabledNavigationTabs();
   const insets = useSafeAreaInsets();
   const { fabSize } = useAndroidControlSizing();
@@ -50,10 +53,12 @@ export function AndroidWorkspaceSidebar() {
     <AndroidHomeFabLayout sidebar disabled={coveredByPage} onStartNewTask={startNewTask}>
       <WorkspaceAppBarScope>
         <WorkspaceTabPanes
-          tabs={NAVIGATION_TAB_ORDER}
-          selected={selectedTab}
+          tabs={[...NAVIGATION_TAB_ORDER, "studio"] as const}
+          selected={studio ? "studio" : selectedTab}
           renderTab={(tab) =>
-            tab === "threads" ? (
+            tab === "studio" ? (
+              <WorkspaceStudioList bottomClearance={bottomClearance} />
+            ) : tab === "threads" ? (
               <WorkspaceThreadSidebar />
             ) : tab === "notifications" ? (
               <WorkspaceTabsContext value={context}>

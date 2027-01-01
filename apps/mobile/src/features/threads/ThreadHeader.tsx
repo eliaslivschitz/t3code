@@ -44,6 +44,7 @@ import {
   useWorkspaceBackAffordance,
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
+import { StudioSidebarSession } from "./StudioBrowserSheet";
 import { StudioActionsSheet } from "./StudioActionsSheet";
 import { useLiveScreenActions } from "../voice-input/useLiveScreenActions";
 import { useThreadCanvasLook } from "./useThreadCanvasLook";
@@ -363,6 +364,10 @@ export function ThreadBar(props: {
       hideBottomBorder
     />
   );
+  const sidebar =
+    studio && choosesPipeline && props.studio ? (
+      <StudioSidebarSession controls={studio} showChat={props.studio.close} />
+    ) : null;
   const studioSheet =
     studio && studioSheetOpen ? (
       <StudioActionsSheet
@@ -376,9 +381,10 @@ export function ThreadBar(props: {
       />
     ) : null;
   if (!thread || !customFor || customFor !== snoozeKey) {
-    return studioSheet ? (
+    return studioSheet || sidebar ? (
       <>
         {bar}
+        {sidebar}
         {studioSheet}
       </>
     ) : (
@@ -388,6 +394,7 @@ export function ThreadBar(props: {
   return (
     <>
       {bar}
+      {sidebar}
       {studioSheet}
       <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 1 }}>
         <CustomSnoozeSheet

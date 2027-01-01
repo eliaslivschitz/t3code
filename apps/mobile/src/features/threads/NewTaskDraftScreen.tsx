@@ -1,4 +1,3 @@
-import { StudioSplit } from "./StudioBrowserSheet";
 import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -893,9 +892,7 @@ export function NewTaskDraftScreen(props: {
         }
       >
         <View className="flex-1 bg-thread-canvas" style={{ marginTop: navigationHeaderHeight }}>
-          <StudioSplit controls={studioControls}>
-            <ThreadStudio params={props.studioPlace} publish={publishStudio} />
-          </StudioSplit>
+          <ThreadStudio params={props.studioPlace} publish={publishStudio} />
         </View>
       </ThreadScreenFallback>
     );
@@ -1235,9 +1232,7 @@ export function NewTaskDraftScreen(props: {
           }
         >
           <View className="flex-1 bg-thread-canvas" style={{ marginTop: navigationHeaderHeight }}>
-            <StudioSplit controls={studioControls}>
-              <ThreadStudio params={props.studioPlace} publish={publishStudio} />
-            </StudioSplit>
+            <ThreadStudio params={props.studioPlace} publish={publishStudio} />
           </View>
         </ThreadScreenFallback>
       );

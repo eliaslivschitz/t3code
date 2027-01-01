@@ -29,6 +29,7 @@ import {
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useHomeListOptions } from "../home/home-list-options";
+import { useWorkspacePaneState } from "../layout/adaptive-workspace-context";
 import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useSettingsEnvironmentChoice } from "../settings/settings-environment-filter";
@@ -93,6 +94,7 @@ function StudioPage(
   },
 ) {
   const { params, embedded } = props;
+  const { panes, floatingSidebarOpen } = useWorkspacePaneState();
   const bottomCovered = props.bottomCovered ?? Boolean(props.onClose);
   const gt = useGT();
   const navigation = useNavigation();
@@ -236,6 +238,17 @@ function StudioPage(
     if (ready) view.current?.injectJavaScript(frame);
   }, [ready, frame]);
   useHardwareBack(!failed || !!props.onClose, () => {
+    // A docked list is part of the workspace. Only overlay pickers consume Back.
+    if (
+      embedded &&
+      props.onClose &&
+      panes.primarySidebarVisible &&
+      !floatingSidebarOpen &&
+      lastControlsRef.current?.browser?.open
+    ) {
+      props.onClose();
+      return true;
+    }
     if (session.current?.back()) return true;
     if (!props.onClose) return false;
     props.onClose();

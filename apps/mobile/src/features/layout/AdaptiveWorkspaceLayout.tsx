@@ -133,6 +133,7 @@ import {
 } from "./workspace/workspace-tabs-state";
 import { workspaceRoutesOf, workspaceTabRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
+import { StudioSidebarProvider } from "./workspace/studio-sidebar";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
 import { useProjectPane, useProjectPaneFold } from "./useProjectPane";
 
@@ -180,10 +181,14 @@ export function AdaptiveWorkspaceLayout(props: {
       <HomeListOptionsProvider
         projectGroupingMode={DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS.sidebarProjectGroupingMode}
       >
-        <AdaptiveWorkspaceLayoutContent
-          {...props}
-          projectGroupingMode={DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS.sidebarProjectGroupingMode}
-        />
+        <StudioSidebarProvider>
+          <AdaptiveWorkspaceLayoutContent
+            {...props}
+            projectGroupingMode={
+              DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS.sidebarProjectGroupingMode
+            }
+          />
+        </StudioSidebarProvider>
       </HomeListOptionsProvider>
     ) : null;
   }
@@ -193,11 +198,13 @@ export function AdaptiveWorkspaceLayout(props: {
       projectGroupingMode={groupingSettings.sidebarProjectGroupingMode}
       savedFilters={preferencesResult.value.threadListFilters}
     >
-      <AdaptiveWorkspaceLayoutContent
-        {...props}
-        projectGroupingMode={groupingSettings.sidebarProjectGroupingMode}
-        savedSidebarWidths={preferencesResult.value.sidebarWidths}
-      />
+      <StudioSidebarProvider>
+        <AdaptiveWorkspaceLayoutContent
+          {...props}
+          projectGroupingMode={groupingSettings.sidebarProjectGroupingMode}
+          savedSidebarWidths={preferencesResult.value.sidebarWidths}
+        />
+      </StudioSidebarProvider>
     </HomeListOptionsProvider>
   );
 }

@@ -14,6 +14,8 @@ import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-
 import { usePendingTaskListActions } from "../../home/usePendingTaskListActions";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
 import { openSettings } from "../../settings/settings-navigation";
+import { WorkspaceStudioList } from "../../threads/StudioBrowserSheet";
+import { useStudioSidebarActive } from "./studio-sidebar";
 import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
 import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
@@ -58,6 +60,8 @@ export function WorkspaceThreadSidebar() {
   const { openPendingTask } = usePendingTaskListActions(selectThreadRoute);
   // A retained Android tab pane keeps this list mounted while another tab is shown.
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const studio = useStudioSidebarActive();
+  if (studio && tabActive) return <WorkspaceStudioList />;
   return (
     <ThreadNavigationSidebar
       width={layout.listPaneWidth ?? 0}

@@ -1,3 +1,5 @@
+import { StudioSidebarProvider, usePublishStudioSidebar } from "./studio-sidebar";
+import type { ThreadStudioControls } from "@t3tools/client-runtime/studio/session";
 import { act, createContext, forwardRef, useImperativeHandle, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -289,6 +291,40 @@ function findMenuItem(container: HTMLElement, label: string) {
 }
 
 describe("AndroidWorkspaceNavigation Apps floating menu", () => {
+  it("returns to the current chat from Studio and releases the dock after leaving", () => {
+    const { root } = mountFloatingDock();
+    const showChat = vi.fn();
+    const controls = { choose: vi.fn() } as unknown as ThreadStudioControls;
+    function Canvas() {
+      usePublishStudioSidebar(controls, showChat);
+      return null;
+    }
+    const render = (active: boolean) =>
+      act(() => {
+        root.render(
+          <StudioSidebarProvider>
+            {active ? <Canvas /> : null}
+            <AndroidWorkspaceNavigation
+              floating
+              onNewThread={mocks.onNewThread}
+              onSelect={mocks.onSelect}
+            />
+          </StudioSidebarProvider>,
+        );
+      });
+    const chats = () =>
+      act(() => mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "threads" } }));
+    render(true);
+    chats();
+    expect(showChat).toHaveBeenCalledTimes(1);
+    expect(mocks.dispatchNavigation).not.toHaveBeenCalled();
+    expect(mocks.onSelect).toHaveBeenCalledTimes(1);
+    render(false);
+    chats();
+    expect(showChat).toHaveBeenCalledTimes(1);
+    expect(mocks.dispatchTab).toHaveBeenCalledWith({ type: "select", tab: "threads" });
+  });
+
   it("shows Chats, Notifications and Apps in the dock and keeps full control height in narrow split panes", () => {
     mountFloatingDock(280);
     expect(mocks.lastNativeNavProps?.tabs).toEqual(["threads", "notifications", "apps"]);
