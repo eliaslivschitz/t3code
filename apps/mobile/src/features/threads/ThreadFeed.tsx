@@ -272,9 +272,19 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
+import { MOBILE_MOTION } from "../../lib/designTokens";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
-import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeInDown,
+  ReduceMotion,
+  useAnimatedStyle,
+  useDerivedValue,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
@@ -2353,6 +2363,19 @@ function TopicSwipe(props: {
   );
 }
 
+function QuestionChevron(props: {
+  readonly turn: SharedValue<number>;
+  readonly color: ColorValue;
+}) {
+  const { turn } = props;
+  const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value * 180}deg` }] }));
+  return (
+    <Animated.View style={style}>
+      <SymbolView name="chevron.down" size={14} tintColor={props.color} />
+    </Animated.View>
+  );
+}
+
 function LiteQuestionBubble(props: {
   readonly openTopic: (() => void) | undefined;
   readonly expanded: boolean;
@@ -2368,6 +2391,14 @@ function LiteQuestionBubble(props: {
 }) {
   const gt = useGT();
   const { expanded, attachment, openTopic } = props;
+  // Lives here because unfolding swaps the bubble's view, and the chevron in the new one turns on.
+  const turn = useDerivedValue<number>(() =>
+    withTiming(expanded ? 1 : 0, {
+      duration: MOBILE_MOTION.enter,
+      easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    }),
+  );
   const actions = openTopic
     ? {
         accessibilityActions: [{ name: "openTopic", label: gt`Open conversation` }],
@@ -2378,13 +2409,7 @@ function LiteQuestionBubble(props: {
       }
     : {};
   const style = { backgroundColor: props.bubbleColor, maxWidth: props.maxWidth };
-  const arrow = (
-    <SymbolView
-      name={expanded ? "chevron.up" : "chevron.down"}
-      size={14}
-      tintColor={props.iconColor}
-    />
-  );
+  const arrow = <QuestionChevron turn={turn} color={props.iconColor} />;
   if (expanded)
     return (
       <View
