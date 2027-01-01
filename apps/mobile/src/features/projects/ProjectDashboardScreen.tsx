@@ -83,6 +83,7 @@ import {
   useProjects,
   useQuietThreadShells,
 } from "../../state/entities";
+import { threadEnvironment } from "../../state/threads";
 import { useEnvironments } from "../../state/environments";
 import { useWorkspaceState } from "../../state/workspace";
 import { previewEnvironment } from "../../state/preview";
@@ -748,6 +749,8 @@ export function Dashboard({
   const organizeTopics = useAtomCommand(projectEnvironment.organizeTopics, "organize topics");
   const setThreadTopic = useAtomCommand(projectEnvironment.setThreadTopic, "move thread topic");
   const renameTopic = useAtomCommand(projectEnvironment.renameTopic, "rename topic");
+  const setSettingsThread = useAtomCommand(threadEnvironment.setSettingsThread, "move thread");
+  const [operationsOpen, setOperationsOpen] = useState(false);
   const dashboard = useEnvironmentQuery(
     session || sessionError
       ? serverEnvironment.projectDashboard(
@@ -798,13 +801,14 @@ export function Dashboard({
     connected,
     shells,
   });
-  const { marked, standingThreads, standingElsewhere, showStanding } = useStandingThreads(
-    environmentId,
-    projectId,
-    header.checkouts,
-    taskList.data?.tasks ?? [],
-    taskList.data?.timeZone,
-  );
+  const { marked, standingThreads, standingElsewhere, showStanding, canAddStanding } =
+    useStandingThreads(
+      environmentId,
+      projectId,
+      header.checkouts,
+      taskList.data?.tasks ?? [],
+      taskList.data?.timeZone,
+    );
   const openCheckout = useOpenProjectCheckout(embedded);
   const beadsStatus = useEnvironmentQuery(
     connected && serverConfig?.settings.beads.enabled === true
@@ -936,7 +940,9 @@ export function Dashboard({
     );
   const chooseTopic = (threadId: ThreadId, current: string | null, anchor: number | undefined) => {
     const others = topicNames.filter((name) => name !== current);
+    const operations = canAddStanding ? [labels.standingThreads] : [];
     const options = [
+      ...operations,
       ...others,
       labels.newTopic,
       ...(current === null ? [] : [labels.other]),
@@ -949,7 +955,15 @@ export function Dashboard({
         cancelButtonIndex: options.length - 1,
         ...(anchor === undefined ? {} : { anchor }),
       },
-      (index) => {
+      (picked) => {
+        if (picked < operations.length) {
+          void setSettingsThread({
+            environmentId,
+            input: { threadId, settingsThread: { standing: true } },
+          });
+          return;
+        }
+        const index = picked - operations.length;
         if (index < others.length) moveThread(threadId, others[index]!);
         else if (index === others.length)
           promptTopic(labels.newTopic, labels.moveThread, "", (name) => moveThread(threadId, name));
@@ -1036,46 +1050,6 @@ export function Dashboard({
                 },
               ]}
             />
-          ) : null}
-          {showStanding ? (
-            <ListSection title={labels.standingThreads} footer={labels.standingExplanation}>
-              {standingThreads.length + standingElsewhere.length === 0 ? (
-                <Notice>{labels.noStandingThreads}</Notice>
-              ) : null}
-              {standingThreads.map((thread) => (
-                <ListActionRow
-                  key={thread.id}
-                  label={thread.title}
-                  mark={
-                    <View
-                      className={cn(
-                        "size-1.5 rounded-full",
-                        LANE_BAR[projectThreadLane({ archivedAt: null }, thread.mark)],
-                      )}
-                    />
-                  }
-                  description={[
-                    stateWord(thread.mark, labels) ?? noteWord(thread.mark.note, labels),
-                    thread.paused ? labels.paused : null,
-                    thread.schedule ?? labels.noSchedule,
-                    !thread.paused && thread.nextRunAt
-                      ? formatNextScheduledTaskRun(thread.nextRunAt, now, m)
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  onPress={() => openThread(thread.id)}
-                />
-              ))}
-              {standingElsewhere.map((checkout) => (
-                <ListActionRow
-                  key={`${checkout.environmentId}:${checkout.projectId}`}
-                  label={checkout.label}
-                  description={checkout.path ?? undefined}
-                  onPress={() => openCheckout(checkout)}
-                />
-              ))}
-            </ListSection>
           ) : null}
           {pulseFilter ? (
             <ListSection
@@ -1341,8 +1315,73 @@ export function Dashboard({
             <ProjectTasksSection work={work.page.tasks} locale={locale} onAction={work.onAction} />
           ) : null}
           <ListSection title={labels.threads} hidden={work.view === "tasks"}>
+            {showStanding ? (
+              <View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: operationsOpen }}
+                  onPress={() => setOperationsOpen(!operationsOpen)}
+                  className="min-h-11 flex-row items-center gap-2 ps-4 pe-1 active:opacity-70"
+                >
+                  <AppText textRole="headline" className="min-w-0 flex-1 py-2">
+                    {labels.standingThreads}
+                  </AppText>
+                  {standingThreads.length > 0 ? (
+                    <AppText textRole="footnote" className="text-foreground-muted">
+                      {standingThreads.length.toLocaleString(locale)}
+                    </AppText>
+                  ) : null}
+                  <View className="size-11 items-center justify-center">
+                    <SymbolView
+                      name={operationsOpen ? "chevron.up" : "chevron.down"}
+                      size={15}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                  </View>
+                </Pressable>
+                {operationsOpen ? (
+                  <>
+                    {standingThreads.map((thread) => (
+                      <ListActionRow
+                        key={thread.id}
+                        label={thread.title}
+                        mark={
+                          <View
+                            className={cn(
+                              "size-1.5 rounded-full",
+                              LANE_BAR[projectThreadLane({ archivedAt: null }, thread.mark)],
+                            )}
+                          />
+                        }
+                        description={[
+                          stateWord(thread.mark, labels) ?? noteWord(thread.mark.note, labels),
+                          thread.paused ? labels.paused : null,
+                          thread.schedule ?? labels.noSchedule,
+                          !thread.paused && thread.nextRunAt
+                            ? formatNextScheduledTaskRun(thread.nextRunAt, now, m)
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        onPress={() => openThread(thread.id)}
+                      />
+                    ))}
+                    {standingElsewhere.map((checkout) => (
+                      <ListActionRow
+                        key={`${checkout.environmentId}:${checkout.projectId}`}
+                        label={checkout.label}
+                        description={checkout.path ?? undefined}
+                        onPress={() => openCheckout(checkout)}
+                      />
+                    ))}
+                  </>
+                ) : null}
+              </View>
+            ) : null}
             {presented.data.threads.length === 0 ? (
-              <Notice>{labels.noThreads}</Notice>
+              showStanding ? null : (
+                <Notice>{labels.noThreads}</Notice>
+              )
             ) : shownSections.length === 0 ? (
               <View className="items-center gap-3 px-4 py-4">
                 <AppText textRole="body" className="text-foreground-muted">

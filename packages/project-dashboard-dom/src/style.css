@@ -962,12 +962,6 @@
   color: var(--pd-muted);
   font-size: 0.75rem;
 }
-.t3-projects .pd-standing-title {
-  margin: 0;
-  padding: 0.55rem 0 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-}
 .pd-group-line,
 .pd-row-line {
   display: flex;

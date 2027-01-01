@@ -13,10 +13,9 @@ import { environmentThreadShells } from "../../state/threads";
 import { describeSchedule } from "../settings/scheduledTaskPresentation";
 
 /**
- * The project page's standing threads, with how and when each one's scheduled task runs.
- * `marked` is every machine's shells listed apart, which the board keeps out of its topics.
- * `standingElsewhere` is the project's other checkouts that have some.
- * `showStanding` is false where the thread menu cannot add one, on an older server.
+ * The project page's Operations threads, each with its schedule. `marked` is every machine's
+ * shells listed apart, `standingElsewhere` the other checkouts that have some, and
+ * `canAddStanding` is false on a server too old to keep one.
  */
 export function useStandingThreads(
   environmentId: EnvironmentId,
@@ -62,6 +61,7 @@ export function useStandingThreads(
     marked,
     standingThreads,
     standingElsewhere,
-    showStanding: supported || standingThreads.length + standingElsewhere.length > 0,
+    showStanding: standingThreads.length + standingElsewhere.length > 0,
+    canAddStanding: supported,
   };
 }

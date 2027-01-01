@@ -617,16 +617,21 @@ const GroupThreads = memo(function GroupThreads({
   );
 });
 
+/** No topic key starts with a space. */
+const OPERATIONS_KEY = " operations";
+
 function markTone(mark: ProjectThreadMark) {
   const lane = projectThreadLane({ archivedAt: null }, mark);
   return lane === "needsYou" ? "warn" : lane === "working" ? "live" : "idle";
 }
 
-/** The Operations list, which the thread lists leave out: what each is doing and when it runs next. */
-function StandingThreads({
+/** The Operations topic, whose threads the thread lists leave out. */
+function OperationsTopic({
   threads,
   elsewhere,
   onOpenCheckout,
+  open,
+  onToggle,
   labels,
   now,
   relative,
@@ -635,23 +640,59 @@ function StandingThreads({
   readonly threads: readonly ProjectPulseStandingThread[];
   readonly elsewhere: readonly ProjectStandingCheckout[];
   readonly onOpenCheckout: ((checkout: ProjectStandingCheckout) => void) | undefined;
+  readonly open: boolean;
+  readonly onToggle: () => void;
   readonly labels: ProjectDashboardLabels;
   readonly now: number;
   readonly relative: Intl.RelativeTimeFormat;
   readonly renderLink: ThreadLink;
 }) {
-  const headingId = useId();
+  const listId = useId();
+  const tones = threads.map((thread) => markTone(thread.mark));
+  const needsYou = tones.filter((tone) => tone === "warn").length;
+  const working = tones.filter((tone) => tone === "live").length;
+  const caption = (
+    [
+      ["needsYou", needsYou, labels.needsYou],
+      ["working", working, labels.working],
+      ["open", threads.length - needsYou - working, labels.openWord],
+    ] as const
+  ).filter(([, count]) => count > 0);
   return (
-    <section className="pd-group pd-standing" aria-labelledby={headingId}>
-      <h2 id={headingId} className="pd-standing-title">
-        {labels.standingThreads}
-        {threads.length > 0 && <span className="pd-muted"> {threads.length}</span>}
-      </h2>
-      <p className="pd-group-cap">{labels.standingExplanation}</p>
-      {threads.length + elsewhere.length === 0 ? (
-        <p className="pd-group-cap">{labels.noStandingThreads}</p>
-      ) : (
-        <ul className="pd-group-threads">
+    <section className="pd-group">
+      <button
+        type="button"
+        className="pd-group-row"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        onClick={onToggle}
+      >
+        <span className="pd-group-mark" aria-hidden />
+        <span className="pd-group-body">
+          <span className="pd-group-line">
+            <strong className="pd-group-name">{labels.standingThreads}</strong>{" "}
+            {threads.length > 0 && <span className="pd-group-count">{threads.length}</span>}
+          </span>{" "}
+          {threads.length > 0 && (
+            <span className="pd-progress" aria-hidden>
+              {working > 0 && <i data-kind="working" style={{ flexGrow: working }} />}
+              {threads.length > working && (
+                <i data-kind="open" style={{ flexGrow: threads.length - working }} />
+              )}
+            </span>
+          )}
+          <span className="pd-group-cap">
+            {caption.map(([key, count, word], index) => (
+              <Fragment key={key}>
+                {index > 0 && " · "}
+                <b>{count}</b> {word}
+              </Fragment>
+            ))}
+          </span>
+        </span>
+      </button>
+      {open && (
+        <ul id={listId} className="pd-group-threads">
           {threads.map((thread) => {
             const state = stateWord(thread.mark, labels) ?? noteWord(thread.mark.note, labels);
             const next =
@@ -1395,6 +1436,7 @@ export function ProjectDashboardDom({
       </div>
     );
   };
+  const hasOperations = Boolean(standingThreads?.length) || standingElsewhere.length > 0;
   const visibleGroups =
     overview && effectiveOpenOnly
       ? overview.groups.filter((group) => group.open > 0)
@@ -1558,17 +1600,6 @@ export function ProjectDashboardDom({
             />
           </div>
           {renderLive()}
-          {(standingThreads || standingElsewhere.length > 0) && (
-            <StandingThreads
-              threads={standingThreads ?? NO_STANDING}
-              elsewhere={standingElsewhere}
-              onOpenCheckout={onOpenCheckout}
-              labels={labels}
-              now={now}
-              relative={relative}
-              renderLink={renderLink}
-            />
-          )}
           {(work || (!hideThreads && data.threads.length > 0)) && (
             <div className="pd-work-bar">
               <div className="pd-work-left">
@@ -1600,7 +1631,7 @@ export function ProjectDashboardDom({
                   view={work.view}
                   onView={work.onView}
                   labels={work.labels}
-                  topicCount={overview.groups.length}
+                  topicCount={overview.groups.length + (hasOperations ? 1 : 0)}
                   openTasks={tasksSummary?.open}
                   warnTasks={waitingTasks > 0}
                   locale={locale}
@@ -1608,10 +1639,23 @@ export function ProjectDashboardDom({
               )}
             </div>
           )}
+          {work?.view !== "tasks" && hasOperations && (
+            <OperationsTopic
+              threads={standingThreads ?? NO_STANDING}
+              elsewhere={standingElsewhere}
+              onOpenCheckout={onOpenCheckout}
+              open={openGroups.has(OPERATIONS_KEY)}
+              onToggle={() => toggle(OPERATIONS_KEY)}
+              labels={labels}
+              now={now}
+              relative={relative}
+              renderLink={renderLink}
+            />
+          )}
           {work?.view === "tasks" ? (
             work.tasks
           ) : hideThreads ? null : data.threads.length === 0 ? (
-            <p className="pd-empty">{labels.noThreads}</p>
+            !hasOperations && <p className="pd-empty">{labels.noThreads}</p>
           ) : visibleGroups && visibleGroups.length === 0 ? (
             <div className="pd-empty">
               <p>{labels.noOpenTopics}</p>

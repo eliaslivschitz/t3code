@@ -41,7 +41,7 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 
 ## Operations
 
-For a thread with a lasting job, such as a nightly check or a cleanup, choose **Move to Operations** from the thread's menu. The thread leaves the thread list and search, and its project's page lists it first, under **Operations**, with its scheduled task and next run, if it has one. Open it there and choose **Return to thread list** to move it back. While one waits for your approval or answer, it also counts under **Needs you** on the project page and the project list. The project list also shows how many threads each project has in Operations.
+For a thread with a lasting job, such as a nightly check or a cleanup, choose **Move to Operations** from the thread's menu. The thread leaves the thread list and search, and its project's page lists it in an **Operations** topic, first among the topics, with its scheduled task and next run, if it has one. The topic shows only while it has threads. Open it there and choose **Return to thread list** to move it back. While one waits for your approval or answer, it also counts under **Needs you** on the project page and the project list. The project list also shows how many threads each project has in Operations.
 
 You can also ask an agent to do this, or to move an idle thread to another project.
 

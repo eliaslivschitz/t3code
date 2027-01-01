@@ -279,7 +279,7 @@ it("shows an empty project without automations", async () => {
   await expect.element(screen.getByRole("button", { name: /Automations/ })).not.toBeInTheDocument();
 });
 
-it("explains an empty Operations list and points to the checkout that has some", async () => {
+it("shows Operations as a topic only while the project has such threads", async () => {
   const onOpenCheckout = vi.fn();
   const elsewhere = {
     environmentId: "vps",
@@ -296,20 +296,17 @@ it("explains an empty Operations list and points to the checkout that has some",
     nextRunAt: null,
     paused: false,
   };
-  await using screen = await render(dashboard([]));
-  const heading = screen.getByRole("heading", { name: /^Operations/ });
-  const none = screen.getByText(/^None yet/);
+  await using screen = await render(dashboard([], { standingThreads: [] }));
+  const topic = screen.getByRole("button", { name: /^Operations/ });
   await expect.element(screen.getByText("No threads yet.")).toBeVisible();
-  await expect.element(heading).not.toBeInTheDocument();
-  await screen.rerender(dashboard([], { standingThreads: [] }));
-  await expect.element(none).toBeVisible();
+  await expect.element(topic).not.toBeInTheDocument();
   await screen.rerender(dashboard([], { standingThreads: [watch] }));
-  await expect.element(heading).toHaveTextContent("Operations 1");
-  await expect.element(none).not.toBeInTheDocument();
+  await expect.element(topic).toHaveAttribute("aria-expanded", "false");
+  await topic.click();
+  await expect.element(screen.getByText("Nightly check")).toBeVisible();
   await screen.rerender(
     dashboard([], { standingThreads: [], standingElsewhere: [elsewhere], onOpenCheckout }),
   );
-  await expect.element(none).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "1 in Operations on VPS" }).click();
   expect(onOpenCheckout).toHaveBeenCalledWith(elsewhere);
 });

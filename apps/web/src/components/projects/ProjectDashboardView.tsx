@@ -246,10 +246,6 @@ export function ProjectDashboardView({
   });
   const standing = useAtomValue(environmentThreadShells.standingThreadsAtom);
   const marked = useAtomValue(environmentThreadShells.markedThreadsAtom);
-  const supportsStandingThreads = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.standingThreads === true,
-  );
   const timestampFormat = useClientSettings((client) => client.timestampFormat);
   const openAutomationHome = useOpenAutomationHome(
     environmentId,
@@ -537,9 +533,7 @@ export function ProjectDashboardView({
             openPullRequests={projectOpenPullRequests(shells, environmentId, project.id)}
             tasksSummary={tasksSummary}
             scheduledTasks={scheduledTasks}
-            standingThreads={
-              supportsStandingThreads || standingThreads.length > 0 ? standingThreads : undefined
-            }
+            standingThreads={standingThreads}
             standingElsewhere={standingElsewhere}
             onOpenCheckout={(checkout) => openCheckout(checkout.environmentId, checkout.projectId)}
             sinceVisit={

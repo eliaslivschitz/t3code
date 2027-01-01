@@ -66,12 +66,6 @@ export function projectDashboardLabels(resolve: M) {
     pricedTurns: resolve(msg("Priced turns")),
     scheduledTasks: resolve(msg("Scheduled tasks")),
     standingThreads: resolve(msg("Operations")),
-    standingExplanation: resolve(
-      msg("Threads with a lasting job, kept out of the thread list. A schedule is optional."),
-    ),
-    noStandingThreads: resolve(
-      msg("None yet. Choose “Move to Operations” from a thread's menu to add one."),
-    ),
     noSchedule: resolve(msg("No schedule")),
     standingNextRun: resolve(msg`Next run ${{ time: "{time}" }}`),
     enabled: resolve(msg("Enabled")),

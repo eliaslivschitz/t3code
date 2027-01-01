@@ -27,6 +27,7 @@ vi.mock("../../state/threads", async () => {
       markedThreadsAtom: Atom.make([]),
       standingThreadsAtom: Atom.make([]),
     },
+    threadEnvironment: { setSettingsThread: { label: "move thread" } },
   };
 });
 const {
