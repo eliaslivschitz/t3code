@@ -168,7 +168,15 @@ export type StudioBrowserFilter = "all" | "templates" | "saved" | "drafts" | "sc
 export type StudioBrowserKind = "document" | "draft" | "preset" | "saved" | "new";
 export type StudioBrowserOperation = "open" | "replace" | "create" | "append" | "restore";
 
+export interface StudioPipelineOption {
+  readonly id: string;
+  readonly available: boolean;
+  readonly current: boolean;
+  readonly issue?: string | undefined;
+}
+
 export interface StudioBrowserChoice {
+  readonly pipeline?: StudioPipelineOption | undefined;
   readonly key: string;
   readonly kind: StudioBrowserKind;
   readonly operation: StudioBrowserOperation;
@@ -239,6 +247,12 @@ export interface StudioBrowserState {
 }
 
 export type StudioBrowserCommand =
+  | {
+      readonly op: "pipeline";
+      readonly feature: string;
+      readonly key: string;
+      readonly action: "enable" | "disable" | "default";
+    }
   | { readonly op: "close" }
   | { readonly op: "feature"; readonly featureId: string }
   | { readonly op: "filter"; readonly filter: StudioBrowserFilter }

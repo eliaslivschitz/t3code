@@ -21,7 +21,7 @@ import {
   SettingsIcon,
   VideoIcon,
 } from "lucide-react";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   endLiveCall,
   LIVE_CALL_PRESENTER,
@@ -77,14 +77,29 @@ function AssistantPipelineItem({ onOpen }: { onOpen(): void }) {
   const name = useSyncExternalStore(webAssistantPipelines.subscribe, () =>
     assistantPipelineLabel(webAssistantPipelines, m),
   );
+  const [options] = useState(() => {
+    try {
+      return webAssistantPipelines.options();
+    } catch {
+      return [];
+    }
+  });
   return (
-    <MenuItem onClick={onOpen}>
-      <BotIcon />
-      <MenuItemLabel>
-        <T>Assistant pipeline</T>
-      </MenuItemLabel>
-      <VoiceMenuValue>{name}</VoiceMenuValue>
-    </MenuItem>
+    <>
+      {options.map((option) => (
+        <MenuItem key={option.id} onClick={() => webAssistantPipelines.select(option)}>
+          <BotIcon />
+          <MenuItemLabel>{option.name}</MenuItemLabel>
+        </MenuItem>
+      ))}
+      <MenuItem onClick={onOpen}>
+        <BotIcon />
+        <MenuItemLabel>
+          <T>Assistant pipeline</T>
+        </MenuItemLabel>
+        <VoiceMenuValue>{name}</VoiceMenuValue>
+      </MenuItem>
+    </>
   );
 }
 

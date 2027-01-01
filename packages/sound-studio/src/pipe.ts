@@ -22,12 +22,12 @@ import {
   type Wire,
 } from "./board.ts";
 import type { Documents } from "./browse.ts";
-import { asker, builder } from "./builder.ts";
+import { builder } from "./builder.ts";
 import type { CardFace, Face } from "./canvas.ts";
 import { differences } from "./differences.ts";
 import { OWN } from "./extras.ts";
 import { button, complain, fill, h, toast } from "./dom.ts";
-import type { FieldEdit } from "./fields.ts";
+import { fieldView, type FieldEdit } from "./fields.ts";
 import { modelField, modelsField, projectsField, threadField } from "./pickers.ts";
 import { askOf, NOTHING, OFF, PipeEdit, type Source } from "./pipe-edit.ts";
 import { line, PipePanel, type Tab } from "./pipe-panel.ts";
@@ -63,6 +63,7 @@ export interface Reading {
 export interface Run {
   readonly title: string;
   readonly path: ReadonlySet<string>;
+  readonly returned?: boolean;
   /** Reopen this run’s details from the canvas. */
   details?(): void;
   /** Whether it took a wire between two of its cards. Without it, all of them. */
@@ -157,6 +158,7 @@ export interface Pipe {
   kit(see: See): Kit;
   /** Which cards carry the words of this person, and which only those of others. */
   speakers?(graph: Graph): ReadonlyMap<string, "mine" | "other">;
+  readonly feedback?: { readonly from: string; readonly to: string; readonly label: string };
   /** The part of the list of steps that can be used here. Without it, all of it. */
   offers?(def: NodeDef, now: PipeEdit): boolean;
   /** Said next to a step in that list, such as the size of its download. */
@@ -456,8 +458,11 @@ export class PipeDesk extends PipeEdit implements Desk {
     const { docs } = this.pipe;
     return docs && !docs.has(kept.base, this.doc) ? kept : undefined;
   }
-  override load(graph: Graph) {
-    super.load(graph);
+  get openSaved() {
+    return this.board.pipelineId?.startsWith("saved:") ? this.board.pipelineId.slice(6) : undefined;
+  }
+  override load(graph: Graph, savedId?: string, label?: string) {
+    super.load(graph, savedId, label);
     if (!fits(this.board.kit, graph))
       toast("הקנבס הזה נשמר בגרסה אחרת, ומה שכבר לא קיים הושמט ממנו");
   }
@@ -1006,7 +1011,14 @@ export class PipeDesk extends PipeEdit implements Desk {
         const graph = at.startsWith("made:")
           ? this.presets.find((p) => p.title === at.slice(5))?.graph()
           : this.saved.find((c) => c.id === at.slice(6))?.graph;
-        if (graph) this.shell.load(graph);
+        if (graph)
+          this.shell.load(
+            graph,
+            at.startsWith("saved:") ? at.slice(6) : undefined,
+            at.startsWith("made:")
+              ? at.slice(5)
+              : this.saved.find((c) => c.id === at.slice(6))?.name,
+          );
       }
       // A recording local to this canvas can already have resolved the menu's missing voice.
       const node =
@@ -1028,10 +1040,41 @@ export class PipeDesk extends PipeEdit implements Desk {
     this.panel.show(id);
     this.shell.toggleResults(true);
   }
+  private watchingLibrary = false;
+  /** Use the same microphone, storage and player without navigating away from this canvas. */
+  private async voiceLibrary() {
+    if (this.capture) return toast("יש לעצור את הניסיון לפני הקלטת דגימה");
+    const sound = await this.shell.deskOf("sound");
+    if (this.shell.desk !== this || this.capture) return;
+    if (!this.watchingLibrary) {
+      this.watchingLibrary = true;
+      sound.board.onChange((part) => {
+        if (part !== "voices" || this.shell.desk !== this) return;
+        void this.hearVoices()
+          .then(() => {
+            if (this.shell.desk === this) this.shell.again();
+          })
+          .catch(complain);
+      });
+    }
+    sound.openTool?.("voices");
+  }
   tools(): readonly StudioToolAction[] {
-    return this.panel.tabsMeta();
+    const tabs = this.panel.tabsMeta();
+    return this.pipe.voices
+      ? [
+          {
+            id: "voices",
+            title: "קולות ומילים שמורים",
+            note: "הקלטה, האזנה וניהול דגימות במכשיר",
+            icon: "mic",
+          },
+          ...tabs,
+        ]
+      : tabs;
   }
   openTool(id: string) {
+    if (this.pipe.voices && id === "voices") return void this.voiceLibrary().catch(complain);
     if (id === "about") return this.panel.about();
     this.openTab(id);
   }
@@ -1240,7 +1283,21 @@ export class PipeDesk extends PipeEdit implements Desk {
     return this.saving ? "השמירה עוד לא הסתיימה" : undefined;
   }
 
-  field(_id: string, f: Field, edit: FieldEdit) {
+  field(id: string, f: Field, edit: FieldEdit) {
+    if (this.pipe.voices && f.id === "who" && f.type === "select") {
+      const field = fieldView(f, edit);
+      field.append(
+        button(
+          this.board.node(id)?.type === "keyword"
+            ? "הוספת מילה וניהול דגימות"
+            : "הוספת קול וניהול קולות",
+          "mic",
+          () => this.openTool("voices"),
+          { class: "b small" },
+        ),
+      );
+      return field;
+    }
     if (f.type === "model") return modelField(f, edit, this.see);
     if (f.type === "models") return modelsField(f, edit, this.see);
     if (f.type === "projects") return projectsField(f, edit, this.see);
@@ -1340,8 +1397,6 @@ export class PipeDesk extends PipeEdit implements Desk {
               { class: "b" },
             ),
       ),
-      // A card that cannot run has a button of its own for that.
-      this.pipe.alone || this.lacks(board.node(id)!) !== undefined ? undefined : asker(this, id),
     ];
   }
 
@@ -1408,8 +1463,8 @@ export class PipeDesk extends PipeEdit implements Desk {
         return [this.dirty ? "בעיה במקור הנתונים · שינויים בטיוטה" : "בעיה במקור הנתונים", "bad"];
       if (this.changes.length) {
         if (saveAction.blocked) return [saveAction.blocked, "warn"];
-        if (this.clashes.length) return ["חלק מזה השתנה בינתיים גם במקום אחר", "warn"];
-        return ["טיוטה · מה השתנה?", ""];
+        if (this.clashes.length) return ["יש גרסה חדשה · בחירת שינויים לפני שמירה", "warn"];
+        return ["טיוטה", ""];
       }
       if (warnings.length) return [warnings[0]!.text, "warn"];
       return [`הכול שמור${this.ofDevice ? " במכשיר הזה" : ""}`, ""];
@@ -1419,10 +1474,7 @@ export class PipeDesk extends PipeEdit implements Desk {
       { label: saveLabel, ready } = saveAction;
     return {
       inspect:
-        !idle &&
-        !this.saving &&
-        !this.gone &&
-        (this.sourceFailed || (this.base && (tone || this.dirty)))
+        !idle && !this.saving && !this.gone && (this.sourceFailed || (this.base && tone))
           ? () => this.panel.inspect()
           : undefined,
       go: stopping
@@ -1544,6 +1596,10 @@ class PipeFace implements Face {
   }
   active(part: string | Wire) {
     return this.desk.capture?.active(part) ?? false;
+  }
+  feedback() {
+    const link = this.desk.pipe.feedback;
+    return link && { ...link, applied: this.desk.run?.returned === true };
   }
   speakers(graph: Graph) {
     return this.desk.pipe.speakers?.(graph) ?? new Map<string, never>();

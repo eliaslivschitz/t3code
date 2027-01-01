@@ -2803,3 +2803,84 @@ input[type="range"] {
   background: rgb(0 0 0 / 0.65);
   text-align: center;
 }
+/* A draft can receive an accepted correction without re-running its upstream steps. */
+#wires .line.feedback {
+  stroke: var(--muted-foreground);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#wires .line.feedback.lit {
+  stroke: var(--primary-ink);
+}
+.node-settings {
+  direction: rtl;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.node-settings :is(.field, .toggle, .node-result, .actions, .story, select) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.node-settings :is(.field, .toggle, .node-result, .story) small {
+  display: block;
+  line-height: 1.45;
+}
+.node-settings .node-result > * {
+  min-inline-size: 0;
+}
+.node-settings .setting-row > .ib:disabled {
+  visibility: hidden;
+}
+.node-settings .actions:empty {
+  display: none;
+}
+.node-settings .b {
+  white-space: normal;
+  block-size: auto;
+  min-block-size: 40px;
+  padding-block: 6px;
+}
+
+.dock-add {
+  display: none;
+}
+:root.thread[data-toolbar] #app:not(.closed) .dock-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch);
+  height: var(--touch);
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: var(--shadow-raised);
+}
+:root.thread[data-toolbar] #controls:has(.second:not([hidden])) {
+  position: absolute;
+  top: calc(10px + var(--head));
+  left: 10px;
+  max-width: calc(100% - 20px);
+}
+:root.thread[data-toolbar] #monitor {
+  margin-left: 0;
+  flex: 0 1 auto;
+  max-width: calc(100% - 110px);
+}
+#sheet.node-picker {
+  inset: auto 0 var(--bar);
+  margin: 0 auto;
+  height: min(80%, 760px);
+  border-radius: 22px 22px 0 0;
+  direction: rtl;
+  text-align: right;
+}
+#sheet.node-picker::before {
+  content: "";
+  margin: 8px auto 0;
+  width: 40px;
+  height: 4px;
+  border-radius: 8px;
+  background: currentColor;
+  opacity: 0.35;
+  flex: none;
+}

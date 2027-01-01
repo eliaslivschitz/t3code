@@ -78,6 +78,15 @@ export type SpeechStepFailure = typeof SpeechStepFailure.Type;
 
 /** What a step did with a recording that tries a drawn way. */
 export const SpeechStepCard = Schema.Struct({
+  /** Bounded ADPCM output previews, only in the final report of a Studio trial. */
+  previews: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        port: Schema.String,
+        sound: Schema.String.check(Schema.isMaxLength(44_000)),
+      }),
+    ).check(Schema.isMaxLength(8)),
+  ),
   id: Schema.String,
   /** Local models that returned output during a trial, independent of the graph's requested route. */
   localRun: Schema.optionalKey(

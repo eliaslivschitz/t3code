@@ -1,6 +1,5 @@
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
 import {
-  SPEECH_STEPS_TRY_SECONDS,
   SpeechSteps,
   type SpeechStepCard,
   type SpeechStepActivity,
@@ -145,7 +144,6 @@ export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
     };
     const opened = open();
     void opened.catch(emit.lose);
-    let remaining = SPEECH_STEPS_TRY_SECONDS * 32_000;
     let finishing = false;
     trial.current = {
       key: input.key,
@@ -157,8 +155,7 @@ export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
         signal.throwIfAborted();
         if (pcm !== null) {
           const bytes = decode(pcm);
-          remaining -= bytes.byteLength;
-          if (remaining < 0 || bytes.byteLength % 2 || !bytes.byteLength)
+          if (bytes.byteLength % 2 || !bytes.byteLength)
             throw new StudioError("unsupported", "Invalid trial audio");
           stream.feed(bytes);
           return null;

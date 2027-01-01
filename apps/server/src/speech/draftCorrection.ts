@@ -3,7 +3,10 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings as ServerSettingsData } from "@t3tools/contracts/settings";
-import type { EnvironmentDraftCorrectionRequest } from "@t3tools/contracts/speech";
+import type {
+  EnvironmentDraftCorrectionRequest,
+  EnvironmentDraftCorrectionResult,
+} from "@t3tools/contracts/speech";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -139,10 +142,7 @@ export class SpeechDraftCorrection extends Context.Service<
   {
     readonly correct: (
       input: EnvironmentDraftCorrectionRequest,
-    ) => Effect.Effect<
-      { readonly edits: ReadonlyArray<{ readonly old: string; readonly new: string }> },
-      SpeechOperationError
-    >;
+    ) => Effect.Effect<EnvironmentDraftCorrectionResult, SpeechOperationError>;
   }
 >()("t3/speech/draftCorrection/SpeechDraftCorrection") {}
 
@@ -154,35 +154,40 @@ const make = Effect.fn("SpeechDraftCorrection.make")(function* () {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const decisionEngine = yield* DecisionEngine.DecisionEngine;
 
-  const shouldRunCorrectionModel = (
+  type Decision = NonNullable<EnvironmentDraftCorrectionResult["decision"]>;
+  const decideCorrection = (
     input: EnvironmentDraftCorrectionRequest,
     threshold: number,
-  ): Effect.Effect<boolean> =>
-    threshold === 0
-      ? Effect.succeed(true)
-      : decisionEngine.decide(buildDraftCorrectionDecisionRequest(input)).pipe(
-          Effect.timeout(DECISION_TIMEOUT_MS),
-          Effect.map((result) => {
-            const answer = result.answers.needs_correction;
-            if (!answer || answer.type !== "noul") return true;
-            return answer.noul >= threshold;
-          }),
-          Effect.orElseSucceed(() => true),
-        );
+  ): Effect.Effect<Decision> => {
+    if (threshold === 0) return Effect.succeed({ kind: "always" });
+    const unavailable = { kind: "unavailable", threshold } as const;
+    return decisionEngine.decide(buildDraftCorrectionDecisionRequest(input)).pipe(
+      Effect.timeout(DECISION_TIMEOUT_MS),
+      Effect.map((result): Decision => {
+        const answer = result.answers.needs_correction;
+        if (!answer || answer.type !== "noul") return unavailable;
+        return { kind: "scored", score: answer.noul, threshold, model: result.model };
+      }),
+      Effect.orElseSucceed(() => unavailable),
+    );
+  };
 
   return SpeechDraftCorrection.of({
     correct: Effect.fn("SpeechDraftCorrection.correct")(function* (input) {
-      if (shouldSkipDraftCorrection(input.span)) return { edits: [] };
+      if (shouldSkipDraftCorrection(input.span))
+        return {
+          edits: [],
+          ...(input.explain && { decision: { kind: "skipped" as const } }),
+        };
       const settings = yield* settingsService.getSettings.pipe(
         Effect.mapError(
           (cause) => new SpeechOperationError({ operation: "draft-correction", cause }),
         ),
       );
-      const needsCorrection = yield* shouldRunCorrectionModel(
-        input,
-        settings.speechCorrectionThreshold,
-      );
-      if (!needsCorrection) return { edits: [] };
+      const decision = yield* decideCorrection(input, settings.speechCorrectionThreshold);
+      const trace = input.explain ? { decision } : {};
+      if (decision.kind === "scored" && decision.score < decision.threshold)
+        return { edits: [], ...trace };
 
       const providers = yield* providerRegistry.getProviders.pipe(
         Effect.mapError(
@@ -230,6 +235,7 @@ const make = Effect.fn("SpeechDraftCorrection.make")(function* () {
               ),
             );
       return {
+        ...trace,
         edits: rawEdits.slice(0, 3).flatMap((edit) => {
           const oldText = edit.old.trim();
           const newText = edit.new.trim();

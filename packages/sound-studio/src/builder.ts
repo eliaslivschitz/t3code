@@ -30,8 +30,8 @@ async function workshop(server: Server) {
   return there.find(({ env }) => env === server.env) ?? there[0];
 }
 
-/** What an agent has to know to build this card, or to change it in the way that `wish` says. */
-function order(desk: PipeDesk, id: string, wish?: string) {
+/** What an agent has to know to build this card. */
+function order(desk: PipeDesk, id: string) {
   const { board, doc, docTitle, pipe, see } = desk,
     { params } = board.node(id)!,
     { wires } = board.graph,
@@ -47,11 +47,7 @@ function order(desk: PipeDesk, id: string, wish?: string) {
         return text ? [`${f.label}: ${text}`] : [];
       });
   return [
-    ...(wish === undefined
-      ? [
-          `באולפן של T3 Code, ${canvas}, יש כרטיס שהמערכת עוד לא יודעת להריץ: "${desk.title(id)}". צריך לבדוק מה חסר לו, ולבנות את זה.`,
-        ]
-      : [`באולפן של T3 Code, ${canvas}, צריך לשנות את מה שהכרטיס "${desk.title(id)}" עושה:`, wish]),
+    `באולפן של T3 Code, ${canvas}, יש כרטיס שהמערכת עוד לא יודעת להריץ: "${desk.title(id)}". צריך לבדוק מה חסר לו, ולבנות את זה.`,
     "",
     ...settings,
     `הכרטיסים שלפניו: ${names(wires.filter((w) => w.to === id).map((w) => w.from))}`,
@@ -72,16 +68,16 @@ function order(desk: PipeDesk, id: string, wish?: string) {
   ].join("\n");
 }
 
-/** Asks for a new chat about a card. With `change` the person says what should be different in it. */
-async function ask(desk: PipeDesk, id: string, change = false) {
+/** Asks for a new chat about a card. */
+async function ask(desk: PipeDesk, id: string) {
   const { server, shell, board, pipe } = desk,
     spot = await workshop(server);
   if (!spot) return toast("הפרויקט של T3 Code לא נמצא באף מחשב שמחובר עכשיו");
   const { ask: wish } = board.node(id)!.params,
     text = h("textarea", {
-      rows: change ? 5 : 12,
-      "aria-label": change ? "מה צריך להיות אחרת" : "ההודעה לסוכן",
-      ...(change ? { placeholder: "למשל: שזה יקרה רק בשעות העבודה" } : { value: order(desk, id) }),
+      rows: 12,
+      "aria-label": "ההודעה לסוכן",
+      value: order(desk, id),
     }),
     said = typeof wish === "string" && wish.trim() ? wish.trim().slice(0, 60) : desk.title(id),
     send = button(
@@ -97,20 +93,17 @@ async function ask(desk: PipeDesk, id: string, change = false) {
             {
               projectId: spot.id,
               title: `${pipe.title}: ${said}`,
-              text: change ? order(desk, id, words) : words,
+              text: words,
             },
             { env: spot.env },
           );
           void shell.close();
-          let found = true;
-          if (!change) {
-            const saved = !desk.dirty;
-            board.change((g) => {
-              const node = g.nodes.find((n) => n.id === id);
-              if (node) node.params = { ...node.params, [CHAT]: chat.id, [CHAT_ON]: spot.env };
-            });
-            found = (await desk.saveExtras().catch(() => false)) || saved;
-          }
+          const saved = !desk.dirty;
+          board.change((g) => {
+            const node = g.nodes.find((n) => n.id === id);
+            if (node) node.params = { ...node.params, [CHAT]: chat.id, [CHAT_ON]: spot.env };
+          });
+          const found = (await desk.saveExtras().catch(() => false)) || saved;
           toast(
             found
               ? "הסוכן יצא לדרך"
@@ -124,14 +117,8 @@ async function ask(desk: PipeDesk, id: string, change = false) {
       },
       { class: "b main" },
     );
-  shell.sheet(change ? `לשנות את "${desk.title(id)}"` : "לשלוח סוכן", [
-    h(
-      "p",
-      {},
-      change
-        ? "מה צריך להיות אחרת כאן? ייפתח צ'אט חדש בפרויקט של T3 Code, והסוכן יקבל גם את ההגדרות של הכרטיס ואת מה שמחובר אליו."
-        : "ייפתח צ'אט חדש בפרויקט של T3 Code. אפשר לשנות את ההודעה לפני ששולחים.",
-    ),
+  shell.sheet("לשלוח סוכן", [
+    h("p", {}, "ייפתח צ'אט חדש בפרויקט של T3 Code. אפשר לשנות את ההודעה לפני ששולחים."),
     text,
     h(
       "div",
@@ -143,14 +130,6 @@ async function ask(desk: PipeDesk, id: string, change = false) {
 }
 const open = (server: Server, id: string, env: string) =>
   void server.ask("app.open", { to: "thread", id }, { env }).catch(complain);
-
-/** On every other card: an agent changes what its settings cannot. */
-export const asker = (desk: PipeDesk, id: string) =>
-  desk.server.has("threads.start")
-    ? button("לבקש שינוי", "robot", () => void ask(desk, id, true).catch(complain), {
-        class: "b quiet",
-      })
-    : undefined;
 
 /** Stands under the settings of a card that T3 Code cannot run yet. */
 export function builder(desk: PipeDesk, id: string) {

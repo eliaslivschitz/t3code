@@ -1,3 +1,4 @@
+import { StudioSplit } from "./StudioBrowserSheet";
 import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -66,7 +67,7 @@ import {
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import {
-  studioCanvasContextRecord,
+  withStudioFocus,
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
 
@@ -812,23 +813,7 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
     const studioFocus = studioOpen ? studioControls?.focus : undefined;
-    const message = studioFocus
-      ? (() => {
-          const studioRecord = studioCanvasContextRecord(studioFocus);
-          const existing = rawMessage.context?.records ?? [];
-          return {
-            ...rawMessage,
-            context: {
-              version: 1 as const,
-              ...(rawMessage.context?.guest ? { guest: rawMessage.context.guest } : {}),
-              records: [
-                ...existing.filter((record) => record.contextId !== studioRecord.contextId),
-                studioRecord,
-              ],
-            },
-          };
-        })()
-      : rawMessage;
+    const message = { ...rawMessage, context: withStudioFocus(rawMessage.context, studioFocus) };
     setProjectPickerOpen(false);
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
@@ -908,7 +893,9 @@ export function NewTaskDraftScreen(props: {
         }
       >
         <View className="flex-1 bg-thread-canvas" style={{ marginTop: navigationHeaderHeight }}>
-          <ThreadStudio params={props.studioPlace} publish={publishStudio} />
+          <StudioSplit controls={studioControls}>
+            <ThreadStudio params={props.studioPlace} publish={publishStudio} />
+          </StudioSplit>
         </View>
       </ThreadScreenFallback>
     );
@@ -1248,7 +1235,9 @@ export function NewTaskDraftScreen(props: {
           }
         >
           <View className="flex-1 bg-thread-canvas" style={{ marginTop: navigationHeaderHeight }}>
-            <ThreadStudio params={props.studioPlace} publish={publishStudio} />
+            <StudioSplit controls={studioControls}>
+              <ThreadStudio params={props.studioPlace} publish={publishStudio} />
+            </StudioSplit>
           </View>
         </ThreadScreenFallback>
       );

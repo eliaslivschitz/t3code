@@ -73,6 +73,8 @@ class PipeBoard extends Board {
   }
   /** Shows a canvas from somewhere else. What was undoable belonged to the last one. */
   open(graph: Graph) {
+    this.pipelineName = "";
+    this.pipelineId = undefined;
     this.graph = graph;
     this.forget();
     this.wire = undefined;
@@ -214,11 +216,13 @@ export class PipeEdit {
     return all;
   }
   /** Puts a ready-made or saved canvas in place of the current one. */
-  load(graph: Graph) {
+  load(graph: Graph, savedId?: string, label?: string) {
     if (!this.base) return;
     const all = this.whole(graph, this.base);
     this.board.replace(
       this.pipe.derived ? this.toGraph(this.fromGraph(all, this.base).values) : all,
+      label ?? "",
+      savedId ? "saved:" + savedId : label ? "made:" + label : "",
     );
   }
 

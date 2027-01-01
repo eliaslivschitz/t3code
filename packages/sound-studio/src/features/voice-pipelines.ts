@@ -15,9 +15,9 @@ import {
   type Params,
   type Port,
 } from "../board.ts";
-import { button, h } from "../dom.ts";
+import { button } from "../dom.ts";
 import type { Pipe, PipeDesk, Values } from "../pipe.ts";
-import { DEFS, GROUPS, KIT, NODES, VOICES } from "../registry.ts";
+import { DEFS, GROUPS, KIT, NODES } from "../registry.ts";
 import type { See } from "../see.ts";
 import type { Preset } from "../shell.ts";
 import { FILE_TRIAL } from "./transcription-trial.ts";
@@ -365,22 +365,8 @@ function makeVoiceRolePipe(config: {
     below(node, desk: PipeDesk) {
       if (live && node.type === "assistant-session")
         return button(CHOICE.title, "robot", () => desk.openTab(CHOICE.id), { class: "b main" });
-      if (DEFS.get(node.type)?.voice) {
-        return h(
-          "div",
-          { class: "actions" },
-          personAction(desk.board, node, voicesOf(desk.see, "person")),
-          button(
-            "לקולות השמורים",
-            "person",
-            () => {
-              void desk.shell.close();
-              void desk.shell.open("sound", VOICES);
-            },
-            { class: "b" },
-          ),
-        );
-      }
+      if (DEFS.get(node.type)?.voice === "person")
+        return personAction(desk.board, node, voicesOf(desk.see, "person"));
       return undefined;
     },
     headline(values, see) {

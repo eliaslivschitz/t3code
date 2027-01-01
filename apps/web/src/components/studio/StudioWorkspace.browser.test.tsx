@@ -18,15 +18,20 @@ function Harness({
 }) {
   return (
     <StudioWorkspace visible={visible}>
-      <div style={{ width }}>
+      <div style={{ width, height: 48 }}>
         <ThreadStudioToolbar />
       </div>
-      {embedded ? <ThreadStudioSlot place={{ feature: "sound" }} /> : null}
+      {embedded ? (
+        <div style={{ display: "flex", height: 440 }}>
+          <ThreadStudioSlot place={{ feature: "sound" }} />
+        </div>
+      ) : null}
     </StudioWorkspace>
   );
 }
 
 it("keeps standalone /studio off the host toolbar and exposes desktop undo/redo when embedded", async () => {
+  await page.viewport(1280, 720);
   await using screen = await render(<Harness visible embedded={false} />);
 
   const frame = await vi.waitFor(() => {
@@ -66,9 +71,12 @@ it("keeps standalone /studio off the host toolbar and exposes desktop undo/redo 
   await expect.element(undoButton).toBeDisabled();
   await expect.element(redoButton).toBeDisabled();
 
-  // Add a real node via the host toolbar so the canvas records an undo step, then verify Undo/Redo round-trip.
+  // Add a real node via the bottom-left canvas action so the canvas records an undo step, then verify Undo/Redo round-trip.
   const cardsBefore = doc().querySelectorAll("#cards .card").length;
-  await screen.getByRole("button", { name: "Add node" }).click();
+  const add = doc().querySelector<HTMLButtonElement>("#dock .dock-add")!;
+  expect(add.getBoundingClientRect().width).toBeGreaterThan(0);
+  expect(add.getBoundingClientRect().left).toBeLessThan(40);
+  add.click();
   const firstCandidate = await vi.waitFor(() => {
     const button = doc().querySelector<HTMLButtonElement>("#sheet button.item");
     if (!button) throw new Error("add-node sheet item not rendered");
@@ -94,31 +102,28 @@ it("keeps standalone /studio off the host toolbar and exposes desktop undo/redo 
   await expect.element(undoButton).toBeEnabled();
   await expect.element(redoButton).toBeDisabled();
 
-  // The title is the one way to the canvases, and in embedded mode it opens the shell dialog
-  // outside the iframe rather than a sheet trapped inside the canvas.
-  expect(screen.getByRole("button", { name: "Templates and saved" }).elements()).toEqual([]);
+  // Both panes stay mounted. No expanded graph or second action is needed in a row.
   await screen.getByRole("button", { name: /·/ }).click();
-  await vi.waitFor(() => {
-    expect(document.querySelector('[data-slot="dialog-popup"]')).not.toBeNull();
-  });
-  // Verify the dialog closes via the real Close button in the portal (outside the iframe).
-  const dialog = page.getByRole("dialog");
-  await expect.element(dialog).toBeVisible();
+  const list = page.getByRole("complementary", { name: "Pipelines" });
+  await expect.element(list).toBeVisible();
   expect(doc().getElementById("sheet")!.hidden).toBe(true);
-  // Narrow viewports must still expose inline actions inside the list (the desktop preview pane hides below md).
   await page.viewport(390, 844);
-  const inlineAction = dialog.getByRole("button", { name: /Open now|Use template|Open/ }).first();
-  await expect.element(inlineAction).toBeVisible();
-  await page.viewport(1280, 720);
-  await dialog.getByRole("button", { name: "Close" }).click();
   await vi.waitFor(() => {
-    expect(document.querySelector('[data-slot="dialog-popup"]')).toBeNull();
+    expect(frame.getBoundingClientRect().width).toBeGreaterThan(0);
+    expect(list.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      frame.getBoundingClientRect().left + 1,
+    );
   });
+  await expect.element(list.getByRole("button", { name: "Open now" })).not.toBeInTheDocument();
+  await list.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.element(list).not.toBeInTheDocument();
+  expect(document.querySelector("iframe")).toBe(frame);
+  await page.viewport(1280, 720);
 
   // A narrow pane inside a wide window keeps the main actions, and the rest move to the menu.
   await screen.rerender(<Harness visible={false} embedded width={360} />);
   await expect.element(undoButton).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "Add node" })).toBeInTheDocument();
+  expect(add.isConnected).toBe(true);
   await screen.getByRole("button", { name: "Studio actions" }).click();
   await expect.element(screen.getByRole("menuitem", { name: "Undo" })).toBeInTheDocument();
 

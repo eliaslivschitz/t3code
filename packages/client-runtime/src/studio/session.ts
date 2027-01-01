@@ -108,6 +108,14 @@ const StudioToolActionSchema = Schema.Struct({
 const StudioBrowserFilterSchema = Schema.Literals(["all", "templates", "saved", "drafts", "scope"]);
 
 const StudioBrowserChoiceSchema = Schema.Struct({
+  pipeline: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String,
+      available: Schema.Boolean,
+      current: Schema.Boolean,
+      issue: Schema.optionalKey(Schema.String),
+    }),
+  ),
   key: Schema.String,
   kind: Schema.Literals(["document", "draft", "preset", "saved", "new"]),
   operation: Schema.Literals(["open", "replace", "create", "append", "restore"]),

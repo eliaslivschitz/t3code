@@ -32,6 +32,7 @@ import { studioReadAloud } from "../read-aloud/studioReadAloud";
 import { isSettingsRoute } from "../settings/settings-navigation";
 import { studioVoice } from "../voice-input/studioVoice";
 import { mobileAssistantPipelines } from "../voice-input/assistantPipeline";
+import { liteDictation } from "../voice-input/liteDictation";
 import { mobileLocalCanvases } from "./localCanvases";
 
 export function createStudioHost(app: {
@@ -57,6 +58,8 @@ export function createStudioHost(app: {
     cameraTakes: cameraTakeEnvironment,
     canvases: studioCanvasEnvironment,
     localCanvases: mobileLocalCanvases,
+    configureDictation: async (host, input) =>
+      (await import("@t3tools/sound-studio/ways")).configureDictation(host, input, liteDictation),
     assistantPipelines: mobileAssistantPipelines,
     projects: environmentProjects,
     threads: {

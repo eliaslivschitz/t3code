@@ -3,6 +3,7 @@ import type {
   StudioBrowserCommand,
   StudioBrowserState,
 } from "@t3tools/client-runtime/studio/protocol";
+import { PipelineMenu } from "./pipeline-menu.ts";
 import { fits, type BoardNode, type Graph } from "./board.ts";
 import { $, button, complain, fill, h, icon, iconButton, toast } from "./dom.ts";
 import { picture, rowsOf, sizeOf } from "./picture.ts";
@@ -102,7 +103,7 @@ export function choicesOf(
               operation: "open",
               title: desk.docTitle ?? feature.title,
               note: feature.note,
-              active: shown,
+              active: shown && !desk.board.pipelineId,
               preview: () => desk.board.graph,
               run: () => undefined,
             } satisfies CanvasChoice,
@@ -114,6 +115,7 @@ export function choicesOf(
           use = () => load(p.graph(), undefined, p.title);
         return {
           key: `template:${p.id ?? p.title}`,
+          active: shown && desk.board.pipelineId === "made:" + p.title,
           kind: "preset",
           operation: start ? "create" : (p.operation ?? "replace"),
           title: p.title,
@@ -925,6 +927,7 @@ export class CanvasBrowser {
  * previews, unsaved-change confirmation and saving in one place while rendering outside the canvas.
  */
 export class HostCanvasBrowser {
+  private menu: PipelineMenu | undefined;
   private readonly shell: Shell;
   private readonly emit: (state: StudioBrowserState) => void;
   private featureId: string;
@@ -972,9 +975,31 @@ export class HostCanvasBrowser {
     if (notify) this.emit(this.emptyState(false));
   }
 
+  private async changeMenu(
+    menu: PipelineMenu,
+    action: Parameters<PipelineMenu["update"]>[0],
+    choice?: CanvasChoice,
+  ) {
+    const error = await menu.update(action, choice);
+    if (this.closed || this.menu !== menu) return;
+    if (error && !choice) this.showNotice(error, "bad");
+    else this.publish();
+  }
+
   handle(command: StudioBrowserCommand) {
     if (this.closed) return;
     switch (command.op) {
+      case "pipeline": {
+        const choice = this.choices.find((c) => c.key === command.key);
+        if (
+          this.menu &&
+          command.feature === this.menu.feature &&
+          this.menu.desk === this.desk &&
+          choice
+        )
+          void this.changeMenu(this.menu, command.action, choice);
+        return;
+      }
       case "close":
         this.close();
         return;
@@ -1035,6 +1060,8 @@ export class HostCanvasBrowser {
     this.unfollow();
     this.desk = desk;
     this.fallback = { featureId: this.featureId, filter: this.filter, desk };
+    this.menu = PipelineMenu.for(desk);
+    if (this.menu) void this.changeMenu(this.menu, "list");
     this.unfollow = desk.board.onChange((part) => {
       if (part !== "graph") return;
       this.revision++;
@@ -1143,7 +1170,7 @@ export class HostCanvasBrowser {
   ) {
     const { desk, shell } = this;
     if (!desk || this.saving) return;
-    if (choice.active) return void this.close();
+    if (choice.active) return;
     if (choice.disabledReason !== undefined) return this.showNotice(choice.disabledReason, "warn");
     const held =
       (this.here ? undefined : shell.desk.holding?.(true)) ??
@@ -1163,10 +1190,15 @@ export class HostCanvasBrowser {
   private apply(run: Run, featureId = this.featureId, desk = this.desk) {
     const { shell } = this;
     if (!desk) return;
-    this.close();
+    this.pending = undefined;
+    this.saveError = "";
     void shell
-      .open(featureId)
-      .then(() => (shell.desk === desk ? run() : undefined))
+      .open(featureId, undefined, undefined, true)
+      .then(async () => {
+        if (this.closed || this.desk !== desk || shell.desk !== desk) return;
+        await run();
+        if (!this.closed) this.publish();
+      })
       .catch(complain);
   }
 
@@ -1223,34 +1255,16 @@ export class HostCanvasBrowser {
   }
 
   private serializeChoice(choice: CanvasChoice): StudioBrowserChoice {
-    let size: string | undefined;
-    let names: string[][] | undefined;
-    try {
-      const graph = choice.preview?.();
-      if (graph?.nodes.length && this.desk) {
-        const { nodes, branches } = sizeOf(graph);
-        size = `${nodes === 1 ? "צומת אחד" : `${nodes} צמתים`}${branches ? ` · ${branches} ענפים` : ""}`;
-        const { defs } = this.desk.board.kit;
-        const nameOf = (node: BoardNode) => this.desk!.nameOf?.(node) ?? defs.get(node.type)!.title;
-        names = rowsOf(graph)
-          .map((row) => row.filter((n) => defs.has(n.type)).map(nameOf))
-          .filter((row) => row.length > 0);
-      }
-    } catch {
-      // Leave preview empty if the template cannot be constructed on this device.
-    }
-    const effect = choice.active ? undefined : EFFECT[choice.operation];
+    const pipeline = this.menu?.option(choice);
     return {
       key: choice.key,
       kind: choice.kind,
+      ...(pipeline ? { pipeline } : {}),
       operation: choice.operation,
       title: choice.title,
       note: choice.note,
       ...(choice.active ? { active: true } : {}),
       ...(choice.disabledReason ? { disabledReason: choice.disabledReason } : {}),
-      ...(size ? { size } : {}),
-      ...(names?.length ? { names } : {}),
-      ...(effect ? { effect } : {}),
       ...(choice.here ? { hasHere: true } : {}),
       ...(choice.remove ? { removeLabel: choice.remove.label } : {}),
     };

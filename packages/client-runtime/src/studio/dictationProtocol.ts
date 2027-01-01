@@ -1,4 +1,5 @@
 import type {
+  EnvironmentDraftCorrectionResult,
   EnvironmentSpeechModelState,
   HexModelEntry,
   HexPhase,
@@ -67,6 +68,21 @@ export interface StudioVoiceStatus {
 }
 
 export interface StudioDictationOps {
+  readonly "dictation.menu": {
+    readonly input: {
+      readonly action: "list" | "enable" | "disable" | "default";
+      readonly id: string;
+    };
+    readonly output: readonly import("./protocol.ts").StudioPipelineOption[];
+  };
+  readonly "assistant.menu": {
+    readonly input: {
+      readonly action: "list" | "enable" | "disable" | "default";
+      readonly id: string;
+      readonly pipeline?: AssistantPipeline;
+    };
+    readonly output: readonly string[];
+  };
   readonly "assistant.select": { readonly input: AssistantPipeline | null; readonly output: null };
   /** One ordered PCM16 frame. Null drains the trial and returns the final report. */
   "voice.frame": {
@@ -81,6 +97,7 @@ export interface StudioDictationOps {
       readonly edits: readonly { readonly old: string; readonly new: string }[];
       /** How many changes the model asked for. The app leaves out those that are not safe. */
       readonly asked: number;
+      readonly decision?: NonNullable<EnvironmentDraftCorrectionResult["decision"]>;
     };
   };
   /**

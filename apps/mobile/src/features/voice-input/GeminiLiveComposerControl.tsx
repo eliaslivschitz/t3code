@@ -216,19 +216,43 @@ const hasLiveSettings = () =>
   rootNavigationRef.isReady() &&
   rootNavigationRef.getRootState()?.routeNames.includes("SettingsGeminiLive") === true;
 
-function AssistantPipelineRow(props: { readonly onPress: () => void }) {
+function AssistantPipelineRow(props: { readonly onPress: () => void; readonly close: () => void }) {
   const gt = useGT();
   const messages = useMessages();
   const name = useSyncExternalStore(mobileAssistantPipelines.subscribe, () =>
     assistantPipelineLabel(mobileAssistantPipelines, messages),
   );
+  const [options] = useState(() => {
+    try {
+      return mobileAssistantPipelines.options();
+    } catch {
+      return [];
+    }
+  });
   return (
-    <PopupRow
-      icon="robot"
-      label={gt`Assistant pipeline`}
-      description={name}
-      onPress={props.onPress}
-    />
+    <>
+      {options.map((option) => (
+        <PopupRow
+          icon="robot"
+          key={option.id}
+          label={option.name}
+          onPress={() => {
+            try {
+              mobileAssistantPipelines.select(option);
+              props.close();
+            } catch {
+              Alert.alert(gt`Could not select this pipeline`);
+            }
+          }}
+        />
+      ))}
+      <PopupRow
+        icon="robot"
+        label={gt`Assistant pipeline`}
+        description={name}
+        onPress={props.onPress}
+      />
+    </>
   );
 }
 
@@ -290,6 +314,7 @@ function GeminiLiveButtonPopup(props: {
             {hasStudio() || hasLiveSettings() ? <PopupDivider /> : null}
             {hasStudio() ? (
               <AssistantPipelineRow
+                close={controls.close}
                 onPress={() =>
                   navigateOut(controls.close, () =>
                     openStudioAt({ feature: "assistant", at: "select" }),

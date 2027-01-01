@@ -90,6 +90,7 @@ function meaning(values: Values, see: See) {
   return JSON.stringify(lines.sort());
 }
 
+const menuShelf = "menu.dictation";
 class Menu {
   private readonly tell: (view: Ways.DictationWaysView) => void;
   private readonly edit: PipeEdit;
@@ -108,15 +109,24 @@ class Menu {
   private choosing: string | undefined;
   private readonly deviceWay: Ways.DeviceDictationWay | undefined;
   private shared: Values | undefined;
+  private readonly choices: ReadonlyMap<string, boolean>;
+  private readonly includeHidden: boolean;
+  private readonly preferred: string | undefined;
 
   constructor(
     server: Server,
     shelf: Shelf,
     recorded: readonly Voice[],
     tell: (view: Ways.DictationWaysView) => void,
+    choices: ReadonlyMap<string, boolean>,
+    includeHidden: boolean,
+    preferred: string | undefined,
     deviceWay?: Ways.DeviceDictationWay,
   ) {
     this.deviceWay = deviceWay;
+    this.choices = choices;
+    this.includeHidden = includeHidden;
+    this.preferred = preferred;
     this.tell = tell;
     this.shelf = shelf;
     this.edit = new PipeEdit(dictation, server);
@@ -291,16 +301,25 @@ class Menu {
   }
   private list(): readonly Way[] {
     const { edit, shelf } = this;
-    let found = false;
-    const way = (id: string, title: string, graph: () => Graph, note?: string): Way => {
+    const way = (
+      id: string,
+      title: string,
+      graph: () => Graph,
+      available: boolean,
+      note?: string,
+    ): Way => {
       this.put(graph);
-      const current = !found && this.isNow;
-      found ||= current;
+      const issue =
+        edit.reading.problems[0]?.text ??
+        (this.mute ? "יש לבחור קול שמור בצומת של זיהוי הקול" : undefined);
+      const current = this.isNow;
       return {
         id,
         title,
         graph,
         current,
+        available,
+        ...(issue ? { issue } : {}),
         saved: note === undefined,
         note: note === undefined ? this.cards() : note,
       };
@@ -314,17 +333,30 @@ class Menu {
         .filter((graph) => !graph.nodes.some((node) => needsVoice(node.type)))
         .map(pipeline),
     );
-    const saved = shelf.canvases
-      .filter(
-        ({ graph, dictationApproved }) =>
-          dictationApproved === true ||
-          allowed.has(pipeline(dictation.restore?.(graph, edit.see) ?? graph)),
-      )
-      .map(({ id, name, graph }) => way(`saved:${id}`, name, () => graph));
-    return [
+    const saved = shelf.canvases.flatMap(({ graph, dictationApproved, id, name }) => {
+      const key = "saved:" + id;
+      const available =
+        this.choices.get(key) ??
+        (dictationApproved === true ||
+          allowed.has(pipeline(dictation.restore?.(graph, edit.see) ?? graph)));
+      return available || this.includeHidden ? [way(key, name, () => graph, available)] : [];
+    });
+    const rows = [
       ...saved,
-      ...presets.map((p) => way(`made:${p.title}`, p.quickTitle ?? p.title, p.graph, p.note)),
+      ...edit.presets.flatMap((p) => {
+        const key = "made:" + p.title;
+        const available = this.choices.get(key) ?? !!p.quickPick;
+        return available || this.includeHidden
+          ? [way(key, p.quickTitle ?? p.title, p.graph, available, p.note)]
+          : [];
+      }),
     ];
+    // Equivalent copies can match the same settings. Honor the explicit star only while it still matches.
+    const current =
+      rows.find((row) => row.current && row.id === this.preferred) ??
+      rows.find((row) => row.current && row.available) ??
+      rows.find((row) => row.current);
+    return rows.map((row) => (row.current && row !== current ? { ...row, current: false } : row));
   }
   /**
    * What the open canvas has between the microphone and the draft, in the order of the way, and
@@ -449,7 +481,12 @@ class Menu {
   }
 }
 
-export const openDictationWays: typeof Ways.openDictationWays = (host, on, deviceWay) => {
+export const openDictationWays: typeof Ways.openDictationWays = (
+  host,
+  on,
+  deviceWay,
+  includeHidden = false,
+) => {
   let hear: ((message: ToStudio) => void) | undefined,
     closed = false,
     menu: Menu | undefined,
@@ -472,7 +509,8 @@ export const openDictationWays: typeof Ways.openDictationWays = (host, on, devic
         store.close();
         return undefined;
       }
-      const [shelf, recorded] = await Promise.all([
+      const [menuSettings, shelf, recorded] = await Promise.all([
+        host.localCanvases?.read(menuShelf),
         Shelf.open(dictation.id, store, server),
         store.get<readonly Voice[]>("voices"),
       ]);
@@ -484,6 +522,29 @@ export const openDictationWays: typeof Ways.openDictationWays = (host, on, devic
         (view) => {
           if (!closed) on(view);
         },
+        new Map(
+          (menuSettings?.canvases ?? []).flatMap((value) =>
+            value &&
+            typeof value === "object" &&
+            "id" in value &&
+            typeof value.id === "string" &&
+            "available" in value &&
+            typeof value.available === "boolean"
+              ? [[value.id, value.available] as const]
+              : [],
+          ),
+        ),
+        includeHidden,
+        menuSettings?.canvases.flatMap((row) =>
+          row &&
+          typeof row === "object" &&
+          "id" in row &&
+          row.id === "default" &&
+          "preferred" in row &&
+          typeof row.preferred === "string"
+            ? [row.preferred]
+            : [],
+        )[0],
         deviceWay,
       ));
     })();
@@ -504,4 +565,52 @@ export const openDictationWays: typeof Ways.openDictationWays = (host, on, devic
       void last.then(session.close);
     },
   };
+};
+
+/** Use the microphone menu's own validation, environment, voice and device rules. */
+export const configureDictation: typeof Ways.configureDictation = async (
+  host,
+  { id, action },
+  deviceWay,
+) => {
+  const local = host.localCanvases;
+  if (!local) throw new Error("אחסון מקומי אינו זמין");
+  let menu: Ways.DictationWays | undefined;
+  let trouble: string | undefined;
+  try {
+    const rows = await new Promise<readonly Ways.DictationWay[]>((resolve, reject) => {
+      menu = openDictationWays(
+        host,
+        (view) => {
+          trouble = view.trouble;
+          if (view.ways) resolve(view.ways);
+          else if (trouble) reject(new Error(trouble));
+        },
+        deviceWay,
+        true,
+      );
+    });
+    const chosen = rows.find((item) => item.id === id);
+    if (action !== "list") {
+      if (!chosen || !menu) throw new Error("הפייפליין כבר לא זמין");
+      if (action !== "disable" && chosen.issue) throw new Error(chosen.issue);
+      if (action === "default" && !(await menu.choose(id)))
+        throw new Error(trouble ?? "בחירת ברירת המחדל נכשלה");
+      await local.update({
+        feature: menuShelf,
+        put: [
+          { id, available: action !== "disable" },
+          ...(action === "default" ? [{ id: "default", preferred: id }] : []),
+        ],
+      });
+    }
+    return rows.map((row) => ({
+      id: row.id,
+      available: row === chosen && action !== "list" ? action !== "disable" : !!row.available,
+      current: action === "default" ? row === chosen : row.current,
+      ...(row.issue ? { issue: row.issue } : {}),
+    }));
+  } finally {
+    menu?.close();
+  }
 };

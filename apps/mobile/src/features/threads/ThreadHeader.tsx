@@ -45,7 +45,6 @@ import {
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { StudioActionsSheet } from "./StudioActionsSheet";
-import { StudioBrowserSheet } from "./StudioBrowserSheet";
 import { useLiveScreenActions } from "../voice-input/useLiveScreenActions";
 import { buildThreadHeaderActions, type ThreadMenuRow } from "./threadHeaderItems";
 
@@ -139,7 +138,7 @@ export function ThreadBar(props: {
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
   const studio = props.studio?.controls;
-  const history = studio?.tools?.find((tool) => tool.id === "runs");
+
   const choosesPipeline = studio?.pipelines?.length !== 0;
   if (!studio && studioSheetOpen) setStudioSheetOpen(false);
   const archiveStudio = (chat: EnvironmentThreadShell) =>
@@ -162,7 +161,17 @@ export function ThreadBar(props: {
             separateBackground: false,
             pinned: true,
           },
-          ...(props.actions ?? []),
+          ...(props.actions ?? []).filter((a) => a.icon === "doc.text"),
+          {
+            accessibilityLabel: gt`Show chat`,
+            icon: "bubble.left.and.bubble.right",
+            selected: true,
+            disabled: true,
+            separateBackground: false,
+            pinned: true,
+            onPress: () => {},
+          },
+          ...(props.actions ?? []).filter((a) => a.icon !== "doc.text"),
         ]
       : props.actions;
   useLiveScreenActions(thread?.environmentId, thread?.id, !studio && customFor === null, () => {
@@ -269,17 +278,32 @@ export function ThreadBar(props: {
       actions={
         studio
           ? [
-              ...(studio.canAdd !== false
+              {
+                accessibilityLabel: gt`Studio`,
+                icon: "waveform",
+                selected: true,
+                onPress: studio.choose,
+                separateBackground: false,
+                pinned: true,
+              },
+              ...(props.studio?.onOpenThreadPage
                 ? [
                     {
-                      accessibilityLabel: gt`Add node`,
-                      icon: "plus" as const,
-                      onPress: studio.add,
+                      accessibilityLabel: gt`Thread page`,
+                      icon: "doc.text" as const,
+                      onPress: props.studio.onOpenThreadPage,
                       separateBackground: false,
                       pinned: true,
                     },
                   ]
                 : []),
+              {
+                accessibilityLabel: gt`Show chat`,
+                icon: "bubble.left.and.bubble.right",
+                onPress: props.studio!.close,
+                separateBackground: false,
+                pinned: true,
+              },
               {
                 accessibilityLabel: studio.label,
                 icon: studio.stopping
@@ -296,13 +320,6 @@ export function ThreadBar(props: {
                 destructive: studio.stopping || studio.icon === "record",
               },
               {
-                accessibilityLabel: history?.title ?? gt`Show chat`,
-                icon: history ? "clock" : "bubble.left.and.bubble.right",
-                onPress: history ? () => studio.openTool(history.id) : props.studio!.close,
-                separateBackground: false,
-                pinned: true,
-              },
-              {
                 accessibilityLabel: gt`Studio actions`,
                 icon: "ellipsis.circle" as const,
                 onPress: () => setStudioSheetOpen(true),
@@ -316,10 +333,6 @@ export function ThreadBar(props: {
       hideBottomBorder
     />
   );
-  const studioBrowser =
-    studio?.browser?.open && studio.sendBrowser ? (
-      <StudioBrowserSheet state={studio.browser} send={studio.sendBrowser} />
-    ) : null;
   const studioSheet =
     studio && studioSheetOpen ? (
       <StudioActionsSheet
@@ -332,11 +345,10 @@ export function ThreadBar(props: {
       />
     ) : null;
   if (!thread || !customFor || customFor !== snoozeKey) {
-    return studioSheet || studioBrowser ? (
+    return studioSheet ? (
       <>
         {bar}
         {studioSheet}
-        {studioBrowser}
       </>
     ) : (
       bar
@@ -346,7 +358,6 @@ export function ThreadBar(props: {
     <>
       {bar}
       {studioSheet}
-      {studioBrowser}
       <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 1 }}>
         <CustomSnoozeSheet
           onClose={() => setCustomFor(null)}

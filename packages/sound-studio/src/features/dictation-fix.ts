@@ -5,6 +5,12 @@ import { THRESHOLD, wayOf } from "./dictation-way.ts";
 
 export type Tried = StudioOps["voice.try"]["output"];
 
+// Mirror EnvironmentDraftCorrectionRequest.span without bundling the server schema in Studio.
+const TRIAL_LIMIT = 4_000;
+export const correctionLimit = (text: string) =>
+  text.length > TRIAL_LIMIT
+    ? "התמלול המלא נשאר בטיוטה. אפשר לתקן בניסיון עד 4,000 תווים."
+    : undefined;
 const OFF =
   "התיקון כבוי במכשיר הזה, אז אי אפשר לשלוח מכאן משפט למודל. מדליקים אותו בכרטיס של התיקון ושומרים.";
 /** Words go to a model only where the person at this device agreed to it. Empty when they did. */
@@ -22,8 +28,38 @@ export const checksFirst = ({ base, see }: PipeDesk) =>
   base?.[THRESHOLD] !== 0 && see.get("magic.engine")?.ready !== false;
 
 const fixes = (n: number) => (n === 1 ? "תיקון אחד" : `${count(n)} תיקונים`);
-/** The answer holds only the changes, so without any it cannot tell who decided against them. */
-function verdict({ edits, asked }: Tried, checked: boolean) {
+const percent = (score: number) =>
+  score.toLocaleString("en-US", { style: "percent", maximumFractionDigits: 2 });
+
+/** Old hosts returned edits alone. A missing decision is not evidence of a low score. */
+function route({ decision, asked }: Tried, checked: boolean) {
+  switch (decision?.kind) {
+    case "skipped":
+      return { reached: false, message: "הקטע לא מתאים לתיקון טקסט" };
+    case "always":
+      return { reached: true, message: "עבר לתיקון ללא סף" };
+    case "unavailable":
+      return { reached: true, message: "אין ציון · עבר לתיקון" };
+    case "scored": {
+      const reached = decision.score >= decision.threshold;
+      return {
+        reached,
+        message: [
+          percent(decision.score),
+          "סף " + percent(decision.threshold),
+          reached ? "עבר לתיקון" : "נשאר בטיוטה",
+        ].join(" · "),
+      };
+    }
+    default:
+      return {
+        reached: asked > 0 || !checked ? true : undefined,
+        message: asked > 0 ? "עבר לתיקון · אין ציון" : "המחשב לא דיווח על ההחלטה",
+      };
+  }
+}
+function verdict(tried: Tried, checked: boolean) {
+  const { edits, asked } = tried;
   const left = asked - edits.length;
   if (edits.length)
     return {
@@ -39,29 +75,62 @@ function verdict({ edits, asked }: Tried, checked: boolean) {
     };
   return {
     title: "לא השתנה כלום",
-    more: checked
-      ? "או שהבדיקה מצאה שאין מה לתקן, או שהמודל לא מצא. התשובה לא אומרת מי מהשניים."
-      : "לא נמצא מה לתקן. הבדיקה לא נשאלה, כי כל קטע נשלח לתיקון.",
+    more: route(tried, checked).message,
   };
 }
 /** What the cards that check and correct did with it. */
-export function fixedOn({ edits, asked }: Tried, checked: boolean): Pick<Run, "path" | "says"> {
-  const reached = asked > 0 || !checked;
+export function fixedOn(tried: Tried, checked: boolean): Pick<Run, "path" | "says" | "returned"> {
+  const { edits, asked } = tried;
+  const { reached, message } = route(tried, checked);
+  const checkedHere = tried.decision
+    ? tried.decision.kind !== "always" && tried.decision.kind !== "skipped"
+    : checked;
   return {
-    path: new Set(["check", ...(reached ? ["correct"] : [])]),
+    returned: edits.length > 0,
+    path: new Set(["draft", ...(checkedHere ? ["check"] : []), ...(reached ? ["correct"] : [])]),
     says: new Map([
-      ["check", [!checked ? "לא נשאלה" : asked ? "עבר לתיקון" : "אין מה לתקן, כאן או בתיקון", ""]],
+      ["check", [message, checkedHere ? "" : "off"]],
       [
         "correct",
-        !reached
-          ? ["לא ידוע אם הגיע לכאן", "off"]
-          : [edits.length ? fixes(edits.length) : asked ? "הוצע ולא נכנס" : "אין מה לתקן", ""],
+        reached
+          ? [
+              edits.length
+                ? fixes(edits.length) + " · חזר לטיוטה"
+                : asked
+                  ? "הוצע ולא נכנס"
+                  : "אין מה לתקן",
+              "",
+            ]
+          : [reached === false ? "הקטע לא נשלח לתיקון" : "לא ידוע אם הגיע לכאן", "off"],
       ],
+      ["draft", [tried.text.length > 90 ? tried.text.slice(0, 88) + "…" : tried.text, ""]],
     ]),
   };
 }
 export const swaps = ({ edits }: Tried) =>
   edits.map((e) => h("p", {}, h("bdi", {}, e.old), " ← ", h("bdi", {}, e.new)));
+
+export function correctionOutput(id: string, tried: Tried, checked: boolean) {
+  const { message } = route(tried, checked);
+  if (id === "check") {
+    return h(
+      "div",
+      { class: "node-result" },
+      h("strong", {}, message),
+      tried.decision?.kind === "scored"
+        ? h("small", {}, "מודל ההחלטה · ", h("bdi", {}, tried.decision.model))
+        : undefined,
+    );
+  }
+  const status = fixedOn(tried, checked).says.get("correct")?.[0];
+  return h(
+    "div",
+    { class: "node-result" },
+    id === "correct" ? [h("strong", {}, status), swaps(tried)] : undefined,
+    h("small", {}, "טיוטת הניסיון"),
+    h("p", { dir: "auto" }, tried.text),
+  );
+}
 
 /** A sentence that somebody writes goes through the check and the correction. */
 export function sentence(desk: PipeDesk) {
@@ -69,7 +138,7 @@ export function sentence(desk: PipeDesk) {
       id: "try-text",
       rows: 3,
       dir: "auto",
-      maxLength: 4000,
+      maxLength: TRIAL_LIMIT,
       placeholder: "משפט עם טעות, כמו שיוצא לפעמים מהתמלול",
     }),
     note = h("p", { class: "dim small" }),
@@ -125,7 +194,14 @@ export function sentence(desk: PipeDesk) {
       const { title, more } = verdict(tried, checked),
         time = `לקח ${((Date.now() - since) / 1000).toFixed(1)} שניות`;
       pending = undefined;
-      desk.look({ title: `ניסיון: ${title}`, ...fixedOn(tried, checked) });
+      desk.look({
+        title: "ניסיון · " + title,
+        ...fixedOn(tried, checked),
+        above: (id) =>
+          ["check", "correct", "draft"].includes(id)
+            ? correctionOutput(id, tried, checked)
+            : undefined,
+      });
       fill(
         out,
         h("p", {}, h("strong", {}, title), h("small", {}, time)),
@@ -134,7 +210,7 @@ export function sentence(desk: PipeDesk) {
         more ? h("p", { class: "dim" }, more) : undefined,
       );
       void desk.shell.close();
-      for (const id of ["check", "correct"]) if (desk.board.node(id)) desk.shell.canvas.reveal(id);
+      if (desk.board.node("draft")) desk.shell.canvas.reveal("draft");
     } catch (e) {
       if (signal.aborted) return;
       fill(out, h("p", { class: "said bad" }, e instanceof Error ? e.message : "זה לא הצליח"));

@@ -506,6 +506,8 @@ export type EnvironmentSpeechPostProcessingRequest =
 export const EnvironmentSpeechPostProcessingResult = Schema.Struct({ text: Schema.String });
 
 export const EnvironmentDraftCorrectionRequest = Schema.Struct({
+  /** Studio trials may ask why a span was kept or sent to the model. */
+  explain: Schema.optionalKey(Schema.Boolean),
   span: Schema.String.check(Schema.isMaxLength(4_000)),
   before: Schema.String.check(Schema.isMaxLength(2_000)),
   after: Schema.String.check(Schema.isMaxLength(2_000)),
@@ -513,6 +515,19 @@ export const EnvironmentDraftCorrectionRequest = Schema.Struct({
 });
 export type EnvironmentDraftCorrectionRequest = typeof EnvironmentDraftCorrectionRequest.Type;
 export const EnvironmentDraftCorrectionResult = Schema.Struct({
+  decision: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ kind: Schema.Literal("skipped") }),
+      Schema.Struct({ kind: Schema.Literal("always") }),
+      Schema.Struct({ kind: Schema.Literal("unavailable"), threshold: Schema.Number }),
+      Schema.Struct({
+        kind: Schema.Literal("scored"),
+        threshold: Schema.Number,
+        score: Schema.Number,
+        model: Schema.String,
+      }),
+    ]),
+  ),
   edits: Schema.Array(
     Schema.Struct({
       old: Schema.String.check(Schema.isMaxLength(80)),

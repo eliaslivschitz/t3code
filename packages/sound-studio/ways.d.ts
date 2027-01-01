@@ -21,6 +21,8 @@ export interface DictationWay {
   readonly saved: boolean;
   /** Dictation goes this way now. */
   readonly current: boolean;
+  readonly available?: boolean;
+  readonly issue?: string;
 }
 export interface DictationWaysView {
   /** Unset until everything that they depend on is known, so a list never moves under a finger. */
@@ -50,4 +52,10 @@ export declare function openDictationWays(
   host: StudioHost,
   on: (view: DictationWaysView) => void,
   deviceWay?: DeviceDictationWay,
+  includeHidden?: boolean,
 ): DictationWays;
+export declare function configureDictation(
+  host: StudioHost,
+  input: Parameters<NonNullable<StudioHost["configureDictation"]>>[1],
+  deviceWay?: DeviceDictationWay,
+): ReturnType<NonNullable<StudioHost["configureDictation"]>>;

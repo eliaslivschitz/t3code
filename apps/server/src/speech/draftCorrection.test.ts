@@ -218,7 +218,19 @@ it.effect("corrects from the saved threshold up, and at 0 without asking Decisio
       });
       yield* Effect.gen(function* () {
         const service = yield* SpeechDraftCorrection.SpeechDraftCorrection;
-        yield* service.correct({ span: "נשלוח אותו להייקו", before: "", after: "", terms: [] });
+        const { decision } = yield* service.correct({
+          span: "נשלוח אותו להייקו",
+          before: "",
+          after: "",
+          terms: [],
+          explain: true,
+        });
+        assert.deepStrictEqual(
+          decision,
+          threshold === 0
+            ? { kind: "always" }
+            : { kind: "scored", score: 0.6, threshold, model: "jev-latest" },
+        );
       }).pipe(Effect.provide(layer));
       return { asked: yield* Ref.get(asked), corrected: yield* Ref.get(corrected) };
     });

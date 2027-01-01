@@ -8,6 +8,7 @@ import {
   type ElementContextRecord,
   type EnvironmentContextRecord,
   type KnownComposerContextRecord,
+  type OrchestrationMessageContext,
   type StudioCanvasContextRecord,
   type ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
@@ -139,6 +140,17 @@ export function threadContextRecord(ref: ScopedThreadRef, title: string): Thread
     threadId: ref.threadId,
     title: label,
   };
+}
+
+/** Canvas focus belongs to the sending view, never to a restored draft. */
+export function withStudioFocus(
+  context: OrchestrationMessageContext | undefined,
+  focus: Parameters<typeof studioCanvasContextRecord>[0] | undefined,
+): OrchestrationMessageContext | undefined {
+  const records = context?.records.filter((record) => record.kind !== "studio-canvas") ?? [];
+  if (focus) records.push(studioCanvasContextRecord(focus));
+  if (!records.length && !context?.guest) return undefined;
+  return { ...context, version: 1, records };
 }
 
 /** Live Studio canvas context attached when the user messages from Thread Studio mode. */

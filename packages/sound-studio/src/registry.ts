@@ -67,6 +67,7 @@ const VOICE: Field = { id: "who", label: "הקול של מי", type: "voice", va
 const PRINTS = {
   id: "model",
   label: "מודל טביעת קול",
+  hint: "המודל משווה דיבור לדגימה שנבחרה. התמיכה ב־NPU תלויה גם במכשיר. אחרי ניסיון אפשר לבדוק על מה המודל רץ בפועל.",
   type: "select",
   value: "spk-base",
   options: [
@@ -414,7 +415,7 @@ export const NODES: readonly NodeDef[] = [
       },
       range(
         "threshold",
-        "כמה להקפיד",
+        "סף דמיון לקול השמור",
         0.45,
         0.1,
         0.9,

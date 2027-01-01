@@ -404,7 +404,7 @@ export class Shell {
   }
 
   /** Puts a feature on screen, at one place in it when `at` is given. */
-  async open(id: string, at?: string, env?: string) {
+  async open(id: string, at?: string, env?: string, keepBrowser = false) {
     const all = this.features.filter(isHere),
       feature = all.find((f) => f.id === id) ?? all[0]!;
     this.wanted = feature.id;
@@ -414,7 +414,7 @@ export class Shell {
     }
     const desk = await this.deskOf(feature.id);
     if (this.wanted !== feature.id) return;
-    void this.close();
+    void this.close(keepBrowser);
     if (this.feature) {
       this.desk.panel.hidden?.();
       this.desk.left?.();
@@ -517,6 +517,9 @@ export class Shell {
 
   /** Fills the parts of the page that every feature shares, once. */
   start() {
+    $("dock").prepend(
+      iconButton("הוספת צומת", "plus", () => this.pick({}), { class: "ib dock-add" }),
+    );
     fill($("bar"), this.go, this.second);
     fill($("facts"), this.time, this.state);
     fill($("peek"), icon("page"), this.peekText, icon("up"));
@@ -734,6 +737,7 @@ export class Shell {
     const el = $("sheet"),
       x = iconButton("סגירה", "close", () => void this.close());
     el.classList.toggle("tall", tall);
+    el.classList.toggle("node-picker", title === "הוספת צומת");
     el.setAttribute("aria-label", title);
     fill(el, h("header", {}, h("h2", {}, title), x), h("div", { class: "body" }, body));
     el.hidden = false;
@@ -952,6 +956,7 @@ export class Shell {
   /** The one place to choose a canvas. */
   browse(filter: Filter) {
     if (this.feature.alone) return;
+    if (this.hostBrowser?.isOpen && filter === "all") return this.hostBrowser.close();
     if (this.server?.hasBrowser) {
       void this.close();
       this.hostBrowser = new HostCanvasBrowser(this, filter, (state) => {
@@ -1203,7 +1208,7 @@ export class Shell {
     this.canvas.collapse();
     const before = new Map(this.desk.board.graph.nodes.map((n) => [n.id, `${n.x} ${n.y}`]));
     this.desk.load(graph, savedId, label);
-    void this.close();
+    void this.close(true);
     // Someone chose where the cards of a saved canvas stand, and of one that only changed.
     const chosen =
       savedId !== undefined ||
@@ -1242,7 +1247,8 @@ export class Shell {
     const { desk, feature, canvas } = this;
     const nodeId = canvas?.expandedId ?? desk.board.selected;
     const nodeTitle = nodeId && desk.board.node(nodeId) ? this.titleOf(nodeId) : undefined;
-    const canvasTitle = desk.docTitle ?? feature.title;
+    const canvasTitle = desk.board.pipelineName || desk.docTitle || feature.title;
+    const canvasId = desk.doc || (feature.id === "dictation" ? desk.board.pipelineId : undefined);
     const { nodes } = desk.board.graph;
     const ways = branches(desk.board.graph);
     const graphSummary = nodes.length
@@ -1254,7 +1260,7 @@ export class Shell {
     return {
       feature: feature.id,
       featureTitle: feature.title,
-      ...(desk.doc ? { canvasId: desk.doc } : {}),
+      ...(canvasId ? { canvasId } : {}),
       canvasTitle,
       ...(nodeId ? { nodeId, ...(nodeTitle ? { nodeTitle } : {}) } : {}),
       graphSummary,
@@ -1273,7 +1279,7 @@ export class Shell {
       active,
     }));
     const picker = this.feature.alone ? this.feature.note : (group?.title ?? "סטודיו");
-    const title = this.desk.docTitle ?? this.feature.title;
+    const title = this.desk.board.pipelineName || this.desk.docTitle || this.feature.title;
     // What is written in the chat is not about its own settings.
     const focus = this.feature.alone ? undefined : this.currentFocus();
     const canUndo = this.desk.board.canUndo;
@@ -1333,7 +1339,7 @@ export class Shell {
     this.publishToolbar(false);
     if (time !== undefined) this.time.textContent = time;
     this.time.hidden = !this.desk.moving;
-    $("facts").hidden = !tone && !this.desk.moving && !second && !inspect;
+    $("facts").hidden = !tone && !this.desk.moving && !inspect;
     $("facts").title = text;
     this.state.onclick = inspect ?? null;
     this.state.disabled = !inspect;

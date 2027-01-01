@@ -413,6 +413,14 @@ class SoundDesk implements Desk {
             () => this.voices(),
             { class: "b" },
           ),
+      options.length
+        ? button(
+            kind === "word" ? "הוספת מילה וניהול דגימות" : "הוספת קול וניהול קולות",
+            "mic",
+            () => this.voices(),
+            { class: "b small" },
+          )
+        : undefined,
       kind === "person" ? personAction(board, n, options) : undefined,
       f.hint ? h("small", {}, f.hint) : undefined,
     );
@@ -1054,7 +1062,11 @@ class SoundDesk implements Desk {
     shell.sheet(
       "קולות ומילים",
       [
-        h("p", { class: "dim small" }, "מה שהאולפן מזהה או משאיר. נשמר רק במכשיר הזה."),
+        h(
+          "p",
+          { class: "dim small" },
+          "הדגימות נשמרות במכשיר. בחירה בדגימה ושמירת פייפליין משותף מעתיקות אותה גם להגדרות שלו.",
+        ),
         board.voices.map(row),
         h("h3", {}, "הקלטה חדשה"),
         text,

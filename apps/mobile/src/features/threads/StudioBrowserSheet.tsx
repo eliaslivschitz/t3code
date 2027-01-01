@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/client-runtime/studio/protocol";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { Pressable, ScrollView, TextInput, View } from "react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -15,8 +15,6 @@ import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
-import { Sheet } from "../../components/ui/Sheet";
-import { SheetScrollView } from "../../components/ui/SheetScrollView";
 
 const FEW = 6;
 
@@ -43,16 +41,6 @@ function symbolForStudioIcon(icon: string): AppSymbolName {
   }
 }
 
-function withStableKeys<T>(items: readonly T[], labelOf: (item: T) => string) {
-  const seen = new Map<string, number>();
-  return items.map((item) => {
-    const base = labelOf(item);
-    const count = (seen.get(base) ?? 0) + 1;
-    seen.set(base, count);
-    return { key: count === 1 ? base : `${base}#${count}`, item };
-  });
-}
-
 function belongs(choice: StudioBrowserChoice, filter: StudioBrowserFilter, scope: boolean) {
   switch (filter) {
     case "all":
@@ -68,7 +56,29 @@ function belongs(choice: StudioBrowserChoice, filter: StudioBrowserFilter, scope
   }
 }
 
-/** Native shell sheet for switching Studio type, templates, saved copies, and drafts outside the canvas. */
+/** Keep the same WebView mounted when the list opens, including during a trial. */
+export function StudioSplit({
+  controls,
+  children,
+}: {
+  readonly controls?:
+    | import("@t3tools/client-runtime/studio/session").ThreadStudioControls
+    | null
+    | undefined;
+  readonly children: React.ReactNode;
+}) {
+  return (
+    <View className="flex-1 flex-row" style={{ direction: "ltr" }}>
+      {controls?.browser?.open && controls.sendBrowser ? (
+        <StudioBrowserSheet state={controls.browser} send={controls.sendBrowser} />
+      ) : null}
+      <View key="canvas" className="min-w-0 flex-1">
+        {children}
+      </View>
+    </View>
+  );
+}
+
 export function StudioBrowserSheet(props: {
   readonly state: StudioBrowserState;
   readonly send: (command: StudioBrowserCommand) => void;
@@ -77,7 +87,7 @@ export function StudioBrowserSheet(props: {
   const { state, send } = props;
   const [query, setQuery] = useState("");
   const [choosingFeature, setChoosingFeature] = useState(false);
-  const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [actionsKey, setActionsKey] = useState<string | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [naming, setNaming] = useState(false);
   const [copyName, setCopyName] = useState("");
@@ -94,22 +104,6 @@ export function StudioBrowserSheet(props: {
   const q = query.trim().toLowerCase();
   const match = (title: string, note: string, extra = "") =>
     !q || `${title} ${note} ${extra}`.toLowerCase().includes(q);
-
-  const verbFor = (choice: StudioBrowserChoice) => {
-    if (choice.active) return gt`Open now`;
-    if (choice.kind === "saved") return gt`Open copy`;
-    switch (choice.operation) {
-      case "open":
-        return gt`Open`;
-      case "append":
-        return gt`Add to canvas`;
-      case "restore":
-        return gt`Restore`;
-      case "replace":
-      case "create":
-        return gt`Use template`;
-    }
-  };
 
   const fit = state.choices.filter(
     (c) => belongs(c, state.filter, state.scope) && match(c.title, c.note),
@@ -162,17 +156,22 @@ export function StudioBrowserSheet(props: {
   };
 
   const renderChoice = (choice: StudioBrowserChoice) => {
-    const expanded = previewKey === choice.key || state.confirm?.key === choice.key;
     const isConfirming = state.confirm?.key === choice.key;
     const isDeleting = confirmDeleteKey === choice.key;
+    const expanded = actionsKey === choice.key;
+    const toggleActions =
+      choice.removeLabel || choice.hasHere
+        ? () => {
+            setConfirmDeleteKey(null);
+            setActionsKey(expanded ? null : choice.key);
+          }
+        : undefined;
+    const option = choice.pipeline;
+    const change = (action: "default" | "enable" | "disable") =>
+      send({ op: "pipeline", feature: state.featureId, key: choice.key, action });
     return (
-      <View
-        key={choice.key}
-        className={`rounded-2xl border ${
-          choice.active ? "border-primary/40 bg-primary/8" : "border-border/70 bg-grouped-card"
-        }`}
-      >
-        <View className="flex-row items-center gap-2 px-3 py-2.5">
+      <View key={choice.key} className={choice.active ? "rounded-lg bg-primary/10" : ""}>
+        <View className="min-h-11 flex-row items-center">
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={choice.title}
@@ -180,195 +179,204 @@ export function StudioBrowserSheet(props: {
               selected: Boolean(choice.active),
               disabled: Boolean(choice.disabledReason),
             }}
-            onPress={() => send({ op: "commit", key: choice.key })}
+            onLongPress={toggleActions}
+            accessibilityActions={
+              toggleActions ? [{ name: "longpress", label: gt`More actions` }] : []
+            }
+            onAccessibilityAction={({ nativeEvent }) => {
+              if (nativeEvent.actionName === "longpress") toggleActions?.();
+            }}
+            onPress={() => {
+              setActionsKey(null);
+              send({ op: "commit", key: choice.key });
+            }}
             className="min-h-12 min-w-0 flex-1 justify-center gap-0.5 active:opacity-75"
           >
-            <View className="flex-row items-center gap-1.5">
+            <View className="flex-row items-center gap-1">
               <AppText
                 numberOfLines={2}
-                className={`shrink font-t3-semibold ${
+                textRole="footnote"
+                className={
                   choice.active
-                    ? "text-primary-text"
-                    : choice.disabledReason
-                      ? "text-foreground-muted"
-                      : "text-foreground"
-                }`}
+                    ? "flex-1 text-right font-t3-semibold text-primary-text"
+                    : "flex-1 text-right text-foreground"
+                }
               >
                 {choice.title}
               </AppText>
-              {choice.active ? (
-                <SymbolView name="checkmark" size={14} tintColorClassName="accent-primary-text" />
-              ) : null}
             </View>
-            <AppText textRole="caption" numberOfLines={2} className="text-foreground-muted">
-              {choice.disabledReason ?? choice.note}
-            </AppText>
-            {choice.size ? (
-              <AppText textRole="caption" className="text-foreground-muted/80">
-                {choice.size}
+            {choice.disabledReason ? (
+              <AppText textRole="caption" className="text-right text-destructive">
+                {choice.disabledReason}
               </AppText>
             ) : null}
           </Pressable>
-          <View className="flex-row items-center gap-1">
-            {choice.names?.length ? (
+          {option ? (
+            <>
               <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Preview`}
-                accessibilityState={{ expanded }}
-                onPress={() => setPreviewKey(expanded && !isConfirming ? null : choice.key)}
-                className="size-10 items-center justify-center rounded-xl active:bg-foreground/10"
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: option.available }}
+                accessibilityLabel={gt`Available in menu: ${{ name: choice.title }}`}
+                onPress={() => change(option.available ? "disable" : "enable")}
+                className="size-10 items-center justify-center"
+              >
+                <View
+                  className={
+                    option.available
+                      ? "size-5 items-center justify-center rounded border border-primary bg-primary/10"
+                      : "size-5 rounded border border-foreground-muted"
+                  }
+                >
+                  {option.available ? (
+                    <SymbolView
+                      name="checkmark"
+                      size={15}
+                      tintColorClassName="accent-primary-text"
+                    />
+                  ) : null}
+                </View>
+              </Pressable>
+              <Pressable
+                accessibilityRole="radio"
+                accessibilityState={{ checked: option.current }}
+                accessibilityLabel={gt`Set default: ${{ name: choice.title }}`}
+                onPress={() => change("default")}
+                className="size-10 items-center justify-center"
               >
                 <SymbolView
-                  name={expanded ? "chevron.up" : "chevron.down"}
-                  size={15}
-                  tintColorClassName="accent-foreground-muted"
+                  name={option.current ? "star.fill" : "star"}
+                  size={17}
+                  tintColorClassName={
+                    option.current ? "accent-primary-text" : "accent-foreground-muted"
+                  }
                 />
               </Pressable>
-            ) : null}
-            {choice.removeLabel ? (
-              isDeleting ? (
-                <View className="flex-row items-center gap-1">
-                  <Button
-                    tone="danger"
-                    label={gt`Delete`}
-                    onPress={() => {
-                      setConfirmDeleteKey(null);
-                      send({ op: "remove", key: choice.key });
-                    }}
-                  />
-                  <Button
-                    tone="text"
-                    label={gt`Cancel`}
-                    onPress={() => setConfirmDeleteKey(null)}
-                  />
-                </View>
-              ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`${choice.removeLabel} · ${choice.title}`}
-                  onPress={() => setConfirmDeleteKey(choice.key)}
-                  className="size-10 items-center justify-center rounded-xl active:bg-destructive/10"
-                >
-                  <SymbolView name="trash" size={15} tintColorClassName="accent-destructive" />
-                </Pressable>
-              )
-            ) : null}
-          </View>
+            </>
+          ) : null}
         </View>
+        {expanded && !isConfirming && choice.removeLabel ? (
+          isDeleting ? (
+            <View className="flex-row flex-wrap items-center gap-1">
+              <Button
+                tone="danger"
+                label={gt`Delete`}
+                onPress={() => {
+                  setConfirmDeleteKey(null);
+                  send({ op: "remove", key: choice.key });
+                }}
+              />
+              <Button tone="text" label={gt`Cancel`} onPress={() => setConfirmDeleteKey(null)} />
+            </View>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${choice.removeLabel} · ${choice.title}`}
+              onPress={() => setConfirmDeleteKey(choice.key)}
+              className="size-10 items-center justify-center rounded-xl active:bg-destructive/10"
+            >
+              <SymbolView name="trash" size={15} tintColorClassName="accent-destructive" />
+            </Pressable>
+          )
+        ) : null}
 
-        {expanded ? (
-          <View className="gap-2.5 border-t border-border/60 px-3 pb-3 pt-2.5">
-            {choice.names?.length ? (
-              <View className="gap-1.5 rounded-xl bg-background/60 p-2.5">
-                {withStableKeys(choice.names, (row) => row.join(" | ")).map(
-                  ({ key: rowKey, item: row }) => (
-                    <View
-                      key={rowKey}
-                      className="flex-row flex-wrap items-center justify-center gap-1.5"
-                    >
-                      {withStableKeys(row, (name) => name).map(({ key: nodeKey, item: name }) => (
-                        <View
-                          key={nodeKey}
-                          className="rounded-lg border border-border bg-card px-2.5 py-1"
-                        >
-                          <AppText textRole="caption" className="text-foreground">
-                            {name}
-                          </AppText>
-                        </View>
-                      ))}
-                    </View>
-                  ),
-                )}
-              </View>
-            ) : null}
-            {choice.effect ? (
-              <AppText textRole="caption" className="text-foreground-muted">
-                {choice.effect}
-              </AppText>
-            ) : null}
-            {isConfirming && state.confirm ? (
-              <View className="gap-2 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3">
-                <AppText textRole="footnote" className="text-foreground">
-                  {state.confirm.reason}
-                </AppText>
-                {naming ? (
-                  <View className="flex-row items-center gap-2">
-                    <TextInput
-                      value={copyName}
-                      onChangeText={setCopyName}
-                      placeholder={gt`Copy name`}
-                      className="min-h-10 min-w-0 flex-1 rounded-xl border border-border bg-card px-3 text-sm text-foreground"
-                      onSubmitEditing={submitSave}
-                    />
-                    <Button label={gt`Save`} disabled={state.saving} onPress={submitSave} />
-                  </View>
-                ) : (
-                  <View className="flex-row flex-wrap gap-2">
-                    <Button
-                      label={gt`Save copy`}
-                      onPress={() => {
-                        setNaming(true);
-                      }}
-                    />
-                    <Button
-                      tone="secondary"
-                      label={gt`Replace`}
-                      onPress={() =>
-                        send({
-                          op: "commit",
-                          key: choice.key,
-                          here: state.confirm?.here,
-                          confirm: true,
-                        })
-                      }
-                    />
-                    <Button
-                      tone="text"
-                      label={gt`Cancel`}
-                      onPress={() => {
-                        setNaming(false);
-                        send({ op: "cancelConfirm" });
-                      }}
-                    />
-                  </View>
-                )}
-                {state.saveError ? (
-                  <AppText textRole="caption" className="text-destructive">
-                    {state.saveError}
-                  </AppText>
-                ) : null}
+        {option?.issue ? (
+          <AppText
+            accessibilityRole="alert"
+            textRole="caption"
+            className="text-right text-destructive"
+          >
+            {option.issue}
+          </AppText>
+        ) : null}
+        {isConfirming && state.confirm ? (
+          <View className="gap-2 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3">
+            <AppText textRole="footnote" className="text-foreground">
+              {state.confirm.reason}
+            </AppText>
+            {naming ? (
+              <View className="flex-row items-center gap-2">
+                <TextInput
+                  value={copyName}
+                  onChangeText={setCopyName}
+                  placeholder={gt`Copy name`}
+                  className="min-h-10 min-w-0 flex-1 rounded-xl border border-border bg-card px-3 text-sm text-foreground"
+                  onSubmitEditing={submitSave}
+                />
+                <Button label={gt`Save`} disabled={state.saving} onPress={submitSave} />
               </View>
             ) : (
               <View className="flex-row flex-wrap gap-2">
                 <Button
-                  label={verbFor(choice)}
-                  disabled={Boolean(choice.disabledReason)}
-                  onPress={() => send({ op: "commit", key: choice.key })}
+                  label={gt`Save copy`}
+                  onPress={() => {
+                    setNaming(true);
+                  }}
                 />
-                {choice.hasHere ? (
-                  <Button
-                    tone="secondary"
-                    label={gt`Replace open canvas`}
-                    onPress={() => send({ op: "commit", key: choice.key, here: true })}
-                  />
-                ) : null}
+                <Button
+                  tone="secondary"
+                  label={gt`Replace`}
+                  onPress={() =>
+                    send({
+                      op: "commit",
+                      key: choice.key,
+                      here: state.confirm?.here,
+                      confirm: true,
+                    })
+                  }
+                />
+                <Button
+                  tone="text"
+                  label={gt`Cancel`}
+                  onPress={() => {
+                    setNaming(false);
+                    send({ op: "cancelConfirm" });
+                  }}
+                />
               </View>
             )}
+            {state.saveError ? (
+              <AppText textRole="caption" className="text-destructive">
+                {state.saveError}
+              </AppText>
+            ) : null}
           </View>
+        ) : null}
+        {expanded && !isConfirming && choice.hasHere ? (
+          <Button
+            tone="secondary"
+            label={gt`Replace open canvas`}
+            onPress={() => send({ op: "commit", key: choice.key, here: true })}
+          />
         ) : null}
       </View>
     );
   };
 
   return (
-    <Sheet fullHeight title={gt`Choose canvas`} onClose={() => send({ op: "close" })}>
-      <SheetScrollView
+    <View
+      className="border-r border-border bg-thread-canvas"
+      style={{ width: "47%", maxWidth: 340, direction: "rtl" }}
+    >
+      <View className="flex-row items-center px-1">
+        <AppText
+          textRole="footnote"
+          className="flex-1 text-right font-t3-semibold"
+        >{gt`Pipelines`}</AppText>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Close`}
+          onPress={() => send({ op: "close" })}
+          className="size-11 items-center justify-center"
+        >
+          <SymbolView name="xmark" size={16} tintColorClassName="accent-foreground-muted" />
+        </Pressable>
+      </View>
+      <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
-          paddingHorizontal: 16,
-          paddingTop: 10,
+          paddingHorizontal: 6,
           paddingBottom: 28,
-          gap: 14,
+          gap: 6,
         }}
       >
         {state.features.length > 1 ? (
@@ -376,7 +384,7 @@ export function StudioBrowserSheet(props: {
             accessibilityRole="button"
             accessibilityState={{ expanded: choosingFeature }}
             onPress={() => setChoosingFeature((open) => !open)}
-            className="min-h-12 flex-row items-center gap-2.5 rounded-2xl border border-border bg-grouped-card px-3.5 py-2.5 active:opacity-80"
+            className="min-h-11 flex-row items-center gap-1 rounded-lg bg-grouped-card px-2 active:opacity-80"
           >
             <SymbolView
               name={symbolForStudioIcon(state.featureIcon)}
@@ -401,7 +409,7 @@ export function StudioBrowserSheet(props: {
 
         <TextInput
           accessibilityLabel={gt`Search canvases or templates`}
-          placeholder={gt`Search canvases or templates`}
+          placeholder={gt`Search`}
           value={query}
           onChangeText={(value) => {
             setQuery(value);
@@ -412,9 +420,10 @@ export function StudioBrowserSheet(props: {
               send({ op: "cancelConfirm" });
             }
             if (choosingFeature && value.trim()) setChoosingFeature(false);
+            setActionsKey(null);
           }}
           clearButtonMode="while-editing"
-          className="min-h-12 rounded-2xl border border-border bg-grouped-card px-4 text-base text-foreground"
+          className="min-h-10 rounded-lg border border-border bg-grouped-card px-2 text-right text-sm text-foreground"
         />
 
         {!choosingFeature && state.filters.length > 2 ? (
@@ -443,6 +452,15 @@ export function StudioBrowserSheet(props: {
           </View>
         ) : null}
 
+        {!choosingFeature && state.choices.some((choice) => choice.pipeline) ? (
+          <AppText textRole="caption" className="text-right text-foreground-muted">
+            {state.featureId === "assistant"
+              ? gt`☑ Calls · ★ Default`
+              : state.featureId === "camera"
+                ? gt`☑ Camera · ★ First`
+                : gt`☑ Dictation · ★ Default`}
+          </AppText>
+        ) : null}
         {state.held ? (
           <View className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5">
             <AppText textRole="footnote" className="text-foreground">
@@ -479,11 +497,9 @@ export function StudioBrowserSheet(props: {
                   key={item.id}
                   icon={symbolForStudioIcon(item.icon)}
                   label={item.title}
-                  description={item.status ?? item.note}
                   detail={item.active ? gt`Open` : undefined}
                   onPress={() => {
                     setChoosingFeature(false);
-                    setPreviewKey(null);
                     setConfirmDeleteKey(null);
                     setNaming(false);
                     setCopyName("");
@@ -497,7 +513,7 @@ export function StudioBrowserSheet(props: {
         ) : state.loading ? (
           <AppText className="py-6 text-center text-foreground-muted">{gt`Loading…`}</AppText>
         ) : (
-          <View className="gap-4">
+          <View className="gap-2">
             {activeChoices.length > 0 ? (
               <View className="gap-2">{activeChoices.map(renderChoice)}</View>
             ) : null}
@@ -530,7 +546,6 @@ export function StudioBrowserSheet(props: {
                     key={other.key}
                     icon={symbolForStudioIcon(other.icon)}
                     label={other.title}
-                    description={`${other.group} · ${other.note}`}
                     onPress={() => send({ op: "openPlace", key: other.key })}
                   />
                 ))}
@@ -601,7 +616,7 @@ export function StudioBrowserSheet(props: {
             )}
           </View>
         ) : null}
-      </SheetScrollView>
-    </Sheet>
+      </ScrollView>
+    </View>
   );
 }

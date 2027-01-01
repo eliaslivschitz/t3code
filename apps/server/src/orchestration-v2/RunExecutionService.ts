@@ -29,7 +29,6 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { isStudioThread } from "@t3tools/contracts/studioCanvases";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -2916,8 +2915,7 @@ export const layer: Layer.Layer<
                       },
                     ]
                   : []),
-                ...(isStudioThread(input.run.threadId) ||
-                input.message.text.includes('<context kind="studio-canvas"')
+                ...(input.message.text.includes('<context kind="studio-canvas"')
                   ? [
                       {
                         key: "studio_canvas",

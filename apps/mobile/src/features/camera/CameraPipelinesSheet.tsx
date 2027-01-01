@@ -13,6 +13,8 @@ import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { Alert, View } from "react-native";
 
+import { useState } from "react";
+import { readCameraMenu } from "../studio/localCanvases";
 import { AppText } from "../../components/ui/AppText";
 import { downloadProgress, useVisionModelLabel } from "./CameraAiStatus";
 import { formatBytes } from "./cameraFormat";
@@ -43,7 +45,10 @@ export function CameraPipelinesSheet(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const { pipelines } = props;
+  const [{ first, hidden }] = useState(readCameraMenu);
+  const list = props.pipelines.filter((p) => !hidden.has(p.id) || props.activeIds.includes(p.id));
+  const favorite = list.find((p) => p.id === first);
+  const pipelines = list.filter((p) => p !== favorite);
   // The phone keeps the original object of a built-in one that nobody changed.
   const mine = pipelines.filter((pipeline) => builtInPipeline(pipeline.id) !== pipeline);
   const readyMade = pipelines.filter((pipeline) => !mine.includes(pipeline));
@@ -62,6 +67,7 @@ export function CameraPipelinesSheet(props: {
         />
       }
     >
+      {favorite ? <SheetSection title={gt`Default`}>{rows([favorite])}</SheetSection> : null}
       {mine.length > 0 ? <SheetSection title={gt`Mine`}>{rows(mine)}</SheetSection> : null}
       {readyMade.length > 0 ? (
         <SheetSection title={gt`Ready-made`}>{rows(readyMade)}</SheetSection>

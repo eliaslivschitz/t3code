@@ -485,6 +485,7 @@ export interface Near {
   readonly also?: End;
 }
 interface Step {
+  readonly pipelineId: string | undefined;
   readonly graph: string;
   readonly name: string;
 }
@@ -500,6 +501,7 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
   say: (text: string) => void = toast;
   /** What the ready-made or saved canvas on screen is called. Undoing brings it back too. */
   pipelineName = "";
+  pipelineId: string | undefined;
   private undoStack: Step[] = [];
   private redoStack: Step[] = [];
   private readonly listeners = new Set<(part: Part) => void>();
@@ -530,7 +532,12 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
     const before = this.snapshot();
     edit(this.graph);
     this.order(this.graph);
-    if (JSON.stringify(this.graph) === before.graph) return;
+    if (
+      this.pipelineId === before.pipelineId &&
+      this.pipelineName === before.name &&
+      JSON.stringify(this.graph) === before.graph
+    )
+      return;
     if (step) {
       this.undoStack.push(before);
       if (this.undoStack.length > 80) this.undoStack.shift();
@@ -539,7 +546,11 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
     this.changed();
   }
   private snapshot(): Step {
-    return { graph: JSON.stringify(this.graph), name: this.pipelineName };
+    return {
+      graph: JSON.stringify(this.graph),
+      name: this.pipelineName,
+      pipelineId: this.pipelineId,
+    };
   }
   private changed() {
     if (!this.node(this.selected)) this.selected = undefined;
@@ -564,15 +575,17 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
     to.push(this.snapshot());
     this.graph = JSON.parse(next.graph) as Graph<N>;
     this.pipelineName = next.name;
+    this.pipelineId = next.pipelineId;
     this.changed();
   }
   undo = () => this.step(this.undoStack, this.redoStack);
   redo = () => this.step(this.redoStack, this.undoStack);
-  replace(graph: Graph<N>, name = this.pipelineName) {
+  replace(graph: Graph<N>, name = this.pipelineName, pipelineId = this.pipelineId) {
     this.change((g) => {
       g.nodes = graph.nodes;
       g.wires = graph.wires;
       this.pipelineName = name;
+      this.pipelineId = pipelineId;
     });
   }
   /** Whether the first card comes somewhere after the second, so that wiring them closes a loop. */

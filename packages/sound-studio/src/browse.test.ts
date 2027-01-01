@@ -4,6 +4,7 @@ import { belongs, choicesOf, HostCanvasBrowser } from "./browse.ts";
 import type { StudioBrowserState } from "@t3tools/client-runtime/studio/protocol";
 import type { Desk, Shell } from "./shell.ts";
 import { placed, rowsOf, sizeOf } from "./picture.ts";
+import { PipelineMenu } from "./pipeline-menu.ts";
 import { Shelf } from "./shelf.ts";
 
 const port = { id: "x", kind: "text", label: "" },
@@ -32,17 +33,88 @@ const card = (id: string, x = 0, y = 0): BoardNode => ({ id, type: "step", x, y,
   wire = (from: string, to: string) => ({ from, out: "x", to, in: "x" }),
   graph = (...nodes: BoardNode[]): Graph => ({ nodes, wires: [] });
 
+it("keeps rapid menu changes in order and reports a rejected selection at its row", async () => {
+  const saved = {
+    key: "saved:a",
+    kind: "saved",
+    operation: "replace",
+    title: "A",
+    note: "",
+    run: () => {},
+  } as const;
+  const preset = { ...saved, key: "template:voice", kind: "preset", title: "Voice" } as const;
+  const seen: string[] = [];
+  const menu = new PipelineMenu(
+    {
+      server: {
+        ask: async (_name: string, command: { id: string; action: string }) => {
+          seen.push(command.action);
+          if (command.action === "default") throw new Error("missing voice");
+          return [{ id: "saved:a", available: command.action === "enable", current: false }];
+        },
+      },
+    } as unknown as PipelineMenu["desk"],
+    "dictation",
+  );
+  await Promise.all([
+    menu.update("list"),
+    menu.update("enable", saved),
+    menu.update("default", preset),
+  ]);
+  expect(seen).toEqual(["list", "enable", "default"]);
+  expect(menu.option(saved)).toEqual({ id: "saved:a", available: true, current: false });
+  expect(menu.option(preset)).toMatchObject({
+    id: "made:Voice",
+    available: false,
+    current: false,
+    issue: "missing voice",
+  });
+  await menu.update("disable", saved);
+  expect(menu.option(saved)?.available).toBe(false);
+});
+
+it("matches saved calls and templates to the ids used in the call picker", async () => {
+  const menu = new PipelineMenu(
+    {
+      server: { ask: async () => ["a", "template:Voice"] },
+      see: { get: () => ({ id: "a" }) },
+    } as unknown as PipelineMenu["desk"],
+    "assistant",
+  );
+  await menu.update("list");
+  const item = {
+    key: "saved:a",
+    kind: "saved",
+    operation: "replace",
+    title: "A",
+    note: "",
+    run: () => {},
+  } as const;
+  expect(menu.option(item)).toEqual({ id: "a", current: true, available: true });
+  expect(menu.option({ ...item, key: "template:voice", kind: "preset", title: "Voice" })).toEqual({
+    id: "template:Voice",
+    current: false,
+    available: true,
+  });
+});
+
 it("takes a template, its places and its name back with one undo", () => {
   const board = new Page(kit),
     before = graph(card("old", 40, 90));
-  board.replace(before, "mine");
+  board.replace(before, "mine", "saved:mine");
   const was = JSON.stringify(board.graph);
-  board.replace({ nodes: [card("a"), card("b")], wires: [wire("a", "b")] }, "template");
+  board.replace(
+    { nodes: [card("a"), card("b")], wires: [wire("a", "b")] },
+    "template",
+    "made:template",
+  );
   board.tidy(() => 100, false);
   const laid = JSON.stringify(board.graph);
   board.undo();
+  expect(board.pipelineId).toBe("saved:mine");
   expect([JSON.stringify(board.graph), board.pipelineName]).toEqual([was, "mine"]);
   board.redo();
+  expect(board.pipelineId).toBe("made:template");
   expect([JSON.stringify(board.graph), board.pipelineName]).toEqual([laid, "template"]);
 });
 
@@ -217,5 +289,11 @@ it("drops stale pending replacements after cancel or feature switch and recovers
   await vi.waitFor(() => expect(states.at(-1)?.notice?.tone).toBe("bad"));
   expect(states.at(-1)?.loading).toBe(false);
   expect(states.at(-1)?.featureId).toBe("b");
+  browser.handle({ op: "feature", featureId: "a" });
+  await vi.waitFor(() => expect(states.at(-1)?.featureId).toBe("a"));
+  browser.handle({ op: "commit", key: "template:tpl" });
+  browser.handle({ op: "commit", key: "template:tpl", confirm: true });
+  await vi.waitFor(() => expect(loaded).toEqual(["Template A"]));
+  expect(browser.isOpen).toBe(true);
   browser.close();
 });

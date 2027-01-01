@@ -115,7 +115,7 @@ import {
   useComposerDraftSettings,
 } from "./use-composer-drafts";
 import type { StudioFocus } from "@t3tools/client-runtime/studio/protocol";
-import { studioCanvasContextRecord } from "@t3tools/shared/composerContextReferences";
+import { withStudioFocus } from "@t3tools/shared/composerContextReferences";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
@@ -720,6 +720,7 @@ export function useThreadComposerState(input: {
       draftAttachments: draft.attachments,
       uploaded: prepared.value.attachments,
     });
+    const context = withStudioFocus(payload.context, input.studioFocus);
     const result = await editQueuedRun({
       environmentId: thread.environmentId,
       input: {
@@ -732,7 +733,7 @@ export function useThreadComposerState(input: {
         edit: {
           messageId: edit.messageId,
           attachments: payload.attachments,
-          ...(payload.context ? { context: payload.context } : {}),
+          ...(context ? { context } : {}),
         },
       },
     });
@@ -1063,20 +1064,7 @@ export function useThreadComposerState(input: {
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
-    const outgoingContext = (() => {
-      if (!input.studioFocus) return draft.context;
-      const studioRecord = studioCanvasContextRecord(input.studioFocus);
-      const existing = draft.context?.records ?? [];
-      const records = [
-        ...existing.filter((record) => record.contextId !== studioRecord.contextId),
-        studioRecord,
-      ];
-      return {
-        version: 1 as const,
-        ...(draft.context?.guest ? { guest: draft.context.guest } : {}),
-        records,
-      };
-    })();
+    const outgoingContext = withStudioFocus(draft.context, input.studioFocus);
     const enqueuePromise = enqueueThreadOutboxMessage({
       environmentId: selectedThreadShell.environmentId,
       threadId: selectedThreadShell.id,

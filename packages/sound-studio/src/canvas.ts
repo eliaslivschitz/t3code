@@ -36,6 +36,8 @@ export interface Face {
   tone?(part: string | Wire): string | undefined;
   /** Instead of `tone` for wires, when one wire's answer depends on others. Asked once per drawing. */
   wireTones?(): (wire: Wire) => string | undefined;
+  /** Feedback updates an existing output, without adding a cycle to the editable graph. */
+  feedback?(): { from: string; to: string; label: string; applied: boolean } | undefined;
   /** The cards on the way a shown run took. Without it nothing is lit or faded. */
   readonly path?: { has(id: string): boolean } | undefined;
   /** Whether that run took a wire between two of its cards. Without it, all of them. */
@@ -126,6 +128,7 @@ export class CanvasView {
   private readonly cards = $("cards");
   private readonly parts = new Map<string, CardParts>();
   private lines = new Map<string, WireParts>();
+  private feedbackLine?: SVGPathElement;
   private readonly camera = new Camera();
   private held: Held | undefined;
   private loose: { x: number; y: number } | undefined;
@@ -872,6 +875,43 @@ export class CanvasView {
       shown.push(under, line, sign, grab);
     });
     this.lines = lines;
+    const feedback = face.feedback?.();
+    if (feedback) {
+      const from = this.parts.get(feedback.from)?.el,
+        to = this.parts.get(feedback.to)?.el;
+      if (from && to) {
+        const arrow = (this.feedbackLine ??= path("line feedback")),
+          right = (el: HTMLElement) => el.offsetLeft + el.offsetWidth,
+          middle = (el: HTMLElement) => el.offsetTop + el.offsetHeight / 2,
+          y = middle(from),
+          end = middle(to),
+          x = right(to) + 3,
+          edge = Math.max(right(from), right(to)) + 28;
+        // The usual layout is vertical. When dragged side by side, return along the bottom edge.
+        if (Math.abs(y - end) > 24) {
+          const bend = Math.sign(end - y) * 10;
+          arrow.setAttribute(
+            "d",
+            `M${right(from)} ${y} H${edge - 10} q10 0 10 ${bend} V${end - bend} q0 ${bend} -10 ${bend} H${x} m8 -6 l-8 6 8 6`,
+          );
+        } else {
+          const start = from.offsetLeft + from.offsetWidth / 2,
+            finish = to.offsetLeft + to.offsetWidth / 2,
+            bottom = to.offsetTop + to.offsetHeight + 3;
+          arrow.setAttribute(
+            "d",
+            `M${start} ${from.offsetTop + from.offsetHeight} V${Math.max(bottom, from.offsetTop + from.offsetHeight) + 24} H${finish} V${bottom} m-6 8 l6 -8 6 8`,
+          );
+        }
+        arrow.setAttribute("aria-label", feedback.label);
+        arrow.classList.toggle("lit", feedback.applied);
+        arrow.classList.toggle(
+          "faded",
+          !feedback.applied && (face.path !== undefined || !!face.idle?.(feedback.from)),
+        );
+        shown.push(arrow);
+      }
+    }
     if (this.held && this.loose) {
       const at = this.portAt(this.held.id, this.held.side, this.held.port.id)!,
         loose = path("new");

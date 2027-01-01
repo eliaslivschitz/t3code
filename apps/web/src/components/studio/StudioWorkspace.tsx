@@ -7,7 +7,7 @@ import {
   useLayoutEffect,
   useState,
 } from "react";
-import { T, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
 import type { ThreadStudioControls } from "@t3tools/client-runtime/studio/session";
 import {
@@ -21,7 +21,6 @@ import {
   Maximize2Icon,
   PanelLeftIcon,
   PlayIcon,
-  PlusIcon,
   Redo2Icon,
   SquareIcon,
   Undo2Icon,
@@ -127,7 +126,7 @@ export function ThreadStudioToolbar() {
             className="max-w-full"
             dir="rtl"
             aria-label={label}
-            aria-haspopup="dialog"
+            aria-expanded={!!controls.browser?.open}
             title={label}
             onClick={controls.choose}
           >
@@ -203,22 +202,6 @@ export function ThreadStudioToolbar() {
           ))}
         </MenuPopup>
       </Menu>
-      {controls.canAdd !== false ? (
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label={gt`Add node`}
-          title={gt`Add node`}
-          onClick={controls.add}
-        >
-          <PlusIcon className="size-3.5" />
-          {roomy ? (
-            <span className="text-xs">
-              <T>Node</T>
-            </span>
-          ) : null}
-        </Button>
-      ) : null}
       {roomy ? <div className="flex-1" /> : null}
       <Button
         variant={controls.stopping ? "destructive" : "default"}
@@ -275,28 +258,31 @@ export function StudioWorkspace({ visible, children }: { visible: boolean; child
           className={
             visible ? "flex min-h-0 min-w-0 flex-1" : embedded ? "fixed z-10 flex" : "hidden"
           }
+          dir="ltr"
           style={
             embedded && bounds
               ? { top: bounds.top, left: bounds.left, width: bounds.width, height: bounds.height }
               : undefined
           }
         >
-          <Suspense fallback={null}>
-            <StudioPage
-              place={embedded ? mount?.place : undefined}
-              visible={active}
-              embedded={sessionEmbedded}
-              publish={sessionEmbedded ? publish : undefined}
-            />
-          </Suspense>
+          {embedded && controls?.browser?.open && controls.sendBrowser ? (
+            <StudioBrowserDialog state={controls.browser} send={controls.sendBrowser} />
+          ) : null}
+          <div className="flex min-h-0 min-w-0 flex-1">
+            <Suspense fallback={null}>
+              <StudioPage
+                place={embedded ? mount?.place : undefined}
+                visible={active}
+                embedded={sessionEmbedded}
+                publish={sessionEmbedded ? publish : undefined}
+              />
+            </Suspense>
+          </div>
         </div>
       ) : null}
       <ActiveChat value={chat}>
         <Toolbar value={embedded ? controls : null}>{children}</Toolbar>
       </ActiveChat>
-      {embedded && controls?.browser?.open && controls.sendBrowser ? (
-        <StudioBrowserDialog state={controls.browser} send={controls.sendBrowser} />
-      ) : null}
     </StudioSlot>
   );
 }

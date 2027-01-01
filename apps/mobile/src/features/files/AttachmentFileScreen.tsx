@@ -5,7 +5,14 @@ import type { ProjectScript } from "@t3tools/contracts/project";
 import { useSideChats, useThreadShell } from "../../state/entities";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import * as Dialog from "../../components/ui/Dialog";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { isStudioThread } from "@t3tools/contracts/studioCanvases";
+import { defaultThreadStudioPlace } from "@t3tools/client-runtime/studio/thread";
+import {
+  CommonActions,
+  StackActions,
+  useNavigation,
+  type StaticScreenProps,
+} from "@react-navigation/native";
 import { parseThreadPageScripts } from "@t3tools/shared/threadPage";
 import {
   clampFileAttachmentUploadBytes,
@@ -117,6 +124,31 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     threadPage && environmentId && params.threadId
       ? { environmentId, threadId: ThreadId.make(params.threadId) }
       : null;
+  const studioThread = pageRef && isStudioThread(pageRef.threadId) ? pageRef : null;
+  const openThreadView = (canvas: boolean) => {
+    if (!studioThread) return;
+    const state = navigation.getState();
+    const previous = state?.routes[state.index - 1];
+    const target = previous?.params as
+      | { threadId?: string; environmentId?: string; studio?: object }
+      | undefined;
+    const studio = canvas
+      ? target?.threadId === studioThread.threadId && target.studio
+        ? target.studio
+        : defaultThreadStudioPlace({
+            threadId: studioThread.threadId,
+            env: studioThread.environmentId,
+          })
+      : undefined;
+    if (
+      previous?.name === "Thread" &&
+      target?.threadId === studioThread.threadId &&
+      target.environmentId === studioThread.environmentId
+    ) {
+      navigation.dispatch({ ...CommonActions.setParams({ studio }), source: previous.key });
+      navigation.goBack();
+    } else navigation.dispatch(StackActions.push("Thread", { ...studioThread, studio }));
+  };
   const pageEnvId = pageRef?.environmentId ?? null;
   const pageThreadId = pageRef?.threadId ?? null;
   const pageKey = pageRef && scopedThreadKey(pageRef.environmentId, pageRef.threadId);
@@ -369,19 +401,42 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         title={voiceMessageDuration(params) === null ? params.name : gt`Audio`}
         subtitle={subtitle}
         onBack={handleBack}
-        actions={
-          pageKey && (localPage !== null || (uri && !confirmedMissing))
+        actions={[
+          ...(studioThread
+            ? [
+                {
+                  accessibilityLabel: gt`Studio`,
+                  icon: "waveform" as const,
+                  onPress: () => openThreadView(true),
+                  pinned: true,
+                },
+                {
+                  accessibilityLabel: gt`Thread page`,
+                  icon: "doc.text" as const,
+                  selected: true,
+                  onPress: () => setOverview(null),
+                  pinned: true,
+                },
+                {
+                  accessibilityLabel: gt`Show chat`,
+                  icon: "bubble.left.and.bubble.right" as const,
+                  onPress: () => openThreadView(false),
+                  pinned: true,
+                },
+              ]
+            : []),
+          ...(pageKey && (localPage !== null || (uri && !confirmedMissing))
             ? [
                 {
                   accessibilityLabel: showOverview ? gt`Thread page` : gt`Thread overview`,
-                  icon: showOverview ? "doc.text" : "square.grid.2x2",
+                  icon: showOverview ? ("doc.text" as const) : ("square.grid.2x2" as const),
                   pinned: true,
                   separateBackground: false,
                   onPress: () => setOverview({ key: pageKey, open: !showOverview }),
                 },
               ]
-            : []
-        }
+            : []),
+        ]}
         menus={terminalMenu && threadPage ? [terminalMenu, fileMenu] : [fileMenu]}
       />
       {pageRef && (confirmedMissing || overview?.key === pageKey) && (

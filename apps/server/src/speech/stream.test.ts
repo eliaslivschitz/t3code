@@ -522,9 +522,11 @@ it.live.each([false, true])("streams every sample to Hex once (trial=%s)", (tria
     ],
   };
   const FRAME = 700;
-  const spoken = Int16Array.from({ length: 5 * FRAME }, (_, i) => i + 1);
+  // A live Studio run must keep processing after the old one-minute cutoff.
+  const count = trial ? Math.ceil((61 * 16000) / FRAME) : 5;
+  const spoken = Int16Array.from({ length: count * FRAME }, (_, i) => (i % 4093) + 1);
   const frames = Array.from(
-    { length: 5 },
+    { length: count },
     (_, i) => new Uint8Array(spoken.slice(i * FRAME, (i + 1) * FRAME).buffer),
   );
   const heard: number[] = [];
@@ -581,7 +583,9 @@ it.live.each([false, true])("streams every sample to Hex once (trial=%s)", (tria
     expect(events.at(-1)).toMatchObject({ text: "שלום עולם" });
     expect(perFrame[0]).toBe(0);
     // Pitch by zero semitones is the same sound one sample later.
-    expect(heard).toEqual([0, ...spoken.subarray(0, -1)]);
+    expect(heard).toHaveLength(spoken.length);
+    expect(heard[0]).toBe(0);
+    expect(heard.findIndex((value, i) => i > 0 && value !== spoken[i - 1])).toBe(-1);
     if (trial) {
       expect(events[0]).toMatchObject({ trial: true });
       expect(events[1]).toMatchObject({
@@ -610,7 +614,10 @@ it.live.each([false, true])("streams every sample to Hex once (trial=%s)", (tria
       );
       expect(events.at(-1)).toMatchObject({
         cards: expect.arrayContaining([
-          expect.objectContaining({ id: "hold" }),
+          expect.objectContaining({
+            id: "hold",
+            previews: [{ port: "out", sound: expect.any(String) }],
+          }),
           expect.objectContaining({ id: "clean", failed: "gtcrn is downloading" }),
         ]),
       });

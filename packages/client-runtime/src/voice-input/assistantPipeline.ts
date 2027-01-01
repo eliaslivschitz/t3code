@@ -41,6 +41,13 @@ export function createAssistantPipelines(storage: {
     // Corrupt settings must block the call instead of silently bypassing a filter.
     return saved === null ? null : readPipeline(JSON.parse(saved));
   }
+  const menuKey = key + ".options";
+  const readOptions = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.Array(AssistantPipeline)),
+  );
+  function options() {
+    return readOptions(storage.getItemSync(menuKey) ?? "[]");
+  }
   function describe(): AssistantSelection {
     try {
       const pipeline = current();
@@ -52,6 +59,13 @@ export function createAssistantPipelines(storage: {
   let described: { saved: string | null; selection: AssistantSelection } | undefined;
   return {
     current,
+    options,
+    offer(id: string, pipeline: AssistantPipeline | null) {
+      const next = options().filter((item) => item.id !== id);
+      if (pipeline) next.push(readPipeline(pipeline));
+      storage.setItemSync(menuKey, JSON.stringify(next));
+      for (const listener of listeners) listener();
+    },
     /** Never throws, and is the same object until the saved copy changes. */
     selection(): AssistantSelection {
       const saved = storage.getItemSync(key);

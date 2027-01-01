@@ -21,7 +21,7 @@ const savedAt = (value: unknown) => {
   return id && id.length >= 8 ? parseInt(id, 36) : 0;
 };
 
-function readShelf(storage: SyncKeyValueStorage, feature: string): StudioLocalShelf {
+export function readShelf(storage: SyncKeyValueStorage, feature: string): StudioLocalShelf {
   const key = keyOf(feature);
   const raw = storage.getItemSync(key);
   if (!raw) return { canvases: [], dropped: [] };

@@ -8,7 +8,6 @@ import {
   SPEECH_MAX_OPTIONS_BYTES,
   type SpeechStreamEvent,
 } from "@t3tools/contracts/speech";
-import { SPEECH_STEPS_TRY_SECONDS } from "@t3tools/contracts/speechSteps";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -61,7 +60,6 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   let stepped: SpeechSteps.SteppedDictation | undefined;
   let trial: SpeechSteps.SteppedDictation | undefined;
   let second: SecondHearing | undefined;
-  let remaining = SPEECH_STEPS_TRY_SECONDS * 32_000;
   const trace = () => (trial ? { activity: trial.activity() } : {});
   let hexMode = false;
   let ended = false;
@@ -170,8 +168,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         yield* writer.write(new Socket.CloseEvent(1000));
       } else {
         if (trial) {
-          remaining -= data.byteLength;
-          if (remaining < 0 || data.byteLength % 2 || !data.byteLength)
+          if (data.byteLength % 2 || !data.byteLength)
             return yield* fail("Invalid dictation trial length.");
         }
         if (hexStream) {

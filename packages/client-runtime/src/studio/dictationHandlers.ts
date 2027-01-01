@@ -213,6 +213,35 @@ const isMoving = ({ hex, builtin, failures }: StudioVoiceStatus) =>
   builtin?.models.some((m) => m.state === "downloading" || m.state === "verifying") === true;
 
 export const dictationOps: OpHandlers<StudioDictationOps> = {
+  "dictation.menu": {
+    local: true,
+    offered: (host) => !!host.configureDictation && !!host.localCanvases,
+    input: Schema.Struct({
+      id: Schema.String,
+      action: Schema.Literals(["list", "enable", "disable", "default"]),
+    }),
+    run: ({ host }, input) => host.configureDictation!(host, input),
+  },
+  "assistant.menu": {
+    local: true,
+    offered: (host) => !!host.assistantPipelines,
+    input: Schema.Struct({
+      id: Schema.String,
+      action: Schema.Literals(["list", "enable", "disable", "default"]),
+      pipeline: Schema.optionalKey(AssistantPipeline),
+    }),
+    run: async ({ host }, { id, action, pipeline }) => {
+      const store = host.assistantPipelines!;
+      if (action === "disable") store.offer(id, null);
+      if (action === "enable" || action === "default") {
+        if (!pipeline || pipeline.id !== id)
+          throw new StudioError("unsupported", "Missing assistant pipeline");
+        store.offer(id, pipeline);
+        if (action === "default") store.select(pipeline);
+      }
+      return store.options().map((item) => item.id);
+    },
+  },
   "assistant.select": {
     local: true,
     offered: (host) => !!host.assistantPipelines,
@@ -232,10 +261,10 @@ export const dictationOps: OpHandlers<StudioDictationOps> = {
       // The words go to a model, and only the person at this device can agree to that.
       if (!correction) throw new StudioError("forbidden", "Dictation fixes are off on this device");
       const prepared = await first(call, connectionOf(call), Option.getOrNull),
-        { edits } = await voice.run(
+        { edits, decision } = await voice.run(
           correctEnvironmentDraft(
             prepared,
-            { span: text, before: "", after: "", terms },
+            { span: text, before: "", after: "", terms, explain: true },
             () => !call.signal.aborted,
           ),
           call.signal,
@@ -249,6 +278,7 @@ export const dictationOps: OpHandlers<StudioDictationOps> = {
           new: replacement,
         })),
         asked: edits.length,
+        ...(decision && { decision }),
       };
     },
   },

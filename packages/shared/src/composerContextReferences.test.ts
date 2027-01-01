@@ -15,6 +15,7 @@ import {
   sanitizeComposerContextLabel,
   stripAttachmentOnlyBootstrapPrompt,
   studioCanvasContextRecord,
+  withStudioFocus,
   threadContextRecord,
   whatsAppContextFragment,
   threadContextsOutsideEnvironment,
@@ -616,4 +617,13 @@ it("projects live studio-canvas context into <t3_context> without cluttering use
   expect(projected).toContain("feature: dictation (הכתבה)");
   expect(projected).toContain("focusedNode: טביעת קול (id=voiceprint)");
   expect(projected).toContain("t3_studio");
+  const restored = { version: 1 as const, records: [record] };
+  expect(withStudioFocus(restored, undefined)).toBeUndefined();
+  const switched = withStudioFocus(restored, {
+    feature: "camera",
+    featureTitle: "Camera",
+    canvasTitle: "Film",
+  });
+  expect(switched?.records).toMatchObject([{ kind: "studio-canvas", feature: "camera" }]);
+  expect(restored.records[0]?.feature).toBe("dictation");
 });

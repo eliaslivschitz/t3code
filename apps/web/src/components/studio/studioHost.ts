@@ -46,6 +46,8 @@ export const createStudioHost = (router: AnyRouter): StudioHost => ({
     start: { source: "web", newId: randomUUID, turn: threadEnvironment.startTurn },
   },
   voice: studioVoice,
+  configureDictation: async (host, input) =>
+    (await import("@t3tools/sound-studio/ways")).configureDictation(host, input),
   assistantPipelines: webAssistantPipelines,
   readAloud: studioReadAloud,
   sound: "here",

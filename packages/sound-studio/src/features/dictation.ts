@@ -19,7 +19,7 @@ import { button, h } from "../dom.ts";
 import { select } from "../fields.ts";
 import type { PipeEdit } from "../pipe-edit.ts";
 import type { Pipe, PipeDesk, Values } from "../pipe.ts";
-import { DEFS, downloadOf, GROUPS, KIT, VOICES } from "../registry.ts";
+import { DEFS, downloadOf, GROUPS, KIT } from "../registry.ts";
 import type { See } from "../see.ts";
 import { speakersOf } from "./speakers.ts";
 import { ALWAYS, cardsOn, DOUBTFUL, DRAFT, needsVoice, voiceKind } from "./dictation-cards.ts";
@@ -555,20 +555,35 @@ function below(node: BoardNode, desk: PipeDesk) {
     case "mic":
       return h(
         "div",
-        {},
+        { class: "story" },
+        h(
+          "div",
+          { class: "node-result" },
+          h("strong", {}, routeSays(reading.values, see)),
+          device && !["unset", "off", "cloud"].includes(device.route)
+            ? h(
+                "small",
+                {},
+                live && !entersOnce(reading.values)
+                  ? "התמלול מוצג תוך כדי דיבור"
+                  : "התמלול מוצג בסיום הדיבור",
+              )
+            : undefined,
+          ...desk.board.graph.wires
+            .filter((w) => w.from === node.id)
+            .map((w) => h("small", {}, "שמע אל ", h("bdi", {}, desk.title(w.to)))),
+        ),
         device?.attach && !live
           ? say(
               "במכשיר הזה, מודל ששומע קול מקבל את ההקלטה. התמלול נשאר במכשיר כל עוד לא עורכים אותו.",
             )
           : undefined,
-        act(
-          personAction(desk.board, node, voicesOf(see, "person")),
-          toSettings(desk, "לבחור מכשיר להכתבה"),
-        ),
+        act(toSettings(desk, "בחירת מיקרופון ויעד להכתבה")),
+        act(button("ניסיון ושמירת שמע", "play", () => desk.openTab(TRY.id), { class: "b" })),
       );
     case "listen":
       return say(
-        "בניסיון כאן מחברים ישירות למיקרופון. להשמעה אחרי עיבוד מחברים את היציאה באולפן הקול. כדאי לחבר אוזניות לפני ההקלטה.",
+        "להאזנה חיה מחברים למיקרופון ומשתמשים באוזניות. אחרי העצירה אפשר לפתוח צומת שמע ולהאזין לפלט שלו.",
       );
     case "engine": {
       const { idle } = otherSays(reading.values, see),
@@ -583,7 +598,17 @@ function below(node: BoardNode, desk: PipeDesk) {
     }
     case "draft": {
       const late = whyLate(reading.values, see);
-      return late === undefined ? undefined : say(late);
+      const rewrite = lastRewrite(desk.board.graph);
+      return h(
+        "div",
+        { class: "story" },
+        late ? say(late) : undefined,
+        rewrite
+          ? button("המודל וההוראות לניסוח מחדש", "edit", () => desk.shell.show(rewrite.id), {
+              class: "b",
+            })
+          : undefined,
+      );
     }
     case AGAIN:
       return device?.route === "device"
@@ -593,14 +618,23 @@ function below(node: BoardNode, desk: PipeDesk) {
           : act(toSettings(desk));
     case "check":
     case "correct":
-      return say(
-        device?.route === "device"
-          ? rehears(desk.board.graph)
-            ? "המילים עוברות בדיקה ותיקון במחשב."
-            : "המילים עוברות בדיקה ותיקון במחשב. הקול עצמו נשאר במכשיר הזה."
-          : device?.corrects === "sound"
-            ? "מה שמוכתב בטלפון נבדק ומתוקן במחשב שמקבל את הקול."
-            : "הבדיקה והתיקון קורים במחשב של השיחה, גם כשהקול הולך למחשב אחר.",
+      return h(
+        "div",
+        { class: "story" },
+        node.type === "correct"
+          ? button("פלט התיקון ← חזרה לטיוטה", "text", () => desk.shell.show("draft"), {
+              class: "b",
+            })
+          : undefined,
+        say(
+          device?.route === "device"
+            ? rehears(desk.board.graph)
+              ? "המילים עוברות בדיקה ותיקון במחשב."
+              : "המילים עוברות בדיקה ותיקון במחשב. הקול עצמו נשאר במכשיר הזה."
+            : device?.corrects === "sound"
+              ? "מה שמוכתב בטלפון נבדק ומתוקן במחשב שמקבל את הקול."
+              : "הבדיקה והתיקון קורים במחשב של השיחה, גם כשהקול הולך למחשב אחר.",
+        ),
       );
     default: {
       const failed = (onDevice(see) ?? see.get("voice.status"))?.failures.find(
@@ -609,19 +643,8 @@ function below(node: BoardNode, desk: PipeDesk) {
       return h(
         "div",
         {},
-        voiceKind(node.type)
-          ? act(
-              personAction(desk.board, node, voicesOf(see, "person")),
-              button(
-                "לקולות השמורים",
-                "person",
-                () => {
-                  void desk.shell.close();
-                  void desk.shell.open("sound", VOICES);
-                },
-                { class: "b" },
-              ),
-            )
+        voiceKind(node.type) === "person"
+          ? act(personAction(desk.board, node, voicesOf(see, "person")))
           : undefined,
         node.type === "zipformer" ? npuPanel(() => desk.shell.again()) : undefined,
         failed && reading.warnings.some((w) => w.node === node.id)
@@ -641,6 +664,7 @@ export const dictation: Pipe = {
   settings: "voice",
   voices: true,
   speakers: speakersOf,
+  feedback: { from: "correct", to: "draft", label: "החזרת תיקונים לטיוטה" },
   sources: (_doc, server) => [
     { from: "settings", paths: [...ENGINE_PATHS, MODEL, THRESHOLD, WORDS, STEPS] },
     ...(server.has("voice.preferences")
@@ -799,9 +823,9 @@ export const dictation: Pipe = {
           ? "כל כמה משפטים, בלי להמתין בסוף"
           : `כל כמה משפטים, ובסוף ממתינים עד ${String(node.params.wait)} שנ׳`;
       case "check":
-        return `כשהסיכוי לטעות ${String(node.params.strict)}% ומעלה`;
+        return `סף החלטה · ${String(node.params.strict)}% ומעלה`;
       case "correct":
-        return undefined;
+        return "תיקונים שאושרו חוזרים לטיוטה";
       default:
         return stepSays(node, see, desk);
     }

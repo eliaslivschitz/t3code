@@ -97,6 +97,22 @@ export function savedVoices(store: Store) {
   return panel;
 }
 
+export function trialPlayback(store: Store, samples: Float32Array, save = false) {
+  const track: PlayableTrack = {
+    id: freshId(),
+    rate: SR,
+    samples: samples.length,
+    read: async (a, b) => samples.slice(a, b),
+  };
+  return h(
+    "div",
+    { class: "actions" },
+    play(track),
+    small(clock(samples.length / SR)),
+    save && saveButton(store, track, "ניסיון הכתבה"),
+  );
+}
+
 function row(store: Store, part: SplitTrack, save: boolean) {
   const { label, spans, audio } = part;
   const id = freshId();
@@ -105,6 +121,10 @@ function row(store: Store, part: SplitTrack, save: boolean) {
     spans,
     id,
   );
+  return splitRow(store, track, label, save);
+}
+function saveButton(store: Store, track: PlayableTrack, label: string) {
+  const id = freshId();
   const keep = button(
     "שמירה בארכיון",
     "check",
@@ -132,12 +152,15 @@ function row(store: Store, part: SplitTrack, save: boolean) {
     },
     { class: "b", disabled: !store.lasting },
   );
+  return keep;
+}
+function splitRow(store: Store, track: PlayableTrack, label: string, save: boolean) {
   return h(
     "div",
     {},
     h("strong", {}, label),
     small(" · " + (track.samples / SR).toFixed(1) + " שנ׳"),
-    h("div", { class: "actions" }, play(track), save && keep),
+    h("div", { class: "actions" }, play(track), save && saveButton(store, track, label)),
   );
 }
 

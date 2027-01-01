@@ -32,6 +32,7 @@ import {
   type TinyasrAsk,
   type Word,
 } from "@t3tools/sound-studio/chain";
+import { encodeVoice } from "./voice-code.ts";
 import { Stretches, type SoundStretch } from "./stretches.ts";
 
 export const SR = 16_000;
@@ -433,7 +434,26 @@ class Trace {
     this.failed.add(out);
     if (!this.activity.has(out)) this.activity.set(out, []);
   }
+  // Keep one copy per output, even when a signal feeds multiple inputs.
+  private readonly outputs = new Map<
+    string,
+    { wire: ChainWire; parts: Float32Array[]; size: number }
+  >();
   passed(wire: ChainWire, kind: Kind, item: Item) {
+    if (kind === "audio" && wire.from !== "mic") {
+      const key = JSON.stringify([wire.from, wire.out]);
+      if (!this.outputs.has(key) && this.outputs.size < 8)
+        this.outputs.set(key, { wire, parts: [], size: 0 });
+      const output = this.outputs.get(key);
+      const { x } = item as AudioItem;
+      if (output && output.wire === wire && x.length) {
+        const chunk = x.slice(-4 * SR);
+        output.parts.push(chunk);
+        output.size += chunk.length;
+        while (output.size - output.parts[0]!.length >= 4 * SR)
+          output.size -= output.parts.shift()!.length;
+      }
+    }
     const readings = this.activity.get(wire) ?? [];
     this.activity.set(wire, readings);
     const reading = observe(kind, item);
@@ -499,7 +519,15 @@ class Trace {
       this.speakers.set(node, said);
     }
   }
-  card(id: string): SpeechStepCard {
+  card(id: string, finished: boolean): SpeechStepCard {
+    const previews = finished
+      ? [...this.outputs.values()]
+          .filter((o) => o.wire.from === id && o.size)
+          .map((o) => ({
+            port: o.wire.out,
+            sound: encodeVoice(concat(o.parts).subarray(-4 * SR)),
+          }))
+      : [];
     const models = this.models.get(id),
       text = this.texts.get(id),
       gate = this.gates.get(id),
@@ -509,6 +537,7 @@ class Trace {
         (speakers && new Set([...speakers.values()].sort((a, b) => a - b).map((n) => `${n + 1}`)));
     return {
       id,
+      ...(previews.length && { previews }),
       ...(this.device && models && { localRun: { device: this.device, models: [...models] } }),
       ...(text && { text: words([...text.values()]) }),
       ...(gate && { share: gate.until ? gate.on / gate.until : 0 }),
@@ -698,7 +727,9 @@ export class StepsDictation {
 
   private cards(trace: Trace) {
     return this.graph.nodes.flatMap((n) =>
-      isStep(n) || (n.id === "engine" && usesEngine(this.graph)) ? [trace.card(n.id)] : [],
+      isStep(n) || (n.id === "engine" && usesEngine(this.graph))
+        ? [trace.card(n.id, this.micEnded)]
+        : [],
     );
   }
 

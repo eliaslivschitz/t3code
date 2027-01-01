@@ -45,7 +45,7 @@ export function StudioActionsSheet(props: {
     action();
   };
   const about = studio.tools?.find((tool) => tool.id === "about");
-  const tools = studio.tools?.filter((tool) => tool.id !== "runs" && tool.id !== "about") ?? [];
+  const tools = studio.tools?.filter((tool) => tool.id !== "about") ?? [];
 
   return (
     <Sheet title={gt`Studio actions`} onClose={props.onClose}>

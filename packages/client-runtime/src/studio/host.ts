@@ -234,6 +234,10 @@ export interface StudioHost {
   >;
   /** Local-first storage for named canvases on this device, used before any server backup sync. */
   readonly localCanvases?: StudioLocalCanvases;
+  readonly configureDictation?: (
+    host: StudioHost,
+    input: import("./dictationProtocol.ts").StudioDictationOps["dictation.menu"]["input"],
+  ) => Promise<import("./dictationProtocol.ts").StudioDictationOps["dictation.menu"]["output"]>;
   readonly assistantPipelines?: ReturnType<typeof createAssistantPipelines>;
   readonly projects: Pick<ReturnType<typeof createEnvironmentProjectAtoms>, "projectsAtom">;
   readonly threads: {
