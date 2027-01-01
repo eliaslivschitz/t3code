@@ -7632,6 +7632,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(status.aheadCount, 0);
         assert.equal(status.behindCount, 0);
         assert.equal(status.aheadOfDefaultCount, 1);
+
+        // With nothing to compare against, a 0 would pass for merged.
+        const alone = yield* makeTmpDir();
+        yield* initRepoWithCommit(alone);
+        yield* git(alone, ["branch", "-m", "trunk"]);
+        const uncompared = yield* (yield* GitVcsDriver.GitVcsDriver).statusDetails(alone);
+        assert.equal(uncompared.aheadOfDefaultCount, undefined);
       }),
     );
 

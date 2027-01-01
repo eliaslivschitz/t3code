@@ -13,7 +13,7 @@ The 30-minute session estimate groups nearby prompts and replies. Compare it wit
 
 ## Inspect one thread
 
-Open the thread's page. Its overview starts with when the thread began, how long the agent worked, its tokens and cost, and the development time that your messages show. A page that an agent wrote has the main numbers in one line at the top. Helper agents that ran in their own session are counted in their own line only. When the thread's provider reports a subscription limit, choose the tokens or cost to see who used that limit.
+Open the thread's page. Under [what waits for you](./thread-sidebar.md#settle-snooze-and-archive), its overview shows when the thread began, how long the agent worked, its tokens and cost, and the development time that your messages show. A page that an agent wrote has the main numbers in one line at the top. Helper agents that ran in their own session are counted in their own line only. When the thread's provider reports a subscription limit, choose the tokens or cost to see who used that limit.
 
 ## Understand your usage
 

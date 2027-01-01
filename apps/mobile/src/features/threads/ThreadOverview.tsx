@@ -20,6 +20,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useQuietThreadShell } from "../../state/entities";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ThreadClosing } from "./ThreadClosing";
 import { ThreadResponseTimes } from "./ThreadResponseTimes";
 import { ThreadStatistics } from "./ThreadStatistics";
 import { useStartSideChat } from "./useStartSideChat";
@@ -29,7 +30,6 @@ import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { ThreadWorkTreeView } from "./ThreadWorkTreeView";
 
 const icons = {
-  waiting: "questionmark.bubble",
   tasks: "checklist",
   messages: "text.bubble",
   files: "folder",
@@ -54,10 +54,13 @@ export function ThreadOverview({
   threadRef,
   onBack,
   reload,
+  onOpenPage,
 }: {
   threadRef: ScopedThreadRef;
   onBack: () => void;
   reload: () => void;
+  /** Missing while the thread has no page of its own. */
+  onOpenPage: (() => void) | undefined;
 }) {
   const projection = useQuietThreadStructure(threadRef)?.projection;
   const history = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
@@ -182,6 +185,17 @@ export function ThreadOverview({
           />
         </Pressable>
       </View>
+      {!sectionId && (
+        <ThreadClosing
+          threadRef={threadRef}
+          thread={projection}
+          shell={shell}
+          cached={status !== "live"}
+          copy={copy}
+          onShowChat={onBack}
+          onOpenPage={onOpenPage}
+        />
+      )}
       {!sectionId && <ThreadStatistics threadRef={threadRef} />}
       {!sectionId && <ThreadResponseTimes threadRef={threadRef} />}
       {requests.length > 0 && (
@@ -347,7 +361,7 @@ export function ThreadOverview({
               accessibilityRole="button"
               key={group.id}
               onPress={() => select(group.id)}
-              className={group.id === "waiting" ? "gap-3 rounded-2xl bg-warning p-4" : "gap-3 py-2"}
+              className="gap-3 py-2"
             >
               <View className="flex-row items-center gap-2">
                 <SymbolView

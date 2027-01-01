@@ -3,6 +3,14 @@ import { msg, type M } from "gt-i18n";
 import type { EnvironmentThreadShell, ThreadStructure } from "./state/models.ts";
 import type { ThreadHistoryMeta } from "./state/threadHistoryMerge.ts";
 export {
+  threadCloseChecks,
+  threadWaits,
+  type ThreadCloseCheck,
+  type ThreadPlace,
+  type ThreadWait,
+  type ThreadWaitKind,
+} from "./threadClosing.ts";
+export {
   threadWorkTree,
   type WorkBranch,
   type ThreadWorkTree,
@@ -12,6 +20,12 @@ export {
 export function overviewCopy(m: M) {
   return {
     title: m(msg`Thread overview`),
+    waiting: m(msg`Needs input`),
+    settle: m(msg({ context: "verb, thread action" })`Settle`),
+    unsettle: m(msg({ context: "verb, thread action" })`Un-settle`),
+    settled: m(msg`Settled`),
+    settleFailed: m(msg`Failed to settle thread`),
+    unsettleFailed: m(msg`Failed to un-settle thread`),
     partial: m(msg`Only loaded activity is shown`),
     load: m(msg`Load more`),
     search: m(msg`Search`),
@@ -187,14 +201,10 @@ function record(entries: Map<string, string[]>, key: string, event: string) {
 export function threadOverview(thread: ThreadStructure, m: M, locale: string | undefined) {
   const messages: Row[] = [];
   const tasks: Row[] = [];
-  const waiting: Row[] = [];
   const failures: Row[] = [];
   const tools = new Map<string, string[]>();
   const files = new Map<string, string[]>();
   const skills = new Map<string, string[]>();
-  const pending = new Set(
-    thread.runtimeRequests.filter((r) => r.status === "pending").map((r) => r.id),
-  );
   const plans = new Map<
     string,
     Extract<ThreadStructure["turnItems"][number], { type: "todo_list" }>
@@ -230,15 +240,6 @@ export function threadOverview(thread: ThreadStructure, m: M, locale: string | u
       continue;
     }
     if (item.type === "todo_list") plans.set(item.planId, item);
-    if (item.type === "approval_request" && pending.has(item.requestId))
-      waiting.push({
-        id: item.requestId,
-        text: item.prompt ?? item.reason ?? item.title ?? item.requestKind,
-        detail: stamp,
-      });
-    if (item.type === "user_input_request" && pending.has(item.requestId))
-      for (const q of item.questions)
-        waiting.push({ id: item.requestId + ":" + q.id, text: q.question, detail: stamp });
     const name =
       item.type === "dynamic_tool"
         ? (item.toolName ?? item.title ?? item.type)
@@ -310,7 +311,6 @@ export function threadOverview(thread: ThreadStructure, m: M, locale: string | u
   tasks.sort((a, b) => Number(b.running) - Number(a.running) || Number(a.done) - Number(b.done));
   const done = tasks.filter((task) => task.done).length;
   const sections = [
-    { id: "waiting", label: m(msg`Needs input`), rows: waiting },
     { id: "tasks", label: m(msg`Tasks`), rows: tasks },
     { id: "messages", label: m(msg`My messages`), rows: messages.reverse() },
     { id: "tools", label: m(msg`Tools`), rows: ranked(tools) },
@@ -322,8 +322,8 @@ export function threadOverview(thread: ThreadStructure, m: M, locale: string | u
     anchors,
     sections,
     done,
-    previews: sections.slice(0, 3).filter((s) => s.rows.length),
-    links: sections.slice(3).filter((s) => s.rows.length),
+    previews: sections.slice(0, 2).filter((s) => s.rows.length),
+    links: sections.slice(2).filter((s) => s.rows.length),
   };
 }
 

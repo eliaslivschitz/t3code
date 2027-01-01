@@ -126,14 +126,18 @@ export function threadTitleDeadline(thread: EnvironmentThreadShell | null) {
   return grace === null ? null : grace + 1;
 }
 
+/** Whether the thread is one the user settles; subagents and moved threads are not. */
+export function threadIsTriaged(thread: EnvironmentThreadShell): boolean {
+  return (
+    thread.archivedAt === null &&
+    isListedThreadLineage(thread.lineage) &&
+    !isProviderNativeSubagentThread(thread.source) &&
+    !threadHandoffClosesComposer(thread.handoff)
+  );
+}
+
 export function threadTitleActions(thread: EnvironmentThreadShell, now: string) {
-  if (
-    thread.archivedAt !== null ||
-    !isListedThreadLineage(thread.lineage) ||
-    isProviderNativeSubagentThread(thread.source) ||
-    threadHandoffClosesComposer(thread.handoff)
-  )
-    return null;
+  if (!threadIsTriaged(thread)) return null;
 
   const snoozed = effectiveSnoozed(thread, { now });
   if (snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now))) return null;

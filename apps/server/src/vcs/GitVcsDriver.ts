@@ -139,7 +139,8 @@ export interface GitStatusDetails {
   hasUpstream: boolean;
   aheadCount: number;
   behindCount: number;
-  aheadOfDefaultCount: number;
+  /** Undefined when nothing was compared, which 0 would pass off as merged. */
+  aheadOfDefaultCount: number | undefined;
 }
 
 export interface GitLocalStatusOptions {
@@ -163,7 +164,8 @@ export interface GitRemoteStatusDetails {
   hasUpstream: boolean;
   aheadCount: number;
   behindCount: number;
-  aheadOfDefaultCount: number;
+  /** Undefined when nothing was compared, which 0 would pass off as merged. */
+  aheadOfDefaultCount: number | undefined;
 }
 
 export interface GitPreparedCommitContext {

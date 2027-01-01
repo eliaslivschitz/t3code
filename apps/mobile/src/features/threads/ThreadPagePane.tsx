@@ -123,10 +123,11 @@ export function ThreadPagePane(props: {
       ...(opensHere ? [opensHere] : []),
     ],
   });
+  const hasPage = localPage !== null || (uri !== null && !missing);
   const controls: ThreadPageControls = {
     subtitle: overviewShown ? gt`Thread overview` : (statistics?.line ?? gt`Thread page`),
     overviewShown,
-    showOverview: localPage !== null || (uri !== null && !missing) ? setOverviewAsked : undefined,
+    showOverview: hasPage ? setOverviewAsked : undefined,
     menu: fileMenu,
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the thread's bar lies outside this pane and shows what the page reports
@@ -151,7 +152,12 @@ export function ThreadPagePane(props: {
       />
       {missing || overviewAsked !== null ? (
         <Activity mode={overviewShown ? "visible" : "hidden"}>
-          <ThreadOverview threadRef={threadRef} onBack={onClose} reload={reload} />
+          <ThreadOverview
+            threadRef={threadRef}
+            onBack={onClose}
+            reload={reload}
+            onOpenPage={hasPage ? () => setOverviewAsked(false) : undefined}
+          />
         </Activity>
       ) : null}
       {overviewShown ? null : (

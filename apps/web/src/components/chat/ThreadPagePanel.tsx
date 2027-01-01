@@ -202,7 +202,11 @@ export function ThreadPagePanel(props: {
       <div className="relative min-h-0 flex-1">
         {overview?.key === threadKey && (
           <Activity mode={showOverview ? "visible" : "hidden"}>
-            <ThreadOverview key={threadKey} threadRef={threadRef} />
+            <ThreadOverview
+              key={threadKey}
+              threadRef={threadRef}
+              onOpenPage={() => setOverview({ key: threadKey, open: false })}
+            />
           </Activity>
         )}
         <div className="size-full" hidden={showOverview}>

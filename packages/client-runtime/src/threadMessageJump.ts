@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- Clients call this from React handlers and store snapshots, outside an Effect runtime.
-import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 
 import {
   messageFoldRunId,
@@ -25,6 +25,10 @@ function notify() {
   for (const listener of listeners) listener();
 }
 
+/** Jumps to the live end of the conversation, where what waits on the user is drawn. */
+export const THREAD_END = MessageId.make("thread-end");
+
+/** `messageId` may also be the id of a secret or link card. */
 export function requestThreadMessageJump(threadKey: string, messageId: MessageId): void {
   pending = { threadKey, messageId, at: Date.now() };
   notify();

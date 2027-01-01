@@ -28,7 +28,6 @@ import {
   BookOpenIcon,
   AlertTriangleIcon,
   MessageSquareIcon,
-  CircleHelpIcon,
   ListChecksIcon,
   ArrowUpRightIcon,
   CheckIcon,
@@ -38,6 +37,7 @@ import {
   TelescopeIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { ThreadClosing } from "./ThreadClosing";
 import { ThreadResponseTimes } from "./ThreadResponseTimes";
 import { ThreadStatistics } from "./ThreadStatistics";
 import { useSideChat } from "./useSideChat";
@@ -56,7 +56,6 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
 const icons = {
-  waiting: CircleHelpIcon,
   tasks: ListChecksIcon,
   messages: MessageSquareIcon,
   tools: WrenchIcon,
@@ -81,10 +80,13 @@ export function ThreadOverview({
   threadRef,
   terminalMenu,
   reload,
+  onOpenPage,
 }: {
   threadRef: ScopedThreadRef;
   terminalMenu?: ReactNode;
   reload?: () => void;
+  /** Missing while the thread has no page of its own. */
+  onOpenPage?: () => void;
 }) {
   const projection = useQuietThreadProjection(threadRef)?.projection;
   const history = useThreadHistory(threadRef);
@@ -194,6 +196,16 @@ export function ThreadOverview({
             </Button>
           )}
         </header>
+        {!sectionId && (
+          <ThreadClosing
+            threadRef={threadRef}
+            thread={projection}
+            shell={shell}
+            cached={cached}
+            copy={copy}
+            onOpenPage={onOpenPage}
+          />
+        )}
         {!sectionId && <ThreadStatistics threadRef={threadRef} />}
         {!sectionId && <ThreadResponseTimes threadRef={threadRef} />}
         {requests.length > 0 && (
@@ -280,20 +292,10 @@ export function ThreadOverview({
                   key={group.id}
                   type="button"
                   onClick={() => select(group.id)}
-                  className={
-                    group.id === "waiting"
-                      ? "group rounded-xl bg-warning/10 p-3 text-start hover:bg-warning/15"
-                      : "group -mx-2 rounded-xl px-2 py-1 text-start hover:bg-muted/50"
-                  }
+                  className="group -mx-2 rounded-xl px-2 py-1 text-start hover:bg-muted/50"
                 >
                   <span className="flex items-center gap-2 font-medium">
-                    <Icon
-                      className={
-                        group.id === "waiting"
-                          ? "size-4 text-warning"
-                          : "size-4 text-muted-foreground"
-                      }
-                    />
+                    <Icon className="size-4 text-muted-foreground" />
                     {group.label}
                     <span className="ms-auto text-xs text-muted-foreground tabular-nums">
                       {group.id === "tasks" ? data.done + " / " : ""}

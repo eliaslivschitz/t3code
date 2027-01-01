@@ -100,6 +100,8 @@ On web and desktop, set **Settings → General → Project order** to **Manual**
 
 > Tip: If a scheduled task targets a thread, settle it instead of archiving—archiving causes scheduled runs to fail.
 
+To see whether a thread is done, open the overview on its page. **Needs input** lists everything that waits for you, such as a question, a secret, an open choice on the page, or a subagent's request. Select a row to go to it. **Ready to settle?** checks that list, running work, uncommitted files, and commits that are not merged. It says **Not checked** for anything it could not check, such as the files of a thread that works in a shared folder.
+
 ### Settlement rules and hooks
 
 - **Automatic settlement** runs even while your apps are closed. By default, the server settles a thread after 7 days of inactivity or when [its PR](#link-a-pull-request) merges or closes. Active work, pending questions or approvals, and background work the agent is waiting for block automatic settlement. Configure rules in **Settings → Threads** (per environment or **All environments**), including **Keep threads with a PR**. When an agent merges a PR or is woken by its merge or close, it can keep the thread open if work or a question for you is left.

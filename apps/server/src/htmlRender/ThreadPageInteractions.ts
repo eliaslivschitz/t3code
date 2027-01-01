@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   THREAD_PAGE_MESSAGE_ID_PREFIX,
+  THREAD_PAGE_REQUEST_ID_PREFIX,
   THREAD_PAGE_WHOLE_PAGE_ITEM_ID,
   ThreadPageInteractionError,
   type ThreadPageInteractInput,
@@ -174,7 +175,7 @@ const make = Effect.gen(function* () {
           requestId,
         });
       }
-      const requestId = RuntimeRequestId.make(`thread-page:${threadId}:${now}`);
+      const requestId = RuntimeRequestId.make(`${THREAD_PAGE_REQUEST_ID_PREFIX}${threadId}:${now}`);
       yield* modify(
         threadId,
         (stored) => [undefined, withChatQuestions(stored, requestId, questions)] as const,

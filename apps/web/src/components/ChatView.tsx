@@ -460,6 +460,12 @@ import { ThreadStudioSlot, useStudioControls, useStudioTarget } from "./studio/S
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { sendThreadPageAnswers } from "@t3tools/client-runtime/thread-page-relay";
+import {
+  finishThreadMessageJump,
+  pendingThreadMessageJump,
+  subscribeThreadMessageJump,
+  THREAD_END,
+} from "@t3tools/client-runtime/thread-message-jump";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
@@ -2941,6 +2947,19 @@ export default function ChatView(props: ChatViewProps) {
     timelineAnchorMessageId,
     setTimelineAnchor,
   });
+
+  // Runs with the request itself, so the conversation is uncovered by the time it scrolls.
+  const onThreadJump = useStableCallback(() => {
+    if (activeThreadKey === null) return;
+    const target = pendingThreadMessageJump(activeThreadKey);
+    if (target === null) return;
+    showChat();
+    if (target !== THREAD_END) return;
+    finishThreadMessageJump(activeThreadKey);
+    scrollToEnd(true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- jumps are asked for outside this view, such as from the thread page that covers the conversation
+  useEffect(() => subscribeThreadMessageJump(onThreadJump), [onThreadJump]);
 
   useFocusComposerOnThreadOpen(
     activeThreadRef,

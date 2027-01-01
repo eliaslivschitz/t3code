@@ -9,6 +9,8 @@ export const THREAD_PAGE_WHOLE_PAGE_ITEM_ID = "page";
 
 /** Message ids of the batches that carry a page's interactions to the thread's agent. */
 export const THREAD_PAGE_MESSAGE_ID_PREFIX = "thread-page:";
+/** Starts the id of a question in the chat that the thread's page asks too. */
+export const THREAD_PAGE_REQUEST_ID_PREFIX = "thread-page:";
 /** Where such a message turns from what its reader did to the record only the agent needs. */
 export const THREAD_PAGE_MESSAGE_RECORD = "\n\n[Thread page · batch ";
 

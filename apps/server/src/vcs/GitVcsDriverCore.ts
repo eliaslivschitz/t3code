@@ -4504,29 +4504,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
-  const computeAheadCountAgainstBase = Effect.fn("computeAheadCountAgainstBase")(function* (
-    cwd: string,
-    refName: string,
-    head = "HEAD",
-  ) {
-    const base = yield* resolveBaseBranchForNoUpstream(cwd, refName);
-    if (!base) {
-      return 0;
-    }
+  const computeAheadCountAgainstBase = Effect.fn("computeAheadCountAgainstBase")(
+    function* (cwd: string, refName: string, head = "HEAD") {
+      const base = yield* resolveBaseBranchForNoUpstream(cwd, refName);
+      if (!base) {
+        return undefined;
+      }
 
-    const result = yield* executeGit(
-      "GitVcsDriver.computeAheadCountAgainstBase",
-      cwd,
-      ["rev-list", "--count", "--end-of-options", `${base.comparisonRef}..${head}`],
-      { allowNonZeroExit: true },
-    );
-    if (result.exitCode !== 0) {
-      return 0;
-    }
+      const result = yield* executeGit(
+        "GitVcsDriver.computeAheadCountAgainstBase",
+        cwd,
+        ["rev-list", "--count", "--end-of-options", `${base.comparisonRef}..${head}`],
+        { allowNonZeroExit: true },
+      );
+      if (result.exitCode !== 0) {
+        return undefined;
+      }
 
-    const parsed = Number.parseInt(result.stdout.trim(), 10);
-    return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
-  });
+      const parsed = Number.parseInt(result.stdout.trim(), 10);
+      return Number.isFinite(parsed) ? Math.max(0, parsed) : undefined;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
 
   const readStatusDetailsRemote = Effect.fn("readStatusDetailsRemote")(function* (
     cwd: string,
@@ -4612,6 +4611,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       upstreamRef = (yield* resolveCurrentUpstream(cwd, currentUpstreamRef))?.upstreamRef ?? null;
     }
     let aheadCount = 0;
+    let aheadOfBase: number | undefined;
     let behindCount = 0;
 
     if (upstreamRef) {
@@ -4645,11 +4645,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
     } else if (branch && (includeAheadOfDefault || forPush)) {
       // Pushing without an upstream still needs this count to tell whether there is anything to push.
-      aheadCount = yield* computeAheadCountAgainstBase(
+      aheadOfBase = yield* computeAheadCountAgainstBase(
         cwd,
         branch,
         statusBranch ? headRef : "HEAD",
-      ).pipe(Effect.orElseSucceed(() => 0));
+      );
+      aheadCount = aheadOfBase ?? 0;
     }
 
     const hasPrimaryRemote = yield* hasAnyRemote(cwd);
@@ -4663,8 +4664,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const aheadOfDefaultCount =
       branch && !isDefaultBranch && includeAheadOfDefault
         ? upstreamRef === null
-          ? aheadCount
-          : yield* computeAheadCountAgainstBase(cwd, branch).pipe(Effect.orElseSucceed(() => 0))
+          ? aheadOfBase
+          : yield* computeAheadCountAgainstBase(cwd, branch)
         : 0;
 
     return {
@@ -5013,8 +5014,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             cwd,
             ["rev-list", "--count", "--end-of-options", `${remoteBase}..HEAD`],
             { allowNonZeroExit: true },
-          ).pipe(Effect.map((result) => (result.exitCode === 0 ? Number(result.stdout.trim()) : 0)))
-        : 0;
+          ).pipe(
+            Effect.map((result) =>
+              result.exitCode === 0 ? Number(result.stdout.trim()) : undefined,
+            ),
+          )
+        : undefined;
       return {
         inputStamp: inputs.stamp,
         inputStampAfterLookup: Effect.gen(function* () {
@@ -5026,8 +5031,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         refsGeneration: inputs.refsGeneration,
         details: {
           ...details,
-          aheadCount: details.hasUpstream ? details.aheadCount : baseAheadCount,
-          aheadOfDefaultCount: details.isDefaultBranch ? 0 : baseAheadCount,
+          aheadCount: details.hasUpstream ? details.aheadCount : (baseAheadCount ?? 0),
+          aheadOfDefaultCount: branch === null || details.isDefaultBranch ? 0 : baseAheadCount,
         },
       };
     },
@@ -5774,7 +5779,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let headOid: string | null = null;
     let aheadCount = 0;
     let behindCount = 0;
-    let aheadOfDefaultCount = 0;
+    let aheadOfDefaultCount: number | undefined = 0;
     let hasWorkingTreeChanges = false;
     const changedFilesWithoutNumstat = new Set<string>();
     // Status numstat has no change types. A staged deletion stays deleted even when
@@ -5958,8 +5963,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const [baseAheadCount, totals] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
-          ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
-          : Effect.succeed(0),
+          ? computeAheadCountAgainstBase(cwd, refName)
+          : Effect.undefined,
         options?.includeBranchChanges && !untrackedTotalsBackingOff
           ? withPrivateLfs((env) =>
               readBranchChangeTotals(totalsCwd, refName, {
@@ -5983,7 +5988,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
     if (needsFallbackAhead) {
-      aheadCount = baseAheadCount;
+      aheadCount = baseAheadCount ?? 0;
       behindCount = 0;
     }
     if (needsAheadOfDefault) {

@@ -1490,7 +1490,12 @@ export function threadFeedEntryMatchesSource(
     return entry.itemId === sourceId;
   if (entry.type !== "activity-group") return false;
   const item = entry.activities?.[0]?.projectedItem.item;
-  return item?.type === "proposed_plan" && item.id === sourceId;
+  return (
+    (item?.type === "proposed_plan" ||
+      item?.type === "secret_request" ||
+      item?.type === "link_request") &&
+    item.id === sourceId
+  );
 }
 
 /**

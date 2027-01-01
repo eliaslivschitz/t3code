@@ -205,6 +205,7 @@ import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
+  THREAD_END,
 } from "@t3tools/client-runtime/thread-message-jump";
 import {
   clearThreadComposerError,
@@ -1303,9 +1304,10 @@ function ThreadDetailBody(
   const rowsRef = selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null;
   // A palette message result opens the thread at that message: earlier
   // history loads until the message is in the feed, which then scrolls to it.
-  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+  const requestedJump = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(selectedThreadKey),
   );
+  const jumpMessageId = requestedJump === THREAD_END ? null : requestedJump;
   const selectJumpMessageInRows = useMemo(
     () => (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
       rows.some(({ item }) => {
@@ -1315,6 +1317,8 @@ function ThreadDetailBody(
         return (
           String(item.id) === String(jumpMessageId) &&
           (item.type === "proposed_plan" ||
+            item.type === "secret_request" ||
+            item.type === "link_request" ||
             (item.type === "dynamic_tool" &&
               item.status === "completed" &&
               htmlRenderFromToolItem(item) !== undefined))
@@ -1481,6 +1485,8 @@ function ThreadDetailBody(
     setUsageLimitsPanel((current) =>
       current !== null && current.threadKey === threadKey ? null : current,
     );
+  // What leads to the live end, such as a question's row in the overview, opens that question too.
+  if (requestedJump === THREAD_END && userInputToggle !== null) setUserInputToggle(null);
   const userInputToggled =
     userInputToggle !== null && userInputToggle.requestId === activeUserInputRequestId;
   const userInputCollapsed = userInputToggled && userInputToggle.collapsed;
@@ -1947,6 +1953,18 @@ function ThreadDetailBody(
       freeze.set(false);
     });
   };
+
+  const jumpToEnd = useEffectEvent(() => {
+    finishThreadMessageJump(selectedThreadKey);
+    void scrollMessageToEnd({ animated: false, closeKeyboard: false }).catch(() => {
+      freeze.set(false);
+    });
+  });
+  const endRequested = requestedJump === THREAD_END && contentPresentationKind === "ready";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list when a row outside it, such as on the thread page, asks for the live end
+  useEffect(() => {
+    if (endRequested) jumpToEnd();
+  }, [endRequested]);
 
   const [itemControls] = useState(createLiveItemControls);
   const enableControls =
