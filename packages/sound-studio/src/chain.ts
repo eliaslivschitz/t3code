@@ -258,6 +258,7 @@ export class Chain implements Api.Chain {
         tool: () => Promise.reject(new Error("runs only inside the app")),
         bytes: (file) => host.bytes(file),
         text: async (file) => new TextDecoder().decode(await host.bytes(file)),
+        tinyasr: host.tinyasr && ((ask) => host.tinyasr!(node.id, ask)),
       };
       const made = (async () => PROCESSORS[node.type]!(context))();
       made.catch((e: unknown) => this.fail(node.id, e));

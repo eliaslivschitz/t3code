@@ -11,3 +11,5 @@
 -keep class com.facebook.react.uimanager.annotations.ReactProp { *; }
 -keep class com.t3tools.t3code.plus.control.VoiceTimelineManager { *; }
 -keep class com.t3tools.t3code.plus.control.VoiceTimelineView { *; }
+# The Rust library finds these by their names.
+-keep class com.t3tools.t3code.plus.control.sound.TinyAsrNative { *; }

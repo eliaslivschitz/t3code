@@ -1,0 +1,3 @@
+[build]
+# The module's build directory, where Gradle puts it too and Git and the fingerprint do not look.
+target-dir = "../build/cargo"

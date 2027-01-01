@@ -1,14 +1,17 @@
-/** Telegram's TinyASR (Apache 2.0), through the C API that its WebAssembly build exports. */
+/**
+ * Telegram's TinyASR (Apache 2.0): the phone's own build of it when the app has one, and otherwise
+ * through the C API that its WebAssembly build exports.
+ */
 import { audio } from "./kit.ts";
-import { SR, type CreateProcessor, type Params, type Word } from "./types.ts";
+import { SR, type CreateProcessor, type NodeContext, type Params, type Word } from "./types.ts";
 
 /** One language per recognition, and one pack per language here. */
-const language = (params: Params) => (params.lang === "en" ? "en" : "he");
+export const tinyasrLanguage = (params: Params) => (params.lang === "en" ? "en" : "he");
 export const tinyasrFiles = (params: Params) => [
   "tinyasr-wasm",
   "tinyasr-wasm-relaxed",
   "tinyasr-vad",
-  `tinyasr-${language(params)}`,
+  `tinyasr-${tinyasrLanguage(params)}`,
 ];
 
 interface Exports {
@@ -62,7 +65,26 @@ const gunzip = async (bytes: Uint8Array<ArrayBuffer>) =>
     ).arrayBuffer(),
   );
 
-export const tinyasr: CreateProcessor = async (c) => {
+/** One recognition. Both give the same events, as a JSON list. */
+interface Recognizer {
+  push(part: Float32Array): string | Promise<string>;
+  finish(): string | Promise<string>;
+}
+
+async function builtIn(
+  ask: NonNullable<NodeContext["tinyasr"]>,
+  lang: "he" | "en",
+  known: string,
+): Promise<Recognizer> {
+  await ask({ do: "open", lang, known });
+  return {
+    // A copy, because only these samples are to travel and not all that they are a view of.
+    push: (part) => ask({ do: "push", x: part.slice() }),
+    finish: () => ask({ do: "finish" }),
+  };
+}
+
+async function webAssembly(c: NodeContext, lang: string, known: string): Promise<Recognizer> {
   const [plain, relaxed, vad, asr] = tinyasrFiles(c.params);
   const quick = await c.bytes(relaxed!);
   const { instance } = await WebAssembly.instantiate(
@@ -102,19 +124,25 @@ export const tinyasr: CreateProcessor = async (c) => {
   x.tinyasr_dealloc(speechAt, speech.length);
   // A beam of 0 is the library's own.
   const session = made((error) =>
-    x.tinyasr_session_new(
-      models,
-      cstring(language(c.params)),
-      x.tinyasr_clock(),
-      0,
-      0,
-      error,
-      ERROR_BYTES,
-    ),
+    x.tinyasr_session_new(models, cstring(lang), x.tinyasr_clock(), 0, 0, error, ERROR_BYTES),
   );
-  const known = String(c.params.known ?? "").trim();
   if (known) x.tinyasr_session_set_context(session, cstring(known), 0, 0, 0);
   const pcm = x.tinyasr_alloc(SR * 4);
+  return {
+    push(part) {
+      new Float32Array(x.memory.buffer, pcm, part.length).set(part);
+      return read(x.tinyasr_session_push(session, pcm, part.length));
+    },
+    finish: () => read(x.tinyasr_session_finish(session)),
+  };
+}
+
+export const tinyasr: CreateProcessor = async (c) => {
+  const lang = tinyasrLanguage(c.params),
+    known = String(c.params.known ?? "").trim();
+  const recognizer = c.tinyasr
+    ? await builtIn(c.tinyasr, lang, known)
+    : await webAssembly(c, lang, known);
 
   let base = -1,
     line = 0,
@@ -143,25 +171,23 @@ export const tinyasr: CreateProcessor = async (c) => {
     if (final) line++;
   };
   /** A commit is a finished sentence; a partial is everything said after the last one. */
-  const take = (at: number) => {
-    for (const event of JSON.parse(read(at)) as readonly Event[]) {
+  const take = (events: string) => {
+    for (const event of JSON.parse(events) as readonly Event[]) {
       if (event.type === "commit") say(event.words, true);
       else if (event.type === "partial") say([...event.open, ...event.tail], false);
     }
   };
   return {
-    push(_, item) {
+    async push(_, item) {
       const { t, x: samples } = audio(item);
       if (base < 0) base = t;
       for (let from = 0; from < samples.length; from += SR) {
-        const part = samples.subarray(from, from + SR);
-        new Float32Array(x.memory.buffer, pcm, part.length).set(part);
-        take(x.tinyasr_session_push(session, pcm, part.length));
+        take(await recognizer.push(samples.subarray(from, from + SR)));
       }
     },
-    flush() {
+    async flush() {
       if (base < 0) return;
-      take(x.tinyasr_session_finish(session));
+      take(await recognizer.finish());
       if (shown) say([], true);
     },
   };

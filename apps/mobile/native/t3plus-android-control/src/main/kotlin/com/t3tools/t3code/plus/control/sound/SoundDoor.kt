@@ -41,8 +41,13 @@ internal class SoundDoor private constructor(private val web: WebView, private v
         val checks by lazy { NpuChecks.of(app, root) }
         private val runner = lazy { SoundModels(root, processors, checks, ::send) { BbLog.w(TAG, "A model failed", it) } }
         private val kit = lazy { SoundTools(app, ::send) }
+        private val hearing = lazy { PhoneTinyAsr(root, ::send) { BbLog.w(TAG, "TinyASR failed", it) } }
         val models by runner
         val tools by kit
+        val tinyAsr by hearing
+
+        /** Only when the page has used it. */
+        val openTinyAsr get() = if (hearing.isInitialized()) tinyAsr else null
 
         /** Answers about recordings, one at a time and off the main thread: they read and wait. */
         val takes: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "Sound studio takes") }
@@ -61,6 +66,7 @@ internal class SoundDoor private constructor(private val web: WebView, private v
             takes.shutdownNow()
             if (runner.isInitialized()) models.close()
             if (kit.isInitialized()) tools.close()
+            openTinyAsr?.close()
         }
     }
 
@@ -102,6 +108,8 @@ internal class SoundDoor private constructor(private val web: WebView, private v
                             .put("chip", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else "")
                             // Also says that this app can run a model on the NPU alone and keep what came of it.
                             .put("npuChecks", fresh.checks.all())
+                            // The studio's TinyASR card can run as the phone's own code.
+                            .put("tinyasr", TinyAsrNative.available)
                             .put("tools", if (modelsOnly) JSONArray() else JSONArray(SoundTools.NAMES))
                             .put("takes", if (modelsOnly) JSONArray() else JSONArray(SoundTake.all(web.context).map(::summary))),
                     ),
@@ -136,6 +144,11 @@ internal class SoundDoor private constructor(private val web: WebView, private v
                 require(files.all(SoundModels.SHA::matches)) { "The model has no valid hash" }
                 it.put("bytes", now.checks.stored(files))
                 emptyList()
+            }
+            "tinyasr" -> now.tinyAsr.handle(head, blocks)
+            "forget", "keep" -> {
+                now.openTinyAsr?.handle(head, blocks)
+                now.models.handle(head, blocks)
             }
             else -> now.models.handle(head, blocks)
         }
@@ -247,7 +260,7 @@ internal class SoundDoor private constructor(private val web: WebView, private v
         private const val MOST = 10 * SoundTake.RATE
         private val doors = WeakHashMap<WebView, SoundDoor>()
 
-        private val MODEL_OPS = setOf("hello", "run", "forget", "keep", "power", "npu-check", "npu-files")
+        private val MODEL_OPS = setOf("hello", "run", "forget", "keep", "power", "npu-check", "npu-files", "tinyasr")
 
         fun attach(web: WebView, modelsOnly: Boolean = false) {
             if (doors.containsKey(web)) return

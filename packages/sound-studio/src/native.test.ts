@@ -2,7 +2,8 @@ import { expect, it } from "vite-plus/test";
 import { MODELS, placeOf } from "./models.ts";
 import { connect, pack, unpack, type Pipe } from "./native.ts";
 import { devicesOf } from "./registry.ts";
-import { f32 } from "./types.ts";
+import { tinyasr } from "./tinyasr.ts";
+import { f32, type NodeContext, type TextItem } from "./types.ts";
 
 type Head = Record<string, unknown>;
 /** The app's side of the line: what it says about itself, and how it answers a run. */
@@ -142,4 +143,36 @@ it("tells the phone when a run only looks at what a model remembers", async () =
   await native.run("card", "asr-enc", "cpu", feeds, { carry: {}, peek: true });
   await native.run("card", "asr-enc", "cpu", feeds, { carry: {} });
   expect(asked.map((head) => head.peek)).toEqual([true, undefined]);
+});
+
+it("runs TinyASR as the phone's own code, without the page's files, where the app offers it", async () => {
+  expect((await phone(FOLD)).native.tinyasr).toBeUndefined();
+  const asked: Head[] = [],
+    word = (text: string, start: number) => ({ text, start, end: start + 0.5 });
+  const { native } = await phone({ ...FOLD, tinyasr: true }, (head) => {
+    asked.push(head);
+    if (head.do === "open") return { loadMs: 300, threads: 2 };
+    const event =
+      head.do === "push"
+        ? { type: "partial", open: [word("hello", 0)], tail: [] }
+        : { type: "commit", words: [word("Hello,", 0), word("Tal.", 1)] };
+    return { events: JSON.stringify([event]), ms: 5 };
+  });
+  const texts: TextItem[] = [];
+  const noFiles = () => Promise.reject(new Error("the page must not download anything"));
+  const processor = await tinyasr({
+    params: { lang: "en", known: " Tal " },
+    emit: (_, __, item) => texts.push(item as TextItem),
+    tinyasr: async (ask) => (await native.tinyasr!.run("card", ask)).events,
+    bytes: noFiles,
+    text: noFiles,
+  } as Partial<NodeContext> as NodeContext);
+  await processor.push("in", { t: 16_000, x: new Float32Array(8) });
+  await processor.flush!();
+  expect(asked.map((head) => head.do)).toEqual(["open", "push", "finish"]);
+  expect(asked[0]).toMatchObject({ op: "tinyasr", node: "card", lang: "en", known: "Tal" });
+  expect(texts.map(({ text, t0, final }) => [text, t0, final])).toEqual([
+    ["hello", 1, false],
+    ["Hello, Tal.", 1, true],
+  ]);
 });

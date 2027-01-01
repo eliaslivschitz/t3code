@@ -4,6 +4,7 @@ import { rms } from "../dsp.ts";
 import type { Graph, Params } from "../board.ts";
 import { button, clock, fill, h, megabytes } from "../dom.ts";
 import { Engine } from "../engine.ts";
+import { phone } from "../native.ts";
 import type { Note } from "../pipe.ts";
 import { line, type Tab } from "../pipe-panel.ts";
 import { DEFS, type Graph as SoundGraph, type GraphNode } from "../registry.ts";
@@ -278,6 +279,8 @@ export const FILE_TRIAL: Tab = {
           store,
           worker: url,
           native: undefined,
+          // Only what needs no microphone or processor of the phone: TinyASR, as its own code.
+          tinyasr: phone?.tinyasr,
           voice: (id) => desk.see.recorded.find((v) => v.id === id)?.x ?? new Float32Array(0),
           onChange: show,
           onEvent: () => {},

@@ -58,6 +58,8 @@ module.exports = {
             filePath: "native/t3plus-android-control/update-certificate.pem",
             reasons: ["plusBridge"],
           },
+          // The TinyASR that Gradle builds into the app.
+          { type: "dir", filePath: "native/t3plus-android-control/rust", reasons: ["plusBridge"] },
           {
             type: "file",
             filePath: "native/t3plus-android-control/consumer-rules.pro",

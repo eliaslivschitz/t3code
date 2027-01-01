@@ -39,6 +39,7 @@ android {
         getByName("main") {
             java.srcDir("../update-archive")
             assets.srcDir(layout.buildDirectory.dir("generated/pages").get().asFile)
+            jniLibs.srcDir(layout.buildDirectory.dir("generated/jniLibs").get().asFile)
         }
     }
 }
@@ -54,6 +55,68 @@ val copySoundStudio by tasks.registering(Copy::class) {
 }
 
 tasks.named("preBuild").configure { dependsOn(copySoundStudio) }
+
+// TinyASR for the studio's card; rust/README.md. Both personal APKs target arm64 only.
+val buildTinyAsr by tasks.registering(Exec::class) {
+    val crate = file("rust")
+    val target = layout.buildDirectory.dir("cargo").get().asFile
+    val library =
+        layout.buildDirectory.file("generated/jniLibs/arm64-v8a/libt3tinyasr.so").get().asFile
+    val windows = System.getProperty("os.name").startsWith("Windows")
+    val suffix = if (windows) ".exe" else ""
+    // A scheduled build can start without the user's PATH, so the usual places are asked first.
+    val cargo = (
+        listOfNotNull(
+            System.getenv("CARGO"),
+            System.getenv("CARGO_HOME")?.let { "$it/bin/cargo$suffix" },
+            "${System.getProperty("user.home")}/.cargo/bin/cargo$suffix",
+        ) + System.getenv("PATH").orEmpty().split(File.pathSeparator).map { "$it/cargo$suffix" }
+    ).map(::File).firstOrNull(File::isFile)
+    val rustc = cargo?.resolveSibling("rustc$suffix")?.takeIf(File::isFile)?.absolutePath ?: "rustc"
+    val host = when {
+        windows -> "windows-x86_64"
+        System.getProperty("os.name").startsWith("Mac") -> "darwin-x86_64"
+        else -> "linux-x86_64"
+    }
+    val ndk = androidComponents.sdkComponents.ndkDirectory.get().asFile
+    val linker = ndk.resolve(
+        "toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android29-clang" + if (windows) ".cmd" else "",
+    )
+    inputs.files(fileTree(crate) { exclude("target/**") })
+    inputs.property("ndk", android.ndkVersion!!)
+    outputs.file(library)
+    workingDir(crate)
+    environment("RUSTC", rustc)
+    environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", linker.absolutePath)
+    commandLine(
+        cargo?.absolutePath ?: "cargo",
+        "build",
+        "--release",
+        "--locked",
+        "--offline",
+        "--lib",
+        "--target",
+        "aarch64-linux-android",
+        "--target-dir",
+        target.absolutePath,
+    )
+    doFirst {
+        checkNotNull(cargo) {
+            "T3Code+ needs Rust to build TinyASR. Install it from https://rustup.rs, " +
+                "then run: rustup target add aarch64-linux-android"
+        }
+        val asked = ProcessBuilder(rustc, "--print", "target-libdir", "--target", "aarch64-linux-android").start()
+        val libraries = asked.inputStream.bufferedReader().readText().trim()
+        check(asked.waitFor() == 0 && File(libraries).isDirectory) {
+            "Rust has no Android target. Run: rustup target add aarch64-linux-android"
+        }
+    }
+    doLast {
+        target.resolve("aarch64-linux-android/release/libt3tinyasr.so").copyTo(library, overwrite = true)
+    }
+}
+
+tasks.named("preBuild").configure { dependsOn(buildTinyAsr) }
 
 kotlin {
     compilerOptions {

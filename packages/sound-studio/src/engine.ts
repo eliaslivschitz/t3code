@@ -1,7 +1,7 @@
 import { Monitor, openMic, type Mic, type MicOptions } from "./audio.ts";
 import { wireKey, type Wire } from "./board.ts";
 import { MODELS, placeOf } from "./models.ts";
-import type { Native } from "./native.ts";
+import type { Native, NativeTinyasr } from "./native.ts";
 import {
   DEFS,
   modelsOf,
@@ -22,6 +22,7 @@ import {
   type SpeakerItem,
   type TextItem,
 } from "./types.ts";
+import { tinyasrFiles } from "./tinyasr.ts";
 import type { FromWorker, ToWorker } from "./worker.ts";
 
 export type Status = "missing" | "load" | "run" | "done" | "failed";
@@ -106,6 +107,8 @@ export interface EngineOptions {
   readonly store: Store;
   readonly worker: string;
   readonly native: Native | undefined;
+  /** The phone's TinyASR. A run that has no `native`, such as a trial over a file, can still have it. */
+  readonly tinyasr?: NativeTinyasr | undefined;
   readonly voice: (id: string, kind: VoiceKind) => Float32Array;
   /** Something other than readings changed: a status, a phase, a message. */
   readonly onChange: () => void;
@@ -894,8 +897,12 @@ export class Engine {
       lane = (s.lane = this.laneFor(s));
     // A comparison can change what the phone offers while the page is open. A model that remembers
     // cannot change processors in the middle, so a lane hears of it only while nothing is open there.
-    if (!lane.keys.size && this.o.native?.devices.size)
-      lane.post({ op: "native", devices: [...this.o.native.devices] });
+    if (!lane.keys.size && (this.o.native?.devices.size || this.o.tinyasr))
+      lane.post({
+        op: "native",
+        devices: [...(this.o.native?.devices ?? [])],
+        tinyasr: !!this.o.tinyasr,
+      });
     lane.keys.add(s.key);
     lane.cost += def.cost ?? 0.02;
     for (const m of modelsOf(node)) lane.models.add(m);
@@ -948,7 +955,8 @@ export class Engine {
     lane.keys.delete(s.key);
     lane.cost = lane.keys.size ? lane.cost - (s.def.cost ?? 0.02) : 0;
     lane.post({ op: "close", node: s.key });
-    this.o.native?.close(s.key);
+    // The phone forgets a node whole, TinyASR with it.
+    (this.o.native ?? this.o.tinyasr)?.close(s.key);
   }
   private fail(s: NodeState, message: string) {
     const ours = /[א-ת]/.test(message);
@@ -968,7 +976,12 @@ export class Engine {
     // A download that still goes on reports itself again.
     this.loads.clear();
     const used = new Set(this.graph.nodes.flatMap(modelsOf));
-    this.o.native?.keep([...used]);
+    this.o.native?.keep([
+      ...used,
+      ...this.graph.nodes.flatMap((n) =>
+        n.type === "tinyasr" ? [tinyasrFiles(n.params).at(-1)!] : [],
+      ),
+    ]);
     this.lanes = this.lanes.filter((l) => {
       if ([...l.models].some((m) => used.has(m))) return true;
       l.worker.terminate();
@@ -988,6 +1001,7 @@ export class Engine {
   private receive(lane: Lane, m: FromWorker) {
     if (m.op === "load") return this.loading(m.label, m.got, m.total);
     if (m.op === "ready") return;
+    if (m.op === "tinyasr") return this.recognize(lane, m);
     if (m.op === "remote" || m.op === "tool") {
       const native = this.o.native,
         // One that was closed meanwhile would only leave its state behind on the phone.
@@ -1034,6 +1048,25 @@ export class Engine {
       s.message = m.message;
       this.o.onChange();
     } else if (m.op === "failed") this.fail(s, m.message);
+  }
+  private recognize(lane: Lane, { id, node, ask }: Extract<FromWorker, { op: "tinyasr" }>) {
+    // One that was closed meanwhile would only leave its session behind on the phone.
+    const heard = this.stateOf(node)?.lane
+      ? this.o.tinyasr!.run(node, ask, (label, got, total) => this.loading(label, got, total))
+      : Promise.reject(new Error("closed"));
+    heard.then(
+      (heard) => {
+        const s = this.stateOf(node);
+        if (s && ask.do === "open") {
+          s.place = `TinyASR רץ בטלפון, כקוד מקורי על ה־CPU (${heard.threads} ליבות).`;
+          s.ran = ["cpu"];
+          this.o.onChange();
+        }
+        lane.post({ op: "remote", id, heard });
+      },
+      (e: unknown) =>
+        lane.post({ op: "remote", id, error: e instanceof Error ? e.message : String(e) }),
+    );
   }
   private emitted(s: NodeState, port: string, kind: Kind, item: Item) {
     if (kind !== "audio") {

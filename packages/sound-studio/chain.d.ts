@@ -73,6 +73,12 @@ export interface RunOptions {
   readonly peek?: boolean;
 }
 
+/** One request to a TinyASR that is built into the host. Each answers with its events, as JSON. */
+export type TinyasrAsk =
+  | { readonly do: "open"; readonly lang: "he" | "en"; readonly known: string }
+  | { readonly do: "push"; readonly x: Float32Array }
+  | { readonly do: "finish" };
+
 export interface ChainPort {
   readonly id: string;
   readonly kind: Kind;
@@ -125,6 +131,8 @@ export interface ChainHost {
   run(node: string, model: string, feeds: Tensors, options: RunOptions): Promise<Tensors>;
   /** One file of `FILES` in `models.ts`. */
   bytes(file: string): Promise<Uint8Array>;
+  /** Only in a host that has TinyASR as its own code; without it the node runs the WebAssembly. */
+  readonly tinyasr?: ((node: string, ask: TinyasrAsk) => Promise<string>) | undefined;
   take(node: string, port: string, kind: Kind, item: Item): void;
   /** Every item that a node or an end gives, as it is given. */
   gave?(node: string, kind: Kind, item: Item): void;

@@ -262,7 +262,8 @@ class PhoneSteps {
         n.type === "diarize" ||
         n.type === "clear" ||
         n.type === "who" ||
-        n.type === "ear",
+        n.type === "ear" ||
+        n.type === "tinyasr",
     );
     if (!this.streams.size && this.snapshot.page !== null && this.snapshot.native !== native)
       this.leave();

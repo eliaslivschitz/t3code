@@ -1,11 +1,31 @@
 import type { Mic, MicHooks, MicOptions } from "./audio.ts";
 import type { Pinned } from "./assets.ts";
-import { MODELS, trialBlocked, trialFiles } from "./models.ts";
+import type { TinyasrAsk } from "../chain.d.ts";
+import { FILES, MODELS, trialBlocked, trialFiles } from "./models.ts";
 import type { NpuCheck, Probed } from "./npu.ts";
 import type { Ran } from "./perf.ts";
 import type { PowerReading } from "./power.ts";
 import type { Gap } from "./store.ts";
 import { SR, type Device, type RunOptions, type Tensor, type Tensors, type Tool } from "./types.ts";
+
+/** What the phone's TinyASR answered: the events, and what is known of how it ran. */
+export interface Heard {
+  readonly events: string;
+  /** Inside the recognizer. */
+  readonly ms: number;
+  readonly loadMs: number;
+  /** 0 when the node was not opened through this page. */
+  readonly threads: number;
+}
+/** TinyASR as the phone's own code. A node has a session there from "open" to "finish" or `close`. */
+export interface NativeTinyasr {
+  run(
+    node: string,
+    ask: TinyasrAsk,
+    onLoad?: (label: string, got: number, total: number) => void,
+  ): Promise<Heard>;
+  close(node: string): void;
+}
 
 /** The phone's own processors and microphone, when the page is open inside T3Code+. */
 export interface Native {
@@ -13,6 +33,8 @@ export interface Native {
   readonly tools: ReadonlySet<Tool>;
   /** The phone's chip, from an app that can open a model compiled for it. */
   readonly chip: string | undefined;
+  /** Unset in an app that has no TinyASR of its own. */
+  readonly tinyasr?: NativeTinyasr | undefined;
   /** Set by the engine: how much of a model file has arrived. */
   onLoad?: (label: string, got: number, total: number) => void;
   run(
@@ -144,7 +166,10 @@ export async function connect(
       { resolve: (v: { head: Head; tensors: Tensors }) => void; reject: (e: Error) => void }
     >(),
     placed = new Map<string, string>(),
-    labels = new Map<string, { label: string; total: number }>();
+    labels = new Map<
+      string,
+      { label: string; total: number; tell?: Native["onLoad"] | undefined }
+    >();
   const ask = (head: Head, tensors?: Tensors) =>
     new Promise<{ head: Head; tensors: Tensors }>((resolve, reject) => {
       const id = ++calls;
@@ -170,7 +195,7 @@ export async function connect(
     const { head, tensors } = unpack(data);
     if (head.event === "load") {
       const m = labels.get(String(head.of));
-      if (m) native.onLoad?.(m.label, Number(head.got), m.total);
+      if (m) (m.tell ?? native.onLoad)?.(m.label, Number(head.got), m.total);
     } else if (head.event === "npu-checks") learn(head.npuChecks);
     else {
       const w = waiting.get(Number(head.id));
@@ -304,9 +329,44 @@ export async function connect(
     );
     return tensors;
   };
+  /** How each open TinyASR node was opened. */
+  const opened = new Map<string, { loadMs: number; threads: number }>();
+  const forget = (node: string) => {
+    opened.delete(node);
+    void ask({ op: "forget", node }).catch(() => undefined);
+  };
+  const tinyasr: NativeTinyasr = {
+    async run(node, request, onLoad) {
+      let open: Head = {};
+      if (request.do === "open") {
+        const model = FILES[`tinyasr-${request.lang}`]!,
+          vad = FILES["tinyasr-vad"]!;
+        for (const { sha256, bytes } of [model, vad])
+          labels.set(sha256, { label: "TinyASR", total: bytes, tell: onLoad });
+        open = { lang: request.lang, known: request.known, model, vad };
+      }
+      const { head } = await ask(
+        { op: "tinyasr", do: request.do, node, ...open },
+        request.do === "push"
+          ? { x: { type: "float32", dims: [request.x.length], data: request.x } }
+          : {},
+      );
+      if (request.do === "open")
+        opened.set(node, { loadMs: Number(head.loadMs), threads: Number(head.threads) });
+      const about = opened.get(node) ?? { loadMs: 0, threads: 0 };
+      if (request.do === "finish") opened.delete(node);
+      return {
+        events: typeof head.events === "string" ? head.events : "[]",
+        ms: Number(head.ms ?? 0),
+        ...about,
+      };
+    },
+    close: forget,
+  };
   const native: Native = {
     devices,
     chip,
+    ...(hello.head.tinyasr === true && { tinyasr }),
     checks: hello.head.npuChecks ? checks : undefined,
     async probe(key, model, on, feeds, options) {
       const { label, cpu, checked } = MODELS[model]!,
@@ -415,17 +475,22 @@ export async function connect(
       live.delete(key);
       onCpu.delete(key);
       placed.delete(key);
-      void ask({ op: "forget", node: key }).catch(() => undefined);
+      forget(key);
     },
     keep: (models) =>
       void ask({
         op: "keep",
-        models: models.flatMap((m) => [
-          MODELS[m]!.cpu.sha256,
-          ...(MODELS[m]!.gpu ? [MODELS[m]!.gpu!.sha256] : []),
-          ...(MODELS[m]!.trial ? [MODELS[m]!.trial!.open.sha256] : []),
-          ...(MODELS[m]!.checked ? [MODELS[m]!.checked!.file.sha256] : []),
-        ]),
+        // A name of `MODELS`, or of `FILES` for what only the phone opens.
+        models: models.flatMap((m) =>
+          FILES[m]
+            ? [FILES[m].sha256]
+            : [
+                MODELS[m]!.cpu.sha256,
+                ...(MODELS[m]!.gpu ? [MODELS[m]!.gpu!.sha256] : []),
+                ...(MODELS[m]!.trial ? [MODELS[m]!.trial!.open.sha256] : []),
+                ...(MODELS[m]!.checked ? [MODELS[m]!.checked!.file.sha256] : []),
+              ],
+        ),
       }).catch(() => undefined),
     async openMic(options, hooks, take, from) {
       if (from === undefined)

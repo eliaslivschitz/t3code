@@ -124,6 +124,8 @@ export interface NodeContext {
     options?: Readonly<Record<string, number | string>>,
   ) => Promise<Tensors>;
   readonly text: (file: string) => Promise<string>;
+  /** The phone's own TinyASR, when the app has one. The node then needs no files here. */
+  readonly tinyasr?: ((ask: import("../chain.d.ts").TinyasrAsk) => Promise<string>) | undefined;
   readonly bytes: (file: string) => Promise<Uint8Array>;
   /** Samples of the saved voice, or an empty array. */
   readonly voice: Float32Array;

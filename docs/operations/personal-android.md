@@ -20,6 +20,8 @@ To try another version of the sound studio, build it with `node packages/sound-s
 
 The release thread reconciles the requested changes into committed local `main` before packaging. Build from that exact commit in a clean Git checkout at a short Windows path, with no source overlays from manual copies. Treat `C:/t3p` and `C:/tpwa14r` as historical build snapshots, not source. `C:/t3w` is a junction to the shared checkout, not a clean build checkout.
 
+Both personal apps need Go on the build machine, and T3Code+ also Rust with `rustup target add aarch64-linux-android`.
+
 ## Windows build cache
 
 The first attempt uses a fresh checkout at a stable short path under the release lock. On repositories with per-worktree Git configuration it omits the vendored `.repos` references. A successful run without Gradle can lend the next frozen install its pnpm virtual store. An APK build consumes it and never saves it back. Gradle writes generated files into those dependencies. The normal retry starts with a fresh install and the release caches disabled.

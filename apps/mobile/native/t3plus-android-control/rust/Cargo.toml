@@ -1,0 +1,24 @@
+[package]
+name = "t3tinyasr"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# No registry dependencies, so a build never needs the network.
+[dependencies]
+tinyasr = { path = "vendor/tinyasr" }
+
+[workspace]
+exclude = ["vendor"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+# The engine reports a panic as an error, which "abort" would not allow.
+panic = "unwind"

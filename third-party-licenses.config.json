@@ -1,6 +1,13 @@
 {
   "customNotices": [
     {
+      "bundles": ["mobile"],
+      "license": "Apache-2.0",
+      "name": "TinyASR (T3Code+ on Android)",
+      "sourceUrl": "https://github.com/dkaraush/tinyasr",
+      "noticeFile": "apps/mobile/native/t3plus-android-control/rust/vendor/tinyasr/LICENSE"
+    },
+    {
       "bundles": ["desktop", "mobile"],
       "license": "MIT",
       "name": "Apple Speech engine (adapted from @react-native-ai/apple)",

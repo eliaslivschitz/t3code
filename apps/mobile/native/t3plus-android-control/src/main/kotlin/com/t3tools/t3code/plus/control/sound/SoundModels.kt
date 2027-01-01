@@ -13,8 +13,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -39,8 +37,6 @@ internal class SoundModels(
 
         fun use(device: String, options: OrtSession.SessionOptions)
     }
-
-    private class Pinned(val url: String, val bytes: Long, val sha: String)
 
     /**
      * [data] comes with a model that was compiled ahead for one chip. [file] only names it, by its hash.
@@ -140,19 +136,13 @@ internal class SoundModels(
         else -> (e.message ?: e.javaClass.simpleName).take(300)
     }
 
-    private fun pinned(from: JSONObject): Pinned {
-        val sha = from.getString("sha256")
-        require(SHA.matches(sha)) { "The model has no valid hash" }
-        return Pinned(from.getString("url"), from.getLong("bytes"), sha)
-    }
-
     private fun spec(head: JSONObject): Spec {
         val dims = head.optJSONObject("dims")
         val device = head.getString("device")
         require(device in processors.names) { "$device is not available on this phone" }
         return Spec(
-            pinned(head.getJSONObject("model")),
-            head.optJSONObject("data")?.let(::pinned),
+            Pinned.from(head.getJSONObject("model")),
+            head.optJSONObject("data")?.let(Pinned::from),
             device,
             dims?.keys()?.asSequence()?.associateWith(dims::getLong).orEmpty().toSortedMap(),
             head.optJSONObject("edits")?.takeIf { device == "npu" }?.let(::edits),
@@ -418,46 +408,7 @@ internal class SoundModels(
         }
     }
 
-    /** The file whose hash was asked for, from the phone or from the network. */
-    private fun fetch(pinned: Pinned, kind: String): File = synchronized(gates.getOrPut(pinned.sha) { Any() }) {
-        val file = File(root, "${pinned.sha}.$kind")
-        if (file.isFile && file.length() == pinned.bytes) return file
-        root.mkdirs()
-        val part = File(root, "${pinned.sha}.part")
-        val digest = MessageDigest.getInstance("SHA-256")
-        val connection = URL(pinned.url).openConnection() as HttpURLConnection
-        connection.connectTimeout = 20_000
-        connection.readTimeout = 30_000
-        try {
-            if (connection.responseCode != 200) throw IOException("HTTP ${connection.responseCode}")
-            var got = 0L
-            var told = 0L
-            connection.inputStream.use { input ->
-                part.outputStream().use { output ->
-                    val buffer = ByteArray(1 shl 16)
-                    while (true) {
-                        if (closed) throw IOException("closed")
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        got += n
-                        if (got > pinned.bytes) throw IOException("the file is not the pinned one")
-                        digest.update(buffer, 0, n)
-                        output.write(buffer, 0, n)
-                        if (got - told < 1_000_000 && got != pinned.bytes) continue
-                        told = got
-                        send(SoundFrames.write(JSONObject().put("event", "load").put("of", pinned.sha).put("got", got)))
-                    }
-                }
-            }
-            val sha = hex(digest)
-            if (got != pinned.bytes || sha != pinned.sha) throw IOException("the file is not the pinned one")
-            if (!part.renameTo(file)) throw IOException("could not keep the file")
-            return file
-        } finally {
-            connection.disconnect()
-            part.delete()
-        }
-    }
+    private fun fetch(pinned: Pinned, kind: String) = fetchPinned(root, pinned, kind, { closed }, send)
 
     override fun close() {
         closed = true
@@ -475,8 +426,6 @@ internal class SoundModels(
         const val TRYING_GPU = "gpu.trying"
         private const val TRYING_READY = "npu-ready.trying"
         val SHA = Regex("[0-9a-f]{64}")
-
-        private fun hex(digest: MessageDigest) = digest.digest().joinToString("") { "%02x".format(it) }
 
         private fun javaType(name: String) = when (name) {
             "float32" -> OnnxJavaType.FLOAT

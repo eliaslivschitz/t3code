@@ -1,6 +1,8 @@
 /// <reference lib="webworker" />
+import type { TinyasrAsk } from "../chain.d.ts";
 import { labHere, type LabAsk, type LabPart } from "./lab/page.ts";
 import { FILES, MODELS, placeOf } from "./models.ts";
+import type { Heard } from "./native.ts";
 import type { Ran } from "./perf.ts";
 import { drop, preferGpu, pull, rest, runHere, says } from "./ort.ts";
 import { splitRecording, type SplitPart } from "./split-recording.ts";
@@ -24,8 +26,16 @@ export type ToWorker =
   | { op: "push"; node: string; port: string; item: Item }
   | { op: "flush"; node: string }
   | { op: "close"; node: string }
-  | { op: "native"; devices: readonly Device[] }
-  | { op: "remote"; id: number; out?: Tensors; error?: string; ran?: Ran | undefined };
+  | { op: "native"; devices: readonly Device[]; tinyasr?: boolean }
+  | {
+      op: "remote";
+      id: number;
+      out?: Tensors;
+      /** The answer to "tinyasr". */
+      heard?: Heard;
+      error?: string;
+      ran?: Ran | undefined;
+    };
 export type FromWorker =
   | { op: "split"; node: string; part?: SplitPart }
   | { op: "lab"; node: string; part: LabPart }
@@ -46,6 +56,7 @@ export type FromWorker =
       feeds: Tensors;
       options: RunOptions;
     }
+  | { op: "tinyasr"; id: number; node: string; ask: TinyasrAsk }
   | {
       op: "tool";
       id: number;
@@ -56,16 +67,17 @@ export type FromWorker =
       options: Readonly<Record<string, number | string>>;
     };
 
-let native: readonly Device[] = [];
+let native: readonly Device[] = [],
+  builtInTinyasr = false;
 
 const post = (m: FromWorker, transfer: Transferable[] = []) => self.postMessage(m, transfer);
 says.load = (file, label, got) => post({ op: "load", label, got, total: file.bytes });
 says.ready = (model, device, ms) => post({ op: "ready", model, device, ms });
 
 let calls = 0;
-const waiting = new Map<number, { resolve: (t: Tensors) => void; reject: (e: Error) => void }>();
-const ask = (message: (id: number) => FromWorker) =>
-  new Promise<Tensors>((resolve, reject) => {
+const waiting = new Map<number, { resolve: (v: never) => void; reject: (e: Error) => void }>();
+const ask = <T = Tensors>(message: (id: number) => FromWorker) =>
+  new Promise<T>((resolve, reject) => {
     const id = ++calls;
     waiting.set(id, { resolve, reject });
     post(message(id));
@@ -90,6 +102,10 @@ function open(m: Extract<ToWorker, { op: "open" }>) {
       note: (text) => post({ op: "note", node, message: text }),
       text: async (file) => new TextDecoder().decode(await pull(FILES[file]!, "מילון")),
       bytes: (file) => pull(FILES[file]!, "מילון"),
+      tinyasr: builtInTinyasr
+        ? async (request) =>
+            (await ask<Heard>((id) => ({ op: "tinyasr", id, node, ask: request }))).events
+        : undefined,
       run: async (model, feeds, options = {}) => {
         await rest();
         // Nobody waits for the rest of a long text, so its work ends in the middle.
@@ -170,8 +186,10 @@ self.addEventListener("message", ({ data }: MessageEvent<ToWorker>) => {
     labHere(ask, (part) => post({ op: "lab", node, part })).catch((e: unknown) =>
       post({ op: "failed", node, message: message(e) }),
     );
-  } else if (data.op === "native") native = data.devices;
-  else if (data.op === "open") open(data);
+  } else if (data.op === "native") {
+    native = data.devices;
+    builtInTinyasr = data.tinyasr === true;
+  } else if (data.op === "open") open(data);
   else if (data.op === "push") enqueue(data.node, (p) => p.push(data.port, data.item));
   else if (data.op === "flush")
     enqueue(
@@ -187,7 +205,8 @@ self.addEventListener("message", ({ data }: MessageEvent<ToWorker>) => {
   } else {
     const w = waiting.get(data.id);
     waiting.delete(data.id);
-    if (data.out) w?.resolve(data.out);
+    const answer = data.heard ?? data.out;
+    if (answer) w?.resolve(answer as never);
     else w?.reject(new Error(data.error ?? "הריצה נכשלה"));
   }
 });

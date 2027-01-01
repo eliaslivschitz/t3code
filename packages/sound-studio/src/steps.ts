@@ -29,6 +29,7 @@ import {
   type SpeakerItem,
   type Tensors,
   type TextItem,
+  type TinyasrAsk,
   type Word,
 } from "@t3tools/sound-studio/chain";
 import { Stretches, type SoundStretch } from "./stretches.ts";
@@ -337,6 +338,8 @@ export type StepsHost = {
     options: RunOptions,
   ) => Promise<Tensors>;
   readonly bytes: (file: string) => Promise<Uint8Array>;
+  /** TinyASR built into the device. `drop` forgets what it opened for a key. */
+  readonly tinyasr?: ((key: string, ask: TinyasrAsk) => Promise<string>) | undefined;
   /** A model's own words for what this step was given. */
   readonly rewrite: (node: string, text: string) => Promise<string>;
   /** Forgets what `carry` kept for every key that starts with this. */
@@ -855,6 +858,7 @@ export class StepsDictation {
         });
       },
       bytes: (file) => this.host.bytes(file),
+      tinyasr: this.host.tinyasr && ((node, ask) => this.host.tinyasr!(prefix + node, ask)),
       take: (node, _port, kind, item) => {
         if (turn === this.turn) this.received(node, kind, item);
       },

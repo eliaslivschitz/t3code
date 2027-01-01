@@ -19,23 +19,34 @@ const say = (message: FromStepsPage) => {
   app.postMessage(JSON.stringify(message));
 };
 const worker = new Worker(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
-type Request = Extract<FromWorker, { op: "remote" }> | { op: "forget"; node: string };
+type Request = Extract<FromWorker, { op: "remote" | "tinyasr" }> | { op: "forget"; node: string };
 const native = await connect();
 const send = (message: Extract<ToWorker, { op: "remote" | "native" }> | PowerMessage) => {
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a worker takes no origin.
   worker.postMessage(message);
 };
 if (native) {
-  const tell = () => send({ op: "native", devices: [...native.devices] });
+  const tell = () =>
+    send({ op: "native", devices: [...native.devices], tinyasr: !!native.tinyasr });
   native.onDevices = tell;
   tell();
 }
 worker.onmessage = ({ data }: MessageEvent<FromStepsPage | Request>) => {
   if (data.op === "forget") return native?.close(data.node);
-  if (data.op !== "remote") return say(data);
-  const { node, model, device, feeds, options, id } = data;
+  if (data.op !== "remote" && data.op !== "tinyasr") return say(data);
+  const { node, id } = data;
   if (!native) return send({ op: "remote", id, error: "Native models unavailable" });
-  native.onLoad = (_, got, total) => say({ op: "loading", key: node.split("/")[0]!, got, total });
+  const loading = (_: string, got: number, total: number) =>
+    say({ op: "loading", key: node.split("/")[0]!, got, total });
+  if (data.op === "tinyasr") {
+    void native.tinyasr!.run(node, data.ask, loading).then(
+      (heard) => send({ op: "remote", id, heard }),
+      (error: unknown) => send({ op: "remote", id, error: String(error) }),
+    );
+    return;
+  }
+  const { model, device, feeds, options } = data;
+  native.onLoad = loading;
   void native.run(node, model, device, feeds, options).then(
     (out) => send({ op: "remote", id, out, ran: ranOf.get(out) }),
     (error: unknown) => send({ op: "remote", id, error: String(error) }),

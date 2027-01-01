@@ -22,6 +22,7 @@ import { pcm16, Store } from "./store.ts";
 import { base64 } from "./voice-code.ts";
 import { VoiceLearning } from "./voice-learning.ts";
 import { ORT_CPU, type Pinned } from "./assets.ts";
+import type { Heard } from "./native.ts";
 import type { FromWorker, ToWorker } from "./worker.ts";
 import type { Device, Tensors } from "./types.ts";
 import { FILES, MODELS } from "./models.ts";
@@ -29,7 +30,9 @@ import { dictationPlaces } from "./npu.ts";
 import { arrived, drop, isKept, pull, rest, runHere, says, session } from "./ort.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
-let native: readonly Device[] = [];
+let native: readonly Device[] = [],
+  builtInTinyasr = false;
+const hearing = new Map<number, PromiseWithResolvers<Heard>>();
 let nextRun = 0;
 const running = new Map<
   number,
@@ -37,7 +40,10 @@ const running = new Map<
 >();
 // The native runner keeps recurrent state by node until the dictation closes.
 const post = (
-  message: FromStepsPage | Extract<FromWorker, { op: "remote" }> | { op: "forget"; node: string },
+  message:
+    | FromStepsPage
+    | Extract<FromWorker, { op: "remote" | "tinyasr" }>
+    | { op: "forget"; node: string },
 ) => {
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a worker's page takes no origin.
   self.postMessage(message);
@@ -166,7 +172,12 @@ function open({
     ? shapeForAssistant(steps, assistant)
     : shapeForDevice(steps);
   if (!graph.wires.length) throw new Error(problems[0]?.message ?? "אין פייפליין מחובר");
-  const names = new Map(graph.nodes.flatMap((n) => [...filesOf(n)])),
+  const names = new Map(
+      graph.nodes.flatMap((n) =>
+        // The phone's own TinyASR fetches what it opens; the page needs none of its files.
+        builtInTinyasr && n.type === "tinyasr" ? [] : [...filesOf(n)],
+      ),
+    ),
     remote = new Map<string, Device>(),
     active = new Set<string>();
   const strict = requiresVoice(graph);
@@ -244,6 +255,26 @@ function open({
       await followed;
       return pull(FILES[file]!, "מילון");
     },
+    tinyasr: builtInTinyasr
+      ? async (node, ask) => {
+          await followed;
+          const id = ++nextRun,
+            began = performance.now(),
+            answer = Promise.withResolvers<Heard>();
+          hearing.set(id, answer);
+          active.add(node);
+          post({ op: "tinyasr", id, node, ask });
+          const { events, ms, loadMs } = await answer.promise;
+          if (ask.do !== "open")
+            meter.ran("TinyASR", {
+              place: "cpu",
+              ms,
+              loadMs,
+              tripMs: performance.now() - began,
+            });
+          return events;
+        }
+      : undefined,
     rewrite: (id, text) =>
       new Promise((resolve, reject) => {
         const node = graph.nodes.find((n) => n.id === id)!,
@@ -448,9 +479,17 @@ self.addEventListener(
     }
     if (m.op === "native") {
       native = m.devices;
+      builtInTinyasr = m.tinyasr === true;
       return;
     }
     if (m.op === "remote") {
+      const heard = hearing.get(m.id);
+      if (heard) {
+        hearing.delete(m.id);
+        if (m.heard) heard.resolve(m.heard);
+        else heard.reject(new Error(m.error));
+        return;
+      }
       const run = running.get(m.id);
       running.delete(m.id);
       if (m.out) run?.resolve({ out: m.out, ran: m.ran });

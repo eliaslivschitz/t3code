@@ -93,6 +93,7 @@ export class App extends Board<GraphNode, NodeDef> {
       store,
       worker: URL.createObjectURL(new Blob([WORKER], { type: "text/javascript" })),
       native,
+      tinyasr: native?.tinyasr,
       voice: (id, kind) => this.voice(id, kind)?.x ?? new Float32Array(0),
       onChange: () => this.followed(),
       onEvent: (e, params) => this.signal(e, params),
