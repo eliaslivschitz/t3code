@@ -55,12 +55,12 @@ describe("resolveSidebarWidth", () => {
     expect(resolveSidebarWidth({ ...landscapeFold, width: 500 }, 240, 0.6)).toBe(240);
   });
 
-  it("keeps the Home split from a wide project pane down to the icon rail", () => {
+  it("drags the Home split past half, with the directory or a chosen project in the pane", () => {
     const home = {
       ...portraitFold,
       detailOpen: false,
       floating: false,
-      compactContent: true,
+      projectPaneOpen: true,
     };
     expect(sidebarPostureKey(home)).toBe("portrait-medium-list");
     expect(sidebarWidthBounds(home)).toEqual({ min: 240, max: 585 });

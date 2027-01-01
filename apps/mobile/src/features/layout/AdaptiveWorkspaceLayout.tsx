@@ -343,7 +343,6 @@ function AdaptiveWorkspaceLayoutContent(
   // The user sizes the Android sidebar, except beside a hinge (the crease places it) and under a
   // workspace page (Settings lays its own list out at this width).
   const width = viewportWidth - navigationRailWidth;
-  const compactContent = projectPaneOpen && !drilled;
   const sidebarPosture = useMemo(
     () => ({
       width,
@@ -351,9 +350,9 @@ function AdaptiveWorkspaceLayoutContent(
       variant: baseLayout.variant,
       detailOpen: !primarySidebarPinned,
       floating: sidebarFloats,
-      compactContent,
+      projectPaneOpen,
     }),
-    [width, height, baseLayout.variant, primarySidebarPinned, sidebarFloats, compactContent],
+    [width, height, baseLayout.variant, primarySidebarPinned, sidebarFloats, projectPaneOpen],
   );
   const sidebarWidthKey = sidebarPostureKey(sidebarPosture);
   const sidebarBounds = sidebarWidthBounds(sidebarPosture);

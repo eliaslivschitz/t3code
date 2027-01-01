@@ -4,7 +4,8 @@ export const SIDEBAR_MIN_WIDTH = 240;
 // A floating sidebar leaves this much page visible to tap and dismiss it.
 const FLOATING_SIDEBAR_SCRIM = 72;
 const STRIP_CONTENT_MIN_WIDTH = 320;
-// Only the project directory can shrink to icons. An open dashboard needs room for its content.
+// The divider goes where the user drags it, whether the pane shows the directory or a chosen
+// project: a narrow pane adapts its content (icons, wrapped rows), never the divider's range.
 const PROJECT_PANE_MIN_WIDTH = 80;
 // A floating portrait sidebar opens over more than half the window.
 const FLOATING_SIDEBAR_DEFAULT_FRACTION = 0.58;
@@ -28,11 +29,11 @@ export function sidebarPostureKey(posture: SidebarPosture) {
 export function sidebarWidthBounds(input: {
   readonly width: number;
   readonly floating: boolean;
-  readonly compactContent?: boolean;
+  readonly projectPaneOpen?: boolean;
 }) {
   const reserved = input.floating
     ? FLOATING_SIDEBAR_SCRIM
-    : input.compactContent
+    : input.projectPaneOpen
       ? PROJECT_PANE_MIN_WIDTH
       : STRIP_CONTENT_MIN_WIDTH;
   const max = Math.floor(input.width - reserved);
@@ -48,7 +49,7 @@ export function clampSidebarWidth(
 
 /** The width a posture gets before the user drags it; `fallback` is the layout's own width. */
 export function defaultSidebarWidth(
-  posture: SidebarPosture & { readonly floating: boolean; readonly compactContent?: boolean },
+  posture: SidebarPosture & { readonly floating: boolean; readonly projectPaneOpen?: boolean },
   fallback: number,
 ) {
   const bounds = sidebarWidthBounds(posture);
@@ -58,7 +59,7 @@ export function defaultSidebarWidth(
 }
 
 export function resolveSidebarWidth(
-  posture: SidebarPosture & { readonly floating: boolean; readonly compactContent?: boolean },
+  posture: SidebarPosture & { readonly floating: boolean; readonly projectPaneOpen?: boolean },
   fallback: number,
   savedFraction: number | undefined,
 ) {
