@@ -2010,7 +2010,7 @@ function ThreadRouteContent(
                 threadId: selectedThread.id,
                 threadTitle: selectedThread.title,
               }}
-              style={{ top: 6, right: 8 }}
+              style={{ position: "relative" }}
             />
           ) : null
         }

@@ -47,6 +47,9 @@ const CONTROL_TIMING = {
 const SCROLL_BUTTON_WIDTH = CONTROL_HEIGHT;
 const CONTROL_ROW_GAP = 16;
 const CONTROL_SEPARATION = (CONTROL_ROW_GAP + SCROLL_BUTTON_WIDTH) / 2;
+// Beside the assistant button, the row stays centered only while this much room is left for it.
+const CENTERED_ROW_WIDTH = 360;
+const COMPACT_ROW_WIDTH = 300;
 const LABEL_ENTERING = FadeIn.duration(160).delay(80).reduceMotion(ReduceMotion.System);
 const LABEL_EXITING = FadeOut.duration(100).reduceMotion(ReduceMotion.System);
 
@@ -79,12 +82,14 @@ export function FloatingWorkingControl(props: {
   readonly onOpenAgents: () => void;
   readonly queuedCount: number;
   readonly onOpenQueue: () => void;
+  /** Room the assistant button takes at the end of the row. */
+  readonly endInset: number;
   readonly lift?: SharedValue<number>;
 }) {
   const gt = useGT();
   const { width: windowWidth } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
-  const [overlayWidth, setOverlayWidth] = useState(windowWidth);
+  const [columnWidth, setColumnWidth] = useState(windowWidth);
   const [queueWidth, setQueueWidth] = useState(0);
   const [actionWidth, setActionWidth] = useState(0);
   const [extensionWidth, setExtensionWidth] = useState(0);
@@ -103,11 +108,18 @@ export function FloatingWorkingControl(props: {
   const [previewWidth, setPreviewWidth] = useState(0);
   const agents = props.agents;
   const hasAgents = agents !== null;
+  const hasStatus = props.status !== null;
+  const hasCapsule = hasStatus || hasQueue || hasAgents || hasPreview;
+  // The arrow alone is narrow enough to stay centered.
+  const endInset = hasCapsule ? props.endInset : 0;
+  const startInset = Math.min(endInset, Math.max(0, columnWidth - endInset - CENTERED_ROW_WIDTH));
+  const overlayWidth = Math.min(columnWidth, windowWidth) - startInset - endInset;
+  const compactQueue = hasStatus && overlayWidth < COMPACT_ROW_WIDTH;
   // Only reserve the scroll button's slot while it is visible; otherwise match the composer's side inset.
   const reservedWidth = props.showScrollToEnd ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24 : 24;
   const availableLabelWidth = Math.max(
     0,
-    Math.min(overlayWidth, windowWidth) -
+    overlayWidth -
       reservedWidth -
       (actions.length > 0 ? actionWidth : 0) -
       (hasQueue ? queueWidth : 0) -
@@ -148,8 +160,6 @@ export function FloatingWorkingControl(props: {
     measuredWidthRef.current = width;
     capsuleWidth.set(first ? width : withTiming(width, CONTROL_TIMING));
   };
-  const hasStatus = props.status !== null;
-  const hasCapsule = hasStatus || hasQueue || hasAgents || hasPreview;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the Reanimated capsule width value and measured width when the status goes away
   useEffect(() => {
     if (!hasStatus) {
@@ -298,7 +308,7 @@ export function FloatingWorkingControl(props: {
           accessibilityHint={gt`Opens queued messages to send now, edit, or remove`}
           onPress={props.onOpenQueue}
           onLayout={(event) => setQueueWidth(settleWidth(event.nativeEvent.layout.width))}
-          style={{ maxWidth: Math.min(overlayWidth, windowWidth) * 0.45 }}
+          style={{ maxWidth: overlayWidth * 0.45 }}
           className="h-11 flex-row items-center gap-2 px-3 active:opacity-70"
         >
           {hasStatus || hasPreview || hasAgents ? (
@@ -306,12 +316,14 @@ export function FloatingWorkingControl(props: {
           ) : null}
           <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
           <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {gt`${plural(
-              { count: props.queuedCount },
-              {
-                other: part`${{ count: props.queuedCount }} queued`,
-              },
-            )}`}
+            {compactQueue
+              ? props.queuedCount
+              : gt`${plural(
+                  { count: props.queuedCount },
+                  {
+                    other: part`${{ count: props.queuedCount }} queued`,
+                  },
+                )}`}
           </Text>
         </Pressable>
       ) : null}
@@ -322,8 +334,11 @@ export function FloatingWorkingControl(props: {
     <Animated.View
       pointerEvents="box-none"
       className="absolute left-0 right-0 z-20 items-center"
-      style={[{ top: -CONTROL_OVERLAY_OFFSET }, liftStyle]}
-      onLayout={(event) => setOverlayWidth(event.nativeEvent.layout.width)}
+      style={[
+        { top: -CONTROL_OVERLAY_OFFSET, paddingLeft: startInset, paddingRight: endInset },
+        liftStyle,
+      ]}
+      onLayout={(event) => setColumnWidth(event.nativeEvent.layout.width)}
       entering={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_ENTERING}
       exiting={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_EXITING}
     >

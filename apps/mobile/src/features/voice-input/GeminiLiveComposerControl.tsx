@@ -155,9 +155,7 @@ function LiveIconButton({
       }}
       className={cn(
         "shrink-0 flex-row items-center justify-center",
-        props.floating
-          ? "absolute top-[6px] right-2 size-[48px] rounded-full bg-primary shadow-md"
-          : "size-[44px]",
+        props.floating ? "size-[48px] rounded-full bg-primary shadow-md" : "size-[44px]",
         !props.disabled && "active:opacity-70",
       )}
       disabled={props.disabled}

@@ -19,7 +19,11 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import {
+  ScrollToEndButton,
+  TimelineOverlayRow,
+  WorkspaceFileDropOverlay,
+} from "./chat/TimelineOverlays";
 import { ThreadAssistantButton } from "./chat/ThreadAssistantButton";
 import { useScrollLinkedHeader } from "../hooks/useScrollLinkedHeader";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
@@ -5177,30 +5181,34 @@ export default function ChatView(props: ChatViewProps) {
                 />
               )}
 
-              {showScrollToBottom && !isThreadFindActive && (
-                <ScrollToEndButton
+              {!isThreadFindActive && (
+                <TimelineOverlayRow
                   bottom={scrollToEndClearance + 4}
-                  summary={scrollToEndSummary}
-                  onScrollToEnd={() => scrollToEnd(true)}
-                />
+                  end={
+                    !isDraftHeroState &&
+                    !studioOpen &&
+                    serverThread !== null &&
+                    activeProject !== null && (
+                      <ThreadAssistantButton
+                        sourceThread={{
+                          environmentId: serverThread.environmentId,
+                          projectId: activeProject.id,
+                          projectTitle: activeProject.title,
+                          threadId: serverThread.id,
+                          threadTitle: serverThread.title,
+                        }}
+                      />
+                    )
+                  }
+                >
+                  {showScrollToBottom && (
+                    <ScrollToEndButton
+                      summary={scrollToEndSummary}
+                      onScrollToEnd={() => scrollToEnd(true)}
+                    />
+                  )}
+                </TimelineOverlayRow>
               )}
-
-              {!isDraftHeroState &&
-                !isThreadFindActive &&
-                !studioOpen &&
-                serverThread !== null &&
-                activeProject !== null && (
-                  <ThreadAssistantButton
-                    bottom={scrollToEndClearance + 12}
-                    sourceThread={{
-                      environmentId: serverThread.environmentId,
-                      projectId: activeProject.id,
-                      projectTitle: activeProject.title,
-                      threadId: serverThread.id,
-                      threadTitle: serverThread.title,
-                    }}
-                  />
-                )}
             </div>
 
             <div

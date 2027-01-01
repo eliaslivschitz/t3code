@@ -51,7 +51,7 @@ import { TimelineMinimap } from "./TimelineMinimap";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
-import { ScrollToEndButton } from "./TimelineOverlays";
+import { ScrollToEndButton, TimelineOverlayRow } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
@@ -1737,11 +1737,9 @@ describe("MessagesTimeline citations", () => {
           onViewportAttach={follow.attachTimelineViewport}
         />
         {follow.showScrollToBottom ? (
-          <ScrollToEndButton
-            summary={null}
-            bottom={4}
-            onScrollToEnd={() => follow.scrollToEnd(true)}
-          />
+          <TimelineOverlayRow bottom={4}>
+            <ScrollToEndButton summary={null} onScrollToEnd={() => follow.scrollToEnd(true)} />
+          </TimelineOverlayRow>
         ) : null}
       </div>
     );

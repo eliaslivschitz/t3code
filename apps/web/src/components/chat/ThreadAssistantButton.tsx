@@ -20,10 +20,7 @@ import { toastManager } from "../ui/toast";
  * Floating assistant button inside an open thread. Behaves like the home-screen Assistant button,
  * except it routes to the project's Development Assistant thread with source-thread context.
  */
-export function ThreadAssistantButton(props: {
-  readonly bottom: number;
-  readonly sourceThread: AssistantSourceThread;
-}) {
+export function ThreadAssistantButton(props: { readonly sourceThread: AssistantSourceThread }) {
   const gt = useGT();
   const m = useMessages();
   const router = useRouter();
@@ -82,7 +79,8 @@ export function ThreadAssistantButton(props: {
   };
 
   return (
-    <div className="pointer-events-none absolute end-4 z-30" style={{ bottom: props.bottom }}>
+    // The row ends at the conversation's lane; the button keeps to the canvas edge beyond it.
+    <div className="me-[calc(1rem-var(--chat-lane-inset-end,0px))] mb-0.5">
       <SharedTooltipTrigger
         render={
           <Button

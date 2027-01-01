@@ -1402,6 +1402,9 @@ function ThreadDetailBody(
     activeUserInputRequestId !== null ||
     props.creationState?.kind === "failed" ||
     threadHandoffClosesComposer(props.selectedThread.handoff);
+  const showFloatingCall = props.floatingCall != null && !questionInFlow && !composerSlotHidden;
+  // Its resting size until it is measured, so the status beside it does not shift on open.
+  const [floatingCallWidth, setFloatingCallWidth] = useState(48);
   const pendingMessageEditBlocked =
     composerSlotHidden ||
     queuedRunEditBlockedReason(
@@ -2316,6 +2319,9 @@ function ThreadDetailBody(
                     }}
                     queuedCount={queuedCount}
                     onOpenQueue={openQueue}
+                    endInset={
+                      showFloatingCall && floatingCallWidth > 0 ? floatingCallWidth + 16 : 0
+                    }
                   />
                   <ComposerPanels
                     className="w-full"
@@ -2698,7 +2704,15 @@ function ThreadDetailBody(
                   )}
                 </View>
               </Animated.View>
-              {!questionInFlow && !composerSlotHidden ? props.floatingCall : null}
+              {showFloatingCall ? (
+                <View
+                  pointerEvents="box-none"
+                  className="absolute top-[6px] right-2"
+                  onLayout={(event) => setFloatingCallWidth(event.nativeEvent.layout.width)}
+                >
+                  {props.floatingCall}
+                </View>
+              ) : null}
             </Animated.View>
           </ComposerPopoverHost>
         </KeyboardStickyView>

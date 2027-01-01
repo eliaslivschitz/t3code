@@ -1,5 +1,6 @@
 import { T } from "gt-react";
 import { ChevronDownIcon, PaperclipIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Button } from "../ui/button";
 
@@ -21,36 +22,48 @@ export function WorkspaceFileDropOverlay() {
 }
 
 /**
- * Sits `bottom` pixels up, clear of the composer and its attached banners. The summary names
- * what waits at the end of the timeline, which is out of view while it shows.
+ * Sits `bottom` pixels up, clear of the composer and its attached banners. `children` stays
+ * centered until `end` needs the room, then moves aside and shortens.
  */
-export function ScrollToEndButton(props: {
+export function TimelineOverlayRow(props: {
   readonly bottom: number;
+  readonly children: ReactNode;
+  readonly end?: ReactNode;
+}) {
+  return (
+    <div
+      className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex select-none items-end gap-2 py-1.5"
+      style={{ bottom: props.bottom }}
+    >
+      <div className="min-w-0 flex-1" />
+      {props.children}
+      <div className="flex flex-1 justify-end">{props.end}</div>
+    </div>
+  );
+}
+
+/** The summary names what waits at the end of the timeline, which is out of view while it shows. */
+export function ScrollToEndButton(props: {
   readonly summary: string | null;
   readonly onScrollToEnd: () => void;
 }) {
   return (
-    <div
-      className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex select-none justify-center py-1.5"
-      style={{ bottom: props.bottom }}
+    <Button
+      data-scroll-to-end="true"
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={props.onScrollToEnd}
+      className="pointer-events-auto min-w-0 shrink"
+      size="xs"
+      variant="glass"
     >
-      <Button
-        data-scroll-to-end="true"
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={props.onScrollToEnd}
-        className="pointer-events-auto"
-        size="xs"
-        variant="glass"
-      >
-        <ChevronDownIcon className="size-3.5" />
-        <T>Scroll to end</T>
-        {props.summary === null ? null : (
-          <span className="text-muted-foreground">
-            <span aria-hidden>· </span>
-            {props.summary}
-          </span>
-        )}
-      </Button>
-    </div>
+      <ChevronDownIcon className="size-3.5" />
+      <T>Scroll to end</T>
+      {props.summary === null ? null : (
+        <span className="min-w-0 truncate text-muted-foreground">
+          <span aria-hidden>· </span>
+          {props.summary}
+        </span>
+      )}
+    </Button>
   );
 }

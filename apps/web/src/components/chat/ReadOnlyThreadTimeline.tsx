@@ -27,7 +27,7 @@ import type { ChatFileAttachment } from "~/types";
 
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./MessagesTimeline";
-import { ScrollToEndButton } from "./TimelineOverlays";
+import { ScrollToEndButton, TimelineOverlayRow } from "./TimelineOverlays";
 import type { TimelineRow, TurnItemSource } from "./timelineRowContext";
 import { useTimelineFollow } from "./useTimelineFollow";
 
@@ -151,7 +151,9 @@ export function ReadOnlyThreadTimeline(props: {
           />
         </SideThreadsOpenContext>
         {follow.showScrollToBottom ? (
-          <ScrollToEndButton summary={null} bottom={4} onScrollToEnd={scrollToEnd} />
+          <TimelineOverlayRow bottom={4}>
+            <ScrollToEndButton summary={null} onScrollToEnd={scrollToEnd} />
+          </TimelineOverlayRow>
         ) : null}
       </div>
       <div ref={composerSlotRef} className={cn("contents", TIMELINE_SELECTION_DRAG_LOCK_CLASS)}>
