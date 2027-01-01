@@ -635,6 +635,7 @@ function ThreadTimelineFeed(
   if (
     feedProps.detailRef !== null &&
     feed.length === 0 &&
+    feedProps.contentPresentation.kind !== "unavailable" &&
     (status === "empty" || status === "synchronizing")
   ) {
     return (

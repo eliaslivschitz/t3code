@@ -125,23 +125,36 @@ export function ThreadSyncStatus({
   const gt = useGT();
   const m = useMessages();
   return (
-    <div
-      className={cn(lineClassName, "pb-0")}
-      role={phase === "failed" ? "alert" : "status"}
-      data-composer-sync-status={phase}
-    >
-      {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
-      {loadError === null ? (
-        <span className="truncate">{threadSyncLabel(phase, m)}</span>
-      ) : (
-        <span dir="auto" className="min-w-0 wrap-break-word">
-          {gt`Could not load conversation`}{" "}
-          <span className="ms-0.5 text-muted-foreground/60 light:text-muted-foreground/80">
-            {threadErrorText(loadError, m)}
+    <>
+      <div
+        className={cn(lineClassName, "pb-0")}
+        role={phase === "failed" ? "alert" : "status"}
+        data-composer-sync-status={phase}
+      >
+        {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
+        {loadError === null ? (
+          <span className="truncate">{threadSyncLabel(phase, m)}</span>
+        ) : (
+          <span dir="auto" className="min-w-0 wrap-break-word">
+            {gt`Could not load conversation`}{" "}
+            <span className="ms-0.5 text-muted-foreground/60 light:text-muted-foreground/80">
+              {threadErrorText(loadError, m)}
+            </span>
           </span>
-        </span>
-      )}
-    </div>
+        )}
+      </div>
+      {phase === "loading" ? (
+        // Shown only inside a timeline that has no messages yet.
+        <div
+          aria-hidden
+          className="mx-auto hidden w-full max-w-(--chat-content-max-width) flex-col gap-3 px-1 pt-4 transition-opacity duration-150 ease-out in-data-timeline-loading:flex motion-reduce:transition-none starting:opacity-0"
+        >
+          <div className="h-2.5 w-3/5 rounded-full bg-muted-foreground/15" />
+          <div className="h-2.5 w-4/5 rounded-full bg-muted-foreground/15" />
+          <div className="h-2.5 w-2/5 rounded-full bg-muted-foreground/15" />
+        </div>
+      ) : null}
+    </>
   );
 }
 
