@@ -53,14 +53,14 @@ fn run(args: &[String]) -> Result<(), String> {
             std::thread::sleep(said.saturating_sub(start.elapsed()));
         }
         let began = Instant::now();
-        let events = engine.push("bench", block)?;
+        let events = engine.push("bench", block, None)?;
         let took = began.elapsed();
         work += took;
         worst = worst.max(took);
         events.iter().for_each(|e| println!("{}", event_json(e)));
     }
     let began = Instant::now();
-    let events = engine.finish("bench")?;
+    let events = engine.finish("bench", None)?;
     work += began.elapsed();
     events.iter().for_each(|e| println!("{}", event_json(e)));
 

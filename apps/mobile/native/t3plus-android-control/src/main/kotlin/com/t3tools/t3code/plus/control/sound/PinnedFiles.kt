@@ -24,6 +24,10 @@ internal fun hex(digest: MessageDigest) = digest.digest().joinToString("") { "%0
 /** One download of a file at a time, whichever page asks: they share its part file. */
 private val downloads = ConcurrentHashMap<String, Any>()
 
+/** The file when it is on the phone already. */
+internal fun storedPinned(root: File, pinned: Pinned, kind: String): File? =
+    File(root, "${pinned.sha}.$kind").takeIf { it.isFile && it.length() == pinned.bytes }
+
 /** The file whose hash was asked for, from the phone or from the network. */
 internal fun fetchPinned(
     root: File,
@@ -32,8 +36,8 @@ internal fun fetchPinned(
     closed: () -> Boolean,
     send: (ByteArray) -> Unit,
 ): File = synchronized(downloads.getOrPut(pinned.sha) { Any() }) {
+    storedPinned(root, pinned, kind)?.let { return it }
     val file = File(root, "${pinned.sha}.$kind")
-    if (file.isFile && file.length() == pinned.bytes) return file
     root.mkdirs()
     val part = File(root, "${pinned.sha}.part")
     val digest = MessageDigest.getInstance("SHA-256")

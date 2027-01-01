@@ -44,6 +44,8 @@ extern crate alloc;
 
 mod compat;
 mod context;
+#[cfg(feature = "std")]
+pub mod elsewhere;
 mod fbank;
 mod kernels;
 pub mod lid;

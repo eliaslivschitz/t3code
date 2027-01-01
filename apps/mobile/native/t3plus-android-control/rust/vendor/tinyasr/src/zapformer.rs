@@ -828,6 +828,10 @@ impl ZapEncoder {
         if t < 7 || feats.len() < t * 80 || lang_vec.len() != self.d0 {
             return (Vec::new(), 0);
         }
+        #[cfg(feature = "std")]
+        if let Some(out) = crate::elsewhere::encode(feats, t, chunk_size, left_frames, self.d0, self.out_ds) {
+            return out;
+        }
         let (mut e, tc) = self.embed.forward(feats, t);
         if tc == 0 {
             return (Vec::new(), 0);

@@ -33,6 +33,8 @@ declare const self: DedicatedWorkerGlobalScope;
 let native: readonly Device[] = [],
   builtInTinyasr = false;
 const hearing = new Map<number, PromiseWithResolvers<Heard>>();
+/** How many windows each open TinyASR has left to the NPU so far. */
+const onNpu = new Map<string, number>();
 let nextRun = 0;
 const running = new Map<
   number,
@@ -264,10 +266,13 @@ function open({
           hearing.set(id, answer);
           active.add(node);
           post({ op: "tinyasr", id, node, ask });
-          const { events, ms, loadMs } = await answer.promise;
+          const { events, ms, loadMs, npu } = await answer.promise;
+          const before = onNpu.get(node) ?? 0,
+            runs = npu?.runs ?? 0;
+          onNpu.set(node, runs);
           if (ask.do !== "open")
             meter.ran("TinyASR", {
-              place: "cpu",
+              place: runs > before ? "npu" : "cpu",
               ms,
               loadMs,
               tripMs: performance.now() - began,
@@ -295,6 +300,7 @@ function open({
       for (const node of active)
         if (node.startsWith(prefix)) {
           active.delete(node);
+          onNpu.delete(node);
           post({ op: "forget", node });
         }
     },

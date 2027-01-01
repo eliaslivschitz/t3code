@@ -75,7 +75,13 @@ export interface RunOptions {
 
 /** One request to a TinyASR that is built into the host. Each answers with its events, as JSON. */
 export type TinyasrAsk =
-  | { readonly do: "open"; readonly lang: "he" | "en"; readonly known: string }
+  | {
+      readonly do: "open";
+      readonly lang: "he" | "en";
+      readonly known: string;
+      /** The heavy part on the phone's NPU, where there is one that can. */
+      readonly npu?: boolean;
+    }
   | { readonly do: "push"; readonly x: Float32Array }
   | { readonly do: "finish" };
 

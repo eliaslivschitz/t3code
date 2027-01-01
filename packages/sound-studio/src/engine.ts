@@ -1,7 +1,7 @@
 import { Monitor, openMic, type Mic, type MicOptions } from "./audio.ts";
 import { wireKey, type Wire } from "./board.ts";
 import { MODELS, placeOf } from "./models.ts";
-import type { Native, NativeTinyasr } from "./native.ts";
+import type { Heard, Native, NativeTinyasr } from "./native.ts";
 import {
   DEFS,
   modelsOf,
@@ -86,6 +86,20 @@ class Lane {
   }
 }
 
+/** Where the phone's TinyASR runs. The numbers wait for the end, so the card does not flicker. */
+function tinyasrPlace(ended: boolean, { threads, npu }: Heard) {
+  const own = `TinyASR רץ בטלפון, כקוד מקורי על ה־CPU (${threads} ליבות).`;
+  if (!npu) return { text: own, ran: ["cpu"] as const };
+  if (npu.why !== undefined)
+    return { text: `${own} ה־NPU לא בשימוש: ${npu.why}`, ran: ["cpu"] as const };
+  const each = npu.runs ? Math.round(npu.ms / npu.runs) : 0;
+  return {
+    text:
+      "TinyASR רץ בטלפון, והחלק הכבד שלו על ה־NPU." +
+      (ended && npu.runs ? ` ${npu.runs} חלונות, ${each} מילישניות בממוצע לחלון.` : ""),
+    ran: ["npu-trial", "cpu"] as const,
+  };
+}
 const IN_FLIGHT = 6,
   /** Audio kept in memory per node before it is read back from storage instead. */
   IN_MEMORY = 30 * SR,
@@ -1057,9 +1071,10 @@ export class Engine {
     heard.then(
       (heard) => {
         const s = this.stateOf(node);
-        if (s && ask.do === "open") {
-          s.place = `TinyASR רץ בטלפון, כקוד מקורי על ה־CPU (${heard.threads} ליבות).`;
-          s.ran = ["cpu"];
+        const place = tinyasrPlace(ask.do === "finish", heard);
+        if (s && s.place !== place.text) {
+          s.place = place.text;
+          s.ran = place.ran;
           this.o.onChange();
         }
         lane.post({ op: "remote", id, heard });

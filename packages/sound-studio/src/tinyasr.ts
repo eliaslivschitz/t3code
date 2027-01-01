@@ -3,6 +3,7 @@
  * through the C API that its WebAssembly build exports.
  */
 import { audio } from "./kit.ts";
+import { PLACE } from "./npu.ts";
 import { SR, type CreateProcessor, type NodeContext, type Params, type Word } from "./types.ts";
 
 /** One language per recognition, and one pack per language here. */
@@ -75,8 +76,9 @@ async function builtIn(
   ask: NonNullable<NodeContext["tinyasr"]>,
   lang: "he" | "en",
   known: string,
+  npu: boolean,
 ): Promise<Recognizer> {
-  await ask({ do: "open", lang, known });
+  await ask({ do: "open", lang, known, npu });
   return {
     // A copy, because only these samples are to travel and not all that they are a view of.
     push: (part) => ask({ do: "push", x: part.slice() }),
@@ -141,7 +143,7 @@ export const tinyasr: CreateProcessor = async (c) => {
   const lang = tinyasrLanguage(c.params),
     known = String(c.params.known ?? "").trim();
   const recognizer = c.tinyasr
-    ? await builtIn(c.tinyasr, lang, known)
+    ? await builtIn(c.tinyasr, lang, known, lang === "he" && c.params[PLACE] === "npu")
     : await webAssembly(c, lang, known);
 
   let base = -1,

@@ -425,6 +425,57 @@ const tiny = (kind: "web" | "models", file: string) =>
     ? `https://raw.githubusercontent.com/dkaraush/tinyasr/caecfc07cc1ebc5cc13337642ae7641c56455a6d/web/${file}`
     : hf("TelegramMessenger/TinyASR", "e536ec4abc61625b162a37275b9bdb6b23c1cc5d", `models/${file}`);
 
+/**
+ * The encoder of `tinyasr-he` for the NPU of one chip. Each file is one fixed size, in frames of
+ * 20 ms: the window of the live pass, and the sizes of the pass that corrects a whole sentence.
+ * Its weights are inside, so another `tinyasr-he` needs these compiled again.
+ */
+export const TINYASR_NPU = {
+  of: "dcda824d137c690816796803af6dfccaab82beb3a1d9387e446803b12aa2d365",
+  live: {
+    frames: 148,
+    chip: "SM8850",
+    open: {
+      bytes: 988,
+      sha256: "aa5c6d2b9fe7f773d3e1e88731014ed5099219790cbee4a251adcba4850fe8f6",
+    },
+    data: {
+      bytes: 140054528,
+      sha256: "a0e8e2d114d0fb3fea4f5eb4a8a1f8db5fb751ca8b30793e0250634f10f78e5b",
+    },
+  },
+  whole: [
+    {
+      frames: 500,
+      chip: "SM8850",
+      open: {
+        bytes: 1173,
+        sha256: "1e88250a8c74628a5ade43d41a9352fd4bdf1d60fc0488bef2685c7b6348fbca",
+      },
+      data: {
+        bytes: 145145856,
+        sha256: "cffcfe830ac8eafe9a8a77733e56c725a315baec6ec2410ca3645f59086d8252",
+      },
+    },
+    {
+      frames: 1228,
+      chip: "SM8850",
+      open: {
+        bytes: 1174,
+        sha256: "f2e58721fb0aaf020d41b2ab233d13f96bf1c4de5f978e1eebe646fd23981c7f",
+      },
+      data: {
+        bytes: 164560896,
+        sha256: "a12673e1b7e9488ddf6f20174e344ccb158de29cdbaf8f645a34941672c49330",
+      },
+    },
+  ],
+} satisfies {
+  of: string;
+  live: Trial & { frames: number };
+  whole: readonly (Trial & { frames: number })[];
+};
+
 export const FILES: Record<string, Pinned> = {
   "tinyasr-wasm": {
     url: tiny("web", "tinyasr.wasm"),

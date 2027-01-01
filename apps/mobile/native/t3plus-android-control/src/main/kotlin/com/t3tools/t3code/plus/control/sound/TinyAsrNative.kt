@@ -10,9 +10,10 @@ internal object TinyAsrNative {
 
     external fun open(node: ByteArray, asr: ByteArray, vad: ByteArray, lang: ByteArray, known: ByteArray): ByteArray
 
-    external fun push(node: ByteArray, samples: FloatArray): ByteArray
+    /** With [npu], that one is asked first for the heavy part. */
+    external fun push(node: ByteArray, samples: FloatArray, npu: TinyAsrNpu?): ByteArray
 
-    external fun finish(node: ByteArray): ByteArray
+    external fun finish(node: ByteArray, npu: TinyAsrNpu?): ByteArray
 
     external fun close(node: ByteArray): ByteArray
 

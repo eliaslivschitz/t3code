@@ -1,7 +1,7 @@
 import type { Mic, MicHooks, MicOptions } from "./audio.ts";
 import type { Pinned } from "./assets.ts";
 import type { TinyasrAsk } from "../chain.d.ts";
-import { FILES, MODELS, trialBlocked, trialFiles } from "./models.ts";
+import { FILES, MODELS, TINYASR_NPU, trialBlocked, trialFiles } from "./models.ts";
 import type { NpuCheck, Probed } from "./npu.ts";
 import type { Ran } from "./perf.ts";
 import type { PowerReading } from "./power.ts";
@@ -16,6 +16,8 @@ export interface Heard {
   readonly loadMs: number;
   /** 0 when the node was not opened through this page. */
   readonly threads: number;
+  /** Set when the card asked for the NPU: what ran there since it opened, and why it no longer does. */
+  readonly npu?: { readonly runs: number; readonly ms: number; readonly why?: string } | undefined;
 }
 /** TinyASR as the phone's own code. A node has a session there from "open" to "finish" or `close`. */
 export interface NativeTinyasr {
@@ -329,21 +331,47 @@ export async function connect(
     );
     return tensors;
   };
+  /** Why TinyASR's heavy part cannot run on this phone's NPU. */
+  const tinyasrBlocked = () =>
+    hello.head.tinyasrNpu === true
+      ? trialBlocked(TINYASR_NPU.live, devices, chip, !!folder)
+      : "צריך גרסה חדשה יותר של T3Code+\u200e.";
+  const tinyasrWindows = () => {
+    const file = ({ frames, ...trial }: (typeof TINYASR_NPU)["live"]) => ({
+      frames,
+      ...trialFiles(trial, folder!),
+    });
+    return { live: file(TINYASR_NPU.live), whole: TINYASR_NPU.whole.map(file) };
+  };
+  const npuRan = (said: unknown, before: Heard["npu"]): Heard["npu"] => {
+    if (typeof said !== "object" || said === null) return before;
+    const { runs, ms, why } = said as Record<string, unknown>;
+    return {
+      runs: (before?.runs ?? 0) + Number(runs),
+      ms: (before?.ms ?? 0) + Number(ms),
+      ...(typeof why === "string" && { why }),
+    };
+  };
   /** How each open TinyASR node was opened. */
-  const opened = new Map<string, { loadMs: number; threads: number }>();
+  const opened = new Map<string, Pick<Heard, "loadMs" | "threads" | "npu">>();
   const forget = (node: string) => {
     opened.delete(node);
     void ask({ op: "forget", node }).catch(() => undefined);
   };
   const tinyasr: NativeTinyasr = {
     async run(node, request, onLoad) {
-      let open: Head = {};
+      let open: Head = {},
+        refused: string | undefined;
       if (request.do === "open") {
         const model = FILES[`tinyasr-${request.lang}`]!,
           vad = FILES["tinyasr-vad"]!;
         for (const { sha256, bytes } of [model, vad])
           labels.set(sha256, { label: "TinyASR", total: bytes, tell: onLoad });
         open = { lang: request.lang, known: request.known, model, vad };
+        if (request.npu) {
+          refused = tinyasrBlocked();
+          if (!refused) open.npu = tinyasrWindows();
+        }
       }
       const { head } = await ask(
         { op: "tinyasr", do: request.do, node, ...open },
@@ -352,9 +380,15 @@ export async function connect(
           : {},
       );
       if (request.do === "open")
-        opened.set(node, { loadMs: Number(head.loadMs), threads: Number(head.threads) });
-      const about = opened.get(node) ?? { loadMs: 0, threads: 0 };
+        opened.set(node, {
+          loadMs: Number(head.loadMs),
+          threads: Number(head.threads),
+          npu: refused ? { runs: 0, ms: 0, why: refused } : undefined,
+        });
+      const was = opened.get(node) ?? { loadMs: 0, threads: 0 },
+        about = { ...was, npu: npuRan(head.npu, was.npu) };
       if (request.do === "finish") opened.delete(node);
+      else if (opened.has(node)) opened.set(node, about);
       return {
         events: typeof head.events === "string" ? head.events : "[]",
         ms: Number(head.ms ?? 0),

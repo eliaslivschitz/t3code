@@ -42,6 +42,15 @@ internal class PhoneProcessors(context: Context, root: File) : SoundModels.Proce
         )
     }
 
+    /** For a model that runs on the NPU whole or not at all. */
+    fun strictNpu() = OrtSession.SessionOptions().apply {
+        check("npu" in names) { "אין NPU זמין בטלפון הזה" }
+        setIntraOpNumThreads(1)
+        addConfigEntry("session.intra_op.allow_spinning", "0")
+        use("npu", this)
+        addConfigEntry("session.disable_cpu_ep_fallback", "1")
+    }
+
     private fun findNpu(): OrtEpDevice? {
         Os.setenv("ADSP_LIBRARY_PATH", "$libraries;/vendor/lib/rfsa/adsp;/vendor/dsp;/system/lib/rfsa/adsp;/dsp", true)
         // The voice timeline may have registered it already, and a second time is refused.

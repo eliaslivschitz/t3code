@@ -1,5 +1,6 @@
 package com.t3tools.t3code.plus.control.sound
 
+import ai.onnxruntime.OrtSession
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -13,6 +14,7 @@ import java.util.zip.GZIPInputStream
  */
 internal class PhoneTinyAsr(
     private val root: File,
+    npuOptions: () -> OrtSession.SessionOptions,
     private val send: (ByteArray) -> Unit,
     private val failed: (Throwable) -> Unit,
 ) : AutoCloseable {
@@ -20,6 +22,13 @@ internal class PhoneTinyAsr(
     private val thread = Executors.newSingleThreadExecutor { Thread(null, it, "TinyASR", 4L shl 20) }
 
     @Volatile private var closed = false
+
+    /** The cards that asked for the NPU. */
+    private val onNpu = mutableSetOf<String>()
+    private val npu = TinyAsrNpu(root, npuOptions)
+
+    /** The recognizer whose heavy part is open there. */
+    private var npuFor = ""
 
     /**
      * One request at a time, in the order asked. Only "tinyasr" is answered: "forget" and "keep"
@@ -33,11 +42,16 @@ internal class PhoneTinyAsr(
             try {
                 when (val op = head.getString("op")) {
                     "tinyasr" -> run(head, blocks, reply)
-                    "forget" -> answered(TinyAsrNative.close(head.getString("node").toByteArray()))
+                    "forget" -> {
+                        onNpu -= head.getString("node")
+                        answered(TinyAsrNative.close(head.getString("node").toByteArray()))
+                    }
                     "keep" -> {
                         val kept = head.getJSONArray("models")
                         val paths = (0 until kept.length()).joinToString("\n") { unpackedFile(kept.getString(it), "tzf").path }
                         answered(TinyAsrNative.keep(paths.toByteArray()))
+                        // Opening it again takes seconds, so it stays for as long as its recognizer does.
+                        if ((0 until kept.length()).none { kept.getString(it) == npuFor }) npu.close()
                     }
                     else -> throw IllegalArgumentException("Unknown request $op")
                 }
@@ -56,18 +70,21 @@ internal class PhoneTinyAsr(
 
     private fun run(head: JSONObject, blocks: List<SoundFrames.Block>, reply: JSONObject) {
         check(TinyAsrNative.available) { "This app has no TinyASR for this phone" }
-        val node = head.getString("node").toByteArray()
+        val name = head.getString("node")
+        val node = name.toByteArray()
+        val npu = npu.takeIf { name in onNpu }
         val events = when (val step = head.getString("do")) {
             "open" -> return open(node, head, reply)
             "push" -> {
                 val data = blocks.single { it.name == "x" }.data.asFloatBuffer()
                 val samples = FloatArray(data.remaining()).also(data::get)
-                timed(reply) { TinyAsrNative.push(node, samples) }
+                timed(reply) { TinyAsrNative.push(node, samples, npu) }
             }
-            "finish" -> timed(reply) { TinyAsrNative.finish(node) }
+            "finish" -> timed(reply) { TinyAsrNative.finish(node, npu) }
             else -> throw IllegalArgumentException("Unknown request $step")
         }
         reply.put("events", events)
+        if (npu != null) reply.put("npu", npu.report())
     }
 
     private fun open(node: ByteArray, head: JSONObject, reply: JSONObject) {
@@ -90,6 +107,17 @@ internal class PhoneTinyAsr(
             throw e
         }
         JSONObject(about).let { reply.put("loadMs", it.getInt("loadMs")).put("threads", it.getInt("threads")) }
+        val name = head.getString("node")
+        onNpu -= name
+        val windows = head.optJSONObject("npu")
+        if (windows != null) {
+            npu.open(windows)
+            reply.put("npu", npu.report())
+            npuFor = head.getJSONObject("model").getString("sha256")
+            onNpu += name
+        } else if (onNpu.isEmpty()) {
+            npu.close()
+        }
     }
 
     private fun timed(reply: JSONObject, work: () -> ByteArray): String {
@@ -135,7 +163,10 @@ internal class PhoneTinyAsr(
     override fun close() {
         closed = true
         // After whatever is running, on the thread that owns the engine.
-        thread.execute { if (TinyAsrNative.available) TinyAsrNative.release() }
+        thread.execute {
+            npu.close()
+            if (TinyAsrNative.available) TinyAsrNative.release()
+        }
         thread.shutdown()
     }
 

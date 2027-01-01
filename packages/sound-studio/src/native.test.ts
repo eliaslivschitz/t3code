@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { MODELS, placeOf } from "./models.ts";
+import { FILES, MODELS, placeOf, TINYASR_NPU } from "./models.ts";
 import { connect, pack, unpack, type Pipe } from "./native.ts";
 import { devicesOf } from "./registry.ts";
 import { tinyasr } from "./tinyasr.ts";
@@ -143,6 +143,45 @@ it("tells the phone when a run only looks at what a model remembers", async () =
   await native.run("card", "asr-enc", "cpu", feeds, { carry: {}, peek: true });
   await native.run("card", "asr-enc", "cpu", feeds, { carry: {} });
   expect(asked.map((head) => head.peek)).toEqual([true, undefined]);
+});
+
+it("leaves TinyASR's heavy part to the NPU only where it can, and says what came of it", async () => {
+  const open = { do: "open", lang: "he", known: "", npu: true } as const,
+    answers: Record<string, unknown>[] = [
+      { runs: 0, ms: 0, why: null },
+      { runs: 2, ms: 60, why: null },
+      { runs: 1, ms: 30, why: "stopped" },
+    ];
+  const able = { ...READY, tinyasr: true, tinyasrNpu: true },
+    asked: Head[] = [],
+    { native } = await phone(able, (head) => {
+      asked.push(head);
+      return { loadMs: 300, threads: 2, events: "[]", npu: answers.shift() };
+    }),
+    push = { do: "push", x: new Float32Array(8) } as const,
+    run = native.tinyasr!.run;
+  expect((await run("card", open)).npu).toEqual({ runs: 0, ms: 0 });
+  expect((await run("card", push)).npu).toEqual({ runs: 2, ms: 60 });
+  expect((await run("card", push)).npu).toEqual({ runs: 3, ms: 90, why: "stopped" });
+  expect(TINYASR_NPU.of).toBe(FILES["tinyasr-he"]!.sha256);
+  const windows = asked[0]!.npu as { live: unknown; whole: { frames: number }[] };
+  expect(windows.live).toMatchObject({
+    frames: 148,
+    open: { url: `${READY.trialFolder}/${TINYASR_NPU.live.open.sha256}.onnx` },
+    data: { url: `${READY.trialFolder}/${TINYASR_NPU.live.data.sha256}.bin` },
+  });
+  expect(windows.whole.map(({ frames }) => frames)).toEqual([500, 1228]);
+
+  for (const other of [
+    { ...able, chip: "SM8750" },
+    { ...able, tinyasrNpu: undefined },
+  ]) {
+    const { native } = await phone(other, (head) => {
+      expect(head.npu).toBeUndefined();
+      return { loadMs: 1, threads: 1 };
+    });
+    expect((await native.tinyasr!.run("card", open)).npu?.why).toBeTruthy();
+  }
 });
 
 it("runs TinyASR as the phone's own code, without the page's files, where the app offers it", async () => {

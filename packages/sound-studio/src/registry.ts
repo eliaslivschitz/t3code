@@ -649,6 +649,18 @@ export const NODES: readonly NodeDef[] = [
         value: "",
         placeholder: "שמות ומונחים",
       },
+      {
+        id: "place",
+        label: "על מה לרוץ",
+        type: "select",
+        value: "cpu",
+        options: [
+          ["cpu", "CPU"],
+          ["npu", "NPU בניסיון"],
+        ],
+        hint: "NPU עובד רק ב־T3Code+ בטלפון עם השבב המתאים, ובעברית בלבד. הפעם הראשונה מורידה ברקע עוד כ־450MB דרך הרשת הפרטית, ועד שההורדה מסתיימת התמלול רץ על ה־CPU. כך גם בכל מכשיר אחר, במשפט ארוך מ־24 שניות, או אם ה־NPU נעצר באמצע.",
+        when: (p) => p.lang !== "en",
+      },
     ],
     cost: 1,
     wait: 1,

@@ -6,6 +6,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::time::Instant;
 
+use tinyasr::elsewhere::{Encoder, with_encoder};
 use tinyasr::{Event, Models, Options, Session, Word};
 
 struct Loaded {
@@ -88,9 +89,15 @@ impl Engine {
         Ok(load_ms)
     }
 
-    pub fn push(&mut self, node: &str, samples: &[f32]) -> Result<Vec<Event>, String> {
+    /// With an `encoder`, that one is asked first and the engine's own answers what it does not.
+    pub fn push(
+        &mut self,
+        node: &str,
+        samples: &[f32],
+        encoder: Option<Encoder>,
+    ) -> Result<Vec<Event>, String> {
         let open = self.nodes.get_mut(node).ok_or("no session for this node")?;
-        let events = reported(|| open.session.push(samples));
+        let events = reported(|| through(encoder, || open.session.push(samples)));
         // What a panic left half done cannot be trusted with more sound.
         if events.is_err() {
             self.nodes.remove(node);
@@ -99,9 +106,9 @@ impl Engine {
     }
 
     /// The last events, after which the session is gone.
-    pub fn finish(&mut self, node: &str) -> Result<Vec<Event>, String> {
+    pub fn finish(&mut self, node: &str, encoder: Option<Encoder>) -> Result<Vec<Event>, String> {
         let mut open = self.nodes.remove(node).ok_or("no session for this node")?;
-        reported(|| open.session.finish())
+        reported(|| through(encoder, || open.session.finish()))
     }
 
     pub fn close(&mut self, node: &str) {
@@ -111,6 +118,13 @@ impl Engine {
     /// Frees the models whose recognizer is not among `asr`; an open session holds on to its own.
     pub fn keep(&mut self, asr: &[&str]) {
         self.models.retain(|path, _| asr.contains(&path.as_str()));
+    }
+}
+
+fn through<T>(encoder: Option<Encoder>, work: impl FnOnce() -> T) -> T {
+    match encoder {
+        Some(encoder) => with_encoder(encoder, work),
+        None => work(),
     }
 }
 
