@@ -2609,7 +2609,7 @@ type AssistantMessageRowProps = {
   readonly onPlaybackStart: () => void;
   readonly onCancelPendingWorkRowCopy: () => void;
   readonly formatMessageTime: (input: string) => string;
-  readonly iconSubtleColor: string | ColorValue;
+  readonly replyActionColor: string | ColorValue;
   readonly replyActionSize: { readonly button: number; readonly icon: number };
   readonly markdownFolds: Map<string, boolean>;
   readonly liveFoldPath: string;
@@ -2622,7 +2622,7 @@ type AssistantMessageRowProps = {
 const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMessageRowProps) {
   const m = useMessages();
   const parentGallery = useContext(FilePreviewGallery);
-  const { message, detailRef, attachments, showAssistantMeta, failedRun, iconSubtleColor } = props;
+  const { message, detailRef, attachments, showAssistantMeta, failedRun, replyActionColor } = props;
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
     message.streaming && detailRef !== null && itemId !== undefined
@@ -2713,20 +2713,20 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             accessibilityLabel={m(msg("Copy message"))}
             text={renderedText}
             onBeforeCopy={props.onCancelPendingWorkRowCopy}
-            tintColor={iconSubtleColor}
+            tintColor={replyActionColor}
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
           <AssistantShareButton
             text={renderedText}
-            iconColor={iconSubtleColor}
+            iconColor={replyActionColor}
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
           {message.projectedItem ? (
             <AssistantForkButton
               environmentId={props.environmentId}
-              iconColor={iconSubtleColor}
+              iconColor={replyActionColor}
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
               projectedItem={message.projectedItem}
@@ -2815,6 +2815,7 @@ function renderFeedEntry(
     readonly renderViewedImage: ViewedImageRenderer;
     readonly renderReasoning: RenderReasoning;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
+    readonly replyActionColor: string | import("react-native").ColorValue;
     readonly replyActionSize: { readonly button: number; readonly icon: number };
     readonly screenColor: string;
     readonly userBubbleColor: string | import("react-native").ColorValue;
@@ -3053,7 +3054,7 @@ function renderFeedEntry(
               accessibilityLabel={m(msg("Copy message"))}
               text={entry.text}
               onBeforeCopy={props.onCancelPendingWorkRowCopy}
-              tintColor={iconSubtleColor}
+              tintColor={props.replyActionColor}
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
             />
@@ -3748,7 +3749,7 @@ function renderFeedEntry(
         onPlaybackStart={props.onPlaybackStart}
         onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
         formatMessageTime={props.formatMessageTime}
-        iconSubtleColor={iconSubtleColor}
+        replyActionColor={props.replyActionColor}
         replyActionSize={props.replyActionSize}
         markdownFolds={props.markdownFolds}
         liveFoldPath={entry.id}
@@ -4596,6 +4597,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];
+  const replyActionColor = theme["--color-icon-muted"];
   const { buttonSize: androidButtonSize, smallIconSize: androidIconSize } =
     useAndroidControlSizing();
   const replyActionSize = useMemo(
@@ -6485,6 +6487,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             renderViewedImage,
             renderReasoning,
             iconSubtleColor,
+            replyActionColor,
             replyActionSize,
             screenColor,
             userBubbleColor,
