@@ -59,13 +59,18 @@ Slash commands (such as `/compact` or `/context`) wait for the current turn to f
 
 ## What a thread remembers
 
-In the thread's settings in the studio you choose how much the agent carries from one turn to the next. The whole conversation stays on screen in every choice.
+A thread normally continues its conversation from turn to turn. Its pipeline in the [studio](./studio.md) can change that, with rules that run just before the agent starts. The whole conversation stays on screen either way.
 
-- **Regular** continues the conversation.
-- **Stateless** starts each new turn fresh. Use it for one-off requests that don't depend on each other.
-- **Loop** starts each turn fresh with a short note. The agent replaces the note when something has to carry over, and you can edit it.
+Add a ready rule and change it as you like:
 
-A message that waits behind a running turn stays in that turn's session.
+- **Every turn starts fresh, with a note** (also called Loop): the agent begins without the earlier messages and gets a note instead. A small model rewrites the note after each turn, and you can edit it on the **Memory** card.
+- **Fresh with a note, only when the conversation is heavy**: the thread works as usual until its session reaches the size you set.
+- **Every turn starts fresh** (also called Stateless): for requests that don't depend on each other.
+- **A fixed instruction before every turn**: your text goes in front of each message.
+
+Each rule can be limited to messages from you, a guest, another agent, or a scheduled task, to threads that were quiet for a while, or to times when no subagent is working. To use one rule for a whole project or for every thread, add it on the **Threads and hooks** canvas instead.
+
+A turn stays in the same session while the agent still has work running in the background or a question open. The T3 Assistant comes with such a rule, which you can change or turn off. A thread that moves to another computer takes its memory along, but not its own rules.
 
 ## Magic Composer
 

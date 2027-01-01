@@ -322,7 +322,7 @@ export const make = Effect.gen(function* () {
       oneTimeSchedules: true,
       studioCanvases: true,
       freshContext: true,
-      threadContextMode: true,
+      threadPipeline: true,
       scheduledTaskThreadModes: true,
       scheduledTaskSendMode: true,
       scheduledTaskGateScripts: true,
@@ -370,6 +370,7 @@ export const make = Effect.gen(function* () {
       allProjectsHidden: true,
       skillLibrarySync: true,
       studioSettings: [
+        "turns",
         "beads",
         "decisions",
         "hooks",

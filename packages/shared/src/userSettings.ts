@@ -79,7 +79,7 @@ const FIELDS = {
   ...under("continuityMemory", ContinuityMemorySettingsPatch.fields),
   ...under(
     "lifecycleHooks",
-    Struct.omit(LifecycleHookSettingsPatch.fields, ["rules", "flows", "decisions"]),
+    Struct.omit(LifecycleHookSettingsPatch.fields, ["rules", "flows", "decisions", "turns"]),
   ),
   ...under("stallWatchdog", Struct.omit(StallWatchdogSettingsPatch.fields, ["triggers"])),
   ...under("stallWatchdog.triggers", StallWatchdogTriggerSettings.fields),
@@ -241,7 +241,12 @@ const LIST_SETTINGS: ReadonlyMap<string, ListSetting> = new Map([
         ...settings,
         lifecycleHooks: { ...settings.lifecycleHooks, ...lifecycleHookFlowsPatch(rules) },
       }),
-      ["lifecycleHooks.rules", "lifecycleHooks.flows", "lifecycleHooks.decisions"],
+      [
+        "lifecycleHooks.rules",
+        "lifecycleHooks.flows",
+        "lifecycleHooks.decisions",
+        "lifecycleHooks.turns",
+      ],
     ),
   ],
 ]);

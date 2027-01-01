@@ -10,6 +10,8 @@ import {
   LifecycleHookDelivery,
   LifecycleHookRunOutcome,
   LifecycleHookScriptAction,
+  LifecycleHookSessionAction,
+  LifecycleHookTextAction,
   LifecycleHookWorkflowAction,
 } from "@t3tools/contracts/lifecycleHooks";
 import {
@@ -50,6 +52,15 @@ const HookActionInput = {
     }),
   ),
   workflow: Schema.optionalKey(LifecycleHookWorkflowAction),
+  session: Schema.optionalKey(LifecycleHookSessionAction),
+  text: Schema.optionalKey(
+    Schema.Struct({
+      ...LifecycleHookTextAction.fields,
+      writer: Schema.optionalKey(
+        Schema.Struct({ modelSelection: Schema.optionalKey(OrchestratorMcpModelSelection) }),
+      ),
+    }),
+  ),
 };
 const HookRuleInput = Schema.Struct({
   decision: Schema.optionalKey(LifecycleHookDecisionAction),
@@ -73,7 +84,7 @@ export type HookRuleInput = typeof HookRuleInput.Type;
 
 const HooksTool = Tool.make("t3_hooks", {
   description:
-    "Lifecycle hooks: rules that run an action at a moment in a thread's life, by default when an agent finishes an answer. list: rules, optionally for a `threadId` or `projectId`. runs: recent hook runs, optionally for a `threadId`, up to `limit`. upsert: create or replace one `rule` on `rule.threadId`. toggle: set `enabled` on `ruleId`. delete: remove `ruleId`. cancel: stop the hook run `hookRunId`. notify: tell the owner `title` and `text` now, on their phone and in T3 Code on this thread or `threadId`, without starting a turn; repeat the same `idempotencyKey` when retrying. Use it only when the owner asked to be told or has to act. The `decision` rule action lets the Decision Engine choose, after a completed answer, to continue, ask for a verified integration, notify the owner or do nothing; its rule takes only `decision`, with no `next`, `when`, `judge` or delivery. Only thread-scope rules can be changed, and a rule on this thread can only be tightened. The owner changes anything else in Settings → Hooks.",
+    "Lifecycle hooks: rules that run an action at a moment in a thread's life, by default when an agent finishes an answer. list: rules, optionally for a `threadId` or `projectId`. runs: recent hook runs, optionally for a `threadId`, up to `limit`. upsert: create or replace one `rule` on `rule.threadId`. toggle: set `enabled` on `ruleId`. delete: remove `ruleId`. cancel: stop the hook run `hookRunId`. notify: tell the owner `title` and `text` now, on their phone and in T3 Code on this thread or `threadId`, without starting a turn; repeat the same `idempotencyKey` when retrying. Use it only when the owner asked to be told or has to act. The `decision` rule action lets the Decision Engine choose, after a completed answer, to continue, ask for a verified integration, notify the owner or do nothing; its rule takes only `decision`, with no `next`, `when`, `judge` or delivery. Two actions shape the thread's own turns. `session` starts a turn in a fresh session. `text` fills a template that may hold `{{message}}`, `{{answer}}` and `{{memory.<name>}}`, and puts it in front of the turn's message (`to.type` context) or, after a turn, in the thread's memory (`to.type` memory), where `writer` lets a model answer the template first. `on` turn_starting takes only `session` and `text` to context, with `when.from`, `idle`, `quietMinutes` or `contextTokens`. Only thread-scope rules can be changed, and a rule on this thread can only be tightened. The owner changes anything else in Settings → Hooks.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...HOOK_READ_ACTIONS,

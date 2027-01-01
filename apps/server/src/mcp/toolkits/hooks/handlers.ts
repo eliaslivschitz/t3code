@@ -9,6 +9,8 @@ import {
   type LifecycleHookRun,
   lifecycleHookRunAction,
   LifecycleHookSettingsPatch,
+  type LifecycleHookTurnProblem,
+  lifecycleHookTurnProblem,
 } from "@t3tools/contracts/lifecycleHooks";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
@@ -186,6 +188,17 @@ const DECISION_PROBLEMS: Readonly<Record<LifecycleHookDecisionProblem, string>> 
   delivery: "no wake delivery, `wakeMessage` or `wakeOn`",
 };
 
+const TURN_PROBLEMS: Readonly<Record<LifecycleHookTurnProblem, string>> = {
+  slow_step:
+    'Before a turn only `session` and `text` with `to.type: "context"` and no `writer` may run.',
+  slow_condition: "Before a turn there is no `judge`, `when.changedFiles` or `when.minMinutes`.",
+  delivery: "Before a turn there is nothing to wake the thread with.",
+  session_after: 'A `session` step needs `on: "turn_starting"`.',
+  context_after: 'A text that goes to `context` needs `on: "turn_starting"`.',
+  turn_condition:
+    '`when.idle`, `when.quietMinutes` and `when.contextTokens` need `on: "turn_starting"`.',
+};
+
 /** A rule must carry the block its action runs, and a script must be declared in the thread's project. */
 const assertRuleRunnable = Effect.fn("HooksToolkit.assertRuleRunnable")(function* (
   rule: LifecycleHookFlow,
@@ -197,13 +210,15 @@ const assertRuleRunnable = Effect.fn("HooksToolkit.assertRuleRunnable")(function
       `A "decision" rule stands alone: it takes ${DECISION_PROBLEMS[problem]}.`,
     );
   }
+  const turnProblem = lifecycleHookTurnProblem(rule);
+  if (turnProblem !== undefined) return yield* invalid(TURN_PROBLEMS[turnProblem]);
   const steps = [rule, ...(rule.next ?? [])];
-  for (const { action, script, agents, workflow } of steps) {
+  for (const { action, script, agents, workflow, session, text } of steps) {
     // A decision works without settings of its own.
     if (
       action !== "off" &&
       action !== "decision" &&
-      { script, agents, workflow }[action] === undefined
+      { script, agents, workflow, session, text }[action] === undefined
     ) {
       return yield* invalid(`Action "${action}" needs its \`${action}\` settings.`);
     }

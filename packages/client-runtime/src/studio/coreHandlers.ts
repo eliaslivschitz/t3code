@@ -114,6 +114,7 @@ const NEWER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   ],
   decisions: ["lifecycleHooks.decisions"],
   hooks: ["lifecycleHooks.flows"],
+  turns: ["lifecycleHooks.turns"],
   instructions: ["agentInstructions.linkPullRequests", "agentInstructions.own"],
   memory: ["continuityMemory"],
   posts: ["cameraTakes.post", "cameraTakes.instagram"],

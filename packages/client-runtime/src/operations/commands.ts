@@ -28,8 +28,8 @@ import {
   type OrchestrationV2GetThreadProjectionInput,
   type SettingsThread,
   type ThreadGroup,
-  type ThreadContextMode,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadMemory } from "@t3tools/contracts/threadMemory";
 import type {
   ProjectIconOverride,
   ProjectScript,
@@ -196,9 +196,9 @@ export interface SetThreadToolOverridesInput extends ThreadCommandInput {
   readonly toolOverrides: ThreadToolOverrides;
 }
 
-export interface SetThreadContextModeInput extends ThreadCommandInput {
-  readonly contextMode?: ThreadContextMode;
-  readonly loopNote?: string;
+export interface SetThreadMemoryInput extends ThreadCommandInput {
+  /** The slots to replace. An empty text removes its slot. */
+  readonly memory: ThreadMemory;
 }
 
 export interface SetThreadGroupInput extends ThreadCommandInput {
@@ -1070,17 +1070,16 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
   },
 );
 
-export const setThreadContextMode = Effect.fn("EnvironmentCommands.setThreadContextMode")(
-  function* (input: SetThreadContextModeInput) {
-    return yield* dispatch({
-      type: "thread.context-mode.set",
-      commandId: yield* allocateCommandId(input),
-      threadId: input.threadId,
-      ...(input.contextMode === undefined ? {} : { contextMode: input.contextMode }),
-      ...(input.loopNote === undefined ? {} : { loopNote: input.loopNote }),
-    });
-  },
-);
+export const setThreadMemory = Effect.fn("EnvironmentCommands.setThreadMemory")(function* (
+  input: SetThreadMemoryInput,
+) {
+  return yield* dispatch({
+    type: "thread.memory.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    memory: input.memory,
+  });
+});
 
 export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(function* (
   input: SetThreadGroupInput,

@@ -44,9 +44,12 @@ import {
   RULES,
   ruleSays,
   rulesIn,
+  rulesStart,
+  rulesWith,
   ruleWarnings,
   savedRuleIds,
   settleRules,
+  TURNS,
   withRule,
 } from "./threads-rules.ts";
 import { RUNS } from "./threads-runs.ts";
@@ -178,6 +181,13 @@ const nodes = (see: See): readonly NodeDef[] => {
           },
         ],
       },
+    ),
+    moment(
+      "starts",
+      "לפני כל תור",
+      "ההודעה כבר כאן, והסוכן עוד לא התחיל. כאן קובעים מה הוא מקבל איתה, ואם הוא זוכר את מה שהיה קודם.",
+      "undo",
+      { outputs: [next, rules] },
     ),
     moment(
       "works",
@@ -540,6 +550,7 @@ const PATHS = [
   RULES,
   FLOWS,
   DECISIONS,
+  TURNS,
   // Read only here: a rule that starts a workflow fails while they are off.
   "workflowsEnabled",
   // Read only here: a stalled chat is written down in Beads.
@@ -562,6 +573,7 @@ const limitOf = (values: Values) =>
  */
 const PLACES: Readonly<Record<string, number>> = {
   sent: 0,
+  starts: 0,
   memory: -2,
   [MODEL]: -1,
   works: 0,
@@ -575,7 +587,7 @@ const PLACES: Readonly<Record<string, number>> = {
   closed: 0,
 };
 const wire = (from: string, out: string, to: string, into: string) => ({ from, out, to, in: into }),
-  WAY = ["sent", "works", "asks", DONE, "merged", "closed"],
+  WAY = ["sent", "starts", "works", "asks", DONE, "merged", "closed"],
   WIRES = [
     ...WAY.slice(1).map((to, i) => wire(WAY[i]!, "next", to, "prev")),
     ...(
@@ -625,6 +637,8 @@ function sideSays(node: BoardNode, see: See, desk: PipeEdit): string | undefined
     }
     case "works":
       return `${p.awake === true ? "המחשב נשאר ער" : "המחשב יכול להירדם"} · אחרי עדכון של השרת ${p.restart === true ? "ממשיכים לבד" : "מחכים לך"}`;
+    case "starts":
+      return "הסוכן ממשיך את הסשן, אלא אם כלל אומר אחרת";
     case "asks":
       return "רק כשהוא צריך אישור או תשובה";
     case "merged":
@@ -764,8 +778,8 @@ export const threads: Pipe = {
   },
   fromGraph(graph, base, see) {
     const values = readFrom(BINDS, graph, base),
-      { rules, flows, decisions, problems } = readRules(graph, base),
-      wrong: Note[] = [...problems],
+      read = readRules(graph, base),
+      wrong: Note[] = [...read.problems],
       close = graph.nodes.find((n) => n.id === "closed")?.params,
       way = graph.nodes.find((n) => n.id === "limit")?.params.way ?? limitOf(base),
       stall = graph.nodes.find((n) => n.id === "stall")?.params,
@@ -782,9 +796,10 @@ export const threads: Pipe = {
       values[SNOOZE] = way === "snooze" || way === "both";
       values[RESUME] = way === "resume" || way === "both";
     }
-    if (!equalJson(rules, base[RULES] ?? [])) values[RULES] = rules;
-    if (!equalJson(flows, base[FLOWS] ?? [])) values[FLOWS] = flows;
-    if (!equalJson(decisions, base[DECISIONS] ?? [])) values[DECISIONS] = decisions;
+    Object.assign(
+      values,
+      rulesWith(base, read, () => true),
+    );
     if (values[TITLE_MODEL] === null && (base[TITLE_MODEL] ?? null) !== null)
       wrong.push({ node: "sent", text: "צריך לבחור מודל שנותן שמות לשיחות" });
     return {
@@ -852,13 +867,5 @@ export const threads: Pipe = {
         ),
       ),
   },
-  // Only saving rules that hold an action asks for more than the permission to change settings.
-  starts: (values, changes) =>
-    changes.some((c) => [RULES, FLOWS, DECISIONS].includes(c.path)) &&
-    rulesIn(values).some(
-      (rule) =>
-        rule.action === "decision" ||
-        rule.decision !== undefined ||
-        [rule, ...(rule.next ?? [])].some((step) => step.agents ?? step.script ?? step.workflow),
-    ),
+  starts: rulesStart,
 };

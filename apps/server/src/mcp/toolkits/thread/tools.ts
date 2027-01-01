@@ -17,8 +17,6 @@ import {
   OrchestrationV2DispatchCommandResult,
   SettingsThreadPageId,
   ThreadGroup,
-  LoopNote,
-  ThreadContextMode,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpEnvironmentTarget,
@@ -37,6 +35,7 @@ import {
   OrchestrationThreadSearchMatch,
 } from "@t3tools/contracts/threadSearch";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { ThreadMemory } from "@t3tools/contracts/threadMemory";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -204,19 +203,17 @@ const threadConfiguration = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   // Absent from a linked environment that runs an older server.
-  contextMode: Schema.optional(ThreadContextMode),
-  loopNote: Schema.optional(Schema.String),
+  memory: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set them: `modelSelection` (values from `orchestrator_capabilities`), `contextMode` (`stateless`: each turn starts fresh; `loop`: fresh plus `loopNote`), `loopNote` (replaces the note). Omit `threadId` for this thread. Permission modes stay.",
+    "Read a thread's provider, model, and modes, or set `modelSelection` (values from `orchestrator_capabilities`) or `memory`: named texts kept between turns; each given one is replaced whole, and an empty text removes it. Omit `threadId` for this thread. Permission modes stay.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
-    contextMode: Schema.optional(ThreadContextMode),
-    loopNote: Schema.optional(LoopNote),
+    memory: Schema.optional(ThreadMemory),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],

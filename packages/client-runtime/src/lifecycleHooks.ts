@@ -22,6 +22,7 @@ const HOOK_OUTCOMES: ReadonlyArray<LifecycleHookRunOutcome> = [
   "cancelled",
 ];
 
+/** What a plain rule can do. Rules that shape a turn or write a text are edited in the studio. */
 const HOOK_ACTIONS: ReadonlyArray<LifecycleHookActionType> = [
   "off",
   "script",
@@ -165,6 +166,8 @@ export function hookRuleProblem(rule: LifecycleHookRule): HookRuleProblem {
   switch (rule.action) {
     case "off":
     case "decision":
+    case "session":
+    case "text":
       return null;
     case "script":
       return rule.script === undefined ? "script" : null;

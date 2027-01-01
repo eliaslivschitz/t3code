@@ -21,24 +21,27 @@ export const RULES = "lifecycleHooks.rules",
   /** Rules with anything that an older version cannot read, so that it never runs half of one. */
   FLOWS = "lifecycleHooks.flows",
   /** Rules that the decision engine answers, apart for the same reason. */
-  DECISIONS = "lifecycleHooks.decisions";
+  DECISIONS = "lifecycleHooks.decisions",
+  /** Rules that shape a turn or write a text, apart for the same reason. */
+  TURNS = "lifecycleHooks.turns";
 export const DONE = "done";
 /** The moments that a rule can hang on, and the card of each. */
 export const MOMENTS = [
   ["thread_opened", "sent", "כשנפתחת שיחה"],
+  ["turn_starting", "starts", "לפני שהסוכן מתחיל"],
   ["run_waiting", "asks", "כשהסוכן מחכה לך"],
   ["limit_reached", "limit", "כשנגמרת המכסה"],
   ["run_settled", DONE, "כשהסוכן מסיים"],
   ["pull_request_merged", "merged", "כשה־PR מוזג"],
   ["thread_settled", "closed", "כשהשיחה נסגרת"],
 ] as const;
-type Moment = (typeof MOMENTS)[number][0];
+export type Moment = (typeof MOMENTS)[number][0];
 export const cardOf = (moment: unknown) => MOMENTS.find(([m]) => m === moment)?.[1] ?? DONE;
 export const RULE = "rule",
   ACT = "act",
   ANSWER = "answer";
 
-const ACTIONS = ["agents", "script", "workflow", "decision"] as const;
+const ACTIONS = ["agents", "script", "workflow", "decision", "session", "text"] as const;
 type Action = (typeof ACTIONS)[number];
 type Block = { readonly [key: string]: Json };
 interface Blocks {
@@ -52,6 +55,12 @@ interface Blocks {
   readonly script?: { readonly scriptId: string; readonly timeoutSeconds?: number };
   readonly workflow?: { readonly workflow: string };
   readonly decision?: { readonly confidence: number; readonly guidance?: string };
+  readonly session?: { readonly start: "fresh"; readonly busy?: "wait" };
+  readonly text?: {
+    readonly template: string;
+    readonly to: { readonly type: "context" } | { readonly type: "memory"; readonly name: string };
+    readonly writer?: { readonly modelSelection?: Chosen };
+  };
 }
 type Ending = "any" | "completed" | "failed";
 interface Step extends Blocks {
@@ -69,22 +78,74 @@ export interface Rule extends Blocks {
   readonly on: Moment;
   readonly outcomes: readonly string[];
   readonly includeChildThreads?: boolean;
-  readonly when?: { readonly changedFiles?: boolean; readonly minMinutes?: number };
+  readonly when?: {
+    readonly changedFiles?: boolean;
+    readonly minMinutes?: number;
+    readonly from?: readonly string[];
+    readonly idle?: boolean;
+    readonly quietMinutes?: number;
+    readonly contextTokens?: number;
+  };
   readonly judge?: { readonly question: string; readonly confidence: number };
   readonly next?: readonly Step[];
   readonly delivery?: "notice" | "wake";
   readonly wakeMessage?: string;
   readonly wakeOn?: Ending;
 }
+const LISTS = [RULES, DECISIONS, FLOWS, TURNS] as const;
 const listIn = (values: Values, path: string) => (values[path] ?? []) as unknown as readonly Rule[];
 export const rulesIn = (values: Values): readonly Rule[] => {
-  const all = [...listIn(values, RULES), ...listIn(values, DECISIONS), ...listIn(values, FLOWS)];
+  const all = LISTS.flatMap((path) => listIn(values, path));
   return all.filter((rule, i) => all.findIndex((r) => r.id === rule.id) === i);
 };
+/** Whether the computer knows rules that shape a turn. One that does always answers with a list. */
+export const hasTurns = (values: Values | undefined) => Array.isArray(values?.[TURNS]);
+/**
+ * Every list of rules, with what a canvas says about some of them. The others, and the places of
+ * those that stay, are as they were saved.
+ */
+export function rulesWith(
+  base: Values,
+  { rules, decisions, flows, turns }: ReturnType<typeof readRules>,
+  shown: (rule: Rule) => boolean,
+) {
+  const now = [rules, decisions, flows, turns] as unknown as readonly (readonly Rule[])[],
+    out: Record<string, Json> = {};
+  LISTS.forEach((path, i) => {
+    const was = listIn(base, path),
+      next = was.flatMap((rule) =>
+        shown(rule) ? now[i]!.filter(({ id }) => id === rule.id) : [rule],
+      ),
+      all = [...next, ...now[i]!.filter(({ id }) => was.every((rule) => rule.id !== id))];
+    if (!equalJson(all as unknown as Json, was as unknown as Json))
+      out[path] = all as unknown as Json;
+  });
+  return out;
+}
+/** Saving rules that hold an action asks for more than the permission to change settings. */
+export const rulesStart = (values: Values, changes: readonly { readonly path: string }[]) =>
+  changes.some((c) => (LISTS as readonly string[]).includes(c.path)) &&
+  rulesIn(values).some(
+    (rule) =>
+      rule.action === "decision" ||
+      rule.decision !== undefined ||
+      [rule, ...(rule.next ?? [])].some(
+        (step) => step.agents ?? step.script ?? step.workflow ?? step.session ?? step.text,
+      ),
+  );
 const MORE = ["when", "judge", "next", "wakeMessage", "wakeOn"] as const,
+  /** What only the list of turns can hold. */
+  isTurn = (json: Json) => {
+    const { on, when = {}, next = [], action } = json as unknown as Rule;
+    return (
+      on === "turn_starting" ||
+      [action, ...next.map((step) => step.action)].some((a) => a === "session" || a === "text") ||
+      ["from", "idle", "quietMinutes", "contextTokens"].some((key) => key in when)
+    );
+  },
   isPlain = (rule: Json) => {
     const { on, ...rest } = rule as Block;
-    return on === "run_settled" && MORE.every((key) => !(key in rest));
+    return on === "run_settled" && !isTurn(rule) && MORE.every((key) => !(key in rest));
   },
   isDecision = (rule: Json) => (rule as Block).action === "decision";
 const isAction = (type: string): type is Action => ACTIONS.includes(type as Action);
@@ -95,6 +156,18 @@ export const ENDS: Options = [
   ["failed", "נכשל"],
   ["cancelled", "בוטל"],
 ];
+const SOURCES: Options = [
+    ["owner", "אתה"],
+    ["guest", "אורח"],
+    ["agent", "סוכן אחר"],
+    ["schedule", "משימה מתוזמנת"],
+  ],
+  EVERYONE = SOURCES.map(([source]) => source);
+/** The slot that a new text goes to, and the longest text that a slot can hold. */
+export const SLOT = "פתק",
+  SLOT_CHARS = 4000,
+  SLOTS = 6,
+  isSlotName = (name: string) => /^[^\s{}<>"](?:[^{}<>"\r\n]{0,38}[^\s{}<>"])?$/.test(name);
 const NEW_NAME = "כלל חדש",
   SEATS = Array.from({ length: 8 }, (_, i) => `m${i}`),
   JUDGE = "judge",
@@ -144,13 +217,29 @@ const ruleFace = (rule: Rule): Record<string, Value> => ({
   changed: rule.when?.changedFiles === true,
   long: rule.when?.minMinutes !== undefined,
   minutes: rule.when?.minMinutes ?? 5,
+  from: EVERYONE.filter((source) => rule.when?.from?.includes(source) ?? true),
+  idle: rule.when?.idle === true,
+  quiet: rule.when?.quietMinutes !== undefined,
+  quietFor: rule.when?.quietMinutes ?? 60,
+  heavy: rule.when?.contextTokens !== undefined,
+  tokens: (rule.when?.contextTokens ?? 200_000) / 1000,
 });
 /** Nothing ran yet when a chat opens, and changed files are known only once a run ends. */
-const hasRun = (p: Params) => p.moment !== "thread_opened",
+const isStart = (p: Params) => p.moment === "turn_starting",
+  hasSource = (p: Params) => isStart(p) || p.moment === "run_settled",
+  hasRun = (p: Params) => p.moment !== "thread_opened" && !isStart(p),
   hasChanges = (p: Params) => hasRun(p) && p.moment !== "run_waiting",
   conditionsOf = (p: Params): Json => ({
     ...(p.changed === true && hasChanges(p) ? { changedFiles: true } : {}),
     ...(p.long === true && hasRun(p) ? { minMinutes: Number(p.minutes) } : {}),
+    ...(hasSource(p) && (p.from as readonly string[]).length < EVERYONE.length
+      ? { from: EVERYONE.filter((source) => (p.from as readonly string[]).includes(source)) }
+      : {}),
+    ...(isStart(p) && p.idle === true ? { idle: true } : {}),
+    ...(isStart(p) && p.quiet === true ? { quietMinutes: Number(p.quietFor) } : {}),
+    ...(isStart(p) && p.heavy === true
+      ? { contextTokens: Math.round(Number(p.tokens) * 1000) }
+      : {}),
   });
 const scopeOf = (p: Params): Json =>
   p.where === "project"
@@ -249,6 +338,60 @@ const KINDS: Readonly<Record<Action, ActionKind>> = {
     wrong: ({ guidance }) =>
       String(guidance ?? "").length > 1000 ? "ההסבר למנוע ארוך מדי. עד 1,000 תווים" : undefined,
   },
+  session: {
+    blank: { start: "fresh" },
+    face: ({ busy }) => ({ apart: busy === "wait" }),
+    read(p, block) {
+      const next = { ...block };
+      if (touched(p, this.face(block))(["apart"]))
+        put(next, "busy", p.apart === true ? "wait" : null);
+      return next;
+    },
+    wrong: () => undefined,
+  },
+  text: {
+    blank: { template: "", to: { type: "context" } },
+    face(block) {
+      const { template, to, writer } = block as unknown as NonNullable<Rule["text"]>;
+      return {
+        template,
+        to: to.type,
+        slot: to.type === "memory" ? to.name : SLOT,
+        written: writer !== undefined,
+        model: (writer?.modelSelection ?? null) as Value,
+      };
+    },
+    read(p, block) {
+      const next = { ...block },
+        changed = touched(p, this.face(block));
+      if (changed(["template"])) next.template = String(p.template).trim();
+      if (changed(["to", "slot"]))
+        next.to =
+          p.to === "memory" ? { type: "memory", name: String(p.slot).trim() } : { type: "context" };
+      // A turn waits for the text in front of it, so no model is asked for one.
+      if (changed(["written", "model", "to"]))
+        put(
+          next,
+          "writer",
+          p.written === true && p.to === "memory"
+            ? p.model
+              ? { modelSelection: json(p.model) }
+              : {}
+            : null,
+        );
+      return next;
+    },
+    wrong({ template, to }) {
+      const { type, name = "" } = to as { type: string; name?: string };
+      return !template
+        ? "צריך לכתוב את הטקסט"
+        : String(template).length > 8000
+          ? "הטקסט ארוך מדי. עד 8,000 תווים"
+          : type === "memory" && !isSlotName(name)
+            ? "לזיכרון צריך שם קצר, עד 40 תווים, בלי סוגריים ומירכאות"
+            : undefined;
+    },
+  },
 };
 const blockOf = (rule: Blocks | undefined, action: Action) =>
     (rule?.[action] ?? KINDS[action].blank) as Block,
@@ -330,9 +473,11 @@ export function drawRules(rules: readonly Rule[]): Graph {
       );
     });
     // The server never waits for a workflow, so nothing of it can go back.
-    const answers = graph.nodes.findLast((n) => n.type === "agents" || n.type === "script");
-    if (rule.delivery === "wake" && steps.some((step) => step.action !== "workflow")) {
-      last = answers!;
+    const answers = graph.nodes.findLast(
+      (n) => n.x === x && (n.type === "agents" || n.type === "script"),
+    );
+    if (rule.delivery === "wake" && answers && steps.some((step) => step.action !== "workflow")) {
+      last = answers;
       add(
         `${id}:wake`,
         "wake",
@@ -359,8 +504,9 @@ export function readRules(graph: Graph, base: Values) {
     plain = all.filter(isPlain),
     rules = plain.filter((rule) => !isDecision(rule)),
     decisions = plain.filter(isDecision),
-    flows = all.filter((rule) => !isPlain(rule));
-  if (Math.max(rules.length, flows.length, decisions.length) > 50)
+    turns = all.filter(isTurn),
+    flows = all.filter((rule) => !isPlain(rule) && !isTurn(rule));
+  if (Math.max(rules.length, flows.length, decisions.length, turns.length) > 50)
     problems.push({
       text: "יש יותר מדי כללים. אפשר עד 50 כללים פשוטים ועוד 50 עם תנאים",
       node: DONE,
@@ -380,7 +526,7 @@ export function readRules(graph: Graph, base: Values) {
               : "הפעולה הזאת לא מחוברת לכלל. מחברים אותה או מוחקים אותה",
     });
   }
-  return { rules, flows, decisions, problems };
+  return { rules, flows, decisions, turns, problems };
 }
 function readRule(graph: Graph, card: BoardNode, saved: readonly Rule[], problems: Note[]): Json {
   const p = card.params,
@@ -494,6 +640,27 @@ function readRule(graph: Graph, card: BoardNode, saved: readonly Rule[], problem
     if (on !== "run_settled" || !equalJson(outcomes as unknown as Json, ["completed"]))
       bad("מנוע ההחלטות עובד רק כשהסוכן סיים כרגיל", decides.id);
   }
+  const { on: moment } = next as unknown as Rule;
+  for (const { id, type, params } of actions) {
+    const shapes = type === "session" || (type === "text" && params.to === "context");
+    if (moment === "turn_starting" && !shapes)
+      bad(
+        "לפני תור אפשר רק לנקות את הסשן או להוסיף טקסט להודעה, כי ההודעה מחכה. השאר באים כשהסוכן מסיים",
+        id,
+      );
+    if (moment !== "turn_starting" && shapes)
+      bad(
+        type === "session"
+          ? "סשן נקי מתחיל רק לפני תור. מחברים את הכלל ל״לפני שהסוכן מתחיל״"
+          : "ברגע הזה כבר אין תור שהטקסט יכול לבוא לפניו. אפשר לשמור אותו בזיכרון",
+        id,
+      );
+  }
+  if (moment === "turn_starting" && judge)
+    bad("לפני תור לא שואלים את מנוע ההחלטות, כי ההודעה מחכה", judge.id);
+  if (moment === "turn_starting" && wake) bad("לפני תור אין סוכן להחזיר אליו תשובה", wake.id);
+  if (hasSource(p) && !(p.from as readonly string[]).length)
+    bad("צריך לבחור לפחות שולח אחד שההודעות שלו מפעילות את הכלל");
   if (more.length > 5) bad("אפשר עד שש פעולות בכלל אחד", more[5]!.id);
   return next;
 }
@@ -599,7 +766,24 @@ const AFTER: Field = {
     when: (p) => Number(p.step) > 0,
   },
   THEN = port("then", ACT, "ומה אחר כך", { one: true, optional: true });
-export const ruleNodes = (see: See): readonly NodeDef[] => [
+/** What does not matter on the canvas of one chat, where every rule is for that chat. */
+const ELSEWHERE = ["where", "project", "thread", "children"];
+export const ruleNodes = (see: See, moments?: readonly Moment[]): readonly NodeDef[] => {
+  const all = nodesOf(see, moments);
+  return moments
+    ? all.map((def) =>
+        def.type === RULE
+          ? {
+              ...def,
+              fields: def.fields.map((f) =>
+                ELSEWHERE.includes(f.id) ? { ...f, when: () => false } : f,
+              ),
+            }
+          : def,
+      )
+    : all;
+};
+const nodesOf = (see: See, moments?: readonly Moment[]): readonly NodeDef[] => [
   {
     type: "rule",
     group: "rule",
@@ -618,7 +802,9 @@ export const ruleNodes = (see: See): readonly NodeDef[] => [
         label: "מתי",
         hint: "אפשר גם לחבר את הכלל לכרטיס של רגע אחר.",
         value: "run_settled",
-        options: MOMENTS.map(([moment, , label]) => [moment, label]),
+        options: MOMENTS.filter(([moment]) => moments?.includes(moment) ?? true).map(
+          ([moment, , label]) => [moment, label],
+        ),
       },
       {
         id: "where",
@@ -655,6 +841,55 @@ export const ruleNodes = (see: See): readonly NodeDef[] => [
         options: ENDS,
         value: ["completed"],
         when: (p) => p.moment === "run_settled",
+      },
+      {
+        id: "from",
+        type: "many",
+        label: "ההודעה הגיעה מ־",
+        options: SOURCES,
+        value: EVERYONE,
+        when: hasSource,
+      },
+      {
+        id: "idle",
+        type: "toggle",
+        label: "רק כשאין משימות שרצות אצל סוכני משנה",
+        value: false,
+        when: isStart,
+      },
+      {
+        id: "quiet",
+        type: "toggle",
+        label: "רק אחרי הפסקה בשיחה",
+        value: false,
+        when: isStart,
+      },
+      {
+        id: "quietFor",
+        type: "number",
+        label: "כמה זמן בלי תור",
+        min: 1,
+        max: 43200,
+        unit: "דקות",
+        value: 60,
+        when: (p) => isStart(p) && p.quiet === true,
+      },
+      {
+        id: "heavy",
+        type: "toggle",
+        label: "רק כשהסשן כבר כבד",
+        value: false,
+        when: isStart,
+      },
+      {
+        id: "tokens",
+        type: "number",
+        label: "מאיזה גודל",
+        min: 1,
+        max: 10000,
+        unit: "אלפי טוקנים",
+        value: 200,
+        when: (p) => isStart(p) && p.heavy === true,
       },
       {
         id: "changed",
@@ -850,6 +1085,81 @@ export const ruleNodes = (see: See): readonly NodeDef[] => [
     ],
   },
   {
+    type: "session",
+    group: "do",
+    title: "סשן נקי",
+    hint: "הסוכן מתחיל את התור בלי לזכור את ההודעות שלפניו. ההיסטוריה נשארת על המסך, והוא יכול לקרוא בה. כשרצה עבודה ברקע, או כשיש שאלה פתוחה, התור ממשיך באותו סשן.",
+    icon: "undo",
+    step: ACT,
+    inputs: [port("in", ACT, "הכלל")],
+    outputs: [THEN],
+    fields: [
+      {
+        id: "apart",
+        type: "toggle",
+        label: "הודעה באמצע תור מחכה לתור משלה",
+        hint: "בלי זה היא מצטרפת לתור שרץ, כמו תיקון שכותבים תוך כדי עבודה.",
+        value: false,
+      },
+    ],
+  },
+  {
+    type: "text",
+    group: "do",
+    title: "טקסט",
+    hint: "טקסט קבוע, או טקסט שממלאים בו את ההודעה, את התשובה ואת מה ששמור בזיכרון. הוא בא לפני ההודעה של התור, או נשמר בזיכרון של השיחה.",
+    icon: "quote",
+    step: ACT,
+    inputs: [port("in", ACT, "הכלל")],
+    outputs: [THEN],
+    fields: [
+      AFTER,
+      {
+        id: "template",
+        type: "area",
+        label: "הטקסט",
+        value: "",
+        placeholder: "למשל: לענות בקצרה ובעברית",
+        hint: `אפשר לשלב {{message}} (ההודעה), {{answer}} (התשובה האחרונה) ו־{{memory.${SLOT}}} (זיכרון בשם הזה).`,
+      },
+      {
+        id: "to",
+        type: "select",
+        label: "לאן הוא הולך",
+        value: "context",
+        options: [
+          ["context", "לפני ההודעה של התור"],
+          ["memory", "לזיכרון של השיחה"],
+        ],
+      },
+      {
+        id: "slot",
+        type: "text",
+        label: "שם הזיכרון",
+        value: SLOT,
+        placeholder: SLOT,
+        when: (p) => p.to === "memory",
+      },
+      {
+        id: "written",
+        type: "toggle",
+        label: "מודל כותב אותו לפי ההנחיה",
+        hint: "בלי זה נשמר הטקסט עצמו.",
+        value: false,
+        when: (p) => p.to === "memory",
+      },
+      {
+        id: "model",
+        type: "model",
+        label: "המודל שכותב",
+        none: "המודל הרגיל לטקסטים קצרים",
+        answers: true,
+        value: null,
+        when: (p) => p.to === "memory" && p.written === true,
+      },
+    ],
+  },
+  {
     type: "wake",
     group: "do",
     title: "בחזרה לסוכן",
@@ -981,7 +1291,12 @@ export function ruleWarnings(graph: Graph, values: Values, see: See): readonly N
       projects?.every((o) => o.name !== p.project && !o.ids.includes(String(p.project)))
     )
       warn("הפרויקט כבר לא קיים, אז הכלל לא ירוץ");
-    if (p.where === "thread" && see.threads.get(String(p.thread)) === null)
+    // The assistant's own rule is there before anyone opened the assistant.
+    if (
+      p.where === "thread" &&
+      see.threads.get(String(p.thread)) === null &&
+      !String(p.id).startsWith("assistant:")
+    )
       warn("השיחה כבר לא קיימת, אז הכלל לא ירוץ");
     if (judges[0] && see.get("magic.engine")?.ready === false)
       warn("אין מפתח למנוע ההחלטות, אז הכלל לא יתחיל אף פעם", judges[0].id);
@@ -1020,7 +1335,13 @@ export function ruleWarnings(graph: Graph, values: Values, see: See): readonly N
 }
 
 /** The middle of a card of a rule. */
-export function ruleSays(node: BoardNode, see: See, desk: PipeEdit): string | undefined {
+export function ruleSays(
+  node: BoardNode,
+  see: See,
+  desk: PipeEdit,
+  /** Every rule on this canvas is for the chat that it is about. */
+  here = false,
+): string | undefined {
   const p = node.params,
     goes = (out: string) => desk.board.graph.wires.some((w) => w.from === node.id && w.out === out),
     lands = (otherwise: string) =>
@@ -1056,10 +1377,18 @@ export function ruleSays(node: BoardNode, see: See, desk: PipeEdit): string | un
                     .join(" או ")}`
                 : "לא סומן סיום";
       return [
-        where,
+        !here && where,
         when,
         p.changed === true && hasChanges(p) && "רק אם השתנו קבצים",
         p.long === true && hasRun(p) && `רק אחרי ${String(p.minutes)} דקות עבודה`,
+        hasSource(p) &&
+          (p.from as readonly string[]).length < EVERYONE.length &&
+          `רק הודעות מ־${SOURCES.filter(([s]) => (p.from as readonly string[]).includes(s))
+            .map(([, label]) => label)
+            .join(" או ")}`,
+        isStart(p) && p.idle === true && "רק כשאין משימות פתוחות",
+        isStart(p) && p.quiet === true && `רק אחרי ${String(p.quietFor)} דקות בלי תור`,
+        isStart(p) && p.heavy === true && `רק מ־${String(p.tokens)} אלף טוקנים`,
         p.children === true && "גם סוכני משנה",
       ]
         .filter(Boolean)
@@ -1085,6 +1414,14 @@ export function ruleSays(node: BoardNode, see: See, desk: PipeEdit): string | un
       return p.name ? `${first}${p.name}. לא מחכים שיסתיים` : "לא נבחר תהליך";
     case "decision":
       return `ממשיך, מבקש לשלב, או מתריע לך בטלפון וב־T3 Code. פחות מ־${String(p.sure)}% בטוח: רק מתריע`;
+    case "session":
+      return `בלי ההודעות הקודמות${p.apart === true ? " · כל הודעה בתור משלה" : ""}`;
+    case "text":
+      return !p.template
+        ? "לא נכתב טקסט"
+        : p.to === "memory"
+          ? `${first}${p.written === true ? `${p.model ? see.model(p.model as unknown as Chosen) : "מודל"} כותב ` : "נשמר "}ב״${String(p.slot)}״`
+          : `${first}לפני ההודעה: ${String(p.template).split("\n")[0]!.slice(0, 80)}`;
     case "wake":
       return `${p.on === "completed" ? "כשהפעולה הצליחה " : p.on === "failed" ? "כשהפעולה נכשלה " : ""}הסוכן מקבל ${p.message ? "את ההודעה שלך ואת התשובה" : "את התשובה"} וממשיך`;
     default:
@@ -1105,8 +1442,10 @@ const CHECK =
 interface Ready {
   readonly title: string;
   readonly note: string;
-  rule(see: See): Omit<Rule, "id" | "on" | "enabled"> & { readonly on?: Moment };
+  /** Two, where what one needs comes from the other. */
+  rule(see: See): New | readonly New[];
 }
+type New = Omit<Rule, "id" | "on" | "enabled"> & { readonly on?: Moment };
 const one = (prompt: string): NonNullable<Rule["agents"]> => ({ prompt, reviewers: [{}] }),
   /** A rule for one project starts with the only project there is, or else waits for a choice. */
   inOne = (see: See): Rule["scope"] => {
@@ -1115,8 +1454,85 @@ const one = (prompt: string): NonNullable<Rule["agents"]> => ({ prompt, reviewer
   },
   EVERY = { type: "global" } as const,
   ENDED = ["completed"];
+const WITH_NOTE = `הסשן הזה מתחיל נקי, ולא רואה את ההודעות הקודמות של השיחה. זה מה ששמור מהן:
+
+{{memory.${SLOT}}}
+
+אם ההודעה נשענת על משהו שלא כתוב כאן, קודם קוראים את ההודעות האחרונות עם t3_thread_read.`,
+  KEEP_NOTE = `לכתוב מחדש את הפתק של השיחה, כדי שסוכן שלא ראה אותה ימשיך ממנה בלי לטעות.
+
+הפתק עד עכשיו:
+{{memory.${SLOT}}}
+
+מה שהתבקש בתור האחרון:
+{{message}}
+
+מה שהסוכן ענה:
+{{answer}}
+
+מה נשאר בפתק: המטרה, מה הוחלט, מה פתוח ואצל מי, הצעות שמחכות לתשובה עם המספרים שלהן, מזהים וקישורים שעוד צריך, והצעד הבא. מה שנגמר יורד. לא להוסיף מה שלא כתוב למעלה. עד 3,000 תווים, בלי הקדמה.`,
+  FRESH = { action: "session", session: { start: "fresh" } } as const;
+/** A clean session with a note that a model keeps, for the turns that `when` chooses. */
+const withNote = (when?: Rule["when"]): readonly New[] => [
+  {
+    name: "סשן נקי עם פתק",
+    on: "turn_starting",
+    scope: EVERY,
+    outcomes: ENDED,
+    ...(when && { when }),
+    ...FRESH,
+    next: [
+      {
+        action: "text",
+        after: "completed",
+        text: { template: WITH_NOTE, to: { type: "context" } },
+      },
+    ],
+  },
+  {
+    name: "עדכון הפתק",
+    scope: EVERY,
+    outcomes: ["completed", "interrupted", "failed"],
+    action: "text",
+    text: { template: KEEP_NOTE, to: { type: "memory", name: SLOT }, writer: {} },
+  },
+];
 /** Rules that are ready to add. Each of them is only a start, and nothing of it is saved yet. */
 export const READY: readonly Ready[] = [
+  {
+    title: "כל תור מתחיל נקי, עם פתק",
+    note: "מה שנקרא Loop: הסוכן לא סוחב את כל השיחה, ומודל קטן מעדכן פתק אחרי כל תור",
+    rule: () => withNote(),
+  },
+  {
+    title: "נקי עם פתק, רק כשהשיחה כבדה",
+    note: "השיחה ממשיכה כרגיל, ורק כשהסשן מגיע ל־200 אלף טוקנים התור הבא מתחיל נקי עם הפתק",
+    rule: () => withNote({ contextTokens: 200_000 }),
+  },
+  {
+    title: "כל תור מתחיל נקי",
+    note: "מה שנקרא Stateless: לבקשות שלא תלויות זו בזו. כשסוכן משנה עוד עובד, התור ממשיך באותו סשן",
+    rule: () => ({
+      name: "סשן נקי",
+      on: "turn_starting",
+      scope: EVERY,
+      outcomes: ENDED,
+      when: { idle: true },
+      ...FRESH,
+    }),
+  },
+  {
+    title: "הנחיה קבועה לפני כל תור",
+    note: "טקסט שלך מצורף לכל הודעה, בלי שכותבים אותו כל פעם",
+    rule: () => ({
+      name: "הנחיה קבועה",
+      on: "turn_starting",
+      scope: EVERY,
+      outcomes: ENDED,
+      action: "text",
+      text: { template: "", to: { type: "context" } },
+    }),
+  },
   {
     title: "בודק שני לכל תשובה",
     note: "בודק אחד קורא כל תשובה שהסתיימה, בכל הפרויקטים. בשיחה מופיע קישור למה שכתב",
@@ -1265,13 +1681,19 @@ export const emptyOn = (on: Moment): Ready => ({
   rule: () => ({ ...EMPTY, on }),
 });
 /** The canvas with one more rule, and the card of that rule. */
-export function withRule(graph: Graph, ready: Ready, see: See) {
-  const id = `rule-${freshId()}${freshId()}`,
-    added = drawRules([{ on: "run_settled", ...ready.rule(see), id, enabled: true }]),
+export function withRule(graph: Graph, ready: Ready, see: See, scope?: Rule["scope"]) {
+  const rules = [ready.rule(see)].flat().map((rule): Rule => ({
+      on: "run_settled",
+      ...rule,
+      ...(scope && { scope }),
+      id: `rule-${freshId()}${freshId()}`,
+      enabled: true,
+    })),
+    added = drawRules(rules),
     right = Math.max(0, ...graph.nodes.map((n) => n.x)) + COLUMN;
-  for (const n of added.nodes) n.x = right;
+  for (const n of added.nodes) n.x += right - COLUMN;
   return {
     graph: { nodes: [...graph.nodes, ...added.nodes], wires: [...graph.wires, ...added.wires] },
-    card: `rule:${id}`,
+    card: `rule:${rules[0]!.id}`,
   };
 }

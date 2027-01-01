@@ -187,7 +187,7 @@ export interface Pipe {
   /** Follows a change of one card with what goes along with it. `key` is empty for a new card. */
   settle?(graph: Graph, node: BoardNode, key: string, base: Values | undefined, see: See): void;
   /** Runs at the end of every edit. For wires that follow from which cards there are. */
-  arrange?(graph: Graph, base: Values | undefined): void;
+  arrange?(graph: Graph, base: Values | undefined, doc?: string): void;
   /** The ids that cards have once they are saved, by the ids that they have now, where those differ. */
   savedIds?(graph: Graph): ReadonlyMap<string, string>;
   /** The settings alone decide which cards there are and where they stand, so an edit moves them. */

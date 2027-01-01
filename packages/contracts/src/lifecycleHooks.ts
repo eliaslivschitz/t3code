@@ -11,7 +11,9 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { assistantInbox } from "./assistantInbox.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ThreadMemoryName } from "./threadMemory.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
 /** Every reviewer thread id starts with this, so a settled run can be told apart without a read. */
@@ -42,8 +44,12 @@ const LIFECYCLE_HOOK_RUN_MINUTES = { minimum: 1, maximum: 720 } as const;
 export const LifecycleHookEvent = Schema.Literals(["run_settled"]);
 export type LifecycleHookEvent = typeof LifecycleHookEvent.Type;
 
-/** `run_settled` is the only one with outcomes to choose from. */
+/**
+ * `run_settled` is the only one with outcomes to choose from. `turn_starting` is the only one that
+ * comes before the agent: its rules shape the turn that is about to start, so they never wait.
+ */
 export const LifecycleHookMoment = Schema.Literals([
+  "turn_starting",
   "thread_opened",
   "run_waiting",
   "run_settled",
@@ -74,6 +80,8 @@ export const LifecycleHookActionType = Schema.Literals([
   "agents",
   "workflow",
   "decision",
+  "session",
+  "text",
 ]);
 export type LifecycleHookActionType = typeof LifecycleHookActionType.Type;
 
@@ -134,6 +142,35 @@ export const LifecycleHookDecisionAction = Schema.Struct({
 });
 export type LifecycleHookDecisionAction = typeof LifecycleHookDecisionAction.Type;
 
+/** What the turn does with the provider session: `fresh` starts one that saw nothing before it. */
+export const LifecycleHookSessionAction = Schema.Struct({
+  start: Schema.Literal("fresh"),
+  /** A message that could join the running turn waits for a turn of its own instead. */
+  busy: Schema.optionalKey(Schema.Literal("wait")),
+});
+export type LifecycleHookSessionAction = typeof LifecycleHookSessionAction.Type;
+
+/**
+ * Text with a place to go. The template may hold `{{message}}`, `{{answer}}` and
+ * `{{memory.<name>}}`; `renderHookTemplate` on the server fills them.
+ */
+export const LifecycleHookTextAction = Schema.Struct({
+  template: TrimmedNonEmptyString.check(Schema.isMaxLength(LIFECYCLE_HOOK_MAX_PROMPT_LENGTH)),
+  /** `context` goes in front of the message that starts the turn. */
+  to: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("context") }),
+    Schema.Struct({ type: Schema.Literal("memory"), name: ThreadMemoryName }),
+  ]),
+  /** A model answers the template, and its answer is the text. Absent: the template is the text. */
+  writer: Schema.optionalKey(
+    Schema.Struct({
+      /** Absent means the server's text generation model. */
+      modelSelection: Schema.optionalKey(ModelSelection),
+    }),
+  ),
+});
+export type LifecycleHookTextAction = typeof LifecycleHookTextAction.Type;
+
 export const LifecycleHookDelivery = Schema.Literals(["notice", "wake"]);
 export type LifecycleHookDelivery = typeof LifecycleHookDelivery.Type;
 
@@ -153,6 +190,8 @@ export const LifecycleHookRule = Schema.Struct({
   agents: Schema.optionalKey(LifecycleHookAgentsAction),
   workflow: Schema.optionalKey(LifecycleHookWorkflowAction),
   decision: Schema.optionalKey(LifecycleHookDecisionAction),
+  session: Schema.optionalKey(LifecycleHookSessionAction),
+  text: Schema.optionalKey(LifecycleHookTextAction),
   delivery: Schema.optionalKey(LifecycleHookDelivery),
 });
 export type LifecycleHookRule = typeof LifecycleHookRule.Type;
@@ -162,10 +201,21 @@ export const LifecycleHookContinueOn = Schema.Literals(["any", "completed", "fai
 export type LifecycleHookContinueOn = typeof LifecycleHookContinueOn.Type;
 
 export const LifecycleHookStep = Schema.Struct({
-  ...Struct.pick(LifecycleHookRule.fields, ["action", "script", "agents", "workflow"]),
+  ...Struct.pick(LifecycleHookRule.fields, [
+    "action",
+    "script",
+    "agents",
+    "workflow",
+    "session",
+    "text",
+  ]),
   after: LifecycleHookContinueOn,
 });
 export type LifecycleHookStep = typeof LifecycleHookStep.Type;
+
+/** Who the message that started a turn came from. */
+export const LifecycleHookSource = Schema.Literals(["owner", "guest", "agent", "schedule"]);
+export type LifecycleHookSource = typeof LifecycleHookSource.Type;
 
 /** Checked before anything starts; every one that is set has to hold. */
 export const LifecycleHookConditions = Schema.Struct({
@@ -174,6 +224,14 @@ export const LifecycleHookConditions = Schema.Struct({
   minMinutes: Schema.optionalKey(
     intBetween(LIFECYCLE_HOOK_RUN_MINUTES.minimum, LIFECYCLE_HOOK_RUN_MINUTES.maximum),
   ),
+  /** The turn's message came from one of these. */
+  from: Schema.optionalKey(Schema.Array(LifecycleHookSource).check(Schema.isMinLength(1))),
+  /** Only before a turn: no task that the thread delegated is still running. */
+  idle: Schema.optionalKey(Schema.Boolean),
+  /** Only before a turn: the thread did nothing for this long. */
+  quietMinutes: Schema.optionalKey(intBetween(1, 43_200)),
+  /** Only before a turn: the session already holds this much. Unknown counts as not. */
+  contextTokens: Schema.optionalKey(intBetween(1_000, 10_000_000)),
 });
 export type LifecycleHookConditions = typeof LifecycleHookConditions.Type;
 
@@ -210,6 +268,8 @@ const hasAction = (step: LifecycleHookRule | LifecycleHookFlow | LifecycleHookSt
   step.script !== undefined ||
   step.agents !== undefined ||
   step.workflow !== undefined ||
+  step.session !== undefined ||
+  step.text !== undefined ||
   ("decision" in step && step.decision !== undefined);
 
 export type LifecycleHookDecisionProblem = "moment" | "conditions" | "steps" | "delivery";
@@ -242,6 +302,63 @@ export const lifecycleHookDecisionProblem = (
 export const lifecycleHookRuleStartsWork = (rule: LifecycleHookRule | LifecycleHookFlow): boolean =>
   hasAction(rule) || ("next" in rule && (rule.next ?? []).some(hasAction));
 
+const stepsOf = (rule: LifecycleHookFlow) => [rule, ...(rule.next ?? [])];
+
+/** Whether a rule uses what servers and apps from before `lifecycleHooks.turns` cannot read. */
+const usesTurnParts = (rule: LifecycleHookFlow): boolean =>
+  rule.on === "turn_starting" ||
+  stepsOf(rule).some((step) => step.action === "session" || step.action === "text") ||
+  rule.when?.from !== undefined ||
+  rule.when?.idle !== undefined ||
+  rule.when?.quietMinutes !== undefined ||
+  rule.when?.contextTokens !== undefined;
+
+export type LifecycleHookTurnProblem =
+  | "slow_step"
+  | "slow_condition"
+  | "delivery"
+  | "session_after"
+  | "context_after"
+  | "turn_condition";
+
+/**
+ * What keeps a rule from working at its moment. Before a turn nothing may take time, because the
+ * message waits for it; after one, there is no longer a turn to shape.
+ */
+export const lifecycleHookTurnProblem = (
+  rule: LifecycleHookFlow,
+): LifecycleHookTurnProblem | undefined => {
+  const steps = stepsOf(rule);
+  if (rule.on === "turn_starting") {
+    if (
+      steps.some(
+        ({ action, text }) =>
+          (action !== "off" && action !== "session" && action !== "text") ||
+          (action === "text" && (text?.writer !== undefined || text?.to.type === "memory")),
+      )
+    ) {
+      return "slow_step";
+    }
+    if (
+      rule.judge !== undefined ||
+      rule.when?.changedFiles !== undefined ||
+      rule.when?.minMinutes !== undefined
+    ) {
+      return "slow_condition";
+    }
+    return rule.delivery === "wake" ? "delivery" : undefined;
+  }
+  if (steps.some(({ action }) => action === "session")) return "session_after";
+  if (steps.some(({ action, text }) => action === "text" && text?.to.type === "context")) {
+    return "context_after";
+  }
+  return rule.when?.idle !== undefined ||
+    rule.when?.quietMinutes !== undefined ||
+    rule.when?.contextTokens !== undefined
+    ? "turn_condition"
+    : undefined;
+};
+
 // A hook run is keyed by (rule id, run id), so two rules may not share an id.
 const uniqueIds = Schema.makeFilter(
   (rules: ReadonlyArray<{ readonly id: string }>) =>
@@ -263,15 +380,33 @@ const onlyDecisions = Schema.makeFilter(
     ),
   { expected: "decision rules for completed runs, without a delivery" },
 );
+// The same goes for the parts that only `turns` may hold.
+const noTurnParts = Schema.makeFilter(
+  (rules: ReadonlyArray<LifecycleHookRule | LifecycleHookFlow>) => !rules.some(usesTurnParts),
+  { expected: "rules that shape a turn or write text only in lifecycleHooks.turns" },
+);
 const LifecycleHookRules = Schema.Array(LifecycleHookRule).check(
   Schema.isMaxLength(LIFECYCLE_HOOK_MAX_RULES),
   uniqueIds,
   noDecisions,
+  noTurnParts,
 );
 export const LifecycleHookFlows = Schema.Array(LifecycleHookFlow).check(
   Schema.isMaxLength(LIFECYCLE_HOOK_MAX_RULES),
   uniqueIds,
   noDecisions,
+  noTurnParts,
+);
+const turnRulesFit = Schema.makeFilter(
+  (rules: ReadonlyArray<LifecycleHookFlow>) =>
+    rules.every((rule) => lifecycleHookTurnProblem(rule) === undefined),
+  { expected: "steps and conditions that work at the moment of their rule" },
+);
+export const LifecycleHookTurns = Schema.Array(LifecycleHookFlow).check(
+  Schema.isMaxLength(LIFECYCLE_HOOK_MAX_RULES),
+  uniqueIds,
+  noDecisions,
+  turnRulesFit,
 );
 export const LifecycleHookDecisions = Schema.Array(LifecycleHookRule).check(
   Schema.isMaxLength(LIFECYCLE_HOOK_MAX_RULES),
@@ -287,6 +422,7 @@ export const LifecycleHookAnyRules = Schema.Array(LifecycleHookFlow).check(
       rules.every((rule) => lifecycleHookDecisionProblem(rule) === undefined),
     { expected: "decision rules for completed runs, on their own" },
   ),
+  turnRulesFit,
 );
 const LifecycleHookMaxActiveRunsPerThread = intBetween(
   LIFECYCLE_HOOK_ACTIVE_RUNS_PER_THREAD.minimum,
@@ -355,6 +491,32 @@ export const unifiedHooksActive = (settings: {
     settings.magicComposer.enabled ||
     settings.magicComposer.newThreadEnabled);
 
+/** The assistant's own pipeline, as a saved rule like any other, so the owner can see and edit it. */
+const ASSISTANT_TURNS: ReadonlyArray<LifecycleHookFlow> = [
+  {
+    id: "assistant:router",
+    name: "T3 Assistant",
+    enabled: true,
+    scope: { type: "thread", threadId: ThreadId.make(assistantInbox.threadId) },
+    on: "turn_starting",
+    outcomes: ["completed"],
+    when: { from: ["owner"] },
+    action: "session",
+    session: { start: "fresh", busy: "wait" },
+    next: [
+      {
+        action: "text",
+        after: "completed",
+        text: {
+          template:
+            "You are the T3 Assistant command router. Handle the current request only. Do short tasks directly. For complex work, verify the existing owner and route only the remaining work, or delegate with minimal context. Respect the owner's permissions. For an ambiguous follow-up, verify the relevant prior exchange before acting. Reply briefly in Hebrew and number any follow-up options.",
+          to: { type: "context" },
+        },
+      },
+    ],
+  },
+];
+
 export const LifecycleHookSettings = Schema.Struct({
   rules: LifecycleHookRules.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /**
@@ -364,6 +526,8 @@ export const LifecycleHookSettings = Schema.Struct({
   flows: LifecycleHookFlows.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /** Rules whose action is `decision`. Apart for the same reason as `flows`. */
   decisions: LifecycleHookDecisions.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Rules that shape a turn or write text. Apart for the same reason as `flows`. */
+  turns: LifecycleHookTurns.pipe(Schema.withDecodingDefault(Effect.succeed(ASSISTANT_TURNS))),
   maxActiveRunsPerThread: LifecycleHookMaxActiveRunsPerThread.pipe(
     Schema.withDecodingDefault(Effect.succeed(3)),
   ),
@@ -377,6 +541,7 @@ export const DEFAULT_LIFECYCLE_HOOK_SETTINGS: LifecycleHookSettings = {
   rules: [],
   flows: [],
   decisions: [],
+  turns: ASSISTANT_TURNS,
   maxActiveRunsPerThread: 3,
   unified: DEFAULT_LIFECYCLE_HOOK_UNIFIED_SETTINGS,
 };
@@ -386,12 +551,16 @@ export const lifecycleHookFlows = ({
   rules,
   flows,
   decisions,
+  turns,
 }: Pick<
   LifecycleHookSettings,
-  "rules" | "flows" | "decisions"
+  "rules" | "flows" | "decisions" | "turns"
 >): ReadonlyArray<LifecycleHookFlow> => {
-  const plain = lifecycleHookRules({ rules, decisions });
-  return [...plain, ...flows.filter((flow) => !plain.some((rule) => rule.id === flow.id))];
+  const all: LifecycleHookFlow[] = [...lifecycleHookRules({ rules, decisions })];
+  for (const rule of [...flows, ...turns]) {
+    if (!all.some(({ id }) => id === rule.id)) all.push(rule);
+  }
+  return all;
 };
 
 /** The rules with no field beyond a plain rule's, which is what the settings pages edit. */
@@ -413,6 +582,7 @@ export const lifecycleHookRulesPatch = (
 
 const isPlainRule = (flow: LifecycleHookFlow): flow is LifecycleHookRule =>
   flow.on === "run_settled" &&
+  !usesTurnParts(flow) &&
   flow.when === undefined &&
   flow.judge === undefined &&
   flow.next === undefined &&
@@ -422,16 +592,18 @@ const isPlainRule = (flow: LifecycleHookFlow): flow is LifecycleHookRule =>
 /** The reverse of `lifecycleHookFlows`: each rule in the list that can hold it. */
 export const lifecycleHookFlowsPatch = (
   flows: ReadonlyArray<LifecycleHookFlow>,
-): Pick<LifecycleHookSettings, "rules" | "flows" | "decisions"> => ({
+): Pick<LifecycleHookSettings, "rules" | "flows" | "decisions" | "turns"> => ({
   ...lifecycleHookRulesPatch(flows.filter(isPlainRule)),
-  flows: flows.filter((flow) => !isPlainRule(flow)),
+  flows: flows.filter((flow) => !isPlainRule(flow) && !usesTurnParts(flow)),
+  turns: flows.filter(usesTurnParts),
 });
 
-/** `rules`, `flows` and `decisions` each replace their whole array. */
+/** `rules`, `flows`, `decisions` and `turns` each replace their whole array. */
 export const LifecycleHookSettingsPatch = Schema.Struct({
   rules: Schema.optionalKey(LifecycleHookRules),
   flows: Schema.optionalKey(LifecycleHookFlows),
   decisions: Schema.optionalKey(LifecycleHookDecisions),
+  turns: Schema.optionalKey(LifecycleHookTurns),
   maxActiveRunsPerThread: Schema.optionalKey(LifecycleHookMaxActiveRunsPerThread),
   unified: Schema.optionalKey(LifecycleHookUnifiedSettingsPatch),
 });
@@ -499,6 +671,8 @@ export const LifecycleHookRun = Schema.Struct({
   /** Released apps read this strictly, so a decision says "off" here and sets `decision`. */
   action: Schema.Literals(["off", "script", "agents", "workflow"]),
   decision: Schema.optionalKey(Schema.Literal(true)),
+  /** Like `decision`: what `action` would say if released apps could read it. */
+  wrote: Schema.optionalKey(Schema.Literal(true)),
   event: LifecycleHookEvent,
   /** What `event` would say if released apps could read it; absent when it is `run_settled`. */
   moment: Schema.optionalKey(LifecycleHookMoment),
@@ -517,8 +691,9 @@ export const LifecycleHookRun = Schema.Struct({
 export type LifecycleHookRun = typeof LifecycleHookRun.Type;
 
 export const lifecycleHookRunAction = (
-  run: Pick<LifecycleHookRun, "action" | "decision">,
-): LifecycleHookActionType => (run.decision === true ? "decision" : run.action);
+  run: Pick<LifecycleHookRun, "action" | "decision" | "wrote">,
+): LifecycleHookActionType =>
+  run.decision === true ? "decision" : run.wrote === true ? "text" : run.action;
 
 /** On a thread a hook started. `depth` records how many hooks deep it is; the loop guard follows lineage, not depth. */
 export const LifecycleHookOrigin = Schema.Struct({

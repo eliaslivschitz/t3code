@@ -669,26 +669,8 @@ export function applyServerSettingsPatch(
       : {
           lifecycleHooks: {
             ...current.lifecycleHooks,
-            ...(lifecycleHooksPatch.rules === undefined
-              ? {}
-              : { rules: lifecycleHooksPatch.rules }),
-            ...(lifecycleHooksPatch.flows === undefined
-              ? {}
-              : { flows: lifecycleHooksPatch.flows }),
-            ...(lifecycleHooksPatch.decisions === undefined
-              ? {}
-              : { decisions: lifecycleHooksPatch.decisions }),
-            ...(lifecycleHooksPatch.maxActiveRunsPerThread === undefined
-              ? {}
-              : { maxActiveRunsPerThread: lifecycleHooksPatch.maxActiveRunsPerThread }),
-            ...(lifecycleHooksPatch.unified === undefined
-              ? {}
-              : {
-                  unified: {
-                    ...current.lifecycleHooks.unified,
-                    ...lifecycleHooksPatch.unified,
-                  },
-                }),
+            ...lifecycleHooksPatch,
+            unified: { ...current.lifecycleHooks.unified, ...lifecycleHooksPatch.unified },
           },
         }),
     ...syncedMagicComposer,

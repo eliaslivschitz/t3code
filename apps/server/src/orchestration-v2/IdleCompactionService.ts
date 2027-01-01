@@ -12,6 +12,8 @@ import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { reachesThread, rulesInScope } from "../lifecycleHooks/ruleScope.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -19,7 +21,9 @@ import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { idleCompactionWindow } from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as TurnRules from "./turnRules.ts";
 
 function continuesThread(task: ScheduledTask, threadId: ThreadId): boolean {
   return task.enabled && task.threadId === threadId && scheduledTaskThreadMode(task) === "continue";
@@ -44,6 +48,10 @@ export const make = Effect.gen(function* () {
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const projectEnrichment = yield* Effect.serviceOption(
+    ProjectEnrichmentService.ProjectEnrichmentService,
+  );
 
   /** When the task behind this message next continues the thread, or null to not compact for it. */
   const scheduledContinuation = Effect.fn("IdleCompactionService.scheduledContinuation")(function* (
@@ -84,9 +92,6 @@ export const make = Effect.gen(function* () {
         if (
           !claudeInstance ||
           mode === "off" ||
-          // The next turn drops this session, so compacting it only spends tokens.
-          thread.contextMode === "stateless" ||
-          thread.contextMode === "loop" ||
           !resolveProjectProviderInstanceEnabled(
             current,
             thread.projectId,
@@ -94,6 +99,16 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
+        // A session that the next turn drops anyway is not worth the tokens.
+        const dropping = TurnRules.turnStartingRules(current.lifecycleHooks).filter(
+          (rule) => TurnRules.dropsEverySession(rule) && reachesThread(rule, thread),
+        );
+        const dropped = yield* rulesInScope(
+          dropping,
+          { projectId: thread.projectId, threadId },
+          { projects, enrichment: projectEnrichment },
+        );
+        if (dropped.length > 0) return;
         const scheduled = run.freshContext
           ? null
           : yield* scheduledContinuation(threadId, run.userMessageId);

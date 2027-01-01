@@ -2,6 +2,10 @@ import { assert, describe, it } from "@effect/vitest";
 import { assistantInbox } from "@t3tools/shared/assistantInbox";
 import { ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  DEFAULT_LIFECYCLE_HOOK_SETTINGS,
+  type LifecycleHookFlow,
+} from "@t3tools/contracts/lifecycleHooks";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
@@ -66,36 +70,97 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
-  it.effect("starts each new turn of a loop thread fresh with its note", () => {
-    const t = Thread.ref("loop");
-    return story(
-      Story.runningTurn(t, "First task"),
-      Story.when({
-        _tag: "CommandBuilder",
-        label: "set loop mode",
-        threadId: t,
-        build: (ctx, threadId) =>
-          Effect.succeed({
-            type: "thread.context-mode.set",
-            commandId: ctx.nextCommandId("mode"),
-            threadId,
-            contextMode: "loop",
-            loopNote: "NOTE_1",
-          }),
+  const rule = (
+    id: string,
+    more: Partial<LifecycleHookFlow> & Pick<LifecycleHookFlow, "action">,
+  ): LifecycleHookFlow => ({
+    id,
+    name: id,
+    enabled: true,
+    scope: { type: "global" },
+    on: "turn_starting",
+    outcomes: ["completed"],
+    ...more,
+  });
+  const ruled = (name: string, turns: readonly LifecycleHookFlow[]) =>
+    Story.make({
+      name,
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex" } },
+      settings: { lifecycleHooks: { ...DEFAULT_LIFECYCLE_HOOK_SETTINGS, turns } },
+    });
+  const firstTurn = (t: ThreadId) =>
+    [
+      Story.when(Thread.create(t)),
+      Story.when(Thread.send(t, "First task")),
+      Story.turnStarts(t, /First task$/),
+    ] as const;
+  const fresh = { action: "session", session: { start: "fresh" } } as const;
+  const before = (template: string, after: "any" | "completed" = "any") =>
+    ({ action: "text", after, text: { template, to: { type: "context" } } }) as const;
+
+  it.effect(
+    "starts every turn fresh with what the thread's memory holds, a waiting one too",
+    () => {
+      const t = Thread.ref("loop");
+      return ruled("loop", [
+        rule("loop", { ...fresh, next: [before("Saved: {{memory.note}}", "completed")] }),
+      ])(
+        ...firstTurn(t),
+        Story.when({
+          _tag: "CommandBuilder",
+          label: "write the memory",
+          threadId: t,
+          build: (ctx, threadId) =>
+            Effect.succeed({
+              type: "thread.memory.set",
+              commandId: ctx.nextCommandId("memory"),
+              threadId,
+              memory: { note: "NOTE_1" },
+            }),
+        }),
+        Story.when(Thread.queue(t, "And this")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, /^(?![\s\S]*First task)[\s\S]*Saved: [\s\S]*NOTE_1[\s\S]*And this$/),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "Next task")),
+        Story.turnStarts(t, /^(?![\s\S]*And this)[\s\S]*Saved: [\s\S]*NOTE_1[\s\S]*Next task$/),
+        Story.when(Thread.send(t, "Not that file", { deliveryIntent: "auto" })),
+        Story.call(Provider.steerTurn, { threadId: t }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.projection(t, ({ runs, messages }) => {
+          assert.equal(new Set(runs.map((run) => run.providerThreadId)).size, 3);
+          assert.deepEqual(
+            messages.map((message) => message.text),
+            ["First task", "And this", "Next task", "Not that file"],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("starts fresh only for the messages that its rule names", () => {
+    const t = Thread.ref("from");
+    return ruled("from", [
+      rule("agents", {
+        ...fresh,
+        when: { from: ["agent"] },
+        next: [before("FOR_AGENTS", "completed")],
       }),
-      // A message that waits behind a turn stays in that turn's session.
-      Story.when(Thread.queue(t, "And this")),
+      rule("all", before("FOR_ALL")),
+    ])(
+      ...firstTurn(t),
       Story.emit(Provider.turnCompleted(t)),
-      Story.turnStarts(t, /And this$/),
+      Story.when(Thread.send(t, "Go on")),
+      Story.turnStarts(t, /^(?![\s\S]*FOR_AGENTS)[\s\S]*FOR_ALL[\s\S]*Go on$/),
       Story.emit(Provider.turnCompleted(t)),
-      Story.when(Thread.send(t, "Next task")),
-      Story.turnStarts(t, /^(?![\s\S]*First task)[\s\S]*NOTE_1[\s\S]*Next task$/),
+      Story.when(Thread.send(t, "A report", { createdBy: "agent", creationSource: "mcp" })),
+      Story.turnStarts(t, /FOR_AGENTS[\s\S]*FOR_ALL[\s\S]*A report$/),
       Story.emit(Provider.turnCompleted(t)),
       Story.projection(t, ({ runs }) => {
-        assert.deepEqual(
-          runs.map((run) => run.freshContext),
-          [undefined, undefined, true],
-        );
+        assert.equal(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
+        assert.notEqual(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
       }),
     );
   });

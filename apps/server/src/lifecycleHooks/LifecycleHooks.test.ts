@@ -1434,6 +1434,36 @@ it.effect("anything but one sure, known answer notifies the owner and starts not
   }),
 );
 
+it.effect(
+  "a text rule writes the thread's memory quietly, and keeps it when no model answers",
+  () => {
+    const threadId = ThreadId.make("thread:text-memory");
+    const writes = (template: string, writer?: {}): LifecycleHookFlow => ({
+      ...scriptRule,
+      id: "rule-text",
+      action: "text",
+      text: { template, to: { type: "memory", name: "note" }, ...(writer && { writer }) },
+    });
+    const noted = Effect.gen(function* () {
+      const ended = yield* decideOnce(threadId);
+      return { ...ended, memory: ended.shell?.memory };
+    });
+    return Effect.gen(function* () {
+      const fixed = yield* noted.pipe(
+        Effect.provide(makeLayers({ rules: [writes("Asked: {{message}}")] }).layer),
+      );
+      assert.strictEqual(fixed.status, "completed");
+      assert.deepStrictEqual(fixed.memory, { note: "Asked: Fix the bug" });
+      assert.deepStrictEqual([...fixed.wakes, ...fixed.notices], []);
+
+      const silent = yield* noted.pipe(
+        Effect.provide(makeLayers({ rules: [writes("Rewrite {{memory.note}}", {})] }).layer),
+      );
+      assert.strictEqual(silent.status, "failed");
+      assert.isUndefined(silent.memory);
+    });
+  },
+);
 it.effect("a decision cancelled while the engine thinks does nothing", () =>
   Effect.gen(function* () {
     const asked = yield* Deferred.make<void>();

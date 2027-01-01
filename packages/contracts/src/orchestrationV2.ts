@@ -1,3 +1,4 @@
+import { ThreadMemory } from "./threadMemory.ts";
 import { ThreadPrivacy } from "./threadPrivacy.ts";
 import { LifecycleHookNotice, LifecycleHookOrigin } from "./lifecycleHooks.ts";
 import { MagicComposerSettingsPatch } from "./magicComposer.ts";
@@ -274,15 +275,6 @@ export const OrchestrationV2ProviderRef = Schema.Struct({
   ordinal: Schema.optional(NonNegativeInt),
 });
 export type OrchestrationV2ProviderRef = typeof OrchestrationV2ProviderRef.Type;
-
-/**
- * How a thread carries context from turn to turn. `stateless` starts each new turn in a fresh
- * provider session; `loop` does the same and hands the session the thread's note.
- */
-export const ThreadContextMode = Schema.Literals(["standard", "stateless", "loop"]);
-export type ThreadContextMode = typeof ThreadContextMode.Type;
-const LOOP_NOTE_MAX_CHARS = 4_000;
-export const LoopNote = Schema.String.check(Schema.isMaxLength(LOOP_NOTE_MAX_CHARS));
 
 export const OrchestrationV2AppThreadLineage = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
@@ -771,10 +763,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** Sparse Magic Composer rules for this thread. Absent keys inherit from the project/global. */
   magicComposerOverride: Schema.optional(MagicComposerOverrideSchema),
-  /** Absent: `standard`. */
-  contextMode: Schema.optional(ThreadContextMode),
-  /** What a `loop` thread carries into its next fresh session. */
-  loopNote: Schema.optional(LoopNote),
+  /** Named texts that hook rules and agents keep for the thread between turns. */
+  memory: Schema.optional(ThreadMemory),
   /** Fixed at creation. Absent: an ordinary thread. */
   privacy: Schema.optional(ThreadPrivacy),
   /** When the last result before the latest quiet scheduled runs came in. Read only while `latestRunQuiet`. */
@@ -1089,6 +1079,11 @@ export const OrchestrationV2Run = Schema.Struct({
   workspacePreparation: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
   /** Starts a new provider conversation; earlier runs stay visible but never reach the provider. */
   freshContext: Schema.optional(Schema.Boolean),
+  /**
+   * The `turn_starting` hook rules that shape this turn. Empty on a queued run: they are picked
+   * when it starts, by how the thread stands then.
+   */
+  turnRuleIds: Schema.optional(Schema.Array(Schema.String)),
   /** The JSON Schema of the result this run was asked to return as data. */
   outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
   /**
@@ -2724,7 +2719,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.tags-updated",
       "thread.tool-overrides-updated",
       "thread.magic-composer-set",
-      "thread.context-mode-set",
+      "thread.memory-set",
       "thread.visited",
       "thread.marked-unread",
       "thread.metadata-updated",
@@ -3022,10 +3017,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** Sparse Magic Composer rules for this thread. Absent keys inherit from the project/global. */
   magicComposerOverride: Schema.optional(MagicComposerOverrideSchema),
-  /** Absent: `standard`. */
-  contextMode: Schema.optional(ThreadContextMode),
-  /** What a `loop` thread carries into its next fresh session. */
-  loopNote: Schema.optional(LoopNote),
+  /** Named texts that hook rules and agents keep for the thread between turns. */
+  memory: Schema.optional(ThreadMemory),
   /** Fixed at creation. Absent: an ordinary thread. */
   privacy: Schema.optional(ThreadPrivacy),
   /** The result a quiet latest run leaves unread. Absent from older servers. */
@@ -3139,8 +3132,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   magicComposerOverride: OrchestrationV2ThreadShell.fields.magicComposerOverride,
-  contextMode: OrchestrationV2ThreadShell.fields.contextMode,
-  loopNote: OrchestrationV2ThreadShell.fields.loopNote,
+  memory: OrchestrationV2ThreadShell.fields.memory,
   privacy: OrchestrationV2ThreadShell.fields.privacy,
   lastResultAt: OrchestrationV2ThreadShell.fields.lastResultAt,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
@@ -3695,7 +3687,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.tags-updated",
       "thread.tool-overrides-updated",
       "thread.magic-composer-set",
-      "thread.context-mode-set",
+      "thread.memory-set",
       "thread.visited",
       "thread.marked-unread",
       "thread.pull-request-synced",
@@ -4036,12 +4028,11 @@ export const OrchestrationV2Command = Schema.Union([
     toolOverrides: ThreadToolOverrides,
   }),
   Schema.Struct({
-    /** Sets how the thread carries context, and the Loop note. An absent field stays. */
-    type: Schema.Literal("thread.context-mode.set"),
+    /** Replaces the named slots of the thread's memory. An empty text removes its slot. */
+    type: Schema.Literal("thread.memory.set"),
     commandId: CommandId,
     threadId: ThreadId,
-    contextMode: Schema.optional(ThreadContextMode),
-    loopNote: Schema.optional(LoopNote),
+    memory: ThreadMemory,
   }),
   Schema.Struct({
     /** Replaces the thread's Magic Composer override; null clears it back to project/global inheritance. */

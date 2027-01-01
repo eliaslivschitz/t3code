@@ -33,7 +33,6 @@ import {
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { isAssistantInbox } from "@t3tools/shared/assistantInbox";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -49,6 +48,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
@@ -71,6 +71,7 @@ import {
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import {
@@ -105,7 +106,7 @@ import {
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
-import { loopNoteContext } from "./loopNote.ts";
+import { turnRuleContext } from "./turnRules.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { joinWaitingSteers, restartSteerPrompt } from "./restartSteerPrompt.ts";
@@ -473,7 +474,9 @@ export const layer: Layer.Layer<
   never,
   | BackgroundCompactionService.BackgroundCompactions
   | DelegateLaunches.DelegateLaunches
+  | EffectOutbox.EffectOutboxV2
   | EventSink.EventSinkV2
+  | SqlClient.SqlClient
   | ContextHandoffService.ContextHandoffServiceV2
   | IdAllocator.IdAllocatorV2
   | FileSystem.FileSystem
@@ -520,6 +523,8 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+    const sql = yield* SqlClient.SqlClient;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2235,17 +2240,19 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
-      const loopNote =
-        projection.thread.contextMode === "loop" &&
-        !providerCommand &&
-        (run.freshContext === true || run.ordinal === 1)
-          ? loopNoteContext(projection.thread.loopNote ?? "")
-          : "";
+      const ruleContext = providerCommand
+        ? ""
+        : yield* turnRuleContext(
+            { sql, effectOutbox, projections: projectionStore },
+            (yield* serverSettings.getSettings).lifecycleHooks,
+            {
+              run,
+              earlierRuns: projection.runs.filter((source) => source.ordinal < run.ordinal),
+              message: providerMessage.text,
+            },
+          );
       const turnContext = [
-        loopNote,
-        run.freshContext && isAssistantInbox(projection.thread) && !providerCommand
-          ? "You are the T3 Assistant command router. Handle the current request only. Do short tasks directly. For complex work, verify the existing owner and route only the remaining work, or delegate with minimal context. Respect the owner's permissions. For an ambiguous follow-up, verify the relevant prior exchange before acting. Reply briefly in Hebrew and number any follow-up options."
-          : "",
+        ruleContext,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE

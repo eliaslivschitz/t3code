@@ -307,10 +307,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   t3_thread_configure: McpToolAccess.either(
-    (input) =>
-      input.modelSelection === undefined &&
-      input.contextMode === undefined &&
-      input.loopNote === undefined,
+    (input) => input.modelSelection === undefined && input.memory === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
@@ -321,8 +318,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           modelSelection: thread.modelSelection,
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
-          contextMode: thread.contextMode ?? "standard",
-          loopNote: thread.loopNote ?? "",
+          memory: thread.memory ?? {},
         };
       }),
     ),
@@ -332,15 +328,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
-        const { contextMode, loopNote } = input;
-        if (contextMode !== undefined || loopNote !== undefined) {
+        const { memory } = input;
+        if (memory !== undefined) {
           const result = yield* threads
             .dispatch({
-              type: "thread.context-mode.set",
+              type: "thread.memory.set",
               threadId: thread.id,
               commandId: yield* newCommandId(),
-              ...(contextMode === undefined ? {} : { contextMode }),
-              ...(loopNote === undefined ? {} : { loopNote }),
+              memory,
             })
             .pipe(Effect.mapError(dispatchFailure));
           if (input.modelSelection === undefined) return { sequence: result.sequence };

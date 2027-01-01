@@ -1036,12 +1036,11 @@ const make = Effect.gen(function* () {
       }
       if (reply._tag === "Success") {
         // Set afterwards, so a peer that runs an older server still takes the move.
-        if (thread.contextMode !== undefined || thread.loopNote !== undefined) {
+        if (thread.memory !== undefined) {
           yield* forwarding
             .call(scope, ThreadToolkit.tools.t3_thread_configure, handoff.environmentId, {
               threadId: yield* importedThreadId(crypto, importArgs.source),
-              ...(thread.contextMode === undefined ? {} : { contextMode: thread.contextMode }),
-              ...(thread.loopNote === undefined ? {} : { loopNote: thread.loopNote }),
+              memory: thread.memory,
             })
             .pipe(Effect.ignore({ log: true }));
         }

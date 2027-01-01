@@ -1,5 +1,5 @@
+import { mergeThreadMemory, THREAD_MEMORY_MAX_SLOTS } from "@t3tools/contracts/threadMemory";
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
-import { isAssistantInbox } from "@t3tools/shared/assistantInbox";
 import { cleanMagicComposerOverride } from "@t3tools/shared/magicComposer";
 import { findLockedMagicComposerOverridePath } from "../policy/managedSettings.ts";
 
@@ -331,7 +331,10 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand, recoverySnoozed } from "./usageLimitRecovery.ts";
+import { reachesThread, rulesInScope } from "../lifecycleHooks/ruleScope.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as TurnRules from "./turnRules.ts";
 import { codexUsageLimitReopened } from "../provider/codexUsageLimits.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -978,7 +981,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.opens-on-page.set":
     case "thread.settings.set":
     case "thread.magic-composer.set":
-    case "thread.context-mode.set":
+    case "thread.memory.set":
     case "thread.gortex.set":
     case "thread.pin":
     case "thread.unpin":
@@ -2265,6 +2268,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providers = Option.getOrUndefined(
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
   );
+  const projectEnrichment = yield* Effect.serviceOption(
+    ProjectEnrichmentService.ProjectEnrichmentService,
+  );
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const backgroundCompactions = yield* BackgroundCompactions;
@@ -2446,6 +2452,110 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     return false;
   });
+
+  /**
+   * The hook rules that shape a turn about to start, and whether they start it in a fresh session.
+   * Undefined when no rule covers the thread. A rule whose session step cannot be honoured is left
+   * out whole: the texts after it were written for an agent that remembers nothing.
+   */
+  const planTurn = Effect.fn("Orchestrator.planTurn")(
+    function* (input: {
+      readonly projection: Pick<
+        OrchestrationV2ThreadProjection,
+        | "thread"
+        | "runs"
+        | "subagents"
+        | "providerThreads"
+        | "providerSessions"
+        | "runtimeRequests"
+        | "contextTransfers"
+      >;
+      readonly message: Pick<
+        OrchestrationV2ConversationMessage,
+        "createdBy" | "scheduledTaskId" | "context" | "text"
+      >;
+      /** Set when the run is stored already. */
+      readonly runId?: RunId;
+      readonly alreadyFresh: boolean;
+      /** Whether the message is one that a fresh session can take. */
+      readonly mayStartFresh: boolean;
+    }) {
+      const { projection, message, alreadyFresh, mayStartFresh } = input;
+      const { thread } = projection;
+      const { lifecycleHooks } = yield* serverSettings.getSettings;
+      const waiting = TurnRules.turnStartingRules(lifecycleHooks).filter((rule) =>
+        reachesThread(rule, thread),
+      );
+      if (waiting.length === 0 || thread.hookRun !== undefined) return undefined;
+      const covering = yield* rulesInScope(
+        waiting,
+        { projectId: thread.projectId, threadId: thread.id },
+        { projects, enrichment: projectEnrichment },
+      );
+      if (covering.length === 0) return undefined;
+      const earlier = projection.runs.filter(
+        (run) => run.id !== input.runId && run.status !== "queued",
+      );
+      const last = earlier.at(-1);
+      const session = projection.providerThreads.find(
+        (candidate) => candidate.id === thread.activeProviderThreadId,
+      );
+      const facts: TurnRules.TurnFacts = {
+        source: TurnRules.messageSource(message),
+        idle: !hasRunningDelegatedTasks(projection.subagents),
+        quietMs:
+          last?.completedAt == null
+            ? 0
+            : DateTime.toEpochMillis(yield* DateTime.now) -
+              DateTime.toEpochMillis(last.completedAt),
+        contextTokens: session?.contextUsage?.usedTokens,
+      };
+      const matching = covering.filter((rule) => TurnRules.matchesTurn(rule, facts));
+      const dropping = matching.filter(TurnRules.startsFreshSession);
+      let fresh = alreadyFresh || earlier.length === 0;
+      if (
+        !fresh &&
+        mayStartFresh &&
+        dropping.length > 0 &&
+        // A correction sent while the agent works joins its turn, as it does without a rule.
+        (!earlier.some(isActiveRun) || dropping.some(TurnRules.keepsTurnsApart)) &&
+        parseGoalCommand(message) === null &&
+        !projection.runtimeRequests.some((request) => request.status === "pending") &&
+        pendingForkTransferForThread(projection) === undefined &&
+        pendingMergeBackTransfersForThread(projection).length === 0
+      ) {
+        fresh = true;
+        // Also a session that holds several provider threads, which a fresh start does not release.
+        for (const running of projection.providerSessions.filter(
+          (candidate) =>
+            candidate.id === session?.providerSessionId &&
+            candidate.status !== "stopped" &&
+            candidate.status !== "error",
+        )) {
+          if (yield* sessionHasBackgroundWork(running, projection.providerThreads)) fresh = false;
+        }
+      }
+      return {
+        mayStartFresh,
+        fresh: fresh && earlier.length > 0,
+        ruleIds: matching
+          .filter((rule) => fresh || !TurnRules.startsFreshSession(rule))
+          .map(({ id }) => id),
+      };
+    },
+    // A rule shapes a message. It never stops one.
+    (effect, { projection }) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Could not apply the rules of a turn", {
+                threadId: projection.thread.id,
+                cause,
+              }).pipe(Effect.as(undefined)),
+        ),
+      ),
+  );
 
   // A delegate can deliver its result while a silent command still runs in the provider.
   // Allow one idle interval after the provider drops the wait. A command blocked on
@@ -3571,7 +3681,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       const followsCurrent = followsCurrentConversation(queuedMessage);
-      const freshContext = queuedRun.freshContext === true;
+      const plan =
+        queuedRun.turnRuleIds === undefined
+          ? undefined
+          : yield* planTurn({
+              projection,
+              message: queuedMessage,
+              runId: queuedRun.id,
+              alreadyFresh: queuedRun.freshContext === true,
+              mayStartFresh: queuedRun.freshContext !== false,
+            });
+      const freshContext = queuedRun.freshContext === true || plan?.fresh === true;
       // A scheduled fresh run is a side conversation, so it must not drop the fork's context.
       const supersededForkTransfer =
         freshContext && queuedMessage.scheduledTaskId === undefined
@@ -4032,6 +4152,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuePosition: null,
         startedAt: null,
         contextHandoffId: activeHandoff?.id ?? null,
+        ...(plan === undefined ? {} : { freshContext, turnRuleIds: plan.ruleIds }),
         ...wakeWorkStartedAt(
           projection,
           {
@@ -5891,7 +6012,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.opens-on-page.set"
           | "thread.settings.set"
           | "thread.magic-composer.set"
-          | "thread.context-mode.set"
+          | "thread.memory.set"
           | "thread.gortex.set"
           | "thread.pin"
           | "thread.unpin"
@@ -6612,6 +6733,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       restoredUnsettledAt = parsed.value;
     }
+    if (
+      command.type === "thread.memory.set" &&
+      Object.keys(mergeThreadMemory(thread.memory, command.memory)).length > THREAD_MEMORY_MAX_SLOTS
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `A thread keeps at most ${THREAD_MEMORY_MAX_SLOTS} texts. Empty one first.`,
+      });
+    }
     let snoozedUntil: DateTime.Utc | null = null;
     if (command.type === "thread.snooze") {
       const projection = yield* loadSnoozeRecords(command);
@@ -6848,11 +6979,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.gortex.set":
           return { ...thread, gortexEnabled: command.enabled };
-        case "thread.context-mode.set":
+        case "thread.memory.set":
           return {
             ...thread,
-            ...(command.contextMode === undefined ? {} : { contextMode: command.contextMode }),
-            ...(command.loopNote === undefined ? {} : { loopNote: command.loopNote }),
+            memory: mergeThreadMemory(thread.memory, command.memory),
           };
         case "thread.group.set":
           return groupSnoozedUntil === null
@@ -7398,8 +7528,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.settings-set" as const;
         case "thread.magic-composer.set":
           return "thread.magic-composer-set" as const;
-        case "thread.context-mode.set":
-          return "thread.context-mode-set" as const;
+        case "thread.memory.set":
+          return "thread.memory-set" as const;
         case "thread.gortex.set":
           return "thread.gortex-set" as const;
         case "thread.pin":
@@ -9400,14 +9530,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Only independent requests start clean. Follow-ups and background deliveries belong to the
     // session that requested them.
     const independent =
-      command.freshContext === undefined &&
+      command.freshContext !== false &&
       command.notification === undefined &&
       command.idleCompaction === undefined &&
       keepRunIds.length === 0 &&
       command.sourcePlanRef === undefined &&
       command.deliveryIntent !== "steer" &&
-      command.deliveryIntent !== "restart" &&
-      !isSlashCommand(command);
+      command.deliveryIntent !== "restart";
     // An answer declined as a steer comes back as a follow-up of its stored message.
     const askedOn =
       options?.askingProviderThreadId ??
@@ -9417,45 +9546,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ?.askingProviderThreadId);
     const askingSession = askingScheduledSession(projection, askedOn);
     const askingProviderThreadId = askingSession?.id;
-    // A stateless or loop thread starts each new turn fresh. A message stays in the session when it
-    // waits behind a turn or may answer it, and while the session still has work that reports back.
-    let modeStartsFresh =
-      independent &&
-      (projection.thread.contextMode === "stateless" || projection.thread.contextMode === "loop") &&
-      askedOn === undefined &&
-      options?.answeredRunId === undefined &&
-      projection.runs.length > 0 &&
-      !projection.runs.some((run) => run.status === "queued" || isActiveRun(run)) &&
-      !projection.runtimeRequests.some((request) => request.status === "pending") &&
-      !hasRunningDelegatedTasks(projection.subagents) &&
-      parseGoalCommand(command) === null &&
-      pendingForkTransferForThread(projection) === undefined &&
-      pendingMergeBackTransfersForThread(projection).length === 0;
-    if (modeStartsFresh) {
-      const sessionId = projection.providerThreads.find(
-        (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-      )?.providerSessionId;
-      // Also a session that holds several provider threads, which a fresh start does not release.
-      for (const session of projection.providerSessions.filter(
-        (candidate) =>
-          candidate.id === sessionId &&
-          candidate.status !== "stopped" &&
-          candidate.status !== "error",
-      )) {
-        if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
-          modeStartsFresh = false;
-        }
-      }
-    }
-    const freshContext =
-      command.freshContext === true ||
-      modeStartsFresh ||
-      (independent &&
-        isAssistantInbox(projection.thread) &&
-        command.createdBy === "user" &&
-        (command.creationSource === "web" || command.creationSource === "mobile") &&
-        command.context?.guest === undefined &&
-        command.scheduledTaskId === undefined);
+    // Maintenance and a turn that carries on with a cut one are not turns of their own to shape.
+    const plan =
+      command.idleCompaction !== undefined ||
+      isSlashCommand(command) ||
+      command.restartContinuationOfRunId !== undefined ||
+      command.manualContinuationOfRunId !== undefined ||
+      command.usageLimitContinuationOfRunId !== undefined
+        ? undefined
+        : yield* planTurn({
+            projection,
+            message: command,
+            alreadyFresh: command.freshContext === true,
+            mayStartFresh:
+              independent && askedOn === undefined && options?.answeredRunId === undefined,
+          });
+    const freshContext = command.freshContext === true || plan?.fresh === true;
     const launchNotice = isLaunchCompletion(command);
     let stoppedFollowUp = false;
     if (command.steerFollowUpOfRunId !== undefined) {
@@ -10607,7 +10713,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const now = yield* DateTime.now;
       const ordinal = nextRunOrdinal(projection);
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
-      const targetProviderThread = freshContext
+      // Its rules are asked again when it starts, by how the thread stands then.
+      const queuesFresh = command.freshContext === true;
+      const targetProviderThread = queuesFresh
         ? undefined
         : modelSelection.instanceId === queueProviderThread.providerInstanceId
           ? queueProviderThread
@@ -10698,7 +10806,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queueIsHeld &&
         ((sentByUserFromClient && options?.preserveQueueHold) ||
           (command.createdBy === "agent" && command.creationSource === "provider") ||
-          (freshContext &&
+          (queuesFresh &&
             command.scheduledTaskId !== undefined &&
             command.scheduledTaskId === scheduledRunTaskId(activeRun, projection.turnItems))) &&
         !(yield* stopReachedRun(command, command.threadId, activeRun.id));
@@ -10762,7 +10870,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
-        ...(freshContext ? { freshContext: true } : {}),
+        ...(queuesFresh
+          ? { freshContext: true }
+          : plan !== undefined && !plan.mayStartFresh
+            ? { freshContext: false }
+            : {}),
+        ...(plan === undefined ? {} : { turnRuleIds: [] }),
         ...output,
       };
       const attempt: OrchestrationV2RunAttempt = {
@@ -11211,6 +11324,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...wakeWorkStartedAt(projection, command),
         ...(freshContext ? { freshContext: true } : {}),
+        ...(plan === undefined || plan.ruleIds.length === 0 ? {} : { turnRuleIds: plan.ruleIds }),
         ...output,
       };
       const attempt: OrchestrationV2RunAttempt = {
@@ -20613,7 +20727,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.opens-on-page.set":
       case "thread.settings.set":
       case "thread.magic-composer.set":
-      case "thread.context-mode.set":
+      case "thread.memory.set":
       case "thread.gortex.set":
       case "thread.pin":
       case "thread.unpin":
@@ -21838,7 +21952,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const settings = yield* serverSettings.getSettings;
     const hasRule =
       lifecycleHookFlows(settings.lifecycleHooks).some(
-        (rule) => rule.enabled && rule.action !== "off",
+        (rule) => rule.enabled && rule.action !== "off" && rule.on !== "turn_starting",
       ) ||
       (unifiedHooksActive(settings) && settings.lifecycleHooks.unified.runSettledDecision);
     // A reviewer's settled run still reports back after its rule is gone. Its id says so with no read.

@@ -1,3 +1,4 @@
+import { mergeThreadMemory } from "@t3tools/contracts/threadMemory";
 import { latestResultCompletedAt } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
@@ -11,7 +12,7 @@ import type {
   SetThreadTagInput,
   SetThreadGroupInput,
   SetThreadMagicComposerOverrideInput,
-  SetThreadContextModeInput,
+  SetThreadMemoryInput,
   SetThreadOpensOnPageInput,
   SetThreadSettingsInput,
   SnoozeThreadInput,
@@ -106,13 +107,9 @@ export const setOpensOnPage =
   (input: Pick<SetThreadOpensOnPageInput, "enabled">): ThreadShellUpdate =>
   (thread) => ({ ...thread, opensOnPage: input.enabled });
 
-export const setContextMode =
-  (input: Pick<SetThreadContextModeInput, "contextMode" | "loopNote">): ThreadShellUpdate =>
-  (thread) => ({
-    ...thread,
-    ...(input.contextMode === undefined ? {} : { contextMode: input.contextMode }),
-    ...(input.loopNote === undefined ? {} : { loopNote: input.loopNote }),
-  });
+export const setMemory =
+  (input: Pick<SetThreadMemoryInput, "memory">): ThreadShellUpdate =>
+  (thread) => ({ ...thread, memory: mergeThreadMemory(thread.memory, input.memory) });
 
 export const setSettingsThread =
   (input: Pick<SetThreadSettingsInput, "settingsThread">): ThreadShellUpdate =>

@@ -531,6 +531,17 @@ describe("Magic Composer server settings", () => {
         decodeServerSettingsPatch({ lifecycleHooks: { rules: [agentsRule] } }),
       ),
     ).toEqual([AuthSettingsWriteScope, AuthOrchestrationOperateScope]);
+    const textRule = {
+      ...rule,
+      on: "turn_starting",
+      action: "text",
+      text: { template: "Answer briefly", to: { type: "context" } },
+    } as const;
+    expect(
+      requiredScopesForServerSettingsPatch(
+        decodeServerSettingsPatch({ lifecycleHooks: { turns: [textRule] } }),
+      ),
+    ).toEqual([AuthSettingsWriteScope, AuthOrchestrationOperateScope]);
     expect(() =>
       decodeServerSettings({ lifecycleHooks: { rules: [rule, { ...rule, name: "Again" }] } }),
     ).toThrow();

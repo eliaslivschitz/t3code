@@ -90,6 +90,8 @@ const REASONS: Readonly<Record<string, string>> = {
   "The thread already waits for the owner": "השיחה כבר מחכה לך",
   "Child threads are still working": "סוכני משנה עוד עובדים",
   "A hook started this run": "כלל אחר התחיל את הריצה הזאת",
+  "This moment has no turn left to put a text in front of":
+    "ברגע הזה כבר לא היה תור שהטקסט יכול לבוא לפניו",
 };
 const SHAPES: readonly (readonly [RegExp, (...found: string[]) => string])[] = [
   [
@@ -114,6 +116,12 @@ const SHAPES: readonly (readonly [RegExp, (...found: string[]) => string])[] = [
     /^The Decision Engine was not sure enough \((\d+)%, (\d+)% needed\), so nothing was started\.$/,
     (sure, needed) => `מנוע ההחלטות היה בטוח רק ב־${sure}%, וצריך ${needed}%, אז שום דבר לא התחיל`,
   ],
+  [/^Wrote "(.+)"$/, (name) => `נכתב לזיכרון ״${name}״`],
+  [
+    /^"(.+)" was not written and keeps its last text/,
+    (name) => `המודל לא כתב כלום, אז ״${name}״ נשאר כמו שהיה`,
+  ],
+  [/^The message came from /, () => "ההודעה הגיעה ממישהו שהכלל לא בשבילו"],
   [/^The judge could not answer: /, () => "מנוע ההחלטות לא הצליח לענות"],
   [/^Workflows are off on this server/, () => "התהליכים כבויים שם"],
 ];
@@ -140,11 +148,12 @@ const WHEN = new Intl.DateTimeFormat("he", {
 /** What a chat went through before a moment. A limit stops it while the agent works. */
 const WAY = {
   thread_opened: ["sent"],
-  run_waiting: ["sent", "works", "asks"],
-  limit_reached: ["sent", "works", "limit"],
-  run_settled: ["sent", "works", DONE],
-  pull_request_merged: ["sent", "works", DONE, "merged"],
-  thread_settled: ["sent", "works", DONE, "closed"],
+  turn_starting: ["sent", "starts"],
+  run_waiting: ["sent", "starts", "works", "asks"],
+  limit_reached: ["sent", "starts", "works", "limit"],
+  run_settled: ["sent", "starts", "works", DONE],
+  pull_request_merged: ["sent", "starts", "works", DONE, "merged"],
+  thread_settled: ["sent", "starts", "works", DONE, "closed"],
 };
 
 /** What the action of a run did, in a few words. */

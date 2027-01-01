@@ -168,8 +168,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadActiveReorder: Schema.optionalKey(Schema.Boolean),
   threadAutoSettleOptOut: Schema.optionalKey(Schema.Boolean),
   threadOpensOnPage: Schema.optionalKey(Schema.Boolean),
-  /** Threads can start each turn fresh (`thread.context-mode.set`). */
-  threadContextMode: Schema.optionalKey(Schema.Boolean),
+  /** Runs `lifecycleHooks.turns` and keeps thread memory (`thread.memory.set`). */
+  threadPipeline: Schema.optionalKey(Schema.Boolean),
   /** Server stores which threads live under Settings (`thread.settings.set`). */
   settingsThreads: Schema.optionalKey(Schema.Boolean),
   /** `SettingsThread.standing` is stored; an older server would list the thread under Settings. */

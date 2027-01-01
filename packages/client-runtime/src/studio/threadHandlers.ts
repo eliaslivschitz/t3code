@@ -1,7 +1,7 @@
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { LoopNote, ThreadContextMode } from "@t3tools/contracts/orchestrationV2";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { ThreadMemory, threadMemoryChanges } from "@t3tools/contracts/threadMemory";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -34,8 +34,7 @@ interface Setting {
 
 const isModel = Schema.is(ModelSelection);
 const isRights = Schema.is(RuntimeMode);
-const isContextMode = Schema.is(ThreadContextMode);
-const isNote = Schema.is(LoopNote);
+const isMemory = Schema.is(ThreadMemory);
 const wrong = () => new StudioError("failed", "A chat cannot work that way");
 function enabled(value: Json) {
   if (typeof value !== "boolean") throw wrong();
@@ -68,20 +67,13 @@ const SETTINGS: Readonly<Record<string, Setting>> = {
       return () => command(call, setOpensOnPage, input);
     },
   },
-  context: {
-    read: ({ contextMode }, config) =>
-      config?.environment.capabilities.threadContextMode ? (contextMode ?? "standard") : null,
-    save: (call, { setContextMode }, { id: threadId }, contextMode) => {
-      if (!isContextMode(contextMode)) throw wrong();
-      return () => command(call, setContextMode, { threadId, contextMode });
-    },
-  },
-  note: {
-    read: ({ loopNote }, config) =>
-      config?.environment.capabilities.threadContextMode ? (loopNote ?? "") : null,
-    save: (call, { setContextMode }, { id: threadId }, loopNote) => {
-      if (!isNote(loopNote)) throw wrong();
-      return () => command(call, setContextMode, { threadId, loopNote });
+  memory: {
+    read: ({ memory }, config) =>
+      config?.environment.capabilities.threadPipeline ? { ...memory } : null,
+    save: (call, { setMemory }, thread, next) => {
+      if (!isMemory(next)) throw wrong();
+      const memory = threadMemoryChanges(thread.memory, next);
+      return () => command(call, setMemory, { threadId: thread.id, memory });
     },
   },
   map: {

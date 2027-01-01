@@ -108,7 +108,7 @@ export class PipeEdit {
     this.board = new PipeBoard(pipe.lacks || pipe.alone ? kit : withOwn(kit));
     this.board.onEdit = () => this.edited();
     this.board.settle = (graph, node, key) => pipe.settle?.(graph, node, key, this.base, this.see);
-    this.board.arrange = (graph) => pipe.arrange?.(graph, this.base);
+    this.board.arrange = (graph) => pipe.arrange?.(graph, this.base, this.doc);
   }
 
   /** Which canvas is open, in a feature that has many. */

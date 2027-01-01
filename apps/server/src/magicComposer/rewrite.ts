@@ -1,9 +1,9 @@
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
+import type * as Option from "effect/Option";
 
+import { makePlainTextWriter } from "../textGeneration/plainText.ts";
 import type * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type * as TextGenerators from "../textGeneration/TextGenerators.ts";
 
@@ -38,33 +38,10 @@ const buildPrompt = ({ text, ask, messageSource }: RewriteInput) =>
 export const makeRewriter = (deps: {
   readonly textGenerators: Option.Option<TextGenerators.TextGenerators["Service"]>;
   readonly textGeneration: Option.Option<TextGeneration.TextGeneration["Service"]>;
-}) =>
-  Effect.fn("MagicComposer.rewrite")(function* (input: RewriteInput) {
-    const { selection } = input;
-    const prompt = buildPrompt(input);
-    const written = yield* Effect.gen(function* () {
-      const runner = Option.isSome(deps.textGenerators)
-        ? yield* deps.textGenerators.value.runner(selection.instanceId)
-        : undefined;
-      if (runner !== undefined) {
-        const { text } = yield* runner({
-          operation: "generateTranscriptionPostProcessing",
-          cwd: ".",
-          prompt: `${prompt}\n\nJSON shape: {"text":"..."}`,
-          outputSchema: Schema.Struct({ text: Schema.String }),
-          modelSelection: selection,
-        });
-        return text;
-      }
-      if (Option.isNone(deps.textGeneration)) return "";
-      const { transcription } =
-        yield* deps.textGeneration.value.generateTranscriptionPostProcessing({
-          cwd: ".",
-          prompt,
-          modelSelection: selection,
-        });
-      return transcription;
-    }).pipe(
+}) => {
+  const writePlainText = makePlainTextWriter(deps);
+  return Effect.fn("MagicComposer.rewrite")(function* (input: RewriteInput) {
+    const written = yield* writePlainText(buildPrompt(input), input.selection).pipe(
       Effect.tapError((cause) => Effect.logWarning("MagicComposer: no new words", cause)),
       Effect.orElseSucceed(() => ""),
     );
@@ -72,3 +49,4 @@ export const makeRewriter = (deps: {
     // A text that starts like a command would run as one.
     return shouldSkipMagicAssess(text, "new") || text.length > MAX_CHARS ? undefined : text;
   });
+};

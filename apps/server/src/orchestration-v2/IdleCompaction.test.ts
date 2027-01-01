@@ -44,6 +44,7 @@ import {
 } from "./IdleCompaction.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -309,6 +310,8 @@ function scheduledFreshRunAfterConversation(
   };
 }
 
+const layerProjects = ProjectStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+
 function makeIdleCompactionRuntime(input: {
   readonly settings: Partial<Parameters<typeof ServerSettings.layerTest>[0]>;
   readonly tasks?: ReadonlyMap<ScheduledTaskId, ScheduledTask>;
@@ -360,6 +363,7 @@ function makeIdleCompactionRuntime(input: {
         ).pipe(Layer.provide(baseRuntime));
   return Layer.mergeAll(
     baseRuntime,
+    layerProjects,
     ServerSettings.layerTest(input.settings),
     scheduledTaskLookupLayer(input.tasks ?? new Map()),
     layerProjectionStore,
@@ -935,6 +939,7 @@ describe("IdleCompactionService", () => {
           ProviderAdapterRegistry.layerFromAdapters(adapters),
           { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
         ),
+        layerProjects,
         ServerSettings.layerTest(settings),
       );
       yield* Effect.gen(function* () {
@@ -1017,6 +1022,7 @@ describe("IdleCompactionService", () => {
           >[0]),
           { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
         ),
+        layerProjects,
         ServerSettings.layerTest(settings),
       );
       yield* Effect.gen(function* () {

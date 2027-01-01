@@ -244,7 +244,7 @@ const make = Effect.gen(function* () {
         // The reader's own input, relayed for them: no "not the user" note in front of it.
         createdBy: "user",
         creationSource: "server",
-        // Answers about the page: a stateless or loop thread keeps the session that wrote it.
+        // Answers about the page belong to the session that wrote it, whatever the hook rules say.
         freshContext: false,
         dispatchMode: { type: "queue_after_active" },
       })

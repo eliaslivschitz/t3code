@@ -43,16 +43,12 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
+import { THREAD_MEMORY_MAX_CHARS } from "@t3tools/contracts/threadMemory";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import {
-  SUBAGENT_RESULT_TURN_ITEM_TYPES,
-  subagentResultForRun,
-} from "@t3tools/provider-core/server/subagentProjection";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   isStrongMagicComposerModel,
-  namesMagicComposerProject,
   resolveEffectiveMagicComposerForScope,
 } from "@t3tools/shared/magicComposer";
 import { resolveProjectScripts, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
@@ -83,9 +79,11 @@ import { pickStrongVerifierSelection } from "../magicComposer/routing.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import { isSlashCommandMessage } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { latestRestartContinuation } from "../orchestration-v2/RestartBackgroundNote.ts";
+import { finalAnswerOf, messageSource, renderHookTemplate } from "../orchestration-v2/turnRules.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
@@ -94,7 +92,11 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Workflows from "../workflows/Workflows.ts";
+import { makePlainTextWriter } from "../textGeneration/plainText.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as OwnerNotifications from "./OwnerNotifications.ts";
+import { reachesThread, rulesInScope } from "./ruleScope.ts";
 
 const USER_MESSAGE_MAX_CHARS = 8_000;
 const FINAL_ANSWER_MAX_CHARS = 20_000;
@@ -110,6 +112,7 @@ const JUDGE_STATE_MAX_CHARS = 24_000;
 const MERGE_FRESH_MS = 24 * 60 * 60 * 1000;
 const FOLLOW_AGAIN_AFTER = "1 minute";
 const DECISION_TIMEOUT = "30 seconds";
+const WRITER_TIMEOUT = "2 minutes";
 const DECISION_USER_MESSAGE_MAX_CHARS = 6_000;
 const DECISION_ANSWER_MAX_CHARS = 10_000;
 /** How long after a run settles its decision may still be on its way through the outbox. */
@@ -276,10 +279,21 @@ const ruleAtStep = (rule: LifecycleHookFlow, step: number): LifecycleHookFlow | 
   if (step === 0) return rule;
   const next = rule.next?.[step - 1];
   if (next === undefined) return undefined;
-  const { script: _script, agents: _agents, workflow: _workflow, ...rest } = rule;
+  const {
+    script: _script,
+    agents: _agents,
+    workflow: _workflow,
+    session: _session,
+    text: _text,
+    ...rest
+  } = rule;
   const { after: _after, ...action } = next;
   return { ...rest, ...action };
 };
+
+const writesOnly = (rule: LifecycleHookFlow) =>
+  rule.delivery !== "wake" &&
+  [rule, ...(rule.next ?? [])].every(({ action }) => action === "text" || action === "off");
 
 const endedAs = (wanted: LifecycleHookContinueOn, status: LifecycleHookRunStatus) =>
   (wanted !== "failed" && status === "completed") ||
@@ -293,7 +307,11 @@ const rowToRun = (row: HookRunRow) => {
     ruleId: row.rule_id,
     ruleName: row.rule_name,
     ruleVersion: row.rule_version,
-    ...(row.action === "decision" ? { action: "off", decision: true } : { action: row.action }),
+    ...(row.action === "decision"
+      ? { action: "off", decision: true }
+      : row.action === "text"
+        ? { action: "off", wrote: true }
+        : { action: row.action }),
     event: "run_settled",
     ...(row.event === "run_settled" ? {} : { moment: row.event }),
     ...(step === 0 ? {} : { step }),
@@ -355,9 +373,6 @@ const fencedJson = (value: unknown) => {
   return `${fence}json\n${json}\n${fence}`;
 };
 
-const isChildThread = (thread: OrchestrationV2ThreadShell) =>
-  thread.lineage.relationshipToParent === "subagent" || thread.lineage.sideChat === true;
-
 const noticeMessage = (run: LifecycleHookRun) => {
   const reviewers = run.result?.reviewers ?? [];
   switch (run.status) {
@@ -408,6 +423,11 @@ const make = Effect.gen(function* () {
   const fibers = yield* FiberMap.make<string>();
   const verifierDeadlines = yield* FiberMap.make<string>();
   const noticeLocks = yield* KeyedLock.make<string>();
+  const memoryLocks = yield* KeyedLock.make<ThreadId>();
+  const writePlainText = makePlainTextWriter({
+    textGenerators: yield* Effect.serviceOption(TextGenerators.TextGenerators),
+    textGeneration: yield* Effect.serviceOption(TextGeneration.TextGeneration),
+  });
 
   const unifiedBuiltinRules = (settings: ServerSettingsValue): ReadonlyArray<LifecycleHookFlow> => {
     if (!unifiedHooksActive(settings)) return [];
@@ -483,33 +503,14 @@ const make = Effect.gen(function* () {
     return [...configured, ...unifiedBuiltinRules(settings).filter((rule) => !seen.has(rule.id))];
   };
 
-  const matchRules = Effect.fn("LifecycleHooks.matchRules")(function* <
-    Rule extends LifecycleHookRule | LifecycleHookFlow,
-  >(
+  const matchRules = <Rule extends LifecycleHookRule | LifecycleHookFlow>(
     rules: ReadonlyArray<Rule>,
     target: { readonly projectId: ProjectId; readonly threadId?: ThreadId },
-  ) {
-    // A rule from another of the user's computers names a project by its repository.
-    const needsRepository = rules.some(
-      ({ scope }) => scope.type === "project" && scope.projectId.startsWith("repository:"),
-    );
-    const row = needsRepository ? yield* projectStore.get(target.projectId) : Option.none();
-    const project = Option.isNone(row)
-      ? { id: target.projectId, workspaceRoot: "" }
-      : {
-          id: target.projectId,
-          workspaceRoot: row.value.workspaceRoot,
-          repositoryIdentity: yield* projectEnrichment.readRepositoryIdentity(
-            row.value.workspaceRoot,
-          ),
-        };
-    return rules.filter(
-      ({ scope }) =>
-        scope.type === "global" ||
-        (scope.type === "project" && namesMagicComposerProject([scope.projectId], project)) ||
-        (scope.type === "thread" && scope.threadId === target.threadId),
-    );
-  });
+  ) =>
+    rulesInScope(rules, target, {
+      projects: projectStore,
+      enrichment: Option.some(projectEnrichment),
+    });
 
   const readRow = Effect.fn("LifecycleHooks.readRow")(function* (hookRunId: string) {
     const rows = yield* sql<HookRunRow>`
@@ -695,24 +696,6 @@ const make = Effect.gen(function* () {
     return `${LIFECYCLE_HOOK_REVIEWER_ID_PREFIX}${Hex.encode(hash)}`;
   });
 
-  const finalAnswerOf = Effect.fn("LifecycleHooks.finalAnswerOf")(function* (
-    threadId: ThreadId,
-    run: OrchestrationV2Run,
-  ) {
-    const records = yield* threads.getThreadRecords(
-      threadId,
-      ["messages", "turnItems", "providerTurns"],
-      {
-        messageRoles: ["assistant"],
-        messageRunIds: [run.id],
-        turnItemRunId: run.id,
-        turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
-        providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
-      },
-    );
-    return subagentResultForRun(records, run).text;
-  });
-
   const continuationOwed = Effect.fn("LifecycleHooks.continuationOwed")(function* (runId: RunId) {
     const owed = yield* effectOutbox.get(`effect:restart-continuation:${runId}`);
     return Option.exists(
@@ -757,7 +740,7 @@ const make = Effect.gen(function* () {
     });
     const userMessage: OrchestrationV2ConversationMessage | undefined = messages[0];
     const pendingChildren = yield* pendingChildrenOf(thread.id);
-    const finalAnswer = yield* finalAnswerOf(thread.id, run);
+    const finalAnswer = yield* finalAnswerOf(projections, run);
     const waitingFor = hook.moment === "run_waiting" ? yield* waitingForOf(thread.id, run) : [];
     const previousStep =
       hook.step === undefined
@@ -832,7 +815,14 @@ const make = Effect.gen(function* () {
     rule: LifecycleHookFlow,
     run: OrchestrationV2Run,
   ) {
-    const { changedFiles, minMinutes } = rule.when ?? {};
+    const { changedFiles, minMinutes, from } = rule.when ?? {};
+    if (from !== undefined) {
+      const message = yield* projections.getRunMessage(run.threadId, run.id);
+      const source = message === undefined ? undefined : messageSource(message);
+      if (source === undefined || !from.includes(source)) {
+        return `The message came from ${source ?? "nobody known"}`;
+      }
+    }
     if (minMinutes !== undefined) {
       const end = run.completedAt ?? (yield* DateTime.now);
       const ran =
@@ -1554,7 +1544,7 @@ const make = Effect.gen(function* () {
         const reply =
           status === "completed"
             ? cap(
-                yield* finalAnswerOf(reviewer.threadId, settled),
+                yield* finalAnswerOf(projections, settled),
                 LIFECYCLE_HOOK_MAX_REPLY_PREVIEW_LENGTH,
               )
             : undefined;
@@ -1591,7 +1581,7 @@ const make = Effect.gen(function* () {
       const fullReply =
         settled === undefined
           ? (verifier.reply ?? "Verification reviewer failed to finish.")
-          : cap(yield* finalAnswerOf(verifier.threadId, settled), REVIEWER_REPLY_MAX_CHARS);
+          : cap(yield* finalAnswerOf(projections, settled), REVIEWER_REPLY_MAX_CHARS);
       // Fail-closed: only an explicit `VERDICT: PASS` from the strong verifier allows integration.
       const explicitVerdict =
         verifier.status === "completed" ? parseVerificationVerdict(fullReply) : undefined;
@@ -1699,7 +1689,7 @@ const make = Effect.gen(function* () {
         const reply =
           settled === undefined
             ? (reviewer.reply ?? "No reply.")
-            : cap(yield* finalAnswerOf(reviewer.threadId, settled), REVIEWER_REPLY_MAX_CHARS);
+            : cap(yield* finalAnswerOf(projections, settled), REVIEWER_REPLY_MAX_CHARS);
         return reviewerSection(reviewer, index, reply);
       }),
     );
@@ -1940,6 +1930,53 @@ const make = Effect.gen(function* () {
         `Hook ${hook.ruleName} ran a script: ${done.value.reason ?? ""}.${fullOutput === "" ? "" : `\n\n${fullOutput}`}`,
       );
     }
+  });
+
+  /** Runs under the thread's memory lock, so each text is written from the one before it. */
+  const writeMemory = Effect.fn("LifecycleHooks.writeMemory")(function* (
+    hook: LifecycleHookRun,
+    { text: action }: LifecycleHookFlow,
+    turn: { readonly message: string; readonly answer: string },
+    settings: ServerSettingsValue,
+  ) {
+    if (action?.to.type !== "memory") {
+      yield* setStatus(hook.id, {
+        status: "failed",
+        reason: "This moment has no turn left to put a text in front of",
+      });
+      return;
+    }
+    const { name } = action.to;
+    const memory = (yield* projections.getThread(hook.threadId)).memory ?? {};
+    const values = { ...turn, memory };
+    const written = yield* (
+      action.writer === undefined
+        ? Effect.succeed(renderHookTemplate(action.template, values, { quoted: false }))
+        : writePlainText(
+            renderHookTemplate(action.template, values, { quoted: true }),
+            action.writer.modelSelection ?? settings.textGenerationModelSelection,
+          ).pipe(Effect.retry({ times: 1 }), Effect.timeout(WRITER_TIMEOUT))
+    ).pipe(Effect.result);
+    if (Result.isFailure(written) || written.success.trim() === "") {
+      if (Result.isFailure(written)) {
+        yield* Effect.logWarning("A hook could not write a thread's text", {
+          hookRunId: hook.id,
+          cause: written.failure,
+        });
+      }
+      yield* setStatus(hook.id, {
+        status: "failed",
+        reason: `"${name}" was not written and keeps its last text: the model gave none`,
+      });
+      return;
+    }
+    yield* threads.dispatch({
+      type: "thread.memory.set",
+      commandId: CommandId.make(`command:lifecycle-hook:text:${hook.id}`),
+      threadId: hook.threadId,
+      memory: { [name]: cap(written.success.trim(), THREAD_MEMORY_MAX_CHARS) },
+    });
+    yield* setStatus(hook.id, { status: "completed", reason: `Wrote "${name}"`, quiet: true });
   });
 
   const executeUnifiedThreadOpened = Effect.fn("LifecycleHooks.executeUnifiedThreadOpened")(
@@ -2227,11 +2264,12 @@ const make = Effect.gen(function* () {
     // A running row was claimed by an earlier attempt that a restart cut short. Its reviewers are
     // collected, or launched again (their ids are fixed); a workflow start is idempotent by key.
     const isDecision = hook.decision === true;
+    const isText = hook.wrote === true;
     const isUnifiedBuiltin = isActiveUnifiedBuiltin(settings, hook.ruleId);
     const retrying =
       hook.status === "running" && (hook.action === "agents" || hook.action === "workflow");
     const claimedBefore =
-      retrying || (hook.status === "running" && (isDecision || isUnifiedBuiltin));
+      retrying || (hook.status === "running" && (isDecision || isText || isUnifiedBuiltin));
     if (hook.status !== "queued" && !claimedBefore) return;
     if (
       (retrying || (hook.status === "running" && isDecision)) &&
@@ -2250,7 +2288,7 @@ const make = Effect.gen(function* () {
         : setStatus(hookRunId, {
             status: "skipped",
             reason,
-            ...(isDecision || isUnifiedBuiltin ? { quiet: true } : {}),
+            ...(isDecision || isText || isUnifiedBuiltin ? { quiet: true } : {}),
           }).pipe(Effect.asVoid);
 
     const whole = currentRule(settings, hook.ruleId);
@@ -2275,7 +2313,7 @@ const make = Effect.gen(function* () {
         (rule.on === "run_settled" && !rule.outcomes.includes(hook.outcome)) ||
         (yield* matchRules([rule], { projectId: thread.projectId, threadId: thread.id })).length ===
           0 ||
-        (isChildThread(thread) && rule.includeChildThreads !== true)
+        !reachesThread(rule, thread)
       ) {
         return yield* drop("The rule no longer matches this run");
       }
@@ -2327,9 +2365,11 @@ const make = Effect.gen(function* () {
 
     if (!claimedBefore) {
       // A rule does not stack on itself: whatever its earlier run started may post back here.
-      const earlier = !isFirstStep
-        ? []
-        : yield* sql`
+      // Except a text: it waits for its turn to write, and a skipped one would lose what it learned.
+      const earlier =
+        !isFirstStep || isText
+          ? []
+          : yield* sql`
         SELECT 1 FROM lifecycle_hook_runs
         WHERE thread_id = ${hook.threadId} AND rule_id = ${hook.ruleId}
           AND status IN ('queued', 'running')
@@ -2344,7 +2384,10 @@ const make = Effect.gen(function* () {
           "The previous run of this rule on this thread is still active",
         );
       }
-      const claimed = yield* claim(hook, settings.lifecycleHooks.maxActiveRunsPerThread);
+      const claimed = yield* claim(
+        hook,
+        isText ? Number.MAX_SAFE_INTEGER : settings.lifecycleHooks.maxActiveRunsPerThread,
+      );
       if (Option.isNone(claimed)) {
         const latest = yield* readRow(hookRunId);
         if (Option.isSome(latest) && latest.value.status === "queued") {
@@ -2366,7 +2409,11 @@ const make = Effect.gen(function* () {
           return yield* executeUnifiedRunWaiting(hook, thread, run, settings);
       }
     }
-    const { payload, pendingChildren } = yield* buildPayload(hook, thread, run);
+    const { payload, pendingChildren, userMessage, finalAnswer } = yield* buildPayload(
+      hook,
+      thread,
+      run,
+    );
     if (isFirstStep) {
       const reason = yield* judgeRefusal(rule, payload);
       if (reason !== undefined) {
@@ -2376,7 +2423,7 @@ const make = Effect.gen(function* () {
         return;
       }
     }
-    if (!retrying) {
+    if (!retrying && !isText) {
       yield* writeNotice(hookRunId).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not write a lifecycle hook notice", { hookRunId, cause }),
@@ -2384,6 +2431,11 @@ const make = Effect.gen(function* () {
       );
     }
     switch (rule.action) {
+      case "text":
+        return yield* memoryLocks.withLock(
+          thread.id,
+          writeMemory(hook, rule, { message: userMessage, answer: finalAnswer }, settings),
+        );
       case "script": {
         const env = projectScriptRuntimeEnv({
           project: { cwd: root },
@@ -2605,9 +2657,7 @@ const make = Effect.gen(function* () {
     const settings = yield* settingsService.getSettings;
     const candidates = yield* matchRules(
       rulesForThread(settings, thread).filter(
-        (rule) =>
-          waitsFor(rule, moment, settings) &&
-          (!isChildThread(thread) || rule.includeChildThreads === true),
+        (rule) => waitsFor(rule, moment, settings) && reachesThread(rule, thread),
       ),
       { projectId: thread.projectId, threadId: thread.id },
     );
@@ -2622,9 +2672,17 @@ const make = Effect.gen(function* () {
       (rule) => moment !== "run_settled" || rule.outcomes.includes(outcome),
     );
     if (matching.length === 0) return;
-    if ((yield* originOfRun(thread, run)).guarded) return;
-    const decidingRule = yield* decidingRuleOf(thread.id, runId, matching);
-    for (const rule of matching) {
+    // A rule that only writes texts starts no agent, so it cannot loop.
+    const guarded = (yield* originOfRun(thread, run)).guarded;
+    let allowed = guarded ? matching.filter(writesOnly) : matching;
+    if (allowed.some(({ action }) => action === "text")) {
+      // A command such as /compact says nothing that a text could keep.
+      const message = yield* projections.getRunMessage(thread.id, run.id);
+      if (message !== undefined && isSlashCommandMessage(message))
+        allowed = allowed.filter(({ action }) => action !== "text");
+    }
+    const decidingRule = yield* decidingRuleOf(thread.id, runId, allowed);
+    for (const rule of allowed) {
       if (rule.action === "decision" && rule.id !== decidingRule) continue;
       const hookRunId = `hook:${rule.id}:${key}`;
       yield* insertRun({
@@ -2793,7 +2851,7 @@ const make = Effect.gen(function* () {
         DateTime.toEpochMillis(yield* DateTime.now) - DateTime.toEpochMillis(run.completedAt);
       if (settledFor > DECISION_EXPECTED_MS) return "none";
       const covering = yield* matchRules(
-        rules.filter((rule) => !isChildThread(thread) || rule.includeChildThreads === true),
+        rules.filter((rule) => reachesThread(rule, thread)),
         { projectId: thread.projectId, threadId },
       );
       if (covering.length === 0) return "none";

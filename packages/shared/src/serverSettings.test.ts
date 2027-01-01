@@ -132,6 +132,11 @@ describe("serverSettings helpers", () => {
     expect(one.lifecycleHooks.rules.map((entry) => entry.id)).toEqual(["c"]);
     const tuned = applyServerSettingsPatch(one, { lifecycleHooks: { maxActiveRunsPerThread: 5 } });
     expect(tuned.lifecycleHooks.rules).toHaveLength(1);
+    const turns = [
+      { ...rule("d"), on: "turn_starting", action: "session", session: { start: "fresh" } },
+    ] as const;
+    const fresh = applyServerSettingsPatch(tuned, { lifecycleHooks: { turns } }).lifecycleHooks;
+    expect(fresh).toEqual({ ...tuned.lifecycleHooks, turns });
   });
 
   it("changes a cleanup rule without replacing the machine's other rules", () => {
