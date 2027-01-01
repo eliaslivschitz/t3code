@@ -2204,6 +2204,11 @@ mark {
   line-height: 1.35;
   color: var(--muted-foreground);
 }
+.story .exact {
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
 .setting-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

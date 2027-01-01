@@ -15,6 +15,18 @@ import { line, type Tab } from "../pipe-panel.ts";
 import type { See } from "../see.ts";
 import { RIGHTS } from "./tasks-cards.ts";
 import {
+  askBelow,
+  askGroup,
+  askIdle,
+  askKind,
+  askName,
+  askNodes,
+  ASKER_PATHS,
+  askSays,
+  drawAskers,
+  LOG,
+} from "./thread-decisions.ts";
+import {
   ACT,
   ANSWER,
   arrangeRules,
@@ -93,7 +105,9 @@ const moment = (on: Moment, title: string, hint: string, icon: string) =>
     },
     on === "turn_starting"
       ? [rules, { id: MEMORY, kind: MEMORY, label: "זיכרון", optional: true }]
-      : [rules],
+      : on === "run_settled"
+        ? [rules, { id: "asks", kind: CHAT, label: "מנוע ההחלטות", optional: true }]
+        : [rules],
   );
 /** What the chat is set to. The name of each card is also the key of its path. */
 const SETTINGS: readonly NodeDef[] = [
@@ -360,7 +374,10 @@ export const thread: Pipe = {
       ? [
           { from: "thread", paths: [...bindsOf(id).map((b) => b.path), memoryOf(id)] },
           // `workflowsEnabled` is read only here: a rule that starts a workflow fails while it is off.
-          { from: "settings", paths: [RULES, FLOWS, DECISIONS, TURNS, "workflowsEnabled"] },
+          {
+            from: "settings",
+            paths: [RULES, FLOWS, DECISIONS, TURNS, "workflowsEnabled", ...ASKER_PATHS],
+          },
         ]
       : [],
   topics: ["models", "projects.all", "projects", "workflows", "magic.engine"],
@@ -370,15 +387,17 @@ export const thread: Pipe = {
         ["rule", "כלל"],
         ["do", "מה הכלל עושה"],
         [MEMORY, "מה הטרד זוכר"],
+        askGroup,
         ["way", "הטרד"],
       ],
-      nodes: [...WAY, SLOT_CARD, ...ruleNodes(see, ON)],
+      nodes: [...WAY, SLOT_CARD, ...askNodes(CHAT), ...ruleNodes(see, ON)],
       kinds: {
         [CHAT]: { name: "טרד", color: "--text" },
         [MEMORY]: { name: "זיכרון", color: "--speakers" },
         [RULE]: { name: "כלל", color: "--gate" },
         [ACT]: { name: "פעולה", color: "--audio" },
         [ANSWER]: { name: "תשובה", color: "--events" },
+        ...askKind,
       },
     }),
   offers: ({ type }, { base, doc }) =>
@@ -398,6 +417,7 @@ export const thread: Pipe = {
       own = drawRules(
         rulesIn(values).filter((rule) => isOwn(id)(rule) && there.includes(cardOf(rule.on))),
       ),
+      askers = drawAskers(),
       slots = there.includes(STARTS) ? Object.entries(slotsIn(values, id) ?? {}) : [];
     return {
       nodes: [
@@ -415,6 +435,7 @@ export const thread: Pipe = {
           y: 0,
           params: { name, text },
         })),
+        ...askers.nodes,
         ...own.nodes,
       ],
       wires: [
@@ -425,6 +446,7 @@ export const thread: Pipe = {
           to: `${MEMORY}:${name}`,
           in: "in",
         })),
+        ...askers.wires,
         ...own.wires,
       ],
     };
@@ -478,18 +500,19 @@ export const thread: Pipe = {
         .filter((n) => n.type === MEMORY)
         .map((n) => [n.id, `${MEMORY}:${String(n.params.name).trim()}`] as const),
     ]),
-  name: ({ type, params }) =>
+  name: ({ id, type, params }) =>
     type === RULE
       ? String(params.name || "כלל בלי שם")
       : type === MEMORY
         ? `זיכרון: ${String(params.name)}`
-        : undefined,
+        : askName({ id, type, params } as BoardNode),
+  idle: (node, now) => askIdle(node, now.base ?? {}, now.see),
   says(node, see, desk) {
     const {
         type,
         params: { value, text },
       } = node,
-      said = ruleSays(node, see, desk, true),
+      said = askSays(node, desk.base ?? {}) ?? ruleSays(node, see, desk, true),
       on = momentOf(type);
     if (said !== undefined) return said;
     if (on) {
@@ -523,7 +546,7 @@ export const thread: Pipe = {
   },
   below(node, desk) {
     const on = momentOf(node.type);
-    if (!on) return undefined;
+    if (!on) return askBelow(node, desk);
     const also = general(desk.reading.values, desk.see, desk.doc).filter((rule) => rule.on === on);
     return h(
       "div",
@@ -543,7 +566,7 @@ export const thread: Pipe = {
     ).length;
     return n ? (n === 1 ? "כלל אחד" : `${n} כללים`) : "בלי כללים משלו";
   },
-  tabs: [PREVIEW],
+  tabs: [LOG, PREVIEW],
   main: {
     label: "כלל חדש",
     icon: "plus",

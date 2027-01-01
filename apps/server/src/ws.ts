@@ -302,6 +302,7 @@ import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecr
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as LifecycleHooks from "./lifecycleHooks/LifecycleHooks.ts";
+import * as DecisionLog from "./decisionEngine/DecisionLog.ts";
 import * as StallWatchdog from "./stallWatchdog/StallWatchdog.ts";
 import * as ThreadPageInteractions from "./htmlRender/ThreadPageInteractions.ts";
 import * as UserQuestionsService from "./userQuestions/UserQuestionsService.ts";
@@ -3777,6 +3778,7 @@ const layerWsRpc = (
         const config = yield* ServerConfig.ServerConfig;
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const stallWatchdog = yield* StallWatchdog.StallWatchdog;
+        const decisionLog = yield* DecisionLog.DecisionLog;
         const threadPage = yield* ThreadPageInteractions.ThreadPageInteractions;
         const responseTimes = yield* ResponseTimes.ResponseTimes;
         const userQuestions = yield* UserQuestionsService.UserQuestionsService;
@@ -5564,6 +5566,7 @@ const layerWsRpc = (
             beads.projectTasks(projectId, beadBranches.forProject(projectId)),
           [WS_METHODS.subscribeStallWatchdogStatus]: () => stallWatchdog.statusChanges,
           [WS_METHODS.stallWatchdogHistory]: (query) => stallWatchdog.history(query),
+          [WS_METHODS.decisionLog]: (query) => decisionLog.list(query),
           [WS_METHODS.runStallWatchdogNow]: () => stallWatchdog.runNow,
           [WS_METHODS.clearStallWatchdogHistory]: () => stallWatchdog.clearHistory,
           [WS_METHODS.threadPageState]: ({ threadId }) => threadPage.state(threadId),

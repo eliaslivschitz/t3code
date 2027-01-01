@@ -16,6 +16,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
+import { taskDoneQuestion } from "@t3tools/contracts/decisionQuestions";
 import { resolveEffectiveMagicComposerForScope } from "@t3tools/shared/magicComposer";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -527,15 +528,7 @@ const judgeOpenBeadsDone = Effect.fn("BeadsOrchestration.judgeOpenBeadsDone")(fu
   }
   const questions: Record<string, DecisionEngineQuestion> = {};
   candidates.forEach((bead, index) => {
-    questions[`b${index}`] = {
-      type: "noul",
-      instructions: `Is task ${bead.id} "${clip(bead.title, 300)}" finished?`,
-      criteria: {
-        true: "The recorded evidence shows the work this task asks for was carried out and nothing in it is left to do. The agent saying so is not enough.",
-        false:
-          "Work remains, it failed, it was only planned or discussed, or the evidence does not show it.",
-      },
-    };
+    questions[`b${index}`] = taskDoneQuestion(bead.id, clip(bead.title, 300));
   });
   const state = [
     "Open tasks on this thread:",

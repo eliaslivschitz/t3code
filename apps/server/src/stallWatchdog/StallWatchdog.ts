@@ -24,6 +24,7 @@ import {
   type StallWatchdogSettings,
   type StallWatchdogStatus,
 } from "@t3tools/contracts/stallWatchdog";
+import { STALL_QUESTIONS } from "@t3tools/contracts/decisionQuestions";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { routineSpan } from "@t3tools/shared/observability";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -46,6 +47,7 @@ import * as Stream from "effect/Stream";
 
 import * as BeadsService from "../beads/BeadsService.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as DecisionLog from "../decisionEngine/DecisionLog.ts";
 import * as LifecycleHooks from "../lifecycleHooks/LifecycleHooks.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -194,6 +196,8 @@ interface HistoryNote {
   readonly stalled?: number | null;
   readonly action?: string | null;
   readonly confidence?: number | null;
+  /** The logged decision that this came of. */
+  readonly decision?: number | undefined;
 }
 
 interface RunState {
@@ -210,6 +214,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const beads = yield* BeadsService.BeadsService;
   const decisionEngine = yield* DecisionEngine.DecisionEngine;
+  const decisionLog = yield* DecisionLog.DecisionLog;
   const lifecycleHooks = yield* LifecycleHooks.LifecycleHooks;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const historyRepository = yield* StallWatchdogHistory.StallWatchdogHistoryRepository;
@@ -413,6 +418,7 @@ const make = Effect.gen(function* () {
       detail: clipHead(note.detail, 400),
     };
     yield* historyRepository.append(entry, tunables.historyKept).pipe(Effect.ignore({ log: true }));
+    yield* decisionLog.settle(note.decision, entry.outcome, entry.detail);
     yield* publishStatus;
   });
 
@@ -516,27 +522,7 @@ const make = Effect.gen(function* () {
 
   const judgeInput = (state: string): DecisionEngineDecideInput => ({
     state,
-    questions: {
-      stalled: {
-        type: "noul",
-        instructions:
-          "Is this thread stalled: does it owe work that nobody is doing and nobody was asked to decide?",
-        criteria: {
-          true: "Work it took on is unfinished, nothing is running, and it is not waiting for an answer from a person.",
-          false:
-            "The work is finished, or the thread reported and now waits for a person to decide or act.",
-        },
-      },
-      action: {
-        type: "choice",
-        instructions: "What should a watchdog do with this thread?",
-        criteria: {
-          nudge: "Send the thread a message to continue its unfinished work.",
-          tell_owner: "The owner has to decide or act; the thread cannot continue by itself.",
-          nothing: "Leave it; nothing is owed.",
-        },
-      },
-    },
+    questions: STALL_QUESTIONS,
   });
 
   const nudge = Effect.fn("StallWatchdog.nudge")(function* (
@@ -544,6 +530,7 @@ const make = Effect.gen(function* () {
     trigger: StallTrigger,
     nowMs: number,
     tunables: StallWatchdogSettings,
+    decision: number | undefined,
   ) {
     const text = nudgeText(trigger, tunables.nudgeText);
     yield* orchestrator.dispatch({
@@ -578,6 +565,7 @@ const make = Effect.gen(function* () {
       trigger,
       outcome: "nudged",
       detail: TRIGGER_REASON[trigger],
+      decision,
     });
   });
 
@@ -588,6 +576,7 @@ const make = Effect.gen(function* () {
     what: "judge" | "bead",
     cause: Cause.Cause<unknown>,
     nowMs: number,
+    decision?: number,
   ) {
     const previous = setbacks[what].get(shell.id);
     const failures = previous?.itemCount === shell.itemCount ? previous.failures + 1 : 1;
@@ -603,6 +592,7 @@ const make = Effect.gen(function* () {
       trigger,
       outcome: `${what}_${gaveUp ? "gave_up" : "failed"}`,
       detail: `${gaveUp ? `Left alone until the thread moves, after ${failures} failed tries. ` : ""}${causeText(cause, 300)}`,
+      decision,
     });
     return gaveUp ? ("cleared" as const) : ("retry" as const);
   });
@@ -653,14 +643,19 @@ const make = Effect.gen(function* () {
     why: string,
     nowMs: number,
     config: ActConfig,
+    decision?: number,
   ) {
     const recentMs = config.tunables.recentHours * 60 * MINUTE_MS;
     const earlier = givenUpAt.get(shell.id);
     if (earlier !== undefined && nowMs - earlier < recentMs) {
+      yield* decisionLog.settle(decision, "not_acted");
       return "cleared";
     }
     // A pass and a settled turn can get here together; the second one waits for the outcome.
-    if (filing.has(shell.id)) return "retry";
+    if (filing.has(shell.id)) {
+      yield* decisionLog.settle(decision, "not_acted");
+      return "retry";
+    }
     titles.set(shell.id, shell.title);
     const logGivenUp = Effect.logWarning("stall watchdog gave a thread to the owner", {
       threadId: shell.id,
@@ -677,6 +672,7 @@ const make = Effect.gen(function* () {
         trigger,
         outcome: "give_up",
         detail: `${why} ${onlyNudges ? "The settings ask only for nudges" : "Beads are off"}, so no bead was filed.`,
+        decision,
       });
       return "cleared";
     }
@@ -688,15 +684,20 @@ const make = Effect.gen(function* () {
         onSuccess: () => {
           givenUpAt.set(shell.id, nowMs);
           unconfirmedFilings.delete(shell.id);
-          return record({ kind: "bead", shell, trigger, outcome: "filed", detail: why }).pipe(
-            Effect.as("cleared" as const),
-          );
+          return record({
+            kind: "bead",
+            shell,
+            trigger,
+            outcome: "filed",
+            detail: why,
+            decision,
+          }).pipe(Effect.as("cleared" as const));
         },
         onFailure: (cause) =>
           Effect.logWarning("stall watchdog could not file a bead", {
             threadId: shell.id,
             cause,
-          }).pipe(Effect.andThen(setBack(shell, trigger, "bead", cause, nowMs))),
+          }).pipe(Effect.andThen(setBack(shell, trigger, "bead", cause, nowMs, decision))),
       }),
       Effect.ensuring(Effect.sync(() => filing.delete(shell.id))),
     );
@@ -728,6 +729,7 @@ const make = Effect.gen(function* () {
     shell: OrchestrationV2ThreadShell,
     trigger: StallTrigger,
     tunables: StallWatchdogSettings,
+    decision?: number,
   ) =>
     record({
       kind: "skip",
@@ -735,6 +737,7 @@ const make = Effect.gen(function* () {
       trigger,
       outcome: "cooling_down",
       detail: `Nudged less than ${tunables.nudgeCooldownMinutes} minutes ago.`,
+      decision,
     }).pipe(Effect.as("retry" as const));
 
   const act = Effect.fn("StallWatchdog.act")(function* (
@@ -794,10 +797,19 @@ const make = Effect.gen(function* () {
     if (nudgeBudget(nudgedAt.get(shell.id) ?? [], nowMs, tunables) === "cooling_down") {
       return yield* coolingDown(shell, trigger, tunables);
     }
+    let decision: number | undefined;
     // The restart cut is a recorded fact; every other trigger is a guess the judge has to confirm.
     if (trigger !== "cut_by_restart") {
       const state = yield* evidenceFor(shell, trigger, exchange, nowMs);
-      const result = yield* decisionEngine.decide(judgeInput(state)).pipe(
+      const input = judgeInput(state);
+      const asked = {
+        asker: "stall_watchdog",
+        trigger,
+        threadId: shell.id,
+        runId: shell.latestRunId,
+        input,
+      } as const;
+      const result = yield* decisionEngine.decide(input).pipe(
         Effect.timeout(JUDGE_TIMEOUT),
         Effect.matchCauseEffect({
           onSuccess: (decided) =>
@@ -811,6 +823,14 @@ const make = Effect.gen(function* () {
             }).pipe(
               Effect.andThen(
                 Metrics.increment(Metrics.stallWatchdogJudgeCallsTotal, { outcome: "failure" }),
+              ),
+              Effect.andThen(
+                decisionLog.add({
+                  ...asked,
+                  result: null,
+                  outcome: "no_answer",
+                  detail: causeText(cause, 300),
+                }),
               ),
               Effect.andThen(setBack(shell, trigger, "judge", cause, nowMs)),
             ),
@@ -838,11 +858,18 @@ const make = Effect.gen(function* () {
         outcome: shouldNudge ? "stalled" : "left_alone",
         detail: TRIGGER_REASON[trigger],
       });
+      decision = yield* decisionLog.add({
+        ...asked,
+        result,
+        outcome: shouldNudge ? "stalled" : "left_alone",
+      });
       if (!shouldNudge) return "cleared";
     }
     const now = yield* recheck(shell);
-    if (now === "retry") return "retry";
-    if (now === "off") return "cleared";
+    if (now === "retry" || now === "off") {
+      yield* decisionLog.settle(decision, "not_acted");
+      return now === "off" ? "cleared" : "retry";
+    }
     if (now === "moved_on") {
       yield* record({
         kind: "skip",
@@ -850,6 +877,7 @@ const make = Effect.gen(function* () {
         trigger,
         outcome: "moved_on",
         detail: "The thread changed before the watchdog could act.",
+        decision,
       });
       return "cleared";
     }
@@ -860,11 +888,12 @@ const make = Effect.gen(function* () {
         "The settings ask not to nudge threads.",
         nowMs,
         config,
+        decision,
       );
     }
     // Given up only after the judge agrees, so a thread that finished meanwhile is not filed.
     const budget = nudgeBudget(nudgedAt.get(shell.id) ?? [], nowMs, tunables);
-    if (budget === "cooling_down") return yield* coolingDown(shell, trigger, tunables);
+    if (budget === "cooling_down") return yield* coolingDown(shell, trigger, tunables, decision);
     if (budget === "give_up") {
       return yield* giveToOwner(
         shell,
@@ -872,9 +901,10 @@ const make = Effect.gen(function* () {
         `${tunables.maxNudges} nudges did not get it moving.`,
         nowMs,
         config,
+        decision,
       );
     }
-    yield* nudge(shell, trigger, nowMs, tunables);
+    yield* nudge(shell, trigger, nowMs, tunables, decision);
     return "acted";
   });
 

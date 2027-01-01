@@ -91,3 +91,31 @@ it("offers nothing that an older computer would not run", () => {
   for (const type of ["session", "text", "memory"]) expect(offered).not.toContain(type);
   expect(edit.changes).toEqual([]);
 });
+
+it("shows what the Decision Engine is asked about the chat, and keeps its settings as they are", () => {
+  const values: Values = {
+      ...base,
+      nudgeStalledThreads: true,
+      "stallWatchdog.useJudge": false,
+      "stallWatchdog.response": "owner",
+      "beads.enabled": true,
+    },
+    edit = open(thread, "t", values),
+    idle = (id: string) => thread.idle?.(edit.board.node(id)!, edit);
+  expect(edit.changes).toEqual([]);
+  expect(
+    edit.board.graph.nodes.filter((n) => n.type === "ask" || n.type === "then").map((n) => n.id),
+  ).toEqual([
+    "ask:stall_watchdog",
+    "then:stall_watchdog:nudge",
+    "then:stall_watchdog:owner",
+    "ask:beads_judge",
+    "then:beads_judge:close",
+  ]);
+  expect(idle("ask:stall_watchdog")).toBe("כבוי");
+  expect(idle("ask:beads_judge")).toBeUndefined();
+  edit.base = { ...values, "stallWatchdog.useJudge": true };
+  expect(idle("ask:stall_watchdog")).toBeUndefined();
+  expect(idle("then:stall_watchdog:nudge")).toBe("כבוי");
+  expect(idle("then:stall_watchdog:owner")).toBeUndefined();
+});

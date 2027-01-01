@@ -283,6 +283,7 @@ import {
   StallWatchdogHistoryResult,
   StallWatchdogStatus,
 } from "./stallWatchdog.ts";
+import { DecisionLogError, DecisionLogInput, DecisionLogResult } from "./decisionLog.ts";
 import {
   ThreadPageInteractInput,
   ThreadPageInteractionError,
@@ -1071,6 +1072,7 @@ export const WS_METHODS = {
 
   subscribeStallWatchdogStatus: "stallWatchdog.subscribeStatus",
   stallWatchdogHistory: "stallWatchdog.history",
+  decisionLog: "decisionEngine.log",
   runStallWatchdogNow: "stallWatchdog.runNow",
   clearStallWatchdogHistory: "stallWatchdog.clearHistory",
 
@@ -3029,6 +3031,12 @@ const WsStallWatchdogHistoryRpc = Rpc.make(WS_METHODS.stallWatchdogHistory, {
   error: Schema.Union([StallWatchdogError, EnvironmentAuthorizationError]),
 });
 
+const WsDecisionLogRpc = Rpc.make(WS_METHODS.decisionLog, {
+  payload: DecisionLogInput,
+  success: DecisionLogResult,
+  error: Schema.Union([DecisionLogError, EnvironmentAuthorizationError]),
+});
+
 /** Asks for a pass now; asking while one runs does not start a second. */
 const WsRunStallWatchdogNowRpc = Rpc.make(WS_METHODS.runStallWatchdogNow, {
   payload: Schema.Struct({}),
@@ -3990,6 +3998,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBeadsTasksRpc,
   WsSubscribeStallWatchdogStatusRpc,
   WsStallWatchdogHistoryRpc,
+  WsDecisionLogRpc,
   WsRunStallWatchdogNowRpc,
   WsClearStallWatchdogHistoryRpc,
   WsThreadPageStateRpc,

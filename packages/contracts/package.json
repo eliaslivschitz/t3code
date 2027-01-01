@@ -102,6 +102,8 @@
     "./cameraTakes": "./src/cameraTakes.ts",
     "./continuityMemory": "./src/continuityMemory.ts",
     "./decisionEngine": "./src/decisionEngine.ts",
+    "./decisionLog": "./src/decisionLog.ts",
+    "./decisionQuestions": "./src/decisionQuestions.ts",
     "./decisionQuestion": "./src/decisionQuestion.ts",
     "./lifecycleHooks": "./src/lifecycleHooks.ts",
     "./magicComposer": "./src/magicComposer.ts",

@@ -212,6 +212,7 @@ export interface StudioHost {
         | "beadsProjectStatus"
         | "beadsStatus"
         | "decideDecisionEngine"
+        | "decisionLog"
         | "removeKeybinding"
         | "upsertKeybinding"
       >

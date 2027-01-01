@@ -573,6 +573,7 @@ const forkMigrationLoaders = {
   138: () => import("./Migrations/138_BeadsTurnJudge.ts"),
   139: () => import("./Migrations/139_UserQuestions.ts"),
   140: () => import("./Migrations/140_ProjectionProjectsDevAssistantThread.ts"),
+  142: () => import("./Migrations/142_DecisionLog.ts"),
   141: () => import("./Migrations/141_SettingsThreadIndexes.ts"),
 };
 

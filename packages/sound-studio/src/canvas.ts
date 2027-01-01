@@ -1153,8 +1153,9 @@ export class CanvasView {
       { width, height } = this.view.getBoundingClientRect(),
       top = Math.min(...nodes.map((n) => n.y)),
       visible = nodes.filter((n) => n.y < top + Math.max(160, height - 96)),
-      left = Math.min(...visible.map((n) => n.x)),
-      across = Math.max(...visible.map((n) => n.x)) - left + 208,
+      cards = visible.map((n) => this.parts.get(n.id)!.el),
+      left = Math.min(...cards.map((el) => el.offsetLeft)),
+      across = Math.max(...cards.map((el) => el.offsetLeft + el.offsetWidth)) - left,
       readable = width >= 760 ? 0.86 : Math.min(1, Math.max(0.73, (width - 24) / across));
     if (this.camera.zoom >= readable || !nodes.length) return;
     const first = nodes.filter((n) => n.y < top + 40),

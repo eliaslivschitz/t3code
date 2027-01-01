@@ -3,7 +3,6 @@ import { BEADS_THREAD_KEY } from "@t3tools/contracts/beads";
 import { unifiedHooksActive } from "@t3tools/contracts/lifecycleHooks";
 import type {
   DecisionEngineDecideInput,
-  DecisionEngineQuestion,
   DecisionEngineSettings,
 } from "@t3tools/contracts/decisionEngine";
 import type {
@@ -11,6 +10,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { taskDoneQuestion } from "@t3tools/contracts/decisionQuestions";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -23,6 +23,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as DecisionLog from "../decisionEngine/DecisionLog.ts";
 import * as LifecycleHooks from "../lifecycleHooks/LifecycleHooks.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -113,15 +114,8 @@ interface OpenBead {
   readonly sourceMessageId: MessageId | null;
 }
 
-const questionFor = (bead: OpenBead): DecisionEngineQuestion => ({
-  type: "noul",
-  instructions: `Is task ${bead.id} "${clip(oneLine(bead.title), TITLE_IN_QUESTION_CHARS)}" finished?`,
-  criteria: {
-    true: "The recorded evidence shows the work this task asks for was carried out and nothing in it is left to do. The agent saying so is not enough.",
-    false:
-      "Work remains, it failed, it was only planned or discussed, or the evidence does not show it.",
-  },
-});
+const questionFor = (bead: OpenBead) =>
+  taskDoneQuestion(bead.id, clip(oneLine(bead.title), TITLE_IN_QUESTION_CHARS));
 
 /** After a thread's turn that did work, asks the Decision Engine which of its open beads are done and closes those. */
 export class BeadsTurnJudge extends Context.Service<
@@ -138,6 +132,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const beads = yield* BeadsService.BeadsService;
   const decisionEngine = yield* DecisionEngine.DecisionEngine;
+  const decisionLog = yield* DecisionLog.DecisionLog;
   const lifecycleHooks = yield* Effect.serviceOption(LifecycleHooks.LifecycleHooks);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const sql = yield* SqlClient.SqlClient;
@@ -352,15 +347,25 @@ const make = Effect.gen(function* () {
       state: yield* buildState(threadId, run, open),
       questions: Object.fromEntries(open.map((bead) => [bead.id, questionFor(bead)])),
     };
+    const asked = {
+      asker: "beads_judge",
+      trigger: "turn_ended",
+      threadId,
+      runId: run.id,
+      input,
+    } as const;
     const result = yield* decisionEngine.decide(input).pipe(
       Effect.timeout(JUDGE_TIMEOUT),
       Effect.catchCause((cause) =>
         Effect.logWarning("judging a thread's beads failed", { threadId, cause }).pipe(
+          Effect.andThen(decisionLog.add({ ...asked, result: null, outcome: "no_answer" })),
           Effect.as(null),
         ),
       ),
     );
     if (result === null) return;
+    const decided = yield* decisionLog.add({ ...asked, result, outcome: "tasks_kept" });
+    const closed: Array<string> = [];
 
     const current = yield* serverSettings.getSettings;
     const { enabled, judgeEnabled, judgeDoneThreshold, judgeConfidence } = current.beads;
@@ -387,6 +392,10 @@ const make = Effect.gen(function* () {
           },
         })
         .pipe(
+          Effect.tap(() => {
+            closed.push(bead.id);
+            return decisionLog.settle(decided, "tasks_closed", closed.join(", "));
+          }),
           Effect.catchCause((cause) =>
             Effect.logWarning("closing a judged bead failed", {
               threadId,

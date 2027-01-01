@@ -90,6 +90,7 @@ import * as SpeechPostProcessing from "./speech/postProcessing.ts";
 import * as SpeechSteps from "./speech/steps/SpeechSteps.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
 import * as DecisionEngine from "./decisionEngine/DecisionEngine.ts";
+import * as DecisionLog from "./decisionEngine/DecisionLog.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
 import * as GeminiKey from "./speech/GeminiKey.ts";
 import * as LiveActions from "./speech/liveActions.ts";
@@ -1007,7 +1008,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       WrappedService.layer,
     ),
   ),
-  Layer.provideMerge(Layer.mergeAll(SecretCheck.layer, DecisionEngine.layer, ApiKeys.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(SecretCheck.layer, DecisionEngine.layer, DecisionLog.layer, ApiKeys.layer),
+  ),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(

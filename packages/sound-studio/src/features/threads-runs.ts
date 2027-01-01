@@ -18,12 +18,14 @@ const STATUS: Readonly<Record<HookRun["status"], Said>> = {
   cancelled: ["בוטל", "off"],
   unknown: ["לא ידוע איך נגמר", "slow"],
 };
-const actionOf = (run: HookRun) => (run.decision === true ? "decision" : run.action);
+const actionOf = (run: HookRun) =>
+  run.decision === true ? "decision" : run.wrote === true ? "text" : run.action;
 const ACTIONS: Readonly<Record<ReturnType<typeof actionOf>, string>> = {
   agents: "סוכנים בודקים",
   script: "סקריפט",
   workflow: "תהליך",
   decision: "מנוע ההחלטות",
+  text: "טקסט לזיכרון",
   off: "בלי פעולה",
 };
 const ROUTES = {
@@ -125,7 +127,7 @@ const SHAPES: readonly (readonly [RegExp, (...found: string[]) => string])[] = [
   [/^The judge could not answer: /, () => "מנוע ההחלטות לא הצליח לענות"],
   [/^Workflows are off on this server/, () => "התהליכים כבויים שם"],
 ];
-function said(reason = "") {
+export function said(reason = "") {
   for (const [shape, words] of SHAPES) {
     const found = shape.exec(reason);
     if (found) return words(...found.slice(1));

@@ -336,6 +336,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.beadsBranchAction]: AuthOrchestrationOperateScope,
   [WS_METHODS.subscribeStallWatchdogStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.stallWatchdogHistory]: AuthOrchestrationReadScope,
+  [WS_METHODS.decisionLog]: AuthOrchestrationReadScope,
   [WS_METHODS.runStallWatchdogNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.clearStallWatchdogHistory]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadPageState]: AuthOrchestrationReadScope,

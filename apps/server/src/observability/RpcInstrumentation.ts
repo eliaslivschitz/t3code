@@ -372,6 +372,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.beadsTasks]: "beads",
   [WS_METHODS.subscribeStallWatchdogStatus]: "server",
   [WS_METHODS.stallWatchdogHistory]: "server",
+  [WS_METHODS.decisionLog]: "server",
   [WS_METHODS.runStallWatchdogNow]: "server",
   [WS_METHODS.clearStallWatchdogHistory]: "server",
   [WS_METHODS.threadPageState]: "thread-page",

@@ -1656,6 +1656,12 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:stall-watchdog-history",
       tag: WS_METHODS.stallWatchdogHistory,
     }),
+    decisionLog: createEnvironmentRpcQueryAtomFamily(runtime, {
+      idleTtlMs: 0,
+      refreshIntervalMs: 15_000,
+      label: "environment-data:server:decision-log",
+      tag: WS_METHODS.decisionLog,
+    }),
     runStallWatchdogNow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-stall-watchdog-now",
       tag: WS_METHODS.runStallWatchdogNow,

@@ -26,6 +26,7 @@ export const FORK_MIGRATION_NAMES = [
   [139, "UserQuestions"],
   [140, "ProjectionProjectsDevAssistantThread"],
   [141, "SettingsThreadIndexes"],
+  [142, "DecisionLog"],
 ] as const;
 
 const FORK_MIGRATION_HEAD = Math.max(...FORK_MIGRATION_NAMES.map(([id]) => id));

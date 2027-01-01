@@ -1,6 +1,7 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
-import { command, follow, valueOf } from "./coreHandlers.ts";
+import { command, first, follow, valueOf } from "./coreHandlers.ts";
 import type { StudioHookOps, StudioHookTopics } from "./hooksProtocol.ts";
 import type { OpHandlers, TopicHandlers } from "./host.ts";
 
@@ -10,6 +11,20 @@ export const hookOps: OpHandlers<StudioHookOps> = {
     run: async (call, input) => {
       await command(call, call.host.server.lifecycleHooksCancelRun, input);
       return null;
+    },
+  },
+  "hooks.decision": {
+    input: Schema.Struct({ threadId: Schema.String, id: Schema.String }),
+    run: async (call, { threadId, id }) => {
+      const { environmentId, host } = call,
+        { decisionLog } = host.server;
+      if (!decisionLog) return null;
+      const found = await first(
+        call,
+        decisionLog({ environmentId, input: { threadId: ThreadId.make(threadId), id } }),
+        (result) => valueOf(result)?.entries,
+      );
+      return found[0] ?? null;
     },
   },
 };
@@ -24,6 +39,22 @@ export const hookTopics: TopicHandlers<StudioHookTopics> = {
         emit,
         (result) => valueOf(result)?.runs,
       ),
+  },
+  "hooks.decisions": {
+    input: Schema.Struct({ threadId: Schema.String }),
+    watch: ({ host, environmentId }, input, emit) => {
+      const { decisionLog } = host.server;
+      if (!decisionLog) {
+        emit([]);
+        return () => {};
+      }
+      return follow(
+        host,
+        decisionLog({ environmentId, input: { threadId: ThreadId.make(input.threadId) } }),
+        emit,
+        (result) => valueOf(result)?.entries,
+      );
+    },
   },
   "hooks.watchdog": {
     input: Schema.Null,

@@ -23,6 +23,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as BeadsService from "../beads/BeadsService.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as DecisionLog from "../decisionEngine/DecisionLog.ts";
 import * as LifecycleHooks from "../lifecycleHooks/LifecycleHooks.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -96,7 +97,9 @@ const harness = (options: HarnessOptions) => {
   const layer = StallWatchdog.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        StallWatchdogHistory.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        Layer.mergeAll(StallWatchdogHistory.layer, DecisionLog.layer).pipe(
+          Layer.provide(SqlitePersistence.layerMemory),
+        ),
         Layer.succeed(Orchestrator.OrchestratorV2, {
           dispatch: (command: OrchestrationV2Command) => {
             dispatched.push(command);
@@ -528,6 +531,25 @@ it.effect("records the judge verdict and the nudge, newest first", () => {
     expect(status.nudged).toMatchObject([{ threadId, count: 1, givenUp: false }]);
     yield* watchdog.clearHistory;
     expect((yield* watchdog.history({})).entries).toEqual([]);
+
+    const log = yield* DecisionLog.DecisionLog;
+    const [listed] = (yield* log.list({ threadId })).entries;
+    expect(listed).toMatchObject({
+      asker: "stall_watchdog",
+      trigger: "promised_next_step",
+      runId,
+      state: "",
+      questions: {},
+      answers: { stalled: { noul: 0.8 }, action: { choice: "nudge" } },
+      outcome: "nudged",
+    });
+    const whole = yield* log.list({ threadId, id: listed!.id });
+    expect(whole.entries).toMatchObject([
+      {
+        state: expect.stringContaining("I'll check and then queue both."),
+        questions: h.decides[0]!.questions,
+      },
+    ]);
   }).pipe(Effect.provide(h.layer));
 });
 
