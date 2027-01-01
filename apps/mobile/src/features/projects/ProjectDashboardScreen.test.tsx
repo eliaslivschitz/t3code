@@ -624,11 +624,11 @@ it("filters and orders project rows from the directory app bar", async () => {
     await act(byName.onPress);
     expect(titles()).toEqual(["Alpha", "Zulu"]);
     expect(container.querySelector("input")).toBeNull();
-    await act(() => directoryBar.actions?.[0]?.onPress());
+    await act(() => directoryBar.actions?.at(-1)?.onPress());
     expect(container.querySelector("input")).not.toBeNull();
     await act(() => fieldChange("bee"));
     expect(titles()).toEqual(["Zulu"]);
-    await act(() => directoryBar.actions?.[0]?.onPress());
+    await act(() => directoryBar.actions?.at(-1)?.onPress());
     expect(container.querySelector("input")).toBeNull();
     expect(titles()).toEqual(["Alpha", "Zulu"]);
   } finally {
