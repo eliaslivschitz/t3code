@@ -2592,6 +2592,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !forceExpandedOnMobile &&
     !isComposerFocused &&
     pendingUserInputs.length === 0;
+  const attachmentsUploading = [...composerImages, ...composerFiles].some(({ id }) => {
+    const upload = uploadsByImageId[id];
+    return upload?.status === "uploading" && upload.environmentId === environmentId;
+  });
   // At any width, the composer is one line while the reader is in the history and nothing in it
   // is in use.
   const isCompactForReading =
@@ -2602,6 +2606,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !isComposerModelPickerOpen &&
     !isDragOverComposer &&
     allPreparingComposerImages.length === 0 &&
+    !attachmentsUploading &&
     !liveCallHere &&
     !voiceInputActive &&
     speechInput.state.phase === "idle" &&
