@@ -1714,6 +1714,7 @@ export function applyToProjection(
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
     case "thread.magic-composer-set":
+    case "thread.context-mode-set":
     case "thread.opens-on-page-set":
     case "thread.settings-set":
     case "thread.gortex-set":
@@ -2848,6 +2849,8 @@ export function threadShellFromProjection(
     ...(projection.thread.magicComposerOverride === undefined
       ? {}
       : { magicComposerOverride: projection.thread.magicComposerOverride }),
+    ...(projection.thread.contextMode ? { contextMode: projection.thread.contextMode } : {}),
+    ...(projection.thread.loopNote === undefined ? {} : { loopNote: projection.thread.loopNote }),
     ...(projection.thread.privacy === undefined ? {} : { privacy: projection.thread.privacy }),
     lastResultAt: projection.thread.lastResultAt ?? null,
     lastVisitedAt: projection.thread.lastVisitedAt,
@@ -3153,6 +3156,8 @@ function shellFromState(input: {
     ...(input.state.thread.magicComposerOverride === undefined
       ? {}
       : { magicComposerOverride: input.state.thread.magicComposerOverride }),
+    ...(input.state.thread.contextMode ? { contextMode: input.state.thread.contextMode } : {}),
+    ...(input.state.thread.loopNote === undefined ? {} : { loopNote: input.state.thread.loopNote }),
     ...(input.state.thread.privacy === undefined ? {} : { privacy: input.state.thread.privacy }),
     lastResultAt: input.state.thread.lastResultAt ?? null,
     lastVisitedAt: input.state.thread.lastVisitedAt,
@@ -3641,6 +3646,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.tags-updated":
             case "thread.tool-overrides-updated":
             case "thread.magic-composer-set":
+            case "thread.context-mode-set":
             case "thread.opens-on-page-set":
             case "thread.settings-set":
             case "thread.gortex-set":
@@ -4689,6 +4695,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.tags-updated" &&
             event.type !== "thread.tool-overrides-updated" &&
             event.type !== "thread.magic-composer-set" &&
+            event.type !== "thread.context-mode-set" &&
             event.type !== "thread.opens-on-page-set" &&
             event.type !== "thread.settings-set" &&
             event.type !== "thread.gortex-set" &&

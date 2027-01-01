@@ -50,6 +50,34 @@ const NODES: readonly NodeDef[] = [
     ],
   }),
   step({
+    type: "context",
+    title: "מה הוא זוכר",
+    hint: "ההיסטוריה תמיד נשארת על המסך. כאן נקבע מה הסוכן מקבל בתחילת כל תור.",
+    icon: "undo",
+    fields: [
+      {
+        id: "value",
+        type: "select",
+        label: "זיכרון בין תורות",
+        value: "standard",
+        options: [
+          ["standard", "רגיל · ממשיך את השיחה"],
+          ["stateless", "Stateless · כל תור מתחיל נקי"],
+          ["loop", "Loop · מתחיל נקי עם פתק"],
+        ],
+      },
+    ],
+  }),
+  step({
+    type: "note",
+    title: "הפתק של Loop",
+    hint: "עובר לתור הבא במצב Loop, עד 4,000 תווים. גם הסוכן מחליף אותו.",
+    icon: "page",
+    fields: [
+      { id: "value", type: "area", label: "הפתק", value: "", placeholder: "מה חשוב שיזכור" },
+    ],
+  }),
+  step({
     type: "map",
     title: "מפת הקוד",
     hint: "נותן לסוכן של הטרד הזה את Gortex, שמחפש בקוד לפי הקשרים שבו.",
@@ -205,6 +233,14 @@ export const thread: Pipe = {
     switch (type) {
       case "page":
         return value === true ? "נפתח בעמוד הטרד" : "נפתח בהודעות";
+      case "context":
+        return value === "loop"
+          ? "נקי עם פתק"
+          : value === "stateless"
+            ? "כל תור נקי"
+            : "ממשיך את השיחה";
+      case "note":
+        return value === "" ? "אין פתק" : "יש פתק";
       case "map":
         return value === true ? "Gortex מחובר" : "בלי Gortex";
       case "settles":

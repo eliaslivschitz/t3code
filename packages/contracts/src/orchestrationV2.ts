@@ -275,6 +275,15 @@ export const OrchestrationV2ProviderRef = Schema.Struct({
 });
 export type OrchestrationV2ProviderRef = typeof OrchestrationV2ProviderRef.Type;
 
+/**
+ * How a thread carries context from turn to turn. `stateless` starts each new turn in a fresh
+ * provider session; `loop` does the same and hands the session the thread's note.
+ */
+export const ThreadContextMode = Schema.Literals(["standard", "stateless", "loop"]);
+export type ThreadContextMode = typeof ThreadContextMode.Type;
+const LOOP_NOTE_MAX_CHARS = 4_000;
+export const LoopNote = Schema.String.check(Schema.isMaxLength(LOOP_NOTE_MAX_CHARS));
+
 export const OrchestrationV2AppThreadLineage = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
@@ -762,6 +771,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** Sparse Magic Composer rules for this thread. Absent keys inherit from the project/global. */
   magicComposerOverride: Schema.optional(MagicComposerOverrideSchema),
+  /** Absent: `standard`. */
+  contextMode: Schema.optional(ThreadContextMode),
+  /** What a `loop` thread carries into its next fresh session. */
+  loopNote: Schema.optional(LoopNote),
   /** Fixed at creation. Absent: an ordinary thread. */
   privacy: Schema.optional(ThreadPrivacy),
   /** When the last result before the latest quiet scheduled runs came in. Read only while `latestRunQuiet`. */
@@ -2711,6 +2724,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.tags-updated",
       "thread.tool-overrides-updated",
       "thread.magic-composer-set",
+      "thread.context-mode-set",
       "thread.visited",
       "thread.marked-unread",
       "thread.metadata-updated",
@@ -3008,6 +3022,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** Sparse Magic Composer rules for this thread. Absent keys inherit from the project/global. */
   magicComposerOverride: Schema.optional(MagicComposerOverrideSchema),
+  /** Absent: `standard`. */
+  contextMode: Schema.optional(ThreadContextMode),
+  /** What a `loop` thread carries into its next fresh session. */
+  loopNote: Schema.optional(LoopNote),
   /** Fixed at creation. Absent: an ordinary thread. */
   privacy: Schema.optional(ThreadPrivacy),
   /** The result a quiet latest run leaves unread. Absent from older servers. */
@@ -3121,6 +3139,8 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   magicComposerOverride: OrchestrationV2ThreadShell.fields.magicComposerOverride,
+  contextMode: OrchestrationV2ThreadShell.fields.contextMode,
+  loopNote: OrchestrationV2ThreadShell.fields.loopNote,
   privacy: OrchestrationV2ThreadShell.fields.privacy,
   lastResultAt: OrchestrationV2ThreadShell.fields.lastResultAt,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
@@ -3675,6 +3695,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.tags-updated",
       "thread.tool-overrides-updated",
       "thread.magic-composer-set",
+      "thread.context-mode-set",
       "thread.visited",
       "thread.marked-unread",
       "thread.pull-request-synced",
@@ -4013,6 +4034,14 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     toolOverrides: ThreadToolOverrides,
+  }),
+  Schema.Struct({
+    /** Sets how the thread carries context, and the Loop note. An absent field stays. */
+    type: Schema.Literal("thread.context-mode.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    contextMode: Schema.optional(ThreadContextMode),
+    loopNote: Schema.optional(LoopNote),
   }),
   Schema.Struct({
     /** Replaces the thread's Magic Composer override; null clears it back to project/global inheritance. */

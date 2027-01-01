@@ -290,6 +290,8 @@ export interface EnvironmentThreadShell {
   readonly toolOverrides?: OrchestrationV2ThreadShell["toolOverrides"];
   readonly magicComposerOverride?: OrchestrationV2ThreadShell["magicComposerOverride"];
   readonly privacy?: OrchestrationV2ThreadShell["privacy"];
+  readonly contextMode?: OrchestrationV2ThreadShell["contextMode"];
+  readonly loopNote?: string;
   readonly gortexEnabled?: boolean;
   readonly pinOrderKey: string | null;
   readonly activeOrderKey: string | null;
@@ -516,6 +518,8 @@ export function presentThreadShell(
     ...(thread.opensOnPage ? { opensOnPage: true } : {}),
     ...(thread.settingsThread ? { settingsThread: thread.settingsThread } : {}),
     ...(thread.toolOverrides ? { toolOverrides: thread.toolOverrides } : {}),
+    ...(thread.contextMode ? { contextMode: thread.contextMode } : {}),
+    ...(thread.loopNote === undefined ? {} : { loopNote: thread.loopNote }),
     ...(thread.magicComposerOverride
       ? { magicComposerOverride: thread.magicComposerOverride }
       : {}),

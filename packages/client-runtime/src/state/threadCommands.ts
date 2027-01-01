@@ -70,6 +70,7 @@ import {
   reorderPinnedThread,
   reorderActiveThread,
   setThreadAutoSettle,
+  setThreadContextMode,
   setThreadMagicComposerOverride,
   setThreadOpensOnPage,
   setThreadSettings,
@@ -351,6 +352,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       setThreadMagicComposerOverride,
     ),
     setOpensOnPage: threadCommand("set-opens-on-page", setThreadOpensOnPage),
+    setContextMode: threadCommand("set-context-mode", setThreadContextMode),
     setSettingsThread: threadCommand("set-settings-thread", setThreadSettings),
     setGortex: threadCommand("set-gortex", setThreadGortex),
     reorderActive: threadCommand("reorder-active", reorderActiveThread),
@@ -569,6 +571,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     ),
     setAutoSettle: optimistic.wrap(commands.setAutoSettle, ThreadShellUpdates.setAutoSettle),
     setOpensOnPage: optimistic.wrap(commands.setOpensOnPage, ThreadShellUpdates.setOpensOnPage),
+    setContextMode: optimistic.wrap(commands.setContextMode, ThreadShellUpdates.setContextMode),
     setSettingsThread: optimistic.wrap(
       commands.setSettingsThread,
       ThreadShellUpdates.setSettingsThread,

@@ -644,6 +644,7 @@ const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
   "thread.opens-on-page-set",
   "thread.settings-set",
   "thread.magic-composer-set",
+  "thread.context-mode-set",
   "thread.gortex-set",
   "thread.pinned",
   "thread.unpinned",

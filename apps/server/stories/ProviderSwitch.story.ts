@@ -66,6 +66,40 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect("starts each new turn of a loop thread fresh with its note", () => {
+    const t = Thread.ref("loop");
+    return story(
+      Story.runningTurn(t, "First task"),
+      Story.when({
+        _tag: "CommandBuilder",
+        label: "set loop mode",
+        threadId: t,
+        build: (ctx, threadId) =>
+          Effect.succeed({
+            type: "thread.context-mode.set",
+            commandId: ctx.nextCommandId("mode"),
+            threadId,
+            contextMode: "loop",
+            loopNote: "NOTE_1",
+          }),
+      }),
+      // A message that waits behind a turn stays in that turn's session.
+      Story.when(Thread.queue(t, "And this")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, /And this$/),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "Next task")),
+      Story.turnStarts(t, /^(?![\s\S]*First task)[\s\S]*NOTE_1[\s\S]*Next task$/),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.projection(t, ({ runs }) => {
+        assert.deepEqual(
+          runs.map((run) => run.freshContext),
+          [undefined, undefined, true],
+        );
+      }),
+    );
+  });
+
   const daily = { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") };
 
   const askToDelete = (t: ThreadId): ProviderEventBuilder => {

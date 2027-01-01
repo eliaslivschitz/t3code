@@ -17,6 +17,8 @@ import {
   OrchestrationV2DispatchCommandResult,
   SettingsThreadPageId,
   ThreadGroup,
+  LoopNote,
+  ThreadContextMode,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpEnvironmentTarget,
@@ -201,15 +203,20 @@ const threadConfiguration = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  // Absent from a linked environment that runs an older server.
+  contextMode: Schema.optional(ThreadContextMode),
+  loopNote: Schema.optional(Schema.String),
 });
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
+    "Read a thread's provider, model, and modes, or set them: `modelSelection` (values from `orchestrator_capabilities`), `contextMode` (`stateless`: each turn starts fresh; `loop`: fresh plus `loopNote`), `loopNote` (replaces the note). Omit `threadId` for this thread. Permission modes stay.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
+    contextMode: Schema.optional(ThreadContextMode),
+    loopNote: Schema.optional(LoopNote),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],

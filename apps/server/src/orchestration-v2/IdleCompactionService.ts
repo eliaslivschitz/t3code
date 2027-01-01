@@ -84,6 +84,9 @@ export const make = Effect.gen(function* () {
         if (
           !claudeInstance ||
           mode === "off" ||
+          // The next turn drops this session, so compacting it only spends tokens.
+          thread.contextMode === "stateless" ||
+          thread.contextMode === "loop" ||
           !resolveProjectProviderInstanceEnabled(
             current,
             thread.projectId,

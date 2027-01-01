@@ -105,6 +105,7 @@ import {
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
+import { loopNoteContext } from "./loopNote.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { joinWaitingSteers, restartSteerPrompt } from "./restartSteerPrompt.ts";
@@ -2234,7 +2235,14 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      const loopNote =
+        projection.thread.contextMode === "loop" &&
+        !providerCommand &&
+        (run.freshContext === true || run.ordinal === 1)
+          ? loopNoteContext(projection.thread.loopNote ?? "")
+          : "";
       const turnContext = [
+        loopNote,
         run.freshContext && isAssistantInbox(projection.thread) && !providerCommand
           ? "You are the T3 Assistant command router. Handle the current request only. Do short tasks directly. For complex work, verify the existing owner and route only the remaining work, or delegate with minimal context. Respect the owner's permissions. For an ambiguous follow-up, verify the relevant prior exchange before acting. Reply briefly in Hebrew and number any follow-up options."
           : "",

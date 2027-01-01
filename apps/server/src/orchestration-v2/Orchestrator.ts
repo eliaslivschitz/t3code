@@ -978,6 +978,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.opens-on-page.set":
     case "thread.settings.set":
     case "thread.magic-composer.set":
+    case "thread.context-mode.set":
     case "thread.gortex.set":
     case "thread.pin":
     case "thread.unpin":
@@ -5890,6 +5891,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.opens-on-page.set"
           | "thread.settings.set"
           | "thread.magic-composer.set"
+          | "thread.context-mode.set"
           | "thread.gortex.set"
           | "thread.pin"
           | "thread.unpin"
@@ -6846,6 +6848,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.gortex.set":
           return { ...thread, gortexEnabled: command.enabled };
+        case "thread.context-mode.set":
+          return {
+            ...thread,
+            ...(command.contextMode === undefined ? {} : { contextMode: command.contextMode }),
+            ...(command.loopNote === undefined ? {} : { loopNote: command.loopNote }),
+          };
         case "thread.group.set":
           return groupSnoozedUntil === null
             ? { ...thread, group: command.group }
@@ -7390,6 +7398,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.settings-set" as const;
         case "thread.magic-composer.set":
           return "thread.magic-composer-set" as const;
+        case "thread.context-mode.set":
+          return "thread.context-mode-set" as const;
         case "thread.gortex.set":
           return "thread.gortex-set" as const;
         case "thread.pin":
@@ -9387,23 +9397,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             omitOlderCompletedRuns: "dispatch",
           },
     );
-    // Only independent owner requests start clean. Follow-ups and background deliveries
-    // belong to the session that requested them.
-    const freshContext =
-      command.freshContext === true ||
-      (isAssistantInbox(projection.thread) &&
-        command.freshContext === undefined &&
-        command.createdBy === "user" &&
-        (command.creationSource === "web" || command.creationSource === "mobile") &&
-        command.context?.guest === undefined &&
-        command.scheduledTaskId === undefined &&
-        command.notification === undefined &&
-        command.idleCompaction === undefined &&
-        keepRunIds.length === 0 &&
-        command.sourcePlanRef === undefined &&
-        command.deliveryIntent !== "steer" &&
-        command.deliveryIntent !== "restart" &&
-        !isSlashCommand(command));
+    // Only independent requests start clean. Follow-ups and background deliveries belong to the
+    // session that requested them.
+    const independent =
+      command.freshContext === undefined &&
+      command.notification === undefined &&
+      command.idleCompaction === undefined &&
+      keepRunIds.length === 0 &&
+      command.sourcePlanRef === undefined &&
+      command.deliveryIntent !== "steer" &&
+      command.deliveryIntent !== "restart" &&
+      !isSlashCommand(command);
     // An answer declined as a steer comes back as a follow-up of its stored message.
     const askedOn =
       options?.askingProviderThreadId ??
@@ -9413,6 +9417,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ?.askingProviderThreadId);
     const askingSession = askingScheduledSession(projection, askedOn);
     const askingProviderThreadId = askingSession?.id;
+    // A stateless or loop thread starts each new turn fresh. A message stays in the session when it
+    // waits behind a turn or may answer it, and while the session still has work that reports back.
+    let modeStartsFresh =
+      independent &&
+      (projection.thread.contextMode === "stateless" || projection.thread.contextMode === "loop") &&
+      askedOn === undefined &&
+      options?.answeredRunId === undefined &&
+      projection.runs.length > 0 &&
+      !projection.runs.some((run) => run.status === "queued" || isActiveRun(run)) &&
+      !projection.runtimeRequests.some((request) => request.status === "pending") &&
+      !hasRunningDelegatedTasks(projection.subagents) &&
+      parseGoalCommand(command) === null &&
+      pendingForkTransferForThread(projection) === undefined &&
+      pendingMergeBackTransfersForThread(projection).length === 0;
+    if (modeStartsFresh) {
+      const sessionId = projection.providerThreads.find(
+        (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+      )?.providerSessionId;
+      // Also a session that holds several provider threads, which a fresh start does not release.
+      for (const session of projection.providerSessions.filter(
+        (candidate) =>
+          candidate.id === sessionId &&
+          candidate.status !== "stopped" &&
+          candidate.status !== "error",
+      )) {
+        if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
+          modeStartsFresh = false;
+        }
+      }
+    }
+    const freshContext =
+      command.freshContext === true ||
+      modeStartsFresh ||
+      (independent &&
+        isAssistantInbox(projection.thread) &&
+        command.createdBy === "user" &&
+        (command.creationSource === "web" || command.creationSource === "mobile") &&
+        command.context?.guest === undefined &&
+        command.scheduledTaskId === undefined);
     const launchNotice = isLaunchCompletion(command);
     let stoppedFollowUp = false;
     if (command.steerFollowUpOfRunId !== undefined) {
@@ -20570,6 +20613,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.opens-on-page.set":
       case "thread.settings.set":
       case "thread.magic-composer.set":
+      case "thread.context-mode.set":
       case "thread.gortex.set":
       case "thread.pin":
       case "thread.unpin":

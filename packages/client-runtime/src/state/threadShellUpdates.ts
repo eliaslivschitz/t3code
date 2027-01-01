@@ -10,6 +10,7 @@ import type {
   SetThreadGortexInput,
   SetThreadGroupInput,
   SetThreadMagicComposerOverrideInput,
+  SetThreadContextModeInput,
   SetThreadOpensOnPageInput,
   SetThreadSettingsInput,
   SnoozeThreadInput,
@@ -103,6 +104,14 @@ export const setAutoSettle =
 export const setOpensOnPage =
   (input: Pick<SetThreadOpensOnPageInput, "enabled">): ThreadShellUpdate =>
   (thread) => ({ ...thread, opensOnPage: input.enabled });
+
+export const setContextMode =
+  (input: Pick<SetThreadContextModeInput, "contextMode" | "loopNote">): ThreadShellUpdate =>
+  (thread) => ({
+    ...thread,
+    ...(input.contextMode === undefined ? {} : { contextMode: input.contextMode }),
+    ...(input.loopNote === undefined ? {} : { loopNote: input.loopNote }),
+  });
 
 export const setSettingsThread =
   (input: Pick<SetThreadSettingsInput, "settingsThread">): ThreadShellUpdate =>

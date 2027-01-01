@@ -38,6 +38,7 @@ import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import { importableContext } from "../../orchestration-v2/importedHistory.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -1033,7 +1034,19 @@ const make = Effect.gen(function* () {
         scratch = replacement.success;
         reply = yield* sendOrResend;
       }
-      if (reply._tag === "Success") return reply.success;
+      if (reply._tag === "Success") {
+        // Set afterwards, so a peer that runs an older server still takes the move.
+        if (thread.contextMode !== undefined || thread.loopNote !== undefined) {
+          yield* forwarding
+            .call(scope, ThreadToolkit.tools.t3_thread_configure, handoff.environmentId, {
+              threadId: yield* importedThreadId(crypto, importArgs.source),
+              ...(thread.contextMode === undefined ? {} : { contextMode: thread.contextMode }),
+              ...(thread.loopNote === undefined ? {} : { loopNote: thread.loopNote }),
+            })
+            .pipe(Effect.ignore({ log: true }));
+        }
+        return reply.success;
+      }
       if (
         bundle !== undefined &&
         (reply.failure.code === "thread_not_found" || reply.failure.code === "invalid_request") &&

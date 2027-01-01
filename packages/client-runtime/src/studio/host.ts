@@ -148,6 +148,7 @@ interface StudioComputer {
 export type StudioThreadCommands = Uses<
   ReturnType<typeof createThreadEnvironmentAtoms<never, unknown>>,
   | "setAutoSettle"
+  | "setContextMode"
   | "setGortex"
   | "setMagicComposerOverride"
   | "setModelSelection"

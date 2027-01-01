@@ -57,6 +57,16 @@ Shortcuts while a turn is running:
 
 Slash commands (such as `/compact` or `/context`) wait for the current turn to finish rather than steering into it. [Goal](#goals) commands are the exception.
 
+## What a thread remembers
+
+In the thread's settings in the studio you choose how much the agent carries from one turn to the next. The whole conversation stays on screen in every choice.
+
+- **Regular** continues the conversation.
+- **Stateless** starts each new turn fresh. Use it for one-off requests that don't depend on each other.
+- **Loop** starts each turn fresh with a short note. The agent replaces the note when something has to carry over, and you can edit it.
+
+A message that waits behind a running turn stays in that turn's session.
+
 ## Magic Composer
 
 Magic Composer can split a prompt into separate tasks and suggest a destination for each one. Turn on the wand beside **Send** to use it for the current draft, including when your default is off. Your manual project, environment, model, and effort choices stay in control. Steps that build on each other stay one task, because separate tasks all start at the same time.

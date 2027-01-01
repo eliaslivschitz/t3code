@@ -28,6 +28,7 @@ import {
   type OrchestrationV2GetThreadProjectionInput,
   type SettingsThread,
   type ThreadGroup,
+  type ThreadContextMode,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
   ProjectIconOverride,
@@ -193,6 +194,11 @@ export interface SetThreadInteractionModeInput extends ThreadCommandInput {
 
 export interface SetThreadToolOverridesInput extends ThreadCommandInput {
   readonly toolOverrides: ThreadToolOverrides;
+}
+
+export interface SetThreadContextModeInput extends ThreadCommandInput {
+  readonly contextMode?: ThreadContextMode;
+  readonly loopNote?: string;
 }
 
 export interface SetThreadGroupInput extends ThreadCommandInput {
@@ -1044,6 +1050,18 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       toolOverrides: input.toolOverrides,
+    });
+  },
+);
+
+export const setThreadContextMode = Effect.fn("EnvironmentCommands.setThreadContextMode")(
+  function* (input: SetThreadContextModeInput) {
+    return yield* dispatch({
+      type: "thread.context-mode.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      ...(input.contextMode === undefined ? {} : { contextMode: input.contextMode }),
+      ...(input.loopNote === undefined ? {} : { loopNote: input.loopNote }),
     });
   },
 );

@@ -121,6 +121,9 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         opensOnPage: _opensOnPage,
         settingsThread: _settingsThread,
         magicComposerOverride: _magicComposerOverride,
+        // A fork or side chat exists to keep the conversation, and has no note of its own yet.
+        contextMode: _contextMode,
+        loopNote: _loopNote,
         // The owner was told about the source.
         ownerNotice: _ownerNotice,
         ...inherited
