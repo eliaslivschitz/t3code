@@ -73,6 +73,7 @@ function openHistory(lastVisitedAt: string | null) {
         changed = true;
       }
       if (changed) saveHistory(state);
+      return changed;
     },
   };
 }
@@ -88,6 +89,7 @@ export function useAssistantHistory(
   const active = inbox && focused && foreground;
   const [history] = useState(() => (inbox ? openHistory(lastVisitedAt) : null));
   const [visit, setVisit] = useState(() => history?.snapshot() ?? null);
+  const [seenNow, setSeenNow] = useState<ReadonlySet<MessageId>>(() => new Set());
   const [wasActive, setWasActive] = useState(active);
   if (active !== wasActive) {
     setWasActive(active);
@@ -101,9 +103,11 @@ export function useAssistantHistory(
     history?.save();
   }, [history]);
   const record = useStableCallback((ids: readonly MessageId[], open: boolean | "seen") => {
-    history?.record(ids, open);
+    if (history?.record(ids, open) && open === "seen") {
+      setSeenNow((current) => new Set([...current, ...ids]));
+    }
   });
-  return { visit, active, record, publish: inbox ? scope?.publish : undefined };
+  return { visit, seenNow, active, record, publish: inbox ? scope?.publish : undefined };
 }
 
 export function assistantDisclosure(
@@ -115,7 +119,8 @@ export function assistantDisclosure(
   visit: ReturnType<typeof readHistory> | null,
   choices: ReadonlyMap<MessageId, boolean>,
 ) {
-  if (!visit) return { choices, replies: null };
+  if (!visit) return { choices, replies: null, unread: null };
+  const unread = new Set<MessageId>();
   const defaults = new Map<MessageId, boolean>();
   const replies = new Map<MessageId, MessageId>();
   const terminal = terminalAnswerIds(rows);
@@ -136,17 +141,16 @@ export function assistantDisclosure(
       replies.set(message.id, question.message.id);
       if (visit.before && message.updatedAt <= visit.before)
         defaults.set(question.message.id, false);
+      else if (!visit.seen.has(question.message.id)) unread.add(question.message.id);
     }
   }
   for (const chat of chats) {
     const id = MessageId.make("side:" + chat.id);
-    if (
-      visit.closed.has(id) ||
-      visit.seen.has(id) ||
-      (visit.before && chat.latestRun?.completedAt && chat.latestRun.completedAt <= visit.before)
-    )
-      defaults.set(id, false);
+    const completed = chat.latestRun?.completedAt;
+    const seen = visit.seen.has(id) || (visit.before && completed && completed <= visit.before);
+    if (visit.closed.has(id) || seen) defaults.set(id, false);
+    if (completed && !seen) unread.add(id);
   }
   for (const [id, open] of choices) defaults.set(id, open);
-  return { choices: defaults, replies };
+  return { choices: defaults, replies, unread };
 }

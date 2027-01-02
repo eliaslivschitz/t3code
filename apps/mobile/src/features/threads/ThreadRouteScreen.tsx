@@ -1946,10 +1946,10 @@ function ThreadRouteContent(
                   <Pressable
                     accessibilityRole="button"
                     accessibilityState={{ expanded: assistantControl.expanded }}
-                    className="min-h-[48px] justify-center px-3 active:opacity-70"
+                    className="min-h-[48px] justify-center pr-2 active:opacity-70"
                     onPress={assistantControl.toggle}
                   >
-                    <Text className="font-t3-medium text-sm text-foreground">
+                    <Text className="overflow-hidden rounded-full bg-primary/10 px-3 py-1.5 font-t3-medium text-xs text-primary">
                       {assistantControl.expanded ? gt`Collapse all` : gt`Expand all`}
                     </Text>
                   </Pressable>

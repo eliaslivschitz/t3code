@@ -1291,12 +1291,25 @@ function ThreadDetailBody(
     }
     return null;
   })();
+  const inbox =
+    useContext(LiteAssistantContext) && isLiteInbox(props.environmentId, props.selectedThread.id);
+  const [workControl, setWorkControl] = useState<
+    import("./assistantFolds").AssistantFoldControl | null
+  >(null);
+  const dockWork =
+    inbox &&
+    props.canStopThread &&
+    !isProviderSubagent &&
+    !props.activePendingUserInput &&
+    !props.activePendingApproval &&
+    !props.worktreeSetup &&
+    !threadHandoffClosesComposer(props.selectedThread.handoff);
   const showWorkingControl = floatingStatus !== null;
   const showFloatingStatus =
-    props.floatingCall != null ||
+    (!inbox && props.floatingCall != null) ||
     showWorkingControl ||
     queuedCount > 0 ||
-    agentsSegment !== null ||
+    (!dockWork && agentsSegment !== null) ||
     devicePreviewCount > 0 ||
     browserTabCount > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
@@ -1395,8 +1408,6 @@ function ThreadDetailBody(
     if (!target) Dialog.alert(messages(FORK_UNAVAILABLE));
     else if (consumeCommand()) fork(target);
   };
-  const inbox =
-    useContext(LiteAssistantContext) && isLiteInbox(props.environmentId, props.selectedThread.id);
   const freshSessionAvailable =
     !inbox &&
     canRunThreadCommand &&
@@ -1434,7 +1445,8 @@ function ThreadDetailBody(
     activeUserInputRequestId !== null ||
     props.creationState?.kind === "failed" ||
     threadHandoffClosesComposer(props.selectedThread.handoff);
-  const showFloatingCall = props.floatingCall != null && !questionInFlow && !composerSlotHidden;
+  const showFloatingCall =
+    !inbox && props.floatingCall != null && !questionInFlow && !composerSlotHidden;
   // Its resting size until it is measured, so the status beside it does not shift on open.
   const [floatingCallWidth, setFloatingCallWidth] = useState(48);
   const pendingMessageEditBlocked =
@@ -2099,6 +2111,17 @@ function ThreadDetailBody(
     feedTouchStartRef.current = null;
   };
 
+  const openAgents = () => {
+    Keyboard.dismiss();
+    if (props.onOpenAgentsInspector) {
+      props.onOpenAgentsInspector();
+      return;
+    }
+    navigation.navigate("ThreadAgents", {
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+    });
+  };
   const feedProps = {
     liveThreadRef,
     toolCallVisibility,
@@ -2109,19 +2132,8 @@ function ThreadDetailBody(
     detailRef: props.selectedThreadDetailRef,
     workspaceRoot: props.threadCwd,
     childThreadInputs,
-    onOpenAgents: hasSubagents
-      ? () => {
-          Keyboard.dismiss();
-          if (props.onOpenAgentsInspector) {
-            props.onOpenAgentsInspector();
-            return;
-          }
-          navigation.navigate("ThreadAgents", {
-            environmentId: props.environmentId,
-            threadId: props.selectedThread.id,
-          });
-        }
-      : undefined,
+    onAssistantWork: dockWork ? setWorkControl : undefined,
+    onOpenAgents: hasSubagents ? openAgents : undefined,
     pendingHandoff: props.pendingHandoff,
     statusLines,
     footer: props.missingWorkspace ? (
@@ -2389,7 +2401,9 @@ function ThreadDetailBody(
                     // Keep the end inset stable while reading, but don't cover the
                     // conversation with a completed count next to the down arrow.
                     agents={
-                      showScrollToEndButton && turnSubagents?.liveCount === 0 ? null : agentsSegment
+                      dockWork || (showScrollToEndButton && turnSubagents?.liveCount === 0)
+                        ? null
+                        : agentsSegment
                     }
                     onOpenAgents={() => {
                       Keyboard.dismiss();
@@ -2713,6 +2727,16 @@ function ThreadDetailBody(
                         }
                         contentMaxWidth={contentMaxWidth}
                         draftControls={props.draftMode?.controls(draftViewportHeight)}
+                        assistantCall={inbox ? props.floatingCall : null}
+                        assistantWork={
+                          dockWork
+                            ? {
+                                startedAt: props.activeWorkStartedAt,
+                                control: workControl,
+                                onOpenAgents: hasSubagents ? openAgents : undefined,
+                              }
+                            : undefined
+                        }
                         commandMenuStyle={commandMenuStyle}
                         connectionState={props.connectionStateLabel}
                         environmentLabel={props.environmentLabel}

@@ -23,7 +23,11 @@ import {
   useLiveMessageControl,
 } from "../voice-input/useLiveItemControls";
 import { usePanGesture, GestureDetector } from "react-native-gesture-handler";
-import { assistantDisclosure, useAssistantHistory } from "./assistantFolds";
+import {
+  assistantDisclosure,
+  useAssistantHistory,
+  type AssistantFoldControl,
+} from "./assistantFolds";
 import { useOpenAssistantTopic } from "./useOpenAssistantTopic";
 import { useTimelineVisibleTurnItems } from "../../state/use-thread-detail";
 import { isLiteInbox } from "../connection/lite";
@@ -577,6 +581,7 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  readonly onAssistantWork?: ((control: AssistantFoldControl | null) => void) | undefined;
   readonly liveThreadRef?: React.Ref<LiveThreadReader> | undefined;
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
   readonly onOpenAgents?: (() => void) | undefined;
@@ -651,6 +656,7 @@ function AssistantMessageHighlight({ messageId }: { messageId: string }) {
 }
 
 function UserMessageCopyButton(props: {
+  readonly topic?: string | undefined;
   readonly text: string;
   readonly onBeforeCopy: () => void;
   readonly onCopy: (() => Promise<void>) | undefined;
@@ -660,12 +666,14 @@ function UserMessageCopyButton(props: {
   const m = useMessages();
   const button = (
     <CopyTextButton
-      accessibilityLabel={gt`Copy message`}
+      accessibilityLabel={
+        props.topic ? gt`Copy question, ${{ question: props.topic }}` : gt`Copy message`
+      }
       text={props.text}
       onBeforeCopy={props.onBeforeCopy}
       onCopy={props.onCopy}
       tintColor={props.tintColor}
-      buttonSize={28}
+      buttonSize={props.topic ? 50 : 28}
       iconSize={13}
     />
   );
@@ -2345,7 +2353,6 @@ function TopicSwipe(props: {
   readonly expanded: boolean;
   readonly children: ReactNode;
 }) {
-  const gt = useGT();
   const open = props.open;
   const swipe = usePanGesture({
     enabled: open !== undefined,
@@ -2362,17 +2369,8 @@ function TopicSwipe(props: {
       <View
         collapsable={false}
         style={{ direction: "ltr" }}
-        className={cn("max-w-full flex-row", props.expanded ? "items-start" : "items-center")}
+        className={props.expanded ? "max-w-full items-end" : "w-full"}
       >
-        {/* Beside the bubble, in the margin its 85% width leaves, so the text keeps its room. */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Open conversation`}
-          className="size-[48px] items-center justify-center active:opacity-60"
-          onPress={open}
-        >
-          <SymbolView name="arrow.up.right" size={16} tintColorClassName="accent-icon-muted" />
-        </Pressable>
         {props.children}
       </View>
     </GestureDetector>
@@ -2393,6 +2391,8 @@ function QuestionChevron(props: {
 }
 
 function LiteQuestionBubble(props: {
+  readonly topic: string | undefined;
+  readonly unread: boolean;
   readonly openTopic: (() => void) | undefined;
   readonly expanded: boolean;
   readonly onToggle: () => void;
@@ -2430,12 +2430,20 @@ function LiteQuestionBubble(props: {
     return (
       <View
         style={style}
-        className={cn(USER_BUBBLE_SHAPE, "min-h-[48px] shrink flex-row items-start")}
+        className={cn(
+          USER_BUBBLE_SHAPE,
+          "min-h-[48px] shrink flex-row items-start",
+          openTopic && "border border-primary/15",
+        )}
       >
         <Pressable
           accessibilityRole="button"
           {...actions}
-          accessibilityLabel={gt`Collapse question and answer`}
+          accessibilityLabel={
+            props.topic
+              ? gt`Collapse question, ${{ question: props.topic }}`
+              : gt`Collapse question and answer`
+          }
           accessibilityState={{ expanded }}
           style={{ width: QUESTION_TOGGLE_WIDTH }}
           className="h-[48px] items-center justify-center active:opacity-60"
@@ -2458,6 +2466,40 @@ function LiteQuestionBubble(props: {
       : " · " + Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
   const label = text || (voice ? gt`Voice message` + time : attachment?.name || gt`Message`);
   const direction = markdownProseDirection(label) ?? textDirection(label);
+  if (openTopic) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={props.unread ? gt`Unread reply, ${{ question: label }}` : label}
+        accessibilityHint={gt`Tap to expand. Hold or swipe to open the conversation.`}
+        accessibilityState={{ expanded }}
+        {...actions}
+        onPress={props.onToggle}
+        className="min-h-[48px] w-full flex-row items-center gap-2.5 border-b border-border-subtle px-1 py-1 active:opacity-60"
+      >
+        {arrow}
+        {attachment ? (
+          <SymbolView
+            name={voice ? "mic" : attachment.type === "image" ? "photo" : "doc.text"}
+            size={15}
+            tintColor={props.iconColor}
+          />
+        ) : null}
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          className={cn(
+            "min-w-0 flex-1 text-sm",
+            props.unread ? "font-t3-medium text-foreground" : "text-foreground-muted",
+          )}
+          style={{ textAlign: "right", writingDirection: direction ?? "auto" }}
+        >
+          {withTextDirectionMark(label.replace(/\s+/g, " "), direction)}
+        </Text>
+        {props.unread ? <View className="size-2 rounded-full bg-primary" /> : null}
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -2849,6 +2891,7 @@ function renderFeedEntry(
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onOpenTopic: ((message: ThreadFeedMessage) => void) | undefined;
     readonly onToggleQuestion: (id: MessageId, open: boolean) => void;
+    readonly unreadQuestion: boolean;
     readonly recordAnswer: ReturnType<typeof useAssistantHistory>["record"] | undefined;
     readonly onToggleTurnFold: (runId: RunId) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -3396,6 +3439,10 @@ function renderFeedEntry(
       const enterAnimated = isFreshTimestamp(message.createdAt);
       const question = entry.questionExpanded !== undefined;
       const openTopic = props.onOpenTopic ? () => props.onOpenTopic?.(message) : undefined;
+      const topic =
+        question && openTopic
+          ? (renderedText.trim() || attachments[0]?.name)?.slice(0, 80)
+          : undefined;
       const bodyMaxWidth = question
         ? Math.max(1, props.userBubbleMaxWidth - QUESTION_TOGGLE_WIDTH)
         : props.userBubbleMaxWidth;
@@ -3659,7 +3706,16 @@ function renderFeedEntry(
         <Animated.View
           style={question && props.onOpenTopic ? { direction: "ltr" } : undefined}
           // A prompt sits close to its own response; the answer's margin separates turns.
-          className={cn("items-end", entry.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
+          className={cn(
+            "items-end",
+            question && openTopic
+              ? entry.questionExpanded
+                ? "mt-3 mb-1"
+                : "w-full"
+              : entry.userMessageGrouping.groupedWithNext
+                ? "mb-1"
+                : "mb-2",
+          )}
           {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
         >
           {presentation.attribution === "t3code" || presentation.attribution === "page" ? (
@@ -3675,6 +3731,8 @@ function renderFeedEntry(
           {question ? (
             <TopicSwipe open={openTopic} expanded={entry.questionExpanded === true}>
               <LiteQuestionBubble
+                topic={topic}
+                unread={props.unreadQuestion}
                 openTopic={openTopic}
                 expanded={entry.questionExpanded === true}
                 onToggle={() => props.onToggleQuestion(message.id, entry.questionExpanded === true)}
@@ -3695,7 +3753,27 @@ function renderFeedEntry(
           {bubbleBodyVisible && entry.questionExpanded !== false ? null : collapsedProblem}
           {question && props.onOpenTopic ? null : modelSwitchNote}
           {bubbleBodyVisible && entry.questionExpanded !== false ? (
-            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
+            <View
+              className={cn(
+                "flex-row items-center justify-end gap-1 pr-0.5",
+                question && openTopic ? "min-h-[48px]" : "mt-1",
+              )}
+            >
+              {question && openTopic ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={[m(msg("Open conversation")), topic]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  onPress={openTopic}
+                  className="min-h-[50px] flex-row items-center gap-1 pr-2 active:opacity-60"
+                >
+                  <Text className="font-t3-medium text-xs text-primary">
+                    {m(msg("Open topic"))}
+                  </Text>
+                  <SymbolView name="arrow.up.right" size={13} tintColorClassName="accent-primary" />
+                </Pressable>
+              ) : null}
               {foldRowId !== null && senderRef ? (
                 <OpenSenderThreadButton
                   environmentId={senderRef.environmentId}
@@ -3742,6 +3820,7 @@ function renderFeedEntry(
               ) : null}
               {renderedText.trim().length > 0 ? (
                 <UserMessageCopyButton
+                  topic={topic}
                   text={renderedText}
                   onBeforeCopy={props.onCancelPendingWorkRowCopy}
                   onCopy={
@@ -4209,12 +4288,28 @@ function useThreadFeedPresentation(
     foldActiveWork,
     feedCache,
   );
-  const { choices, replies } = assistantDisclosure(rows, chats, visit, questionChoices);
+  const { choices, replies, unread } = assistantDisclosure(rows, chats, visit, questionChoices);
+  const dock = inbox && !!props.onAssistantWork;
   const questions = foldActiveWork
     ? foldAssistantHistory(rows, choices, revealedMessageId, inbox)
     : rows;
+  const work = dock
+    ? questions.findLast(
+        (entry) => entry.type === "run-fold" && entry.workingSince && entry.collapsibleWhileWorking,
+      )
+    : undefined;
   const presentation = appendPendingThreadMessages(
-    inbox ? withAssistantTopics(questions, chats, choices) : questions,
+    inbox
+      ? withAssistantTopics(
+          dock
+            ? questions.filter(
+                (entry) => entry !== work && !(entry.type === "run-fold" && entry.agentsOnly),
+              )
+            : questions,
+          chats,
+          choices,
+        )
+      : questions,
     props.feed,
     props.queuedMessages,
   );
@@ -4227,7 +4322,9 @@ function useThreadFeedPresentation(
       : undefined;
   return {
     presentation,
+    workRunId: work?.type === "run-fold" ? work.runId : null,
     replies,
+    unread,
     failedRunIds,
     openWorkId: openWork?.type === "run-fold" ? openWork.runId : null,
   };
@@ -4632,7 +4729,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     minimumPadding: horizontalPadding,
   });
   const contentWidth = Math.max(0, usableViewportWidth - contentHorizontalPadding * 2);
-  const userBubbleMaxWidth = contentWidth * 0.85;
+  const userBubbleMaxWidth = contentWidth * (inbox ? 0.94 : 0.85);
   const markdownContentWidth = Math.max(0, contentWidth - ASSISTANT_ROW_HORIZONTAL_PADDING * 2);
   const reviewCommentBubbleWidth = Math.min(Math.max(280, contentWidth * 0.85), contentWidth);
   const barInset = useBarInset();
@@ -5518,6 +5615,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }
   const {
     visit,
+    seenNow,
     active: assistantActive,
     record,
     publish,
@@ -5531,6 +5629,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   const {
     presentation: basePresentedFeed,
+    workRunId,
+    unread,
     replies,
     failedRunIds,
     openWorkId,
@@ -6318,6 +6418,24 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     ],
   );
 
+  const publishWork = props.onAssistantWork;
+  const workExpanded = workRunId !== null && expandedTurnIds.has(workRunId);
+  const toggleWork = useStableCallback(() => {
+    if (workRunId)
+      setInteractionState((current) =>
+        setThreadFolds(
+          current,
+          [{ kind: "work", key: workRunId }],
+          !current.runFolds.expandedRunIds.has(workRunId),
+        ),
+      );
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The assistant exposes its live work disclosure in the composer while this list scrolls.
+  useLayoutEffect(() => {
+    if (!publishWork || !workRunId) return;
+    publishWork({ expanded: workExpanded, toggle: toggleWork });
+    return () => publishWork(null);
+  }, [publishWork, workRunId, workExpanded, toggleWork]);
   const questions = inbox
     ? basePresentedFeed.filter(
         (entry): entry is Extract<ThreadFeedEntry, { type: "message" }> =>
@@ -6585,6 +6703,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onToggleTurnFold,
             onToggleQuestion,
             recordAnswer,
+            unreadQuestion:
+              info.item.type === "message" &&
+              !!unread?.has(info.item.message.id) &&
+              !seenNow.has(info.item.message.id),
             onOpenTopic: inbox ? openTopic : undefined,
             onPressPreview,
             onPlaybackStart: onInlinePlaybackStart,
@@ -6710,7 +6832,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               : {})}
             scrollToOverflowEnabled
             estimatedItemSize={240}
-            alignItemsAtEnd
+            alignItemsAtEnd={!inbox}
             initialScrollAtEnd
             onReady={() => {
               setLoadedListKey(feedThreadKey);

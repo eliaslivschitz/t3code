@@ -1,3 +1,7 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { useVisibleSecondClock } from "./use-visible-second-clock";
+import type { AssistantFoldControl } from "./assistantFolds";
 import { isLiteInbox } from "../connection/lite";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import { useContext } from "react";
@@ -255,6 +259,14 @@ export interface ThreadComposerProps {
   readonly promptSuggestion?: string | null;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
+  readonly assistantCall?: ReactNode;
+  readonly assistantWork?:
+    | {
+        readonly startedAt: string | null;
+        readonly control: AssistantFoldControl | null;
+        readonly onOpenAgents: (() => void) | undefined;
+      }
+    | undefined;
   readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
   readonly bottomInset?: number;
   /** The editor row, and its height on the UI thread, which leads the row's layout while it animates. */
@@ -401,6 +413,69 @@ function SendActionButton(props: {
     >
       {button}
     </Menu>
+  );
+}
+
+function AssistantActivity(props: {
+  readonly environmentId: EnvironmentId;
+  readonly work: NonNullable<ThreadComposerProps["assistantWork"]>;
+  readonly onStop: () => void;
+  readonly disabled: boolean;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { startedAt, control, onOpenAgents } = props.work;
+  const now = toServerClock(props.environmentId, useVisibleSecondClock(!!startedAt));
+  const action = control?.toggle;
+  return (
+    <View className="mx-1 mb-1 min-h-[48px] flex-row items-center gap-1 rounded-2xl bg-primary/5 pl-3 pr-1">
+      <Pressable
+        accessibilityRole={action ? "button" : "text"}
+        disabled={!action}
+        accessibilityState={control ? { expanded: control.expanded } : undefined}
+        onPress={action}
+        className="min-h-[48px] min-w-0 flex-1 flex-row items-center gap-2 active:opacity-70"
+      >
+        <View className="size-2 rounded-full bg-primary" />
+        <Text
+          numberOfLines={1}
+          className="shrink font-t3-medium text-sm tabular-nums text-foreground"
+        >
+          {startedAt
+            ? gt`Working · ${{ duration: formatWholeSecondsDuration(now - Date.parse(startedAt), messages) }}`
+            : gt`Working`}
+        </Text>
+        {control ? (
+          <SymbolView
+            name={control.expanded ? "chevron.up" : "chevron.down"}
+            size={13}
+            tintColorClassName="accent-icon-muted"
+          />
+        ) : null}
+      </Pressable>
+      {onOpenAgents ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Open agents`}
+          onPress={onOpenAgents}
+          className="min-h-[48px] flex-row items-center gap-1 px-2 active:opacity-60"
+        >
+          <Text className="font-t3-medium text-sm text-foreground-muted">{gt`Agents`}</Text>
+          <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
+        </Pressable>
+      ) : null}
+      <View className="h-4 w-px bg-border" />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Stop background work`}
+        disabled={props.disabled}
+        onPress={props.onStop}
+        className="min-h-[48px] min-w-[48px] flex-row items-center justify-center gap-1.5 px-2 active:opacity-60"
+      >
+        <View className="size-2.5 rounded-sm bg-danger-foreground" />
+        <Text className="font-t3-medium text-sm text-danger-foreground">{gt`Stop`}</Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -1204,15 +1279,28 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isGeminiLiveIdle = geminiLive.snapshot.phase === "idle";
   const isDictationActive = voiceInput.state.phase !== "idle" && voiceInput.state.phase !== "error";
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
+  const showAssistantCall =
+    inbox &&
+    !!props.assistantCall &&
+    !hasContent &&
+    !showResumeAction &&
+    !isDictationActive &&
+    isGeminiLiveIdle &&
+    !queuedEdit &&
+    !isExpanded &&
+    (!showStopAction || !!props.assistantWork);
   const showAttachmentStrip =
     isExpanded ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const offeredPromptSuggestion =
     !independent && editorText.length === 0 ? (props.promptSuggestion ?? null) : null;
-  const editorPlaceholder = independent
-    ? gt`Ask another question`
-    : (offeredPromptSuggestion ?? props.placeholder);
+  const editorPlaceholder =
+    inbox && !offeredPromptSuggestion
+      ? gt`Ask anything`
+      : independent
+        ? gt`Ask another question`
+        : (offeredPromptSuggestion ?? props.placeholder);
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const showsCommandMenu =
@@ -1750,7 +1838,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         }
       >
         {props.draftControls}
-        {independent && props.canStopThread && !dictationOwnsSend ? (
+        {props.assistantWork ? (
+          <AssistantActivity
+            environmentId={props.environmentId}
+            work={props.assistantWork}
+            onStop={props.onStopThread}
+            disabled={!props.canOperateThread}
+          />
+        ) : independent && props.canStopThread && !dictationOwnsSend ? (
           <View className="min-h-11 flex-row items-center gap-2 px-3">
             <View className="size-2 rounded-full bg-primary" />
             <Text className="flex-1 text-sm text-foreground-muted">
@@ -2599,7 +2694,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
-                  {modelControl}
+                  {!inbox || isExpanded || hasContent ? modelControl : null}
                 </Animated.View>
                 {!isGeminiLiveIdle ||
                 (!liteAssistant && props.canOperateThread && !isDictationActive) ? (
@@ -2649,7 +2744,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     onCancel={voiceInput.cancel}
                   />
                 ) : null}
-                {showStopAction && independent && !dictationOwnsSend ? (
+                {inbox && props.assistantCall ? (
+                  <View className={showAssistantCall ? "shrink-0" : "hidden"}>
+                    {props.assistantCall}
+                  </View>
+                ) : null}
+                {showAssistantCall ||
+                (showStopAction &&
+                  props.assistantWork &&
+                  !dictationOwnsSend) ? null : showStopAction &&
+                  independent &&
+                  !dictationOwnsSend ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}
                     accessibilityLabel={gt`Ask another question`}
