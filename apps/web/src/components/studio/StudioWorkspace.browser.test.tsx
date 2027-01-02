@@ -159,6 +159,51 @@ async function openStudioPage() {
   };
 }
 
+it("keeps the add-node search above scrolling results at phone and fold sizes", async () => {
+  await using _screen = await render(<Harness visible={false} embedded />);
+  const { frame, page: studio, click, resize } = await openStudioPage();
+  const root = studio.documentElement;
+  frame.style.setProperty("flex", "none", "important");
+  root.style.setProperty("--t3-safe-bottom", "15px");
+  for (const width of [858, 390]) {
+    await resize(width);
+    const height = width === 858 ? 446 : 720;
+    frame.style.setProperty("height", height + "px", "important");
+    await vi.waitFor(() => expect(root.clientHeight).toBe(height));
+    click("#dock .dock-add");
+    const sheet = studio.getElementById("sheet")!;
+    const field = sheet.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const list = sheet.querySelector<HTMLElement>(".palette-list")!;
+    expect(sheet.getBoundingClientRect().bottom).toBe(root.clientHeight);
+    const searchBottom = field.getBoundingClientRect().bottom;
+    list.scrollTop = 140;
+    expect(list.scrollTop).toBeGreaterThan(0);
+    expect(field.getBoundingClientRect().bottom).toBe(searchBottom);
+    expect(list.getBoundingClientRect().top).toBeGreaterThan(searchBottom);
+    expect(sheet.scrollWidth).toBe(sheet.clientWidth);
+    // The mobile keyboard reduces the height available to the canvas.
+    field.focus();
+    const query = list.querySelector("strong")!.textContent ?? "";
+    field.value = query;
+    field.dispatchEvent(new Event("input"));
+    expect(list.scrollTop).toBe(0);
+    frame.style.setProperty("height", "275px", "important");
+    await vi.waitFor(() => expect(root.clientHeight).toBe(275));
+    await resize(width === 858 ? 390 : 858);
+    await new Promise<void>((resolve) =>
+      frame.contentWindow!.requestAnimationFrame(() => resolve()),
+    );
+    expect(sheet.hidden).toBe(false);
+    expect(list.clientHeight).toBeGreaterThan(80);
+    expect(studio.activeElement).toBe(field);
+    expect(field.value).toBe(query);
+    expect(list.querySelector("button.item")!.getBoundingClientRect().top).toBeGreaterThan(
+      field.getBoundingClientRect().bottom,
+    );
+    click("#sheet header button");
+  }
+});
+
 it("keeps the results open when the drawer turns into a sheet and back", async () => {
   await using _screen = await render(<Harness visible embedded={false} />);
   const { page, click, resize } = await openStudioPage();

@@ -955,13 +955,6 @@ p {
   display: block;
 }
 
-/* Redesigned Studio Navigator & Add-Node Palette */
-.nav-search {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  margin-bottom: 10px;
-}
 /* Choosing a canvas: a list with small drawings, and a larger one next to it or inside it. */
 #sheet.browser {
   height: auto;
@@ -2871,15 +2864,20 @@ input[type="range"] {
   flex: 0 1 auto;
   max-width: calc(100% - 110px);
 }
-#sheet.node-picker {
-  inset: auto 0 var(--bar);
+/* The title and search stay outside the results' scrollport, including when
+   adding a node between connections. Keep the bottom inset inside the sheet. */
+#sheet:has(.palette-list) {
+  inset: auto 0 0;
   margin: 0 auto;
-  height: min(80%, 760px);
+  height: min(84%, 760px);
+  max-height: calc(100% - var(--head) - 2px);
   border-radius: 22px 22px 0 0;
+  border-bottom: 0;
   direction: rtl;
-  text-align: right;
+  text-align: start;
+  overflow: hidden;
 }
-#sheet.node-picker::before {
+#sheet:has(.palette-list)::before {
   content: "";
   margin: 8px auto 0;
   width: 40px;
@@ -2888,4 +2886,56 @@ input[type="range"] {
   background: currentColor;
   opacity: 0.35;
   flex: none;
+}
+#sheet > .body:has(> .palette-list) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 4px 0 0;
+  overflow: hidden;
+}
+.palette-search {
+  position: relative;
+  flex: none;
+  margin: 0 16px 10px;
+}
+.palette-search .i {
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.palette-search input[type="search"] {
+  padding-inline-start: 40px;
+  font-size: 16px;
+}
+.palette-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px calc(12px + var(--under));
+  overflow-wrap: anywhere;
+}
+.palette-list h3:first-child {
+  margin-top: 2px;
+}
+.palette-list .chip {
+  max-width: 100%;
+  white-space: normal;
+}
+.palette-list .item:is(:hover, :focus-visible) {
+  background: var(--hover);
+  border-radius: var(--radius);
+}
+@media (max-height: 380px) {
+  #sheet:has(.palette-list) {
+    height: 100%;
+  }
+  #sheet:has(.palette-list)::before {
+    display: none;
+  }
 }

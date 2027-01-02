@@ -557,11 +557,13 @@ export class Shell {
     window.addEventListener("keydown", (e) => this.key(e));
     const resize = () => {
       const narrow = this.narrow.matches,
-        results = this.reading || this.resultsOpen;
-      if (!this.reading || !narrow) void this.close(true);
+        results = this.reading || this.resultsOpen,
+        // The palette adapts in place. A fold or sidebar resize must not dismiss a search.
+        picking = !$("sheet").hidden && $("sheet").querySelector(".palette-list") !== null;
+      if (!picking && (!this.reading || !narrow)) void this.close(true);
       this.resultsOpen = results && !narrow;
       this.syncResultsDrawer();
-      if (results && narrow && !this.reading) this.read();
+      if (results && narrow && !this.reading && !picking) this.read();
       this.desk.panel.redraw();
       this.canvas.resize();
     };
@@ -737,7 +739,6 @@ export class Shell {
     const el = $("sheet"),
       x = iconButton("סגירה", "close", () => void this.close());
     el.classList.toggle("tall", tall);
-    el.classList.toggle("node-picker", title === "הוספת צומת");
     el.setAttribute("aria-label", title);
     fill(el, h("header", {}, h("h2", {}, title), x), h("div", { class: "body" }, body));
     el.hidden = false;
@@ -1021,11 +1022,12 @@ export class Shell {
 
   private palette(near: Parameters<CanvasActions["pick"]>[0], chosen: () => void) {
     const { board } = this.desk,
-      list = h("div"),
+      list = h("div", { class: "palette-list" }),
       search = h("input", {
         type: "search",
-        class: "nav-search",
-        placeholder: "חיפוש צומת (מיקרופון, מצלמה, NPU, סוכן…)",
+        enterkeyhint: "search",
+        autocomplete: "off",
+        placeholder: "חיפוש צומת",
         "aria-label": "חיפוש צומת",
       }) as HTMLInputElement;
     const draw = () => {
@@ -1083,9 +1085,12 @@ export class Shell {
       if (!all.length)
         fill(list, h("p", { class: "empty" }, q ? "אין צומת כזה" : "אין עכשיו מה להוסיף"));
     };
-    search.addEventListener("input", draw);
+    search.addEventListener("input", () => {
+      draw();
+      list.scrollTop = 0;
+    });
     draw();
-    return [search, list];
+    return [h("label", { class: "palette-search" }, icon("search"), search), list];
   }
 
   private followSelected(def: NodeDef): Near {
